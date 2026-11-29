@@ -177,6 +177,7 @@
     <ClCompile Include="src\InterstellarWorlds.cpp" />
     <ClCompile Include="src\KerrSpacetime.cpp" />
     <ClCompile Include="src\Atmosphere.cpp" />
+    <ClCompile Include="src\Precipitation.cpp" />
     <ClCompile Include="src\SaturnRings.cpp" />
     <ClCompile Include="src\WormholePhysics.cpp" />
     <ClCompile Include="src\KerrWormhole.cpp" />
@@ -223,6 +224,7 @@
     <ClInclude Include="src\InterstellarWorlds.h" />
     <ClInclude Include="src\KerrSpacetime.h" />
     <ClInclude Include="src\Atmosphere.h" />
+    <ClInclude Include="src\Precipitation.h" />
     <ClInclude Include="src\SaturnRings.h" />
     <ClInclude Include="src\WormholePhysics.h" />
     <ClInclude Include="src\KerrWormhole.h" />

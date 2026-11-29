@@ -18,6 +18,12 @@ RWTexture2D<float4> result : register(u0);
 RWTexture2D<float4> reflectionSamples : register(u1);
 RWTexture2D<float4> reflectionGuide : register(u2);
 
+struct AreaLight {
+    float4 positionRadius;
+    float4 normalRange;
+    float4 radianceArea;
+};
+
 cbuffer View : register(b0) {
     column_major float4x4 projection;
     column_major float4x4 inverseProjection;
@@ -26,6 +32,9 @@ cbuffer View : register(b0) {
     uint4 region;        // Left, top, width, height
     uint4 options;       // Depth/sky flags, underwater, reflection, refraction
     float4 sky;          // Local zenith and atmospheric contribution
+    uint4 lighting;      // Area emitter count and whether a weather flash is active
+    AreaLight emitters[12];
+    AreaLight weatherLight;
 };
 cbuffer Pass : register(b1) { uint passIndex; };
 
@@ -138,6 +147,26 @@ float3 WaterEnvironment(float3 direction) {
         // Keep the cube's bilinear footprint above its sky/ground boundary.
         // A soft lower bound avoids building a hard line into the reflection.
         const float floor = .009;
+        if ((options.x & 4) != 0 && elevation < .20) {
+            // Unresolved wave slopes spread the grazing reflection over a
+            // lobe. Average its visible part instead of redirecting every
+            // below-horizon sample into the same narrow sky stripe.
+            const float center = max(elevation, floor);
+            const float grazing = 1 - smoothstep(.025, .20, center);
+            const float spread = .036 * grazing;
+            const float low = max(floor, center - spread);
+            const float high = center + spread;
+            const float3 steps = lerp(low, high, float3(1.0 / 6, .5, 5.0 / 6)) - elevation;
+            const float3 reflected = .25 * Environment(normalize(direction + sky.xyz * steps.x))
+                                   + .50 * Environment(normalize(direction + sky.xyz * steps.y))
+                                   + .25 * Environment(normalize(direction + sky.xyz * steps.z));
+            // Sea mist diffuses the strongest color in grazing reflections.
+            // Preserve their luminance and leave the neutral sky reflections alone.
+            const float luminance = dot(reflected, float3(.2126, .7152, .0722));
+            const float warmth = (reflected.r - reflected.b) / max(reflected.r, .001);
+            const float veil = .68 * grazing * smoothstep(.24, .89, warmth);
+            return lerp(reflected, luminance.xxx, veil);
+        }
         const float lift = .5 * ((floor-elevation) + sqrt((floor-elevation)*(floor-elevation) + .000012));
         direction = normalize(direction + sky.xyz * lift);
     }
@@ -169,6 +198,61 @@ float3 ViewDirection(uint2 pixelInRegion) {
     const float2 ndc = (float2(pixelInRegion) + .5) / float2(region.zw) * 2 - 1;
     const float4 h = mul(inverseProjection, float4(ndc, .5, 1));
     return normalize(h.xyz-eyeScale.xyz*h.w);
+}
+
+float3 RasterPosition(uint2 pixelInRegion) {
+    const float3 direction = ViewDirection(pixelInRegion);
+    return direction * RasterDistance(rasterDepth[region.xy + pixelInRegion], direction);
+}
+
+float3 ReceiverNormal(uint2 pixel, float3 location, float3 direction) {
+    // Foliage and other raster-only receivers can still be lit. Prefer the
+    // neighbor on the same surface when an edge has a depth discontinuity.
+    const uint2 lo = max(pixel, uint2(1,1)) - 1;
+    const uint2 hi = min(pixel + 1, region.zw - 1);
+    const float3 left = location - RasterPosition(uint2(lo.x,pixel.y));
+    const float3 right = RasterPosition(uint2(hi.x,pixel.y)) - location;
+    const float3 down = location - RasterPosition(uint2(pixel.x,lo.y));
+    const float3 up = RasterPosition(uint2(pixel.x,hi.y)) - location;
+    const float3 du = lo.x!=pixel.x && (hi.x==pixel.x || dot(left,left)<dot(right,right)) ? left : right;
+    const float3 dv = lo.y!=pixel.y && (hi.y==pixel.y || dot(down,down)<dot(up,up)) ? down : up;
+    const float3 crossNormal = cross(du,dv);
+    const float lengthSquared = dot(crossNormal,crossNormal);
+    if(lengthSquared <= 1e-12 || !isfinite(lengthSquared)) return -direction;
+    return crossNormal * (dot(crossNormal,direction)>0 ? -rsqrt(lengthSquared) : rsqrt(lengthSquared));
+}
+
+float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 surfaceNormal, bool hasSurfaceNormal) {
+    float3 incoming = 0;
+    [loop] for (uint i=0;i<lighting.x+lighting.y;++i) {
+        AreaLight light = weatherLight;
+        if(i<lighting.x)light=emitters[i];
+        const float3 delta = light.positionRadius.xyz-location;
+        const float squaredDistance = dot(delta,delta);
+        const float range = light.normalRange.w;
+        if(squaredDistance >= range*range || squaredDistance < .0025) continue;
+        if(!hasSurfaceNormal){
+            surfaceNormal = ReceiverNormal(pixel,location,direction);
+            hasSurfaceNormal = true;
+        }
+        const float distance = sqrt(squaredDistance);
+        const float3 towardLight = delta/distance;
+        const float receiverCosine = saturate(dot(surfaceNormal,towardLight));
+        const float3 emitterNormal = light.normalRange.xyz;
+        const float emitterCosine = dot(emitterNormal,emitterNormal)>.1 ? saturate(-dot(emitterNormal,towardLight)) : 1;
+        const float weight = receiverCosine * emitterCosine;
+        if(weight < .002) continue;
+        const float3 start = location+surfaceNormal*.045;
+        const float3 shadowRay = light.positionRadius.xyz-start;
+        const float shadowDistance = length(shadowRay);
+        if(shadowDistance>.05){
+            if(Trace(start,shadowRay/shadowDistance,shadowDistance-.025,Shadow).distance >= 0) continue;
+        }
+        const float fade = 1-smoothstep(.65*range,range,distance);
+        const float sourceSize = light.positionRadius.w;
+        incoming += light.radianceArea.rgb * light.radianceArea.w * (fade*weight/(squaredDistance+sourceSize*sourceSize));
+    }
+    return incoming * .318309886;
 }
 
 float3 ReconstructReflection(uint2 pixel, float3 normal, bool water) {
@@ -318,6 +402,20 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 color = lerp(original.rgb,color,influence);
             }
+        }
+        if(lighting.x+lighting.y != 0 && options.y == 0){
+            const float distance = RasterDistance(rasterZ,direction);
+            const bool matched = !rasterWater && surface.distance>=0 &&
+                abs(surface.distance-distance)<max(.08,distance*.0005);
+            float3 normal = 0;
+            if(rasterWater)normal=normalize(wave.xyz);
+            else if(matched)normal=Normal(surface,direction);
+            const float3 light=EmissiveBounce(id.xy,direction*distance,direction,normal,matched || rasterWater);
+            // The raster color is prelit. Blend its night tint with the local
+            // material as an inexpensive estimate of diffuse reflectance.
+            const float3 base=matched?materials[surface.geometry].color:float3(.27,.31,.21);
+            const float3 albedo=lerp(base,clamp(original.rgb*8,.07,.8),.6);
+            color+=albedo*light*(rasterWater?.24:1);
         }
     }
     result[pixel] = float4(clamp(color, 0, 65000), original.a);

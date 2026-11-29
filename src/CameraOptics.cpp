@@ -596,7 +596,7 @@ void CameraOptics::BeginFrame()
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    hdrDiskValid=sceneMipsValid=false;
+    sceneMipsValid=false;
     bloomInput=flareInput=0;
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
@@ -616,21 +616,21 @@ void CameraOptics::SetSystemSources(const std::array<glm::vec4,8>& sources,int c
 }
 
 void CameraOptics::PrepareHdrDisk() const {
-    if(hdrDiskValid)return;
     glActiveTexture(GL_TEXTURE0);
-    if(hdrDiskExtent!=resolvedExtent){
-        hdrDiskExtent=resolvedExtent;
+    if(hdrDiskExtent!=glm::ivec2(width,height)){
+        hdrDiskExtent={width,height};
         glBindTexture(GL_TEXTURE_2D,hdrDiskTexture);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,resolvedExtent.x,resolvedExtent.y,0,GL_RGBA,GL_FLOAT,nullptr);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     }
     glBindFramebuffer(GL_FRAMEBUFFER,hdrDiskFramebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,hdrDiskTexture,0);
-    glViewport(0,0,resolvedExtent.x,resolvedExtent.y);
+    glViewport(0,0,width,height);
     glUseProgram(hdrDiskProgram);
-    glBindTexture(GL_TEXTURE_2D,resolvedScene);
+    glBindTexture(GL_TEXTURE_2D,sceneColor);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,diskForegroundTexture);
     glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,exposureMeter.Texture());
     glUniform1i(glGetUniformLocation(hdrDiskProgram,"scene"),0);
@@ -639,10 +639,7 @@ void CameraOptics::PrepareHdrDisk() const {
     glUniform1i(glGetUniformLocation(hdrDiskProgram,"exposureState"),2);
     glDrawArrays(GL_TRIANGLES,0,3);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,hdrDiskTexture);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
-    hdrDiskValid=true;
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void CameraOptics::PrepareBloom(unsigned source,bool hdrMode) const {
@@ -680,6 +677,16 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
 {
     if (!program || !frameActive)
         return;
+    int viewport[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    const bool adaptive=!hdrMode && autoExposure;
+    const auto diskRadius=1.5f*blackHoleHint.z*glm::vec2(float(viewport[3])/viewport[2],1);
+    const auto diskCenter=glm::vec2(blackHoleHint);
+    const bool diskVisible=blackHoleVisibility && blackHoleHint.z>0 &&
+        glm::all(glm::greaterThan(diskCenter+diskRadius,glm::vec2(0))) &&
+        glm::all(glm::lessThan(diskCenter-diskRadius,glm::vec2(1)));
+    const auto diskHint=diskVisible?blackHoleHint:glm::vec3(-1,-1,0);
+    const bool gradeDisk=hdrMode && diskVisible;
     glActiveTexture(GL_TEXTURE0);
     if (!reuseScene || !resolvedScene)
     {
@@ -688,8 +695,22 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
         resolvedScene=sceneColor;
         resolvedExtent={width,height};
+        if(gradeDisk){
+            // Grade while the radiance, disk mask and foreground scattering
+            // still describe the same raster sample. Upscale their composite.
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_BLEND);
+            glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+            glBindVertexArray(vao);
+            glBindTexture(GL_TEXTURE_2D,sceneColor);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            exposureMeter.Update(sceneColor,stellarHint,realSeconds,diskHint,false,false,atmosphereMetering);
+            PrepareHdrDisk();
+            glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+        }
 #ifdef RENDER_ENGINE_DX12
-        if(NativeDX12::ResolveSceneReconstruction(sceneColor,sceneDepth,reconstructionTexture,realSeconds)){
+        if(NativeDX12::ResolveSceneReconstruction(gradeDisk?hdrDiskTexture:sceneColor,sceneDepth,reconstructionTexture,realSeconds)){
             resolvedScene=reconstructionTexture;
             glBindTexture(GL_TEXTURE_2D,resolvedScene);
             glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&resolvedExtent.x);
@@ -697,35 +718,22 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         }
 #endif
     }
-    int viewport[4];
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    const bool adaptive=!hdrMode && autoExposure;
-    const auto diskRadius=1.5f*blackHoleHint.z*glm::vec2(float(resolvedExtent.y)/resolvedExtent.x,1);
-    const auto diskCenter=glm::vec2(blackHoleHint);
-    const bool diskVisible=blackHoleVisibility && blackHoleHint.z>0 &&
-        glm::all(glm::greaterThan(diskCenter+diskRadius,glm::vec2(0))) &&
-        glm::all(glm::lessThan(diskCenter-diskRadius,glm::vec2(1)));
-    const auto diskHint=diskVisible?blackHoleHint:glm::vec3(-1,-1,0);
-    const bool gradeDisk=hdrMode && diskVisible;
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     glBindVertexArray(vao);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,resolvedScene);
-    if(!sceneMipsValid && !gradeDisk){
+    const unsigned source=gradeDisk && resolvedScene==sceneColor?hdrDiskTexture:resolvedScene;
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);
+    if(!sceneMipsValid){
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
         sceneMipsValid=true;
-    }else if(!sceneMipsValid){
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     }
-    if(adaptive || (gradeDisk && !hdrDiskValid))
+    if(adaptive)
         exposureMeter.Update(resolvedScene,stellarHint,realSeconds,diskHint,reuseScene,adaptive,
-            atmosphereMetering,adaptive?marineMetering:0.f);
+            atmosphereMetering,marineMetering);
     else if(!gradeDisk)exposureMeter.Reset();
-    if(gradeDisk)PrepareHdrDisk();
-    const unsigned source=gradeDisk?hdrDiskTexture:resolvedScene;
     PrepareBloom(source,hdrMode);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);
     if (profile > 0 && flareStrength > 0 && (flareInput!=source || flareStellarHint!=stellarHint))
@@ -805,7 +813,7 @@ void CameraOptics::Release()
     if(hdrDiskProgram)glDeleteProgram(hdrDiskProgram);
     if(hdrDiskFramebuffer)glDeleteFramebuffers(1,&hdrDiskFramebuffer);
     if(hdrDiskTexture)glDeleteTextures(1,&hdrDiskTexture);
-    hdrDiskProgram=hdrDiskFramebuffer=hdrDiskTexture=0;hdrDiskValid=false;hdrDiskExtent={0,0};
+    hdrDiskProgram=hdrDiskFramebuffer=hdrDiskTexture=0;hdrDiskExtent={0,0};
     exposureMeter.Release();
     if (flareProgram)
         glDeleteProgram(flareProgram);

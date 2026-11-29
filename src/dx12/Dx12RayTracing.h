@@ -20,10 +20,13 @@ public:
     static constexpr UINT maxGeometry = 96;
     static constexpr UINT counterBytes = maxGeometry * sizeof(UINT64);
     static constexpr UINT vertexStride = 4 * sizeof(float);
+    static constexpr UINT maxAreaLights = 12;
     bool Initialize(ID3D12Device* device, ID3D12GraphicsCommandList* commands);
     bool Available() const { return pipeline != nullptr; }
     bool Start(UINT frameIndex, const RayView& view, const Upload& zero);
     D3D12_STREAM_OUTPUT_BUFFER_VIEW Append(UINT vertices, const RayMaterial& material, bool liquidMask);
+    void AddAreaLight(const RayAreaLight& light);
+    void SetWeatherLight(const RayAreaLight& light) { weatherLight=light; }
     bool Resolve(const std::function<Upload(UINT64)>& allocateUpload,
                  ID3D12Resource* color, ID3D12Resource* depth, ID3D12Resource* sky, ID3D12Resource* normals, ID3D12Resource* output,
                  ID3D12Resource* samples, ID3D12Resource* guides,
@@ -55,6 +58,9 @@ private:
     Com<ID3D12PipelineState> pipeline;
     RayView view;
     std::vector<Geometry> geometries;
+    std::array<RayAreaLight,maxAreaLights> lights{};
+    RayAreaLight weatherLight{};
+    UINT lightCount = 0;
     std::array<unsigned, 6> tracedKinds{};
     UINT vertexCount = 0;
     unsigned long long passes = 0;

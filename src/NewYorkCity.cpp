@@ -2,6 +2,7 @@
 #include "NewYorkCity.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
+#include "PlanetWeather.h"
 #include "stb_image.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
@@ -162,7 +163,7 @@ void main(){
 }
 )";
 
-const char* fragment=R"(#version 330 core
+const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()+R"(
 in vec3 relativeMetres,worldNormal,facadePoint;
 in vec2 paint;
 uniform vec3 sun,up;
@@ -170,23 +171,28 @@ uniform int lod;
 out vec4 color;
 void main(){
     vec3 n=normalize(worldNormal);
-    float daylight=smoothstep(-.13,.10,dot(up,sun));
+    float elevation=dot(up,sun);
+    float daylight=smoothstep(-.16,.22,elevation);
+    float sunlight=smoothstep(-.010,.025,elevation);
+    float night=1.0-smoothstep(-.10,.015,elevation);
     vec3 stone=mix(vec3(.27,.22,.17),vec3(.64,.64,.60),paint.y);
     stone=mix(stone,vec3(.18,.25,.30),smoothstep(.72,1.0,paint.y)*.56);
     vec3 material=paint.x>.5?stone*.77:stone;
     if(paint.x>1.5)material=vec3(.094,.088,.082);
     float emission=0.0;
-    if(lod==1 && paint.x<.5){
+    if(paint.x<.5){
         vec2 grid=vec2((facadePoint.x+facadePoint.z)*.48,facadePoint.y*.31);
         vec2 panel=abs(fract(grid)-.5);
         float windows=(1.0-smoothstep(.34,.41,panel.x))*(1.0-smoothstep(.22,.32,panel.y));
-        windows*=1.0-smoothstep(.25,.95,length(fwidth(grid)));
-        material=mix(material,vec3(.068,.102,.133),windows*.77);
         float occupied=step(.57,fract(sin(dot(floor(grid),vec2(27.2,21.4))+paint.y*87.0)*14752.13));
-        emission=windows*occupied*(1.0-daylight)*.45;
+        float footprint=smoothstep(.25,.95,length(fwidth(grid)));
+        material=mix(material,vec3(.068,.102,.133),mix(windows,.28,footprint)*.77);
+        emission=mix(windows*occupied,.11,footprint)*night*.66;
     }
-    float direct=max(0.0,dot(n,sun));
-    color=vec4(material*(.014+daylight*(.29+.71*direct))+vec3(1.0,.65,.31)*emission,0);
+    float direct=max(0.0,dot(n,sun))*sunlight;
+    vec3 illumination=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24)+direct*vec3(.84,.78,.68);
+    illumination+=lightningIllumination(relativeMetres,n);
+    color=vec4(material*illumination+vec3(1.0,.65,.31)*emission,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -231,7 +237,7 @@ bool Renderer::Open() {
         footprintCount+=tile.buildings;
         entries.push_back(tile);
     }
-    program=compileShaderProgram(vertex,fragment);
+    program=compileShaderProgram(vertex,fragment.c_str());
     GLint linked=0;
     glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if(!linked){if(program)glDeleteProgram(program);program=0;return false;}
@@ -268,6 +274,9 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail) {
             const Point point(Signed16(cursor)*.125f,Signed16(cursor+2)*.125f);
             polygon.push_back(point);center+=point;cursor+=4;
         }
+        // EarthWonders supplies the statue and pedestal at this city footprint.
+        constexpr unsigned libertyBuildingId=1000002;
+        if(key==libertyBuildingId && tile.column==-13 && tile.row==10)continue;
         center/=float(count);
         float area=0;
         for(unsigned j=0;j<count;++j)area+=Cross(polygon[j]-center,polygon[(j+1)%count]-center);
@@ -275,6 +284,24 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail) {
         if(area<0)std::reverse(polygon.begin(),polygon.end());
         const glm::vec4 building(center,ground,ground+height);
         meshes.highest=std::max(meshes.highest,ground+height);
+#ifdef RENDER_ENGINE_DX12
+        if(!onlyDetail && height>4.f){
+            // Keep representative low-floor windows in each tile quadrant.
+            // The emitter lies just outside its façade and survives camera turns.
+            const unsigned quadrant=(center.x>tileMetres*.5f?1u:0u)+(center.y>tileMetres*.5f?2u:0u);
+            for(unsigned j=0;j<count;++j){
+                const auto start=polygon[j],end=polygon[(j+1)%count],span=end-start;
+                const float length=glm::length(span);
+                const float litArea=length*std::min(height,12.f)*.12f;
+                if(length<3.f)continue;
+                const auto normal=Point(span.y,-span.x)/length;
+                auto& facade=meshes.facades[quadrant*2+(std::abs(normal.x)>std::abs(normal.y)?0:1)];
+                if(litArea<=facade.area)continue;
+                facade={block.Position((start+end)*.5f+normal*.34f,ground+std::min(height*.54f,7.f)),
+                    {normal.x,0,normal.y},litArea};
+            }
+        }
+#endif
         const float shade=float(((key+tile.row*733u)*1664525u+1013904223u)>>24)/255.f;
         if(!onlyDetail)block.Extrude(Envelope(polygon),ground,height,building,shade,false);
         if(detail)fine.Extrude(polygon,ground,height,building,shade,true);
@@ -302,7 +329,7 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail) {
 }
 
 void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,
-    const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light) {
+    const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning) {
     const auto basis=rotation*Frame();
     const auto centre=centreRelativeAu*Astronomy::metresPerAu;
     const auto origin=centre+basis[1]*(radiusAu*Astronomy::metresPerAu);
@@ -317,6 +344,9 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
     const float range=2500.f+std::clamp(camera.y,0.f,3000.f)*1.3f;
     const auto frameMatrix=glm::mat3(basis);
     const auto worldOrigin=glm::vec3(origin);
+#ifdef RENDER_ENGINE_DX12
+    const float night=NativeDX12::CapturingRayScene()?1.f-glm::smoothstep(-.10f,.015f,glm::dot(frameMatrix[1],light)):0.f;
+#endif
     const auto clipScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
     for(std::size_t i=0;i<tiles.size();++i){
         const auto& tile=tiles[i];
@@ -336,6 +366,7 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
     glUniformMatrix3fv(glGetUniformLocation(program,"cityFrame"),1,GL_FALSE,glm::value_ptr(frameMatrix));
     glUniform3fv(glGetUniformLocation(program,"cameraMetres"),1,glm::value_ptr(camera));
     glUniform3fv(glGetUniformLocation(program,"sun"),1,glm::value_ptr(light));
+    glUniform4fv(glGetUniformLocation(program,"weatherLightning"),1,glm::value_ptr(lightning));
     glUniform3fv(glGetUniformLocation(program,"up"),1,glm::value_ptr(frameMatrix[1]));
     glUniform1f(glGetUniformLocation(program,"lodDistanceSquared"),detailMetres*detailMetres);
     const int lod=glGetUniformLocation(program,"lod");
@@ -363,6 +394,15 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
             glUniform1i(lod,level);glBindVertexArray(mesh.vao);glDrawArrays(GL_TRIANGLES,0,mesh.vertices);
         };
 #ifdef RENDER_ENGINE_DX12
+        if(night>.005f && distance<170.f){
+            for(const auto& facade:meshes.facades){
+                if(facade.area<=0)continue;
+                const auto lightPosition=world+frameMatrix*facade.position;
+                if(glm::length(lightPosition)>210.f)continue;
+                NativeDX12::AddRayAreaLight({glm::vec4(lightPosition,std::sqrt(facade.area)*.42f),
+                    glm::vec4(frameMatrix*facade.normal,65.f),glm::vec4(glm::vec3(1.f,.65f,.31f)*night*.66f,facade.area)});
+            }
+        }
         if(distance<220 && NativeDX12::HardwareRaysEnabled())
             NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,{.31f,.30f,.28f},.025f});
 #endif

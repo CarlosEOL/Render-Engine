@@ -1,6 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
-#include "PlanetWeather.h"
+#include "Precipitation.h"
 
 class Atmosphere {
 public:
@@ -10,13 +10,14 @@ public:
     }
 
     bool Initialize();
-    void Render(const glm::mat4& viewProjection, const glm::vec3& camera,
-                const glm::vec3& center, float radius, bool logarithmicDepth = false,
+    void Render(const glm::mat4& viewProjection, const glm::dvec3& camera,
+                const glm::dvec3& center, double radius, bool logarithmicDepth = false,
                 const glm::vec3& lightPosition = glm::vec3(0),bool earthClouds=false,
-                double seconds=0,const glm::mat3& rotation=glm::mat3(1),bool oceanReflections=false,float waterSpecularScale=1,
+                double seconds=0,const glm::dmat3& rotation=glm::dmat3(1),bool oceanReflections=false,float waterSpecularScale=1,
                 const PlanetWeather::State* weather=nullptr,
                 glm::vec2 marineHazeLight=glm::vec2(0),bool captureDiskForeground=false,bool renderAir=true,
-                float depthBelowWater=0,bool reflectionCapture=false,Scattering scattering=Scattering::Standard) const;
+                float depthBelowWater=0,bool reflectionCapture=false,Scattering scattering=Scattering::Standard,
+                float surfaceGravity=9.80665f) const;
     void ResetDiskForeground() const { diskForegroundIndex=-1; }
     void ResetLocalThunder() const { thunderTime=-1; }
     double LocalThunder() const { return thunderTime; }
@@ -40,4 +41,5 @@ private:
     mutable ForegroundLayer diskForeground[2];
     mutable int diskForegroundIndex=-1;
     mutable double thunderTime=-1;
+    mutable Precipitation::Renderer precipitation;
 };

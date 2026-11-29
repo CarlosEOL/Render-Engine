@@ -7,7 +7,7 @@ class ObjectEditor {
 public:
   bool Create(void *owner, std::function<void(double)> applySpin);
   void SetObject(const std::string &name, bool editable, double spin,
-                 double referenceRadiusAu);
+                 double referenceRadiusAu,double chargeFraction=0);
   void SetDisk(bool enabled,double thickness,double temperature,std::function<void(double,double)> callback);
   void Toggle();
   void Hide();
@@ -43,7 +43,7 @@ private:
   void *font = nullptr;
   void *brush = nullptr;
   bool visible = false, editable = false, syncing = false;
-  double spin = .8, referenceRadiusAu = 1;
+  double spin = .8, referenceRadiusAu = 1, chargeFraction = 0;
   std::string objectName;
   std::function<void(double)> applySpin;
   std::function<void(double,double)> applyDisk;

@@ -64,8 +64,11 @@ struct GpuView {
     glm::vec4 eyeScale, lightRange;
     glm::uvec4 viewport, options;
     glm::vec4 sky;
+    glm::uvec4 lighting;
+    std::array<RayAreaLight,SurfaceRayTracing::maxAreaLights> emitters;
+    RayAreaLight weatherLight;
 };
-static_assert(sizeof(GpuView) == 208);
+static_assert(sizeof(GpuView) == 224+48*(SurfaceRayTracing::maxAreaLights+1));
 
 void UseAs(ID3D12GraphicsCommandList* commands, ID3D12Resource* resource,
            D3D12_RESOURCE_STATES& before, D3D12_RESOURCE_STATES after) {
@@ -140,9 +143,22 @@ bool SurfaceRayTracing::Start(UINT frameIndex, const RayView& settings, const Up
     UseAs(commands.Get(), frame->stream.Get(), frame->streamState, D3D12_RESOURCE_STATE_STREAM_OUT);
     geometries.clear();
     vertexCount = 0;
+    lightCount = 0;
+    weatherLight = {};
     view = settings;
     capturing = true;
     return true;
+}
+
+void SurfaceRayTracing::AddAreaLight(const RayAreaLight& light) {
+    if(!capturing || light.radianceArea.w<=0)return;
+    if(lightCount<lights.size()){
+        lights[lightCount++]=light;
+        return;
+    }
+    const auto distance=[](const RayAreaLight& source){return glm::length(glm::vec3(source.positionRadius));};
+    auto farthest=std::max_element(lights.begin(),lights.end(),[&](const auto& a,const auto& b){return distance(a)<distance(b);});
+    if(distance(light)<distance(*farthest))*farthest=light;
 }
 
 D3D12_STREAM_OUTPUT_BUFFER_VIEW SurfaceRayTracing::Append(UINT vertices, const RayMaterial& material, bool liquidMask) {
@@ -291,7 +307,9 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     const float scale = view.logarithmic ? static_cast<float>(Astronomy::metresPerAu) : 1.f;
     const GpuView config{view.viewProjection, glm::inverse(view.viewProjection), glm::vec4(view.eye, scale),
         glm::vec4(view.light, view.range), viewport,
-        glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u), view.underwater, view.reflection, view.refraction),view.sky};
+        glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u) |
+            (sky && view.marineWater ? 4u : 0u), view.underwater, view.reflection, view.refraction),view.sky,
+        glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,0,0),lights,weatherLight};
     const auto constants = allocateUpload(sizeof(config));
     std::memcpy(constants.data, &config, sizeof(config));
     commands->SetDescriptorHeaps(1, &heap);

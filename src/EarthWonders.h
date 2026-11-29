@@ -88,7 +88,7 @@ class Renderer {
 public:
     void Render(const glm::mat4& viewProjection, const glm::dmat3& rotation,
                 const glm::dvec3& centreRelativeAu, double radiusAu,
-                const glm::vec3& light, bool underwater);
+                const glm::vec3& light, bool underwater,const glm::vec4& lightning);
     unsigned VisibleSites() const { return visibleSites; }
     unsigned VisibleLandmarks() const { return visibleLandmarks; }
     unsigned VisibleWallTiles() const { return visibleWallTiles; }
@@ -97,14 +97,23 @@ public:
     void Release();
 
 private:
-    struct Mesh { unsigned vao=0, buffer=0; int vertices=0; double elevation=0; };
+    struct Mesh {
+        unsigned vao=0, buffer=0;
+        int vertices=0;
+        double elevation=0;
+#ifdef RENDER_ENGINE_DX12
+        glm::vec2 low{},high{};
+        // Area-weighted window position and total area for each façade.
+        std::array<glm::vec4,4> glazing{};
+#endif
+    };
     struct WallTileMesh {
         unsigned tile=0;
         glm::dmat3 frame{1};
         Mesh mesh;
         bool detailed=false;
     };
-    static void Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation);
+    static void Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation,bool lighting);
     static void Free(Mesh& mesh);
     std::array<Mesh,sites.size()> meshes{};
     std::vector<WallTileMesh> wallMeshes;

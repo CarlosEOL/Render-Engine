@@ -818,7 +818,7 @@ void main() {
             "#define WRITE_RAY_WATER_NORMAL\n"
 #endif
             "const float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n") + PlanetVegetation::ShaderFunctions() +
-        PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + OrbitalMechanics::RelativityShaderFunctions() + StellarActivity::ShaderFunctions() + SaturnRings::ShaderFunctions() + R"(
+        PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + OrbitalMechanics::RelativityShaderFunctions() + StellarActivity::ShaderFunctions() + SaturnRings::ShaderFunctions() + PlanetWeather::LightningShaderFunctions() + R"(
 in vec3 localPosition;
 in vec3 relativePosition;
 in vec3 patchDeltaMetres;
@@ -1092,7 +1092,8 @@ void main() {
     // Fully wet pixels retain the specular channel used by the sky reflection.
     float optics=smoothstep(.35,.97,water)*shoreOptics;
     float waterTag=optics<.002?0.0:optics<.998?.05+.048*optics:.1+.3*specular;
-    color=vec4(material*(.012+diffuse)+specular,waterTag);
+    vec3 flash=lightningIllumination(relativePosition*149597870700.0,normal);
+    color=vec4(material*(.012+diffuse+flash)+specular,waterTag);
 #ifdef WRITE_RAY_WATER_NORMAL
     if(optics>.002)rayWaterNormal=vec4(normal,optics);
 #endif
@@ -1239,6 +1240,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     glBindVertexArray(sphereVao);
     glDrawArrays(GL_TRIANGLES, 0, sphereCount);
     stellarActivity.Render(vp,model,static_cast<float>(star.temperature),star.id,seconds);
+    glm::vec4 earthFlash(0);
+    const auto flashUniform=glGetUniformLocation(program,"weatherLightning");
     for (int planet = 0; planet < static_cast<int>(planets.size()); ++planet)
     {
         const auto &body = planets[planet];
@@ -1255,6 +1258,20 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         setModel(model);
         glUniform1i(glGetUniformLocation(program,"saturnShadow"),solarSystem && body.name=="Saturn");
         const bool seabed=planet==divePlanet;
+        if(body.earthPoles && body.atmosphere && weatherEnabled && earthCloudsEnabled && !seabed && !captureReflectionSky){
+            const auto orientation=RotationDouble(planet,seconds);
+            const auto storm=PlanetWeather::ConditionsAtView(weather,camera-center,radius,orientation,seconds);
+            earthFlash=glm::vec4(glm::vec3(orientation*glm::dvec3(storm.bolt)),storm.flash);
+#ifdef RENDER_ENGINE_DX12
+            if(rayScene && earthFlash.w>.008f){
+                NativeDX12::SetRayWeatherLight({glm::vec4(glm::vec3(earthFlash),1341.6408f),glm::vec4(0,0,0,16000),
+                    glm::vec4(glm::vec3(.69f,.80f,1.f)*earthFlash.w,16e6f*glm::pi<float>())});
+                earthFlash=glm::vec4(0); // The ray pass handles occlusion and applies this flash once.
+            }
+#endif
+        }
+        const glm::vec4 surfaceFlash=body.earthPoles?earthFlash:glm::vec4(0);
+        glUniform4fv(flashUniform,1,glm::value_ptr(surfaceFlash));
         glUniform1i(glGetUniformLocation(program,"seabedRendering"),seabed);
         glUniform1f(glGetUniformLocation(program,"bodyRadiusKm"),static_cast<float>(radius*Astronomy::metresPerAu/1000));
         glUniform1i(glGetUniformLocation(program, "bodyKind"), body.gas ? 2 : 1);
@@ -1441,9 +1458,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         constexpr int earth=2;
         const auto centre=Position(earth,seconds);
         earthWonders.Render(vp,RotationDouble(earth,seconds),centre-camera,
-            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),divePlanet==earth);
+            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),divePlanet==earth,earthFlash);
         newYork.Render(vp,RotationDouble(earth,seconds),centre-camera,
-            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)));
+            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
     }
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
@@ -1457,10 +1474,10 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto relative = Position(planet, seconds) - camera;
         const auto weather=WeatherState(planet,seconds);
         const auto scattering=body.earthPoles?Atmosphere::EarthScattering(glm::length(relative)):Atmosphere::Scattering::Standard;
-        atmosphere.Render(vp, glm::vec3(0), glm::vec3(relative),
-                          static_cast<float>(body.radiusEarth * Astronomy::earthRadiusAu), true,
-                          glm::vec3(-camera),weatherEnabled && earthCloudsEnabled && weather.parameters.w>0,seconds,glm::mat3(Rotation(planet,seconds)),
-                          reflectOcean,1,&weather,glm::vec2(0),false,body.atmosphere,0,captureReflectionSky,scattering);
+        atmosphere.Render(vp,glm::dvec3(0),relative,body.radiusEarth*Astronomy::earthRadiusAu,true,
+                          glm::vec3(-camera),weatherEnabled && earthCloudsEnabled && weather.parameters.w>0,seconds,RotationDouble(planet,seconds),
+                          reflectOcean,1,&weather,glm::vec2(0),false,body.atmosphere,0,captureReflectionSky,scattering,
+                          static_cast<float>(9.80665*body.massEarth/(body.radiusEarth*body.radiusEarth)));
     }
     for(int body=0;body<static_cast<int>(planets.size());++body)
         if(planets[body].wormhole)wormhole.Render(vp,Position(body,seconds)-camera,
@@ -1470,9 +1487,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto center=Position(divePlanet,seconds);
         const auto rotation=RotationDouble(divePlanet,seconds);
         const auto weather=WeatherState(divePlanet,seconds);
-        atmosphere.Render(vp,glm::vec3(0),glm::vec3(center-camera),
-            static_cast<float>(body.radiusEarth*Astronomy::earthRadiusAu),true,
-            glm::vec3(-camera),false,seconds,glm::mat3(rotation),false,1,&weather,glm::vec2(0),false,true,waterDepth);
+        atmosphere.Render(vp,glm::dvec3(0),center-camera,body.radiusEarth*Astronomy::earthRadiusAu,true,
+            glm::vec3(-camera),false,seconds,rotation,false,1,&weather,glm::vec2(0),false,true,waterDepth);
     }
     glBindVertexArray(0);
 }

@@ -44,7 +44,7 @@ class CameraOptics
     unsigned int bloomProgram=0,bloomFramebuffer=0,bloomTexture=0;
     unsigned int diskForegroundTexture=0;
     mutable unsigned int resolvedScene=0,bloomInput=0,flareInput=0;
-    mutable bool hdrDiskValid=false,sceneMipsValid=false,bloomHdr=false;
+    mutable bool sceneMipsValid=false,bloomHdr=false;
     mutable glm::ivec2 hdrDiskExtent{0};
     mutable glm::ivec2 resolvedExtent{0},bloomExtent{0};
     mutable glm::vec3 bloomStellarHint{0},flareStellarHint{0};

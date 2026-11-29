@@ -390,6 +390,17 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         const double values[]={0,.5,.8,.98};manager.blackHole.SetSpin(values[key-1330]);manager.RefreshPanel();return;
     }
     if(key>=1340 && key<=1342){manager.blackHole.SetRayBudget(key==1340?96:key==1341?160:256);manager.RefreshPanel();return;}
+    if(key>=1343 && key<=1347){
+        const double fractions[]={0,.25,.50,.75,.90};
+        manager.blackHole.SetChargeFraction(fractions[key-1343]);
+#ifdef _WIN32
+        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeChargeMenu),1343,1347,key,MF_BYCOMMAND);
+#endif
+        std::ostringstream label;
+        label<<"Gargantua charge |Q/M| "<<std::fixed<<std::setprecision(3)<<manager.blackHole.Charge();
+        manager.ShowStatusToast(label.str());
+        manager.RefreshPanel();return;
+    }
     if(key>=1220 && key<=1222){manager.lensFlareStrength=key==1220?0:key==1221?.45f:1;return;}
     if (key == GLFW_KEY_F9) { manager.SetMouseCaptured(false);manager.controlsPanel.Toggle();return; }
     if(key==GLFW_KEY_F3 || key==1360 || key==1361){
@@ -798,18 +809,19 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
     const auto preset=GalacticCores::Get(core?activeSystemTarget:GalacticCores::firstId);
     const auto fromDisk=core && preset.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation(),toDisk=glm::transpose(fromDisk);
     const double rs=core?preset.RadiusAu():BlackHole::HorizonRadius(),spin=core?preset.spin:blackHole.Spin();
+    const double charge=core?0:blackHole.Charge();
     const int source=core?activeSystemTarget:0;auto& position=core?starSystem.camera:cameraPos;
-    if(!kerrObserverValid || observerSpin!=spin || observerSourceId!=source){
+    if(!kerrObserverValid || observerSpin!=spin || observerCharge!=charge || observerSourceId!=source){
         if(kerrObserverValid && observerSourceId==source){
-            const auto beta=KerrSpacetime::ObserverBeta(kerrObserver,rs,observerSpin);
-            kerrObserver=KerrSpacetime::MakeObserver(toDisk*position,rs,spin,beta);
-        }else kerrObserver=KerrSpacetime::MakeStationaryObserver(toDisk*position,rs,spin);
-        kerrObserverValid=true;observerSpin=spin;observerSourceId=source;
+            const auto beta=KerrSpacetime::ObserverBeta(kerrObserver,rs,observerSpin,observerCharge);
+            kerrObserver=KerrSpacetime::MakeObserver(toDisk*position,rs,spin,beta,charge);
+        }else kerrObserver=KerrSpacetime::MakeStationaryObserver(toDisk*position,rs,spin,charge);
+        kerrObserverValid=true;observerSpin=spin;observerCharge=charge;observerSourceId=source;
     }
     pendingObserverProper+=std::max(0.0,static_cast<double>(realSeconds))*timeRates[timeRateIndex];
     const double oldCoordinate=kerrObserver.coordinateSeconds;
-    const double horizon=KerrSpacetime::Horizon(rs,spin);
-    const double innerLimit=std::max(rs*.03,rs*.5*(1-std::sqrt(1-spin*spin))*1.05);
+    const double horizon=KerrSpacetime::Horizon(rs,spin,charge);
+    const double innerLimit=std::max(rs*.03,(rs-horizon)*1.05);
     for(int step=0;step<512 && pendingObserverProper>0;++step){
         const double radius=KerrSpacetime::Radius(kerrObserver.state.position,rs,spin);
         if(radius<=horizon)horizonReached=true;
@@ -820,14 +832,14 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
             ShowStatusToast(source==0?"Inside Gargantua":"Inside black hole - Home to return",true);break;
         }
         const double interval=std::min(pendingObserverProper,std::max(.001,.002*radius/Astronomy::lightSpeedAu));
-        KerrSpacetime::AdvanceObserver(kerrObserver,rs,spin,interval,Astronomy::lightSpeedAu);
+        KerrSpacetime::AdvanceObserver(kerrObserver,rs,spin,interval,Astronomy::lightSpeedAu,charge);
         pendingObserverProper-=interval;localTime+=interval;
     }
     position=fromDisk*kerrObserver.state.position;
     if(KerrSpacetime::Radius(kerrObserver.state.position,rs,spin)<=horizon)horizonReached=true;
     observer.position=position;
-    observer.velocity=fromDisk*KerrSpacetime::ObserverCoordinateVelocity(kerrObserver,rs,spin)*Astronomy::lightSpeedAu;
-    cameraClockRate=1/KerrSpacetime::ObserverTimeComponent(kerrObserver,rs,spin);
+    observer.velocity=fromDisk*KerrSpacetime::ObserverCoordinateVelocity(kerrObserver,rs,spin,charge)*Astronomy::lightSpeedAu;
+    cameraClockRate=1/KerrSpacetime::ObserverTimeComponent(kerrObserver,rs,spin,charge);
     if(simulationPlaying)simulationTime=previousTime+kerrObserver.coordinateSeconds-oldCoordinate;
 }
 
@@ -840,7 +852,8 @@ void WindowManager::UpdateBlackHoleJourney(const glm::dvec3& previousCamera,floa
     const auto frame=core && preset.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation();
     const auto inverse=glm::transpose(frame);
     const double rs=core?preset.RadiusAu():BlackHole::HorizonRadius(),spin=core?preset.spin:blackHole.Spin();
-    const double horizon=KerrSpacetime::Horizon(rs,spin);
+    const double charge=core?0:blackHole.Charge();
+    const double horizon=KerrSpacetime::Horizon(rs,spin,charge);
     auto& position=core?starSystem.camera:cameraPos;
     const auto metricRadius=[&](const glm::dvec3& p){return KerrSpacetime::Radius(inverse*p,rs,spin);};
     if(!observerGravity && !horizonReached && !blackHoleJourney.atLimit){
@@ -861,7 +874,7 @@ void WindowManager::UpdateBlackHoleJourney(const glm::dvec3& previousCamera,floa
     }
     const double radius=metricRadius(position);
     blackHoleJourney.Advance(core?activeSystemTarget:0,radius<=horizon*1.00001,realSeconds,radius,horizon);
-    const double innerLimit=std::max(rs*.03,rs*.5*(1-std::sqrt(1-spin*spin))*1.05);
+    const double innerLimit=std::max(rs*.03,(rs-horizon)*1.05);
     if(core && blackHoleJourney.inside && metricRadius(position)<=innerLimit*1.001)blackHoleJourney.atLimit=true;
     if(!blackHoleJourney.inside){interiorLanding=interiorGrounded=interiorDrift=false;interiorVerticalSpeed=0;}
 }
@@ -1309,7 +1322,7 @@ void WindowManager::RefreshObjectEditor(){
         const int body=system.Selected();
         name=body>=0?system.Planets()[body].name:system.Host().name;
     }else if(selectedTarget>=0)name=selectedTarget==0?"Gargantua":blackHole.ResolveTarget(selectedTarget,simulationTime).name;
-    objectEditor.SetObject(name,editable,blackHole.Spin(),BlackHole::HorizonRadius());
+    objectEditor.SetObject(name,editable,blackHole.Spin(),BlackHole::HorizonRadius(),blackHole.ChargeFraction());
     const int diskId=editable?0:pendingSystemTarget;
     const bool diskEditable=editable || (!quantumMode && GalacticCores::IsCore(diskId)
         && (!navigationSelectionValid || navigationSelection.kind==NavigationEntry::Kind::Core));
@@ -1374,8 +1387,8 @@ void WindowManager::RefreshPanel() {
         std::string info="GARGANTUA (inspired by Interstellar)\nSupermassive black hole\nMass: 100 million solar masses\nSchwarzschild reference radius: 1.974 AU\nCraft dynamics: Schwarzschild approximation\nAge: fictional / unspecified\n\n";
         if (selectedTarget>=0) info+="Selected: "+blackHole.ResolveTarget(selectedTarget,simulationTime).name+"\n";
         std::ostringstream rayModel;
-        rayModel<<"Ray model: "<<(std::abs(blackHole.Spin())>.0001?"GPU Kerr":"GPU Schwarzschild")
-            <<"\nDimensionless spin: "<<blackHole.Spin()<<"\nMaximum ray steps: "<<blackHole.RayBudget()<<"\n";
+        rayModel<<"Ray model: "<<(blackHole.Charge()!=0?"GPU Kerr-Newman":std::abs(blackHole.Spin())>.0001?"GPU Kerr":"GPU Schwarzschild")
+            <<"\nDimensionless spin: "<<blackHole.Spin()<<"\nCharge |Q/M|: "<<blackHole.Charge()<<"\nMaximum ray steps: "<<blackHole.RayBudget()<<"\n";
         info+=rayModel.str();
         if(kerrObserverValid && (observerGravity || horizonReached))
             info+="Free fall uses rotating black-hole gravity.\nThe outer horizon is crossed continuously.\nThe inner-horizon region is outside this model.\n";
@@ -2233,9 +2246,9 @@ void WindowManager::Update(float& dT) {
             }
             cameraClockRate=blackHole.ObserverClockRate(cameraPos,simulationTime,velocity);
         }else cameraClockRate=1;
-        if(showBlackHole && kerrObserverValid && horizonReached && observerSpin==blackHole.Spin()
+        if(showBlackHole && kerrObserverValid && horizonReached && observerSpin==blackHole.Spin() && observerCharge==blackHole.Charge()
             && glm::length(cameraPos-InterstellarWorlds::Orientation()*kerrObserver.state.position)<1e-9)
-            cameraClockRate=1/KerrSpacetime::ObserverTimeComponent(kerrObserver,BlackHole::HorizonRadius(),observerSpin);
+            cameraClockRate=1/KerrSpacetime::ObserverTimeComponent(kerrObserver,BlackHole::HorizonRadius(),observerSpin,observerCharge);
         if(simulationTime>previousTime)localTime+=(simulationTime-previousTime)*cameraClockRate;
     }
     titleUpdateElapsed += dT;
@@ -2431,9 +2444,9 @@ void WindowManager::Update(float& dT) {
                 systemOriginAu+starSystem.camera,pendingSystemTarget,simulationTime);
     } else if (showBlackHole && blackHoleReady && blackHoleJourney.gridBlend<1) {
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-        const bool physicalObserver=kerrObserverValid && observerSpin==blackHole.Spin() && (observerGravity || horizonReached) && !interiorVehicle
+        const bool physicalObserver=kerrObserverValid && observerSpin==blackHole.Spin() && observerCharge==blackHole.Charge() && (observerGravity || horizonReached) && !interiorVehicle
             && glm::length(cameraPos-InterstellarWorlds::Orientation()*kerrObserver.state.position)<1e-9;
-        const auto physicalBeta=physicalObserver?InterstellarWorlds::Orientation()*KerrSpacetime::ObserverBeta(kerrObserver,BlackHole::HorizonRadius(),observerSpin):glm::dvec3(0);
+        const auto physicalBeta=physicalObserver?InterstellarWorlds::Orientation()*KerrSpacetime::ObserverBeta(kerrObserver,BlackHole::HorizonRadius(),observerSpin,observerCharge):glm::dvec3(0);
 #ifdef RENDER_ENGINE_DX12
         if(!blackHoleJourney.inside && DepthBelowWater()<=0 && NativeDX12::HardwareRaysEnabled() &&
             blackHole.HasLocalReflectionReceivers(cameraPos,simulationTime))reflectionSky=PrepareReflectionSky(false);
@@ -2741,6 +2754,13 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(performance,MF_STRING,1331,L"Kerr spin 0.5");
     AppendMenuW(performance,MF_STRING,1332,L"Kerr spin 0.8 - default");
     AppendMenuW(performance,MF_STRING,1333,L"Kerr spin 0.98 - demanding");
+    const HMENU charge=CreatePopupMenu();
+    nativeChargeMenu=charge;
+    const wchar_t* charges[]={L"Zero charge (default)",L"25% of the charge limit",L"50% of the charge limit",
+        L"75% of the charge limit",L"90% of the charge limit"};
+    for(int i=0;i<5;++i)AppendMenuW(charge,MF_STRING,1343+i,charges[i]);
+    CheckMenuRadioItem(charge,1343,1347,1343,MF_BYCOMMAND);
+    AppendMenuW(performance,MF_POPUP,reinterpret_cast<UINT_PTR>(charge),L"Gargantua electric charge");
     AppendMenuW(performance,MF_STRING,1340,L"Ray budget: 96 - faster / approximate");
     AppendMenuW(performance,MF_STRING,1341,L"Ray budget: 160 - default");
     AppendMenuW(performance,MF_STRING,1342,L"Ray budget: 256 - higher accuracy");

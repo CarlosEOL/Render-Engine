@@ -322,6 +322,51 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         cameraUp=glm::vec3(localUp);fieldOfView=70;sceneCacheValid=false;
         capture("earth-atmosphere-surface-sunrise");
         starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        starSystem.SetEarthClouds(true);
+        for(double elevation:{1.0,5.0,12.0}){
+            const auto up=sun*std::sin(glm::radians(elevation))+tangent*std::cos(glm::radians(elevation));
+            const auto toward=glm::normalize(sun-up*glm::dot(sun,up));
+            starSystem.camera=earth+up*(Astronomy::earthRadiusAu+12/Astronomy::metresPerAu);
+            cameraFront=glm::vec3(glm::normalize(toward+up*.34));
+            cameraUp=glm::vec3(up);fieldOfView=64;
+            sceneCacheValid=false;
+            capture(("earth-cloud-sunrise-"+std::to_string(static_cast<int>(elevation))).c_str());
+        }
+        const double coastalAngle=glm::radians(7.0);
+        const auto coastalUp=sun*std::sin(coastalAngle)+tangent*std::cos(coastalAngle);
+        const auto coastalSun=glm::normalize(sun-coastalUp*glm::dot(sun,coastalUp));
+        const auto coastalSide=glm::cross(coastalUp,coastalSun);
+        starSystem.camera=earth+coastalUp*(Astronomy::earthRadiusAu+8/Astronomy::metresPerAu);
+        cameraFront=glm::vec3(glm::normalize(coastalSun+coastalSide*.40+coastalUp*.34));
+        cameraUp=glm::vec3(coastalUp);
+        starSystem.SetWeather(1,0);
+        sceneCacheValid=false;
+        capture("earth-sunrise-oblique-cloud-reflection");
+        starSystem.SetEarthClouds(false);
+        sceneCacheValid=false;
+        capture("earth-sunrise-oblique-clear-sky");
+        starSystem.SetEarthClouds(true);
+        sceneCacheValid=false;
+        exposureEv=2;
+        capture("earth-sunrise-oblique-bright");
+        exposureEv=0;
+#ifdef RENDER_ENGINE_DX12
+        if(NativeDX12::HardwareRaysAvailable()){
+            NativeDX12::SetHardwareRays(true);
+            NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+            sceneCacheValid=false;
+            capture("earth-sunrise-oblique-ray-traced");
+            if(NativeDX12::DlssAvailable()){
+                NativeDX12::SetDlssMode(NativeDX12::DlssMode::Balanced);
+                sceneCacheValid=false;
+                capture("earth-sunrise-oblique-dlss-balanced");
+            }
+            NativeDX12::SetHardwareRays(false);
+            NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+        }
+#endif
+        starSystem.SetWeather(1,1);
+        starSystem.SetEarthClouds(false);
         const double sunElevation=glm::radians(23.0);
         const auto dayUp=sun*std::sin(sunElevation)+tangent*std::cos(sunElevation);
         const auto towardSun=glm::normalize(sun-dayUp*std::sin(sunElevation));
@@ -499,11 +544,157 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             std::cout<<site.name<<" rendered tiles="<<starSystem.VisibleGreatWallTiles()<<"\n";
             if(!starSystem.VisibleGreatWallTiles() || starSystem.EarthWondersNeedFrame())fail();
         }
+        const auto mosque=navigationCatalog.Find("Omar Ali Saifuddien Mosque",simulationTime);
+        if(mosque.empty())fail();
+        else{
+            const auto& site=EarthWonders::Destination(mosque.front().earthWonder);
+            daylight(site);
+            ActivateNavigation(NavigationPanel::Action::Go,mosque.front());
+            const auto day=capture("earth-landmark-daylight");
+            double lowest=1;
+            for(int hour=0;hour<24;++hour){
+                const double date=hour*3600.;
+                const double sun=glm::dot(starSystem.WeatherFrame(2,date)*site.Direction(),glm::normalize(-starSystem.Position(2,date)));
+                if(sun<lowest){lowest=sun;simulationTime=date;}
+            }
+            ActivateNavigation(NavigationPanel::Action::Go,mosque.front());
+            const auto night=capture("earth-landmark-night-lights");
+            int w,h;glfwGetFramebufferSize(window,&w,&h);
+            size_t amber=0;
+            double dayLight=0,nightLight=0;
+            for(int y=h/4;y<h*3/4;++y)for(int x=w/4;x<w*3/4;++x){
+                const auto p=(static_cast<size_t>(y)*w+x)*3;
+                amber+=night[p]>145 && night[p]-night[p+1]>20 && night[p+1]-night[p+2]>12;
+                dayLight+=day[p+1];nightLight+=night[p+1];
+            }
+            std::cout<<"Landmark solar response: night/day luminance proxy="<<nightLight/dayLight
+                <<"; warm night pixels="<<amber<<"\n";
+            if(lowest>-.1 || nightLight>=dayLight*.8 || amber<50 || starSystem.VisibleEarthLandmarks()!=1)fail();
+#ifdef RENDER_ENGINE_DX12
+            if(NativeDX12::HardwareRaysAvailable()){
+                NativeDX12::SetHardwareRays(true);NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+                sceneCacheValid=false;
+                const auto lit=capture("earth-landmark-night-ray-traced-gi");
+                size_t spill=0;
+                for(int y=h/15;y<h/5;++y)for(int x=w/5;x<w*4/5;++x){
+                    const auto p=(static_cast<size_t>(y)*w+x)*3;
+                    spill+=night[p]<38 && lit[p]-night[p]>8 && lit[p]>lit[p+2]+4;
+                }
+                std::cout<<"DXR landmark light spill: brighter warm ground pixels="<<spill<<"\n";
+                if(spill<500)fail();
+                NativeDX12::SetHardwareRays(false);
+            }
+#endif
+        }
+        const auto liberty=navigationCatalog.Find("Statue of Liberty",simulationTime);
+        if(liberty.empty())fail();
+        else{
+            const auto& site=EarthWonders::Destination(liberty.front().earthWonder);
+            double darkest=1;
+            for(int hour=0;hour<24;++hour){
+                const double date=hour*3600.;
+                const double sun=glm::dot(starSystem.WeatherFrame(2,date)*site.Direction(),glm::normalize(-starSystem.Position(2,date)));
+                if(sun<darkest){darkest=sun;simulationTime=date;}
+            }
+            starSystem.SetWeatherEnabled(false);
+            ActivateNavigation(NavigationPanel::Action::Go,liberty.front());
+            const auto picture=capture("liberty-night-floodlights");
+            int w,h;glfwGetFramebufferSize(window,&w,&h);
+            size_t copper=0;
+            for(int y=h*2/5;y<h*4/5;++y)for(int x=w/3;x<w*2/3;++x){
+                const auto p=(static_cast<size_t>(y)*w+x)*3;
+                copper+=picture[p+1]>60 && picture[p+1]>picture[p]+10 && picture[p+1]>picture[p+2]+5;
+            }
+            std::cout<<"Liberty night floodlights: visible patina pixels="<<copper<<"\n";
+            if(darkest>-.1 || copper<200 || starSystem.VisibleEarthLandmarks()!=1)fail();
+            starSystem.SetWeatherEnabled(true);
+        }
+        if(!mosque.empty()){
+            starSystem.SetEarthClouds(true);
+            const auto& site=EarthWonders::Destination(mosque.front().earthWonder);
+            const auto eye=site.Direction()*(Astronomy::earthRadiusAu+site.Elevation()/Astronomy::metresPerAu)
+                +site.Frame()*site.viewpoint/Astronomy::metresPerAu;
+            const auto direction=glm::vec3(glm::normalize(eye));
+            const float height=std::max(static_cast<float>((glm::length(eye)-Astronomy::earthRadiusAu)*Astronomy::metresPerAu),
+                PlanetTerrain::EarthGeography(direction,true).x+12.f);
+            const auto weatherAt=[&](double date){
+                return PlanetWeather::Conditions(starSystem.WeatherState(2,date),direction,height,date);
+            };
+            double strike=-1;
+            for(int hour=0;hour<24*45 && strike<0;++hour){
+                const double date=hour*3600.;
+                if(glm::dot(starSystem.WeatherFrame(2,date)*site.Direction(),glm::normalize(-starSystem.Position(2,date)))>-.2 ||
+                   weatherAt(date).rain<.68f)continue;
+                for(int sample=0;sample<2400;++sample){
+                    const double time=date+.024*sample;
+                    if(weatherAt(time).flash>.32f){strike=time;break;}
+                }
+            }
+            if(strike<0)fail();
+            else{
+#ifdef RENDER_ENGINE_DX12
+                if(NativeDX12::HardwareRaysAvailable()){
+                    NativeDX12::SetHardwareRays(true);NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+                }
+#endif
+                simulationTime=strike;
+                ActivateNavigation(NavigationPanel::Action::Go,mosque.front());
+                const auto active=capture("earth-landmark-lightning-flash");
+                simulationTime=strike+.65;
+                ActivateNavigation(NavigationPanel::Action::Go,mosque.front());
+                const auto calm=capture("earth-landmark-lightning-after");
+                int w,h;glfwGetFramebufferSize(window,&w,&h);
+                size_t illuminated=0;
+                for(int y=h/4;y<h*3/4;++y)for(int x=w*2/5;x<w*3/5;++x){
+                    const auto p=(static_cast<size_t>(y)*w+x)*3;
+                    illuminated+=active[p+2]-calm[p+2]>16;
+                }
+                std::cout<<"Landmark lightning: brightened surface pixels="<<illuminated<<"\n";
+                if(illuminated<800)fail();
+#ifdef RENDER_ENGINE_DX12
+                NativeDX12::SetHardwareRays(false);
+#endif
+            }
+        }
         std::cout<<"Earth wonder checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
     if(precipitationOnly){
         constexpr double earthRadiusMetres=Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+        PlanetWeather::State stillAir;
+        stillAir.climate.oceanOnly=true;
+        stillAir.parameters.w=static_cast<float>(earthRadiusMetres);
+        PlanetWeather::LocalConditions shower;
+        shower.rain=shower.snow=.5f;
+        const glm::dvec3 testEye(earthRadiusMetres+4.0,0,0);
+        Precipitation::Volume still,gust;
+        auto windy=shower;
+        windy.wind={0,0,-12};
+        for(int frame=0;frame<=120;++frame){
+            const double time=frame/60.;
+            still.Update(stillAir,shower,testEye,earthRadiusMetres,9.80665f,time);
+            gust.Update(stillAir,windy,testEye,earthRadiusMetres,9.80665f,time);
+        }
+        float rainFall=0,snowFall=0,windDrift=0;
+        unsigned drops=0,flakes=0;
+        for(const auto& p:still.Particles()){
+            if(p.position.y< -4.01f || p.position.y>Precipitation::top ||
+                glm::length(glm::vec2(p.position.x,p.position.z))>Precipitation::radius)fail();
+            if(p.snow){snowFall-=p.velocity.y;++flakes;}
+            else{rainFall-=p.velocity.y;++drops;}
+        }
+        for(const auto& p:gust.Particles())windDrift+=p.velocity.x;
+        const auto stillFrame=still.Particles();
+        still.Update(stillAir,shower,testEye,earthRadiusMetres,9.80665f,2);
+        if(still.Particles().size()!=stillFrame.size() ||
+            !std::equal(still.Particles().begin(),still.Particles().end(),stillFrame.begin(),stillFrame.end(),
+                [](const auto& a,const auto& b){return a.position==b.position && a.velocity==b.velocity;}))fail();
+        if(!drops || !flakes || !still.Impacts() || rainFall/drops<=snowFall/flakes*3 ||
+            gust.Particles().empty() || windDrift/gust.Particles().size()<3)fail();
+        std::cout<<"Precipitation physics: surface impacts="<<still.Impacts()
+            <<"; rain drops="<<drops<<"; snowflakes="<<flakes<<"\n";
+        still.Update(stillAir,{},testEye,earthRadiusMetres,9.80665f,2);
+        if(!still.Particles().empty())fail();
         const auto terrainMesh=PlanetTerrain::SurfaceLodVertices(earthRadiusMetres);
         std::map<std::array<float,4>,unsigned> edgeUse;
         for(std::size_t i=0;i<terrainMesh.size();i+=3){
@@ -615,6 +806,17 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         starSystem.SetWeatherEnabled(false);sceneCacheValid=false;
         if(capture("weather-alpine-weather-off")==snowFrame || localWeather(alpine,snowDate,80).snow>0)fail();
         starSystem.SetWeatherEnabled(true);
+        for(bool frozen:{false,true}){
+            const auto site=frozen?alpine:tropical;
+            const double date=frozen?snowDate:rainDate;
+            setCamera(site,date,80,false);
+            const auto weather=localWeather(site,date,80);
+            const auto altitude=(glm::length(starSystem.camera-starSystem.Position(2,date))-Astronomy::earthRadiusAu)*Astronomy::metresPerAu;
+            if(weather.rain+weather.snow<.40f || weather.cloudBaseMetres<altitude+140)fail();
+            cameraFront=cameraUp;
+            cameraUp=glm::vec3(glm::normalize(starSystem.WeatherFrame(2,date)*glm::cross(site,SpherePoint(0,1,0))));
+            capture(frozen?"weather-snow-cloud-overhead":"weather-rain-cloud-overhead");
+        }
         for(int step=0;step<24000;++step){
             const double time=rainDate+step*.025;
             const auto storm=localWeather(tropical,time,96);
@@ -783,7 +985,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             glClearColor(.02f,direction.z>.5f?.9f:.02f,.02f,0);
             glClear(GL_COLOR_BUFFER_BIT);
         });
-        const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0){
+        const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0,bool lighting=false,bool occluded=false){
             glViewport(0,0,128,128);optics.BeginFrame();
             glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -791,8 +993,9 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             glUseProgram(probe);
             glUniformMatrix4fv(glGetUniformLocation(probe,"vp"),1,GL_FALSE,glm::value_ptr(testProjection));
             glBindVertexArray(probeVao);glBindBuffer(GL_ARRAY_BUFFER,probeData);
-            const auto panel=[&](float z,RayMaterial material,bool hidden){
-                const float vertices[]{-18,-18,z,18,-18,z,18,18,z,-18,-18,z,18,18,z,-18,18,z};
+            const auto panel=[&](float z,RayMaterial material,bool hidden,float center=0,float halfWidth=18){
+                const float left=center-halfWidth,right=center+halfWidth;
+                const float vertices[]{left,-18,z,right,-18,z,right,18,z,left,-18,z,right,18,z,left,18,z};
                 glBufferData(GL_ARRAY_BUFFER,sizeof(vertices),vertices,GL_DYNAMIC_DRAW);
                 SetRayMaterial(material,hidden);
                 glDrawArrays(GL_TRIANGLES,0,6);
@@ -800,6 +1003,8 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             panel(-4,{RayKind::Surface,RaySpace::RelativeMetres,{.028f,.028f,.028f},0},false);
             if(!environment)panel(3,{RayKind::Solid,RaySpace::RelativeMetres,{.94f,.04f,.03f},0},true);
             panel(-11,{RayKind::Bottom,RaySpace::RelativeMetres,{.03f,.09f,.97f},0},true);
+            if(lighting)AddRayAreaLight({{9,0,-1,1},{-1,0,0,25},{18,8,2,16}});
+            if(occluded)panel(-2.5f,{RayKind::Solid,RaySpace::RelativeMetres,{.1f,.1f,.1f},0},true,4.5f,1.f);
             if(!ResolveRayScene(environment))fail();
             optics.Render(0,64,0,true,0,false,.016f);
             std::vector<float> pixels(128*128*4);
@@ -818,6 +1023,11 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
         if(mirrorHits<4000 || mirror.r-plain.r<.005f || refraction.b-plain.b<.025f)fail();
         std::cout<<"DXR offscreen environment: green gain="<<offscreenSky.g-plain.g<<"\n";
         if(!sky || offscreenSky.g-plain.g<.012f)fail();
+        const auto emissive=sample(false,false,0,true);
+        const auto covered=sample(false,false,0,true,true);
+        std::cout<<"DXR offscreen emissive bounce: red gain="<<emissive.r-plain.r
+            <<"; with blocker="<<covered.r-plain.r<<"\n";
+        if(emissive.r-plain.r<.007f || std::abs(covered.r-plain.r)>.003f)fail();
         directionalSky.Release();
         glDeleteProgram(probe);glDeleteBuffers(1,&probeData);glDeleteVertexArrays(1,&probeVao);
 
@@ -860,7 +1070,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             const auto away=sizeOf(optics.SceneTexture());
             std::cout<<"Miller DLSS sizing: raster="<<raster.x<<"x"<<raster.y<<"; resolved="<<resolved.x<<"x"<<resolved.y
                 <<"; HDR grade="<<graded.x<<"x"<<graded.y<<"; facing away="<<away.x<<"x"<<away.y<<"\n";
-            if(DlssEvaluationCount()<modeEvaluations+2 || graded!=resolved || away!=resolved || resolved.x<=raster.x || fieldOfView!=originalFov)fail();
+            if(DlssEvaluationCount()<modeEvaluations+2 || graded!=raster || away!=resolved || resolved.x<=raster.x || fieldOfView!=originalFov)fail();
         }
 
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
@@ -1745,12 +1955,18 @@ void main(){
         selectedTarget=-1;trajectories=false;visionProfile=0;lensFlareStrength=0;
         fieldOfView=45;blackHoleResolution=1;exposureEv=0;
         KeyCallback(window,1200,0,GLFW_PRESS,0);
-        for(double testSpin:{.8,.98,-.8})for(int budget:{160,384}){
+        for(double testSpin:{.8,.98,-.8})for(int pass:{0,1,2}){
+            const int budget=pass==0?160:384;
+            if(pass==2 && testSpin!=.8)continue;
             blackHole.SetSpin(testSpin);blackHole.SetRayBudget(budget);sceneCacheValid=false;
+            KeyCallback(window,pass==2?1345:1343,0,GLFW_PRESS,0);
+            const double charge=blackHole.Charge();
+            const std::string suffix=(charge>0?"-charged":"")+std::string("-")+std::to_string(budget)
+                +"-spin-"+std::to_string(static_cast<int>(std::round(testSpin*100)));
             blackHole.SetLensingDiagnostic(false);
-            capture(("kerr-shadow-"+std::to_string(budget)+"-spin-"+std::to_string(static_cast<int>(std::round(testSpin*100)))).c_str());
+            capture(("kerr-shadow"+suffix).c_str());
             blackHole.SetLensingDiagnostic(true);sceneCacheValid=false;
-            const auto mask=capture(("kerr-ray-status-"+std::to_string(budget)+"-spin-"+std::to_string(static_cast<int>(std::round(testSpin*100)))).c_str());
+            const auto mask=capture(("kerr-ray-status"+suffix).c_str());
             int w,h;glfwGetFramebufferSize(window,&w,&h);
             size_t captured=0,unresolved=0,total=0;
             for(int y=h/2-h/25;y<h/2+h/25;++y)for(int x=w/2-h/25;x<w/2+h/25;++x){
@@ -1758,7 +1974,7 @@ void main(){
                 if(mask[p]>100 && mask[p+1]<30){if(mask[p+2]<30)++captured;else if(mask[p+2]>100)++unresolved;}
                 ++total;
             }
-            std::cout<<"Ray status spin="<<testSpin<<" budget="<<budget<<"; center captured="<<captured<<" unresolved="<<unresolved<<" total="<<total<<"\n";
+            std::cout<<"Ray status spin="<<testSpin<<" charge="<<charge<<" budget="<<budget<<"; center captured="<<captured<<" unresolved="<<unresolved<<" total="<<total<<"\n";
             if(captured<total*.9){std::cerr<<"Center of Kerr shadow was not captured\n";fail();}
             unsigned compared=0,mismatches=0,unfinished=0;
             const auto toDisk=glm::transpose(InterstellarWorlds::Orientation());
@@ -1772,8 +1988,8 @@ void main(){
                 const double v=(2*(y+.5)/h-1)*std::tan(glm::radians(22.5));
                 const auto right=glm::normalize(glm::cross(glm::dvec3(cameraFront),glm::dvec3(cameraUp)));
                 const auto up=glm::normalize(glm::cross(right,glm::dvec3(cameraFront)));
-                const auto ray=KerrSpacetime::PastRay(toDisk*cameraPos,toDisk*glm::normalize(glm::dvec3(cameraFront)+right*u+up*v),BlackHole::HorizonRadius(),blackHole.Spin());
-                const auto reference=KerrCaptureReference::Evaluate(ray,BlackHole::HorizonRadius(),blackHole.Spin());
+                const auto ray=KerrSpacetime::PastRay(toDisk*cameraPos,toDisk*glm::normalize(glm::dvec3(cameraFront)+right*u+up*v),BlackHole::HorizonRadius(),blackHole.Spin(),charge);
+                const auto reference=KerrCaptureReference::Evaluate(ray,BlackHole::HorizonRadius(),blackHole.Spin(),charge);
                 if(std::abs(reference.margin)<.02)continue; // Exclude the critical curve's pixel-scale ambiguity.
                 ++compared;
                 if(purple)++unfinished;else if(red!=reference.captured)++mismatches;
@@ -2695,7 +2911,20 @@ void main(){
         if(NativeDX12::HardwareRaysAvailable()){
             cameraFront=glm::vec3(toward);SyncCameraAngles();
             const auto rayPasses=NativeDX12::RayPassCount();
+            KeyCallback(window,1200,0,GLFW_PRESS,0);
+            fieldOfView=85;
+            cameraFront=glm::vec3(glm::normalize(toward+radial*.15));SyncCameraAngles();
+            sceneCacheValid=false;
+            capture("miller-disk-hdr-ssr");
             NativeDX12::SetHardwareRays(true);
+            for(const auto mode:{NativeDX12::DlssMode::Off,NativeDX12::DlssMode::Balanced}){
+                if(mode==NativeDX12::DlssMode::Balanced && !NativeDX12::DlssAvailable())continue;
+                NativeDX12::SetDlssMode(mode);sceneCacheValid=false;
+                capture(mode==NativeDX12::DlssMode::Balanced?"miller-disk-hdr-dxr-balanced":"miller-disk-hdr-dxr-native");
+            }
+            KeyCallback(window,1201,0,GLFW_PRESS,0);
+            fieldOfView=65;
+            cameraFront=glm::vec3(toward);SyncCameraAngles();
             for(const auto mode:{NativeDX12::DlssMode::Off,NativeDX12::DlssMode::Balanced}){
                 if(mode==NativeDX12::DlssMode::Balanced && !NativeDX12::DlssAvailable())continue;
                 NativeDX12::SetDlssMode(mode);

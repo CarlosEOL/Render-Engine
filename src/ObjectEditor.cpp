@@ -236,14 +236,15 @@ void ObjectEditor::Layout() {
 #endif
 }
 void ObjectEditor::SetObject(const std::string &name, bool canEdit,
-                             double value, double rs) {
+                             double value, double rs,double chargeSetting) {
   if (objectName == name && editable == canEdit && spin == value &&
-      referenceRadiusAu == rs)
+      referenceRadiusAu == rs && chargeFraction == chargeSetting)
     return;
   objectName = name;
   editable = canEdit;
   spin = value;
   referenceRadiusAu = rs;
+  chargeFraction = chargeSetting;
   SyncControls();
   SetStatus(editable ? L"Slider edits apply live. Enter applies a typed value."
                      : L"Spin is editable only for Gargantua. Black-hole disk controls are below.");
@@ -271,11 +272,12 @@ void ObjectEditor::SyncControls() {
                       static_cast<LPARAM>(std::lround(spin * 10000)));
   std::ostringstream details;
   if (editable) {
+    const double charge=chargeFraction*std::sqrt(1-spin*spin);
     details << std::fixed << std::setprecision(4)
-            << "Horizon: " << KerrSpacetime::Horizon(referenceRadiusAu, spin)
+            << "Horizon: " << KerrSpacetime::Horizon(referenceRadiusAu, spin,charge)
             << " AU\nDisk inner stable orbit: "
-            << KerrSpacetime::ProgradeIsco(referenceRadiusAu, spin)
-            << " AU\nAffects light bending and disk appearance.\nVehicle "
+            << KerrSpacetime::ProgradeIsco(referenceRadiusAu, spin,charge)
+            << " AU\nCharge |Q/M|: " << charge << " (Performance menu)\nVehicle "
                "orbits use a Schwarzschild approximation.";
   } else
     details << "Select Gargantua in the star browser to edit\nblack-hole spin. "

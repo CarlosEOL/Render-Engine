@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -21,7 +22,7 @@ bool HasCity();
 class Renderer {
 public:
     void Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,
-        const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light);
+        const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning);
     void Release();
     void ResetVisibility() { drawnTiles=detailedTiles=0; streaming=false; }
     unsigned VisibleTiles() const { return drawnTiles; }
@@ -40,6 +41,10 @@ private:
         unsigned seen=0;
         float highest=0;
         bool nearReady=false,ready=false;
+#ifdef RENDER_ENGINE_DX12
+        struct FacadeLight { glm::vec3 position{},normal{}; float area=0; };
+        std::array<FacadeLight,8> facades;
+#endif
     };
     bool Open();
     void Build(const Tile& tile,TileMeshes& meshes,bool detail);

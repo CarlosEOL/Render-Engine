@@ -1,4 +1,5 @@
 #pragma once
+#include "Astronomy.h"
 #include "PlanetTerrain.h"
 #include "glad/glad.h"
 #include <glm/glm.hpp>
@@ -150,6 +151,7 @@ inline glm::vec3 SurfaceWind(const State& s,const glm::vec3& n){
 
 struct LocalConditions {
     float rain=0,snow=0,flash=0;
+    float cloudBaseMetres=0;
     glm::vec3 wind{},bolt{};
     double thunderTime=-1;
 };
@@ -164,7 +166,8 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
         PlanetTerrain::SurfaceElevation(n,climate.seed,0,climate.seaLevel,.003f,0,
             false,nullptr,false,0,climate.layeredTerrain)*climate.radiusMetres;
     const float height=altitude-ground;
-    if(height>3400)return result;
+    const float cloudBase=std::max(ground+650.f,altitude+150.f);
+    if(height>3400 || cloudBase>12400)return result;
 
     const float latitude=std::abs(n.y);
     const float season=float(std::cos(std::remainder(seconds/(365.25*86400.),1.0)*glm::two_pi<double>()));
@@ -183,16 +186,27 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     float storm=0;
     for(int i=0;i<3;++i)storm+=StormWind(s,i,n)/42.f;
     const float wetness=glm::smoothstep(.73f,1.06f,front+.53f*humidity+.40f*storm);
-    const float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)
+    // Seeded weather windows drift across the planet. Blend adjacent draws
+    // so storms build and dissipate without jumping across a cell boundary.
+    const double window=(seconds+glm::dot(glm::dvec3(n),glm::dvec3(133000,67000,-105000)))/14400.;
+    const double whole=std::floor(window);
+    const auto eventKey=[&](double slot){
+        const auto wrapped=static_cast<unsigned>(glm::mod(slot,16777216.0));
+        return Unit(climate.seed+51371u+wrapped*747796405u);
+    };
+    const float opportunity=glm::smoothstep(.13f,.48f,glm::mix(eventKey(whole),eventKey(whole+1),
+        glm::smoothstep(.12f,.88f,static_cast<float>(window-whole))));
+    const float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)*opportunity
         *(1-glm::smoothstep(1900.f,3400.f,height));
     const float liquid=glm::smoothstep(272.f,275.f,temperature);
     result.rain=amount*liquid;
     result.snow=amount*(1-liquid);
     if(amount<.012f)return result;
+    result.cloudBaseMetres=cloudBase;
     result.wind=SurfaceWind(s,n);
 
     // A seeded electrical cell produces repeatable lightning and delayed thunder.
-    const float electric=glm::smoothstep(.66f,.98f,wetness)*glm::smoothstep(278.f,297.f,temperature)
+    const float electric=opportunity*glm::smoothstep(.66f,.98f,wetness)*glm::smoothstep(278.f,297.f,temperature)
         *glm::clamp(.35f+.60f*tropics+storm,0.f,1.f);
     if(electric<.18f)return result;
     const glm::ivec3 cell(glm::floor(n*(climate.radiusMetres/18000.f)));
@@ -209,6 +223,26 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     result.thunderTime=start+std::sqrt(range*range+(2200.f-height)*(2200.f-height))/343.;
     return result;
 }
+inline LocalConditions ConditionsAtView(const State& weather,const glm::dvec3& offsetAu,double radiusAu,
+                                        const glm::dmat3& rotation,double seconds) {
+    const auto relative=glm::transpose(rotation)*offsetAu;
+    const double distance=glm::length(relative);
+    if(distance<=0)return {};
+    const float altitude=static_cast<float>((glm::length(offsetAu)-radiusAu)*Astronomy::metresPerAu);
+    return Conditions(weather,glm::vec3(relative/distance),altitude,seconds);
+}
+inline const char* LightningShaderFunctions(){return R"(
+uniform vec4 weatherLightning; // Camera-relative metres, flash strength.
+vec3 lightningIllumination(vec3 location,vec3 normal){
+    if(weatherLightning.w<=.008)return vec3(0);
+    vec3 delta=weatherLightning.xyz-location;
+    float squared=dot(delta,delta);
+    if(squared>256e6)return vec3(0);
+    float distance=sqrt(max(squared,1.0));
+    float strength=weatherLightning.w*16e6/(squared+1.8e6)*(1.0-smoothstep(10400.0,16000.0,distance));
+    return vec3(.69,.80,1)*strength*max(0.0,dot(normal,delta/distance));
+}
+)";}
 inline double WaveHeight(const State& s,const glm::dvec3& metres,const glm::vec3& n){
     const float wind=WindSpeed(s,n);double height=0;
     const auto p=glm::mod(metres,glm::dvec3(4096));

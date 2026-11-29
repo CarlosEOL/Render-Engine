@@ -33,7 +33,7 @@ float4 BlackHole(Pixel pixel) : SV_Target {
     float a=.5*rs*spin,horizon=.5*rs*(1+sqrt(1-spin*spin));
     float3 x=camera.xyz,p; float pt;
     if(dot(x,direction)>0 || length(cross(x,direction))>outer*1.5) return float4(sky(direction),1);
-    kerrPastRay(x,direction,rs,spin,p,pt);
+    kerrPastRay(x,direction,rs,spin,0.0,p,pt);
     float angularZ=cross(x,p).z;
     float3 light=0,tangent=direction;
     bool captured=false;
@@ -45,14 +45,14 @@ float4 BlackHole(Pixel pixel) : SV_Target {
         float interval=clamp(radius*.04,.003,.75);
         if(radius>outer*2)interval=max(interval,radius*.06);
         float3 dx1,dp1,dx2,dp2,dx3,dp3,dx4,dp4;
-        kerrDerivative(x,p,pt,rs,spin,dx1,dp1);
+        kerrDerivative(x,p,pt,rs,spin,0.0,dx1,dp1);
         interval/=max(1,length(dx1));
-        kerrDerivative(x+.5*interval*dx1,p+.5*interval*dp1,pt,rs,spin,dx2,dp2);
-        kerrDerivative(x+.5*interval*dx2,p+.5*interval*dp2,pt,rs,spin,dx3,dp3);
-        kerrDerivative(x+interval*dx3,p+interval*dp3,pt,rs,spin,dx4,dp4);
+        kerrDerivative(x+.5*interval*dx1,p+.5*interval*dp1,pt,rs,spin,0.0,dx2,dp2);
+        kerrDerivative(x+.5*interval*dx2,p+.5*interval*dp2,pt,rs,spin,0.0,dx3,dp3);
+        kerrDerivative(x+interval*dx3,p+interval*dp3,pt,rs,spin,0.0,dx4,dp4);
         float3 next=x+interval*(dx1+2*dx2+2*dx3+dx4)/6;
         p+=interval*(dp1+2*dp2+2*dp3+dp4)/6;
-        float3 unused; kerrDerivative(next,p,pt,rs,spin,tangent,unused);
+        float3 unused; kerrDerivative(next,p,pt,rs,spin,0.0,tangent,unused);
         if(x.z*next.z<0) {
             float3 intersection=lerp(x,next,x.z/(x.z-next.z));
             float r=kerrRadius(intersection,a);
@@ -60,7 +60,7 @@ float4 BlackHole(Pixel pixel) : SV_Target {
                 float radial=(r-inner)/(outer-inner),angle=atan2(intersection.y,intersection.x)-optics.w*.0001;
                 float bands=.72+.28*sin(radial*170+2*sin(angle*4));
                 float spiral=.6+.4*cos(9*angle+34*radial);
-                float shift=kerrDiskShift(r,rs,spin,pt,angularZ,float3(0,0,0),direction);
+                float shift=kerrDiskShift(r,rs,spin,0.0,pt,angularZ,float3(0,0,0),direction);
                 float edge=smoothstep(0,.06,radial)*(1-smoothstep(.82,1,radial));
                 light=3.2*blackbody(5200*pow(r/inner,-.75)*shift)*pow(shift,3.6)*edge*bands*(.55+.45*spiral);
                 captured=true; break;
@@ -75,12 +75,12 @@ float4 BlackHole(Pixel pixel) : SV_Target {
 // Fenced 1x1 validation pass. Same compiler, metric and integration as the scene.
 float4 KerrProbe(Pixel pixel) : SV_Target {
     float3 x=camera.xyz,p;float pt;
-    kerrPastRay(x,forwardAxis.xyz,metric.x,metric.y,p,pt);
+    kerrPastRay(x,forwardAxis.xyz,metric.x,metric.y,0.0,p,pt);
     float3 dx1,dp1,dx2,dp2,dx3,dp3,dx4,dp4;
     float step=metric.z;
-    kerrDerivative(x,p,pt,metric.x,metric.y,dx1,dp1);
-    kerrDerivative(x+.5*step*dx1,p+.5*step*dp1,pt,metric.x,metric.y,dx2,dp2);
-    kerrDerivative(x+.5*step*dx2,p+.5*step*dp2,pt,metric.x,metric.y,dx3,dp3);
-    kerrDerivative(x+step*dx3,p+step*dp3,pt,metric.x,metric.y,dx4,dp4);
+    kerrDerivative(x,p,pt,metric.x,metric.y,0.0,dx1,dp1);
+    kerrDerivative(x+.5*step*dx1,p+.5*step*dp1,pt,metric.x,metric.y,0.0,dx2,dp2);
+    kerrDerivative(x+.5*step*dx2,p+.5*step*dp2,pt,metric.x,metric.y,0.0,dx3,dp3);
+    kerrDerivative(x+step*dx3,p+step*dp3,pt,metric.x,metric.y,0.0,dx4,dp4);
     return float4(x+step*(dx1+2*dx2+2*dx3+dx4)/6,pt);
 }

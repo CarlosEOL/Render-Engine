@@ -27,6 +27,13 @@ struct RayView {
     float range = 10000.f;
     bool logarithmic = true, underwater = false, reflection = true, refraction = true;
     glm::vec4 sky{0.f};
+    bool marineWater = false;
+};
+// Positions, source area, and falloff are in camera-relative metres.
+struct RayAreaLight {
+    glm::vec4 positionRadius;
+    glm::vec4 normalRange;
+    glm::vec4 radianceArea;
 };
 bool HardwareRaysAvailable();
 bool HardwareRaysEnabled();
@@ -34,6 +41,8 @@ bool ScreenSpaceReflectionsEnabled();
 bool SetHardwareRays(bool enabled);
 bool BeginRayScene(const RayView& view);
 bool CapturingRayScene();
+void AddRayAreaLight(const RayAreaLight& light);
+void SetRayWeatherLight(const RayAreaLight& light);
 void SetRayMaterial(RayMaterial material, bool only = false);
 bool ResolveRayScene(unsigned environment = 0);
 unsigned long long RayPassCount();

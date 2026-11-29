@@ -2254,6 +2254,12 @@ bool SetHardwareRays(bool enabled) {
 }
 bool BeginRayScene(const RayView& view) { return bridge && C().StartRays(view); }
 bool CapturingRayScene() { return bridge && C().rays.Capturing(); }
+void AddRayAreaLight(const RayAreaLight& light) {
+  if(CapturingRayScene())C().rays.AddAreaLight(light);
+}
+void SetRayWeatherLight(const RayAreaLight& light) {
+  if(CapturingRayScene())C().rays.SetWeatherLight(light);
+}
 void SetRayMaterial(RayMaterial material, bool only) {
   if (!CapturingRayScene()) return;
   C().rayMaterial = material;

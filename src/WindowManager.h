@@ -178,6 +178,7 @@ private:
     int quantumRateIndex = 2;
     void* nativeMenu = nullptr;
     void* nativeViewMenu = nullptr;
+    void* nativeChargeMenu = nullptr;
     void* nativePerformanceMenu = nullptr;
     void* nativeDlssMenu = nullptr;
     static constexpr int WeatherMenuCommand = 1380;
@@ -202,7 +203,7 @@ private:
     OrbitalMechanics::ParticleState observer = {};
     KerrSpacetime::Observer kerrObserver = {};
     bool kerrObserverValid=false;
-    double observerSpin=.8,pendingObserverProper=0;
+    double observerSpin=.8,observerCharge=0,pendingObserverProper=0;
     int observerSourceId=0;
     BlackHoleJourney blackHoleJourney;
     TesseractScene tesseractScene;

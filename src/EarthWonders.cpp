@@ -2,6 +2,7 @@
 #include "EarthWonders.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
+#include "PlanetWeather.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <string_view>
@@ -36,6 +38,9 @@ namespace {
 using V=glm::vec3;
 using Paint=glm::vec4;
 struct Vertex { V position,normal; Paint paint; };
+#ifdef RENDER_ENGINE_DX12
+const std::array<V,4> facadeDirections{{{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}}};
+#endif
 
 const Paint limestone(.67f,.48f,.29f,0), paleStone(.79f,.69f,.51f,0);
 const Paint sandstone(.53f,.37f,.23f,0), mortar(.35f,.29f,.22f,0);
@@ -414,10 +419,13 @@ void main(){
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
-const char* fragment=R"(#version 330 core
+const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()+R"(
 in vec3 relativeMetres,localPoint,worldNormal;
 in vec4 masonry;
 uniform vec3 sun;
+uniform mat3 siteFrame;
+uniform float exteriorLightRange;
+uniform float libertyLightHeight;
 uniform bool underwater;
 out vec4 color;
 float grain(vec3 p){return fract(sin(dot(p,vec3(47.3,19.7,77.1)))*43758.5);}
@@ -428,9 +436,59 @@ void main(){
     vec2 edge=abs(fract(blocks)-.5);
     float joints=1.0-smoothstep(.465,.495,max(edge.x,edge.y))*.20*metreDetail;
     float stone=mix(.94,.82+.25*grain(floor(blocks.xyy)),metreDetail)*joints;
-    float lit=max(0.0,dot(normalize(worldNormal),sun));
-    vec3 shading=underwater?vec3(.25,.47,.52)*(.12+.48*lit):vec3(.20+.80*lit);
-    color=vec4(masonry.rgb*(stone*shading+masonry.a),0);
+    vec3 normal=normalize(worldNormal);
+    float elevation=dot(siteFrame[1],sun);
+    float daylight=smoothstep(-.16,.22,elevation);
+    float sunlight=smoothstep(-.010,.025,elevation);
+    float night=1.0-smoothstep(-.10,.015,elevation);
+    float lit=max(0.0,dot(normal,sun))*sunlight;
+    vec3 shading=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24)+lit*vec3(.84,.78,.68);
+    vec3 light=vec3(0);
+    if(underwater){
+        shading=vec3(.25,.47,.52)*(.035+.085*daylight+.48*lit);
+        light=masonry.rgb*max(0.0,masonry.a);
+    }else if(masonry.a<0.0){
+        vec3 localNormal=transpose(siteFrame)*normal;
+        float pane=1.0-smoothstep(.18,.40,abs(localNormal.y));
+        if(masonry.a < -1.5){
+            float across=abs(localNormal.z)>abs(localNormal.x)?localPoint.x:localPoint.z;
+            vec2 grid=vec2(across*.46,localPoint.y*.31);
+            vec2 edge=abs(fract(grid)-.5);
+            float opening=(1.0-smoothstep(.33,.45,edge.x))*(1.0-smoothstep(.28,.41,edge.y));
+            float occupied=step(.48,grain(vec3(floor(grid),sign(localNormal.x+localNormal.z))));
+            pane*=mix(opening*occupied,.23,smoothstep(.15,.80,length(fwidth(grid))));
+        }
+        stone=1.0;
+        light=vec3(.89,.55,.27)*night*pane;
+    }else if(exteriorLightRange>0.0){
+        // Approximate pools cast by low exterior fixtures onto the masonry.
+        vec3 localNormal=transpose(siteFrame)*normal;
+        float wall=1.0-smoothstep(.10,.85,abs(localNormal.y));
+        float axis=abs(localNormal.z)>abs(localNormal.x)?localPoint.x:localPoint.z;
+        float lane=fract(axis/exteriorLightRange)-.5;
+        float height=max(0.0,localPoint.y)/exteriorLightRange;
+        float flood=wall*exp(-5.0*lane*lane-2.8*height);
+        shading+=vec3(.46,.30,.14)*(night*flood);
+    }
+    if(libertyLightHeight>0.0){
+        // Four pedestal fixtures aim up and inwards at the copper figure.
+        const vec2 axes[4]=vec2[4](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
+        vec3 localNormal=transpose(siteFrame)*normal;
+        float lamps=0.0;
+        for(int i=0;i<4;++i){
+            vec3 fixture=vec3(axes[i].x*.145,.477,axes[i].y*.145)*libertyLightHeight;
+            vec3 ray=(localPoint-fixture)/libertyLightHeight;
+            float squared=max(dot(ray,ray),.002);
+            vec3 toward=ray*inversesqrt(squared);
+            vec3 aim=normalize(vec3(-axes[i].x*.39,1,-axes[i].y*.39));
+            float cone=smoothstep(.55,.96,dot(toward,aim));
+            lamps+=cone*max(0.0,dot(localNormal,-toward))*.88/(squared+.09);
+        }
+        shading+=vec3(.90,.83,.71)*night*min(lamps,1.7);
+        light+=masonry.rgb*max(0.0,masonry.a)*night;
+    }
+    shading+=lightningIllumination(relativeMetres,normal);
+    color=vec4(masonry.rgb*stone*shading+light,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -438,7 +496,7 @@ void main(){
 
 void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
                       const glm::dvec3& centreRelativeAu,double radiusAu,
-                      const glm::vec3& light,bool underwater) {
+                      const glm::vec3& light,bool underwater,const glm::vec4& lightning) {
     const double metres=Astronomy::metresPerAu;
     const glm::dvec3 centre=centreRelativeAu*metres;
     const double radius=radiusAu*metres;
@@ -447,10 +505,10 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
     if(std::abs(altitude)>28000 || centreDistance==0)return;
     const auto cameraDirection=glm::transpose(rotation)*(-centre/centreDistance);
     bool drawing=false,blend=false;
-    const auto draw=[&](const Mesh& mesh,const glm::dmat3& frame){
+    const auto draw=[&](const Mesh& mesh,const glm::dmat3& frame,double siteExtent=0,float libertyHeight=0){
         if(!mesh.vertices)return false;
         if(!program){
-            program=compileShaderProgram(vertex,fragment);
+            program=compileShaderProgram(vertex,fragment.c_str());
             GLint linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
             if(!linked){glDeleteProgram(program);program=0;return false;}
         }
@@ -460,16 +518,47 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
             glUseProgram(program);
             glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
             glUniform3fv(glGetUniformLocation(program,"sun"),1,glm::value_ptr(light));
+            glUniform4fv(glGetUniformLocation(program,"weatherLightning"),1,glm::value_ptr(lightning));
             glUniform1i(glGetUniformLocation(program,"underwater"),underwater);
         }
         const auto orientation=glm::mat3(rotation*frame);
         const auto origin=V(centre+rotation*frame[1]*(radius+mesh.elevation));
+        const float lightRange=siteExtent>0?static_cast<float>(std::clamp(siteExtent*.23,7.0,90.0)):0.f;
         glUniformMatrix3fv(glGetUniformLocation(program,"siteFrame"),1,GL_FALSE,glm::value_ptr(orientation));
         glUniform3fv(glGetUniformLocation(program,"originMetres"),1,glm::value_ptr(origin));
+        glUniform1f(glGetUniformLocation(program,"exteriorLightRange"),lightRange);
+        glUniform1f(glGetUniformLocation(program,"libertyLightHeight"),libertyHeight);
         glBindVertexArray(mesh.vao);
 #ifdef RENDER_ENGINE_DX12
+        if(!underwater && lightRange>0 && NativeDX12::CapturingRayScene()){
+            const float night=1.f-glm::smoothstep(-.10f,.015f,glm::dot(orientation[1],light));
+            const float range=std::clamp(lightRange*4.8f,25.f,180.f);
+            if(night>.005f && glm::length(origin)<std::max(350.f,static_cast<float>(siteExtent)*2.f)){
+                const auto horizontalCenter=(mesh.low+mesh.high)*.5f;
+                for(unsigned face=0;face<facadeDirections.size();++face){
+                    const V axis=facadeDirections[face];
+                    const V direction=orientation*axis;
+                    const auto windows=mesh.glazing[face];
+                    if(windows.w>0){
+                        const auto position=origin+orientation*(V(windows)/windows.w+axis*.12f);
+                        NativeDX12::AddRayAreaLight({glm::vec4(position,std::sqrt(windows.w)*.32f),
+                            glm::vec4(direction,range),glm::vec4(V(.89f,.55f,.27f)*night,windows.w)});
+                    }
+                    const glm::vec2 outward(axis.x,axis.z);
+                    const float edge=glm::dot(outward,(mesh.high-mesh.low)*.5f*outward);
+                    const auto horizontal=horizontalCenter+outward*(edge+std::clamp(lightRange*.19f,1.2f,10.f));
+                    const V fixture(horizontal.x,std::clamp(lightRange*.28f,2.2f,8.f),horizontal.y);
+                    const V position=origin+orientation*fixture;
+                    const float area=std::clamp(lightRange*lightRange*.13f,4.f,90.f);
+                    NativeDX12::AddRayAreaLight({glm::vec4(position,std::sqrt(area)*.55f),glm::vec4(0,0,0,range),
+                        glm::vec4(V(4.1f,2.65f,1.21f)*night,area)});
+                }
+            }
+        }
+        // This mesh batches rough masonry with emissive panels. Keep it in
+        // reflected rays, but shade the combined mesh as a diffuse receiver.
         NativeDX12::SetRayMaterial({underwater?NativeDX12::RayKind::Submerged:NativeDX12::RayKind::Solid,
-            NativeDX12::RaySpace::RelativeMetres,{.59f,.49f,.36f},.04f});
+            NativeDX12::RaySpace::RelativeMetres,{.59f,.49f,.36f},0.f});
 #endif
         glDrawArrays(GL_TRIANGLES,0,mesh.vertices);
 #ifdef RENDER_ENGINE_DX12
@@ -486,9 +575,9 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
         if(!mesh.vao){
             Builder builder{site};
             models[i](builder);
-            Upload(mesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation);
+            Upload(mesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation,!site.submerged);
         }
-        if(draw(mesh,frame))visibleSites|=1u<<i;
+        if(draw(mesh,frame,site.extent))visibleSites|=1u<<i;
     }
     if(!underwater){
         static const auto directions=[]{
@@ -516,10 +605,11 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
                 Free(landmarkMesh);
                 Builder builder{landmark.site};
                 BuildLandmark(builder,landmark.form,landmark.width,landmark.height,landmark.depth);
-                Upload(landmarkMesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation);
+                Upload(landmarkMesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation,true);
                 landmarkIndex=closest;
             }
-            if(draw(landmarkMesh,landmark.site.Frame()))++visibleLandmarks;
+            const float libertyHeight=landmark.form==LandmarkForm::Liberty?landmark.height:0.f;
+            if(draw(landmarkMesh,landmark.site.Frame(),landmark.site.extent,libertyHeight))++visibleLandmarks;
         }
 
         const double latitude=glm::degrees(std::asin(std::clamp(cameraDirection.y,-1.0,1.0)));
@@ -575,7 +665,7 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
                 if(found!=wallMeshes.end())Free(found->mesh);
                 auto& entry=found==wallMeshes.end()?wallMeshes.emplace_back():*found;
                 entry={id,builder.frame,{},detailed};
-                Upload(entry.mesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation);
+                Upload(entry.mesh,builder.vertices.data(),static_cast<unsigned>(builder.vertices.size()),builder.elevation,false);
                 visibleWallTiles+=draw(entry.mesh,entry.frame);
                 ++uploads;
             }
@@ -589,10 +679,36 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
     }
 }
 
-void Renderer::Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation) {
+void Renderer::Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation,bool lighting) {
     if(!count)return;
     mesh.elevation=elevation;
     mesh.vertices=static_cast<int>(count);
+#ifdef RENDER_ENGINE_DX12
+    if(lighting){
+        const auto* data=static_cast<const Vertex*>(vertices);
+        mesh.low=glm::vec2(std::numeric_limits<float>::max());
+        mesh.high=-mesh.low;
+        for(unsigned i=0;i<count;++i){
+            const glm::vec2 xz(data[i].position.x,data[i].position.z);
+            mesh.low=glm::min(mesh.low,xz);
+            mesh.high=glm::max(mesh.high,xz);
+        }
+        const auto center=(mesh.low+mesh.high)*.5f;
+        for(unsigned i=0;i+2<count;i+=3){
+            const auto& v=data[i];
+            if(v.paint.a>=0 || std::abs(v.normal.y)>.45f)continue;
+            const V middle=(v.position+data[i+1].position+data[i+2].position)/3.f;
+            if(glm::dot(v.normal,middle-V(center.x,middle.y,center.y))<=0)continue;
+            const V n=v.normal;
+            const unsigned face=std::abs(n.x)>std::abs(n.z)?(n.x>0?0:1):(n.z>0?2:3);
+            const float glazing=v.paint.a < -1.5f?.23f:1.f;
+            const float area=.5f*glazing*glm::length(glm::cross(data[i+1].position-v.position,data[i+2].position-v.position));
+            mesh.glazing[face]+=glm::vec4(middle*area,area);
+        }
+    }
+#else
+    (void)lighting;
+#endif
     glGenVertexArrays(1,&mesh.vao);glBindVertexArray(mesh.vao);
     glGenBuffers(1,&mesh.buffer);glBindBuffer(GL_ARRAY_BUFFER,mesh.buffer);
     glBufferData(GL_ARRAY_BUFFER,count*sizeof(Vertex),vertices,GL_STATIC_DRAW);

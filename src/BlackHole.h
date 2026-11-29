@@ -31,6 +31,9 @@ public:
     }
     void SetSpin(double value) { if(std::isfinite(value))spin=glm::clamp(value,-.98,.98); }
     double Spin() const { return spin; }
+    void SetChargeFraction(double value) { if(std::isfinite(value))chargeFraction=glm::clamp(value,0.0,.90); }
+    double ChargeFraction() const { return chargeFraction; }
+    double Charge() const { return chargeFraction*std::sqrt(1-spin*spin); }
     void SetRayBudget(int value) { rayBudget=glm::clamp(value,64,384); }
     int RayBudget() const { return rayBudget; }
     void SetGargantuaDisk(float outerRadii,float emission){if(std::isfinite(outerRadii)&&std::isfinite(emission)){diskOuterRadii=glm::clamp(outerRadii,2.f,24.f);diskBrightness=glm::clamp(emission,0.f,32.f);}}
@@ -136,7 +139,7 @@ private:
     };
 
     unsigned int program = 0;
-    double spin=.8;
+    double spin=.8, chargeFraction=0;
     float magnitudeLimit=7;
     float galaxyMagnitudeLimit=14;
     std::vector<float> starLuminosities;

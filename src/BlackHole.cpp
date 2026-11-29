@@ -325,7 +325,7 @@ uniform bool gargantuaAppearance;
 uniform sampler2D sourceScene;
 uniform sampler2D sourceDepth;
 uniform samplerCube sky;
-uniform float blackHoleSpin;
+uniform float blackHoleSpin,blackHoleCharge;
 uniform int rayStepBudget;
 uniform bool lensingDiagnostic;
 uniform float captureRadius;
@@ -403,13 +403,13 @@ void main() {
     vec4 farPoint = inverseViewProjection * vec4(screenPosition, 1.0, 1.0);
     vec3 cameraDirection = normalize(farPoint.xyz);
     vec3 direction = physicalObserver?cameraDirection:observerRayDirection(cameraDirection);
-    bool spinning=abs(blackHoleSpin)>.0001 || physicalObserver;
+    bool spinning=abs(blackHoleSpin)>.0001 || blackHoleCharge!=0.0 || physicalObserver;
     mat3 toDisk=mat3(inverseDiskOrientation),fromDisk=transpose(toDisk);
     vec3 kx=toDisk*cameraPosition,kp=vec3(0);
     float pt=1.0;
     if(spinning){
-        if(physicalObserver)kerrObserverPastRay(kx,toDisk*direction,horizonRadius,blackHoleSpin,toDisk*physicalObserverBeta,kp,pt);
-        else kerrPastRay(kx,toDisk*direction,horizonRadius,blackHoleSpin,kp,pt);
+        if(physicalObserver)kerrObserverPastRay(kx,toDisk*direction,horizonRadius,blackHoleSpin,blackHoleCharge,toDisk*physicalObserverBeta,kp,pt);
+        else kerrPastRay(kx,toDisk*direction,horizonRadius,blackHoleSpin,blackHoleCharge,kp,pt);
     }
     float angularZ=cross(kx,kp).z;
     vec2 originalUv=screenPosition*.5+.5;
@@ -429,7 +429,7 @@ void main() {
 
     vec3 position = cameraPosition;
     vec3 tangent = photonInitialTangent(position, direction);
-    if(spinning){vec3 initialDx,initialDp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,initialDx,initialDp);tangent=fromDisk*initialDx;}
+    if(spinning){vec3 initialDx,initialDp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,initialDx,initialDp);tangent=fromDisk*initialDx;}
     vec3 momentum = cross(position, tangent);
     float angularMomentumSquared = dot(momentum, momentum);
     float travelled = 0.0;
@@ -464,7 +464,7 @@ void main() {
             hit = true;rayResult=1;
             break;
         }
-        float innerLimit=max(horizonRadius*.03,.5*horizonRadius*(1.0-sqrt(1.0-blackHoleSpin*blackHoleSpin))*1.05);
+        float innerLimit=max(horizonRadius*.03,(horizonRadius-captureRadius)*1.05);
         if (insideHorizon && metricRadius < innerLimit) {
             hit = true;rayResult=1;
             break;
@@ -484,14 +484,14 @@ void main() {
         vec3 nextPosition,nextTangent;
         if(spinning){
             vec3 dx1,dp1,dx2,dp2,dx3,dp3,dx4,dp4;
-            kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,dx1,dp1);
+            kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx1,dp1);
             interval/=max(1.0,length(dx1));
-            kerrDerivative(kx+.5*interval*dx1,kp+.5*interval*dp1,pt,horizonRadius,blackHoleSpin,dx2,dp2);
-            kerrDerivative(kx+.5*interval*dx2,kp+.5*interval*dp2,pt,horizonRadius,blackHoleSpin,dx3,dp3);
-            kerrDerivative(kx+interval*dx3,kp+interval*dp3,pt,horizonRadius,blackHoleSpin,dx4,dp4);
+            kerrDerivative(kx+.5*interval*dx1,kp+.5*interval*dp1,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx2,dp2);
+            kerrDerivative(kx+.5*interval*dx2,kp+.5*interval*dp2,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx3,dp3);
+            kerrDerivative(kx+interval*dx3,kp+interval*dp3,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx4,dp4);
             kx+=interval*(dx1+2.0*dx2+2.0*dx3+dx4)/6.0;
             kp+=interval*(dp1+2.0*dp2+2.0*dp3+dp4)/6.0;
-            vec3 dx,dp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,dx,dp);
+            vec3 dx,dp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx,dp);
             nextPosition=fromDisk*kx;nextTangent=fromDisk*dx;
         }else{
             vec3 acceleration=photonAcceleration(position,angularMomentumSquared);
@@ -546,7 +546,7 @@ void main() {
                     float vortex=.5+.5*sin(5.0*whirl+rho*2.7+turbulent*9.0);
                     float density=envelope*exp(-.5*pow(p.z/thickness,2.0))
                         *mix(.12,2.5,smoothstep(.22,.78,turbulent))*(.55+.45*vortex);
-                    float shift=spinning?kerrDiskShift(max(rho*horizonRadius,diskRadii.x*1.02),horizonRadius,blackHoleSpin,pt,angularZ,vec3(0),direction):1.0;
+                    float shift=spinning?kerrDiskShift(max(rho*horizonRadius,diskRadii.x*1.02),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,vec3(0),direction):1.0;
                     float temperature=diskTemperature*pow(max(rho/inner,1.0),-.75)*mix(.80,1.15,turbulent);
                     float passing=exp(-density*segmentLength/horizonRadius*.85/4.0);
                     plasma+=flowTransmission*(1.0-passing)*blackbody(temperature*shift)*pow(clamp(shift,.1,4.0),3.0)*diskEmission*1.4*(.35+.9*turbulent*turbulent);
@@ -573,7 +573,7 @@ void main() {
                     float footprint=max(length(midpoint-cameraPosition)*rayPixelAngle,segmentLength*.5)/horizonRadius*(2.0+rho*.7);
                     float turbulent=filteredFbm(cloudPoint+vec3(0,0,-emissionTime*.012),footprint);
                     density=(density+.13*wind)*mix(.2,2.2,smoothstep(.18,.76,turbulent));
-                    float shift=spinning?kerrDiskShift(max(midRadius,diskRadii.x*1.05),horizonRadius,blackHoleSpin,pt,angularZ,vec3(0),direction):1.0;
+                    float shift=spinning?kerrDiskShift(max(midRadius,diskRadii.x*1.05),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,vec3(0),direction):1.0;
                     float temperature=diskTemperature*pow(max(midRadius/diskRadii.x,1.0),-.7);
                     // Normalize the hot-plasma tint. Treating billion-K gas
                     // as an optically thick optical blackbody blows out the sky.
@@ -619,7 +619,7 @@ void main() {
                 vec3 toObserver = -localPhotonDirection(midpoint, tangent);
                 float shift = clamp(frequencyRatio(midRadius, observerRadius,
                     circularVelocityBeta(midpoint, diskAxis), toObserver), 0.05, 6.0);
-                if(spinning)shift=kerrDiskShift(kerrRadius(toDisk*midpoint,.5*horizonRadius*blackHoleSpin),horizonRadius,blackHoleSpin,pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
+                if(spinning)shift=kerrDiskShift(kerrRadius(toDisk*midpoint,.5*horizonRadius*blackHoleSpin),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
                 float temperature = diskTemperature * pow(max(midRadius / diskRadii.x, 1.0), -0.75);
                 float beaming = pow(shift, physicalObserver?3.0:3.2);
                 float radialFade=smoothstep(0.0,.06,midFraction)*(1.0-smoothstep(.78,1.0,midFraction));
@@ -663,7 +663,7 @@ void main() {
                 vec3 toObserver = -localPhotonDirection(intersection, mix(tangent, nextTangent, fraction));
                 float shift = clamp(frequencyRatio(diskRadius, observerRadius,
                     circularVelocityBeta(intersection, diskAxis), toObserver), 0.05, 6.0);
-                if(spinning)shift=kerrDiskShift(kerrRadius(toDisk*intersection,.5*horizonRadius*blackHoleSpin),horizonRadius,blackHoleSpin,pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
+                if(spinning)shift=kerrDiskShift(kerrRadius(toDisk*intersection,.5*horizonRadius*blackHoleSpin),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
                 float temperature = diskTemperature * pow(diskRadius / diskRadii.x, -0.75);
                 float edge = smoothstep(0.0, 0.06, radial) * (1.0 - smoothstep(0.82, 1.0, radial));
                 float beaming = pow(shift, physicalObserver?3.0:3.6);
@@ -1080,6 +1080,10 @@ OrbitalMechanics::ParticleState BlackHole::ObservedRanger(const glm::dvec3& came
 
 double BlackHole::ObserverClockRate(const glm::dvec3& camera,double seconds,const glm::dvec3& velocity) const {
     double rate=OrbitalMechanics::SchwarzschildClockRate({camera,velocity},Astronomy::gargantuaHorizonAu,Astronomy::lightSpeedAu);
+    if(Charge()!=0){
+        const auto toDisk=glm::transpose(InterstellarWorlds::Orientation());
+        rate=KerrSpacetime::CoordinateClockRate(toDisk*camera,toDisk*velocity/Astronomy::lightSpeedAu,horizonRadius,spin,Charge());
+    }
     const double c2=Astronomy::lightSpeedAu*Astronomy::lightSpeedAu;
     double potential=0;
     if(glm::length(camera)>20000)return rate;
@@ -1333,8 +1337,9 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             closest=height;
             raySky=glm::vec4(glm::vec3(offset/distance),1.f-glm::smoothstep(10000.f,80000.f,height));
         }
+        const double millerAltitude=(glm::length(cameraPosition-PlanetPosition(seconds))-bodies[0].radius)*Astronomy::metresPerAu;
         rayScene=NativeDX12::BeginRayScene({viewProjection,glm::vec3(0),glm::normalize(-cameraFloat),
-            125000.f,true,depthBelowMiller>0,true,true,raySky});
+            125000.f,true,depthBelowMiller>0,true,true,raySky,atmospheresEnabled && millerAltitude<125000.0});
     }
 #endif
     glUseProgram(program);
@@ -1553,8 +1558,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         // the camera is inside it. Atmospheres behind the lens remain lensed.
         foregroundAtmosphere[planet]=distance<=shellRadius || distance+shellRadius<foregroundEnd;
         if(!foregroundAtmosphere[planet]){
-            atmosphere.Render(viewProjection,glm::vec3(0),glm::vec3(center),bodies[planet].radius,true,-cameraFloat,
-                planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::mat3(PlanetRotation(seconds,planet)),false,1,&weather,
+            atmosphere.Render(viewProjection,glm::dvec3(0),center,bodies[planet].radius,true,-cameraFloat,
+                planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::dmat3(PlanetRotation(seconds,planet)),false,1,&weather,
                 planet==0?diskRadiance:glm::vec2(0),false,true,0,captureReflectionSky);
         }
     }
@@ -1604,10 +1609,13 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     for(int planet=0;atmospheresEnabled && planet<3;++planet){
         const auto center=PlanetPosition(seconds,planet)-cameraPosition;
         if(foregroundAtmosphere[planet])
-            atmosphere.Render(viewProjection,glm::vec3(0),glm::vec3(center),bodies[planet].radius,true,-cameraFloat,
-                planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::mat3(PlanetRotation(seconds,planet)),
+            atmosphere.Render(viewProjection,glm::dvec3(0),center,bodies[planet].radius,true,-cameraFloat,
+                planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::dmat3(PlanetRotation(seconds,planet)),
                 !captureReflectionSky && planet==0 && oceanReflectionsEnabled,.65f,&weather,
-                planet==0?diskRadiance:glm::vec2(0),captureDiskForeground,true,0,captureReflectionSky);
+                planet==0?diskRadiance:glm::vec2(0),captureDiskForeground,true,0,captureReflectionSky,
+                Atmosphere::Scattering::Standard,
+                static_cast<float>(9.80665*InterstellarWorlds::Get(planet).massEarth/
+                    std::pow(InterstellarWorlds::Get(planet).radiusEarth,2)));
     }
     gargantuaWormhole.Render(viewProjection,GargantuaWormholePosition(seconds)-cameraPosition,
         WormholePhysics::ThroatRadiusAu(),solarWormholeSky,true);
@@ -1638,8 +1646,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     }
     if(depthBelowMiller>0){
         const auto center=PlanetPosition(seconds)-cameraPosition;
-        atmosphere.Render(viewProjection,glm::vec3(0),glm::vec3(center),bodies[0].radius,true,-cameraFloat,
-            false,seconds,glm::mat3(PlanetRotation(seconds)),false,1,&weather,glm::vec2(0),false,true,depthBelowMiller);
+        atmosphere.Render(viewProjection,glm::dvec3(0),center,bodies[0].radius,true,-cameraFloat,
+            false,seconds,glm::dmat3(PlanetRotation(seconds)),false,1,&weather,glm::vec2(0),false,true,depthBelowMiller);
     }
 }
 
@@ -1822,20 +1830,22 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     glUniform1i(glGetUniformLocation(lensProgram,"hotFlowDiagnostic"),hotFlowDiagnostic);
     glUniform1f(glGetUniformLocation(lensProgram,"flowTime"),static_cast<float>(seconds*Astronomy::lightSpeedAu/(.5*horizonRadius)));
     const double lensSpin=core?preset.spin:spin;
-    const bool spinning=std::abs(lensSpin)>.0001;
+    const double lensCharge=core?0:Charge();
+    const bool spinning=std::abs(lensSpin)>.0001 || lensCharge!=0;
     glUniform1f(glGetUniformLocation(lensProgram,"blackHoleSpin"),static_cast<float>(lensSpin));
+    glUniform1f(glGetUniformLocation(lensProgram,"blackHoleCharge"),static_cast<float>(lensCharge));
     glUniform1i(glGetUniformLocation(lensProgram,"rayStepBudget"),hotFlow || (core && preset.quasar)?std::max(256,rayBudget):rayBudget);
     glUniform1i(glGetUniformLocation(lensProgram,"lensingDiagnostic"),lensingDiagnostic);
-    const double horizon=KerrSpacetime::Horizon(horizonRadius,lensSpin);
+    const double horizon=KerrSpacetime::Horizon(horizonRadius,lensSpin,lensCharge);
     glUniform1f(glGetUniformLocation(lensProgram,"captureRadius"),static_cast<float>(horizon));
     // Exterior incoming rays below the innermost photon orbit cannot scatter
     // back to infinity. Stop there before past-directed KS momenta diverge.
     // Near/interior observers retain the actual horizon/inner-limit handling.
-    const double photonStop=KerrSpacetime::MinimumPhotonOrbit(horizonRadius,lensSpin)*.99;
+    const double photonStop=KerrSpacetime::MinimumPhotonOrbit(horizonRadius,lensSpin,lensCharge)*.99;
     const double observerMetricRadius=KerrSpacetime::Radius(glm::dmat3(diskInverse)*camera,horizonRadius,lensSpin);
     glUniform1f(glGetUniformLocation(lensProgram,"captureStopRadius"),static_cast<float>(
         spinning && observerMetricRadius>photonStop*1.02?std::max(horizon,photonStop):horizon*.9999));
-    glUniform2f(glGetUniformLocation(lensProgram,"diskRadii"),spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin)):innerDiskRadius,hotFlow?horizonRadius*24.f:core && preset.quasar?horizonRadius*12.f:core?outerDiskRadius:GargantuaDiskOuterRadius());
+    glUniform2f(glGetUniformLocation(lensProgram,"diskRadii"),spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin,lensCharge)):innerDiskRadius,hotFlow?horizonRadius*24.f:core && preset.quasar?horizonRadius*12.f:core?outerDiskRadius:GargantuaDiskOuterRadius());
     glUniform1f(glGetUniformLocation(lensProgram,"diskPhase"),static_cast<float>(std::remainder(OrbitalMechanics::MeanMotion(gravitationalParameter,core?outerDiskRadius:GargantuaDiskOuterRadius())*seconds,glm::two_pi<double>())));
     glUniform1f(glGetUniformLocation(lensProgram,"plasmaTime"),static_cast<float>(seconds/timeScale));
     glUniform1i(glGetUniformLocation(lensProgram,"sourceScene"),0);glUniform1i(glGetUniformLocation(lensProgram,"sourceDepth"),1);glUniform1i(glGetUniformLocation(lensProgram,"sky"),2);

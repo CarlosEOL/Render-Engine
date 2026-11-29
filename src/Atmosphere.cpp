@@ -46,19 +46,30 @@ uniform vec3 waterOriginMetres;
 uniform vec2 marineHazeLight; // radius and radiance of the extended source
 uniform float depthBelowWater;
 uniform vec3 localPrecipitation; // rain, snow, lightning flash
-uniform vec3 precipitationUp,precipitationEast,precipitationNoise;
-uniform vec2 precipitationWind;
-uniform vec3 rainOrigin[4],snowOrigin[4],lightningOffset;
+uniform vec2 precipitationCloud; // precipitation amount and cloud base in km
+uniform vec3 lightningOffset;
 
 const float auToKm=149597870.7;
 const float cloudBottom=.70;
 const float cloudTop=13.8;
 
-float cloudHash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+float cloudCellHash(ivec3 cell){
+    // Neighboring noise cells must agree on the hash of a shared corner.
+    uvec3 key=uvec3(cell);
+    uint value=key.x*73856093u+key.y*19349663u+key.z*83492791u;
+    value^=value>>16u;value*=0x7feb352du;
+    value^=value>>15u;value*=0x846ca68bu;
+    value^=value>>16u;
+    return float(value & 0xffffffu)/16777215.0;
+}
+float gaussian(float offset){return exp(-offset*offset);}
 float cloudNoise(vec3 p){
- vec3 b=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
- return mix(mix(mix(cloudHash(b),cloudHash(b+vec3(1,0,0)),f.x),mix(cloudHash(b+vec3(0,1,0)),cloudHash(b+vec3(1,1,0)),f.x),f.y),
- mix(mix(cloudHash(b+vec3(0,0,1)),cloudHash(b+vec3(1,0,1)),f.x),mix(cloudHash(b+vec3(0,1,1)),cloudHash(b+vec3(1,1,1)),f.x),f.y),f.z);
+ vec3 base=floor(p),f=p-base;f=f*f*(3.0-2.0*f);
+ ivec3 cell=ivec3(base);
+ return mix(mix(mix(cloudCellHash(cell),cloudCellHash(cell+ivec3(1,0,0)),f.x),
+                mix(cloudCellHash(cell+ivec3(0,1,0)),cloudCellHash(cell+ivec3(1,1,0)),f.x),f.y),
+            mix(mix(cloudCellHash(cell+ivec3(0,0,1)),cloudCellHash(cell+ivec3(1,0,1)),f.x),
+                mix(cloudCellHash(cell+ivec3(0,1,1)),cloudCellHash(cell+ivec3(1,1,1)),f.x),f.y),f.z);
 }
 vec3 cloudCoordinates(vec3 n){
  float latitude=abs(n.y);
@@ -75,9 +86,9 @@ float weather(vec3 p){
  float latitude=abs(radial.y),seed=weatherParameters.z;
  vec3 warp=n+vec3(cloudNoise(n*4.0+seed),cloudNoise(n*4.0+seed+11.0),cloudNoise(n*4.0+seed+23.0))*.11;
  float macro=cloudNoise(warp*6.0+seed),banks=cloudNoise(warp*19.0+seed+17.0),cells=cloudNoise(warp*67.0+seed+31.0);
- float equatorial=exp(-pow((radial.y+.035*sin(seed))/.15,2.0));
- float dry=exp(-pow((latitude-.44)/.14,2.0));
- float fronts=exp(-pow((latitude-.70)/.19,2.0));
+ float equatorial=gaussian((radial.y+.035*sin(seed))/.15);
+ float dry=gaussian((latitude-.44)/.14);
+ float fronts=gaussian((latitude-.70)/.19);
  float threshold=.50+.10*dry-.075*equatorial-.055*fronts+( .58-weatherParameters.y)*.30;
  float field=.58*macro+.29*banks+.13*cells;
  float coverage=smoothstep(threshold-.075,threshold+.14,field);
@@ -100,14 +111,14 @@ float weather(vec3 p){
   float spiral=.5+.5*cos(3.0*angle-weatherShapes[i].y*(radius*13.0+weatherShapes[i].z));
   float ragged=.75+.25*cloudNoise(radial*220.0+seed+float(i)*7.0);
   float wallRadius=.22+.022*sin(angle*4.0+weatherShapes[i].z)+.018*(cells-.5);
-  float eyewall=exp(-pow((radius-wallRadius)/.105,2.0))*ragged;
+  float eyewall=gaussian((radius-wallRadius)/.105)*ragged;
   float bands=smoothstep(.34,.77,spiral)*exp(-radius*radius*1.8)*smoothstep(.13,.36,radius)*ragged;
   float life=clamp(weatherShapes[i].w,0.0,1.0);
   coverage*=1.0-(1.0-smoothstep(.065,.14,radius))*life;
   float anvil=exp(-radius*radius*3.0)*smoothstep(.12,.22,radius)*.30;
   coverage=max(coverage,(eyewall*.98+bands*.8+anvil)*life);
  }
- float localStorm=max(localPrecipitation.x,localPrecipitation.y);
+ float localStorm=precipitationCloud.x;
  if(localStorm>.02){
   float range=length(normalize(p)-normalize(cameraPosition-planetCenter))*weatherParameters.w;
   coverage=max(coverage,localStorm*.95*(1.0-smoothstep(9000.0,33000.0,range)));
@@ -126,7 +137,7 @@ vec3 cloudLayers(vec3 p,float coverage){
 }
 float cloudDensity(vec3 p,vec3 layers){
     float height=(length(p)-planetRadius)*auToKm;
-    if(height<cloudBottom || height>cloudTop || dot(layers,vec3(1))<.025)return 0.0;
+    if(height<cloudBottom || height>cloudTop)return 0.0;
     vec3 local=cloudCoordinates(normalize(cloudFrame*p))*length(p)*auToKm;
     float shape=cloudNoise(local*.23+weatherParameters.z);
     float detail=cloudNoise(local*.74);
@@ -137,7 +148,17 @@ float cloudDensity(vec3 p,vec3 layers){
     column*=smoothstep(.40,.72,layers.y*.75+shape*.52+detail*.15);
     float ice=smoothstep(7.4,8.6,height)*(1.0-smoothstep(11.2,13.8,height));
     ice*=layers.z*smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
-    return .72*deck+.68*column*layers.y+.25*ice;
+    // The same weather event that spawns particles thickens the cloud
+    // directly above the observer, including when the ground is elevated.
+    float localDeck=0.0;
+    if(precipitationCloud.x>.012){
+        float range=length(normalize(p)-normalize(cameraPosition-planetCenter))*weatherParameters.w;
+        float aboveBase=height-precipitationCloud.y-.38*shape;
+        float stratus=smoothstep(0.0,.18,aboveBase)*(1.0-smoothstep(.64,1.33,aboveBase));
+        localDeck=2.75*smoothstep(.012,.12,precipitationCloud.x)*stratus
+            *(1.0-smoothstep(3500.0,19000.0,range))*mix(.46,1.3,detail);
+    }
+    return max(localDeck,.72*deck+.68*column*layers.y+.25*ice);
 }
 
 )"+R"(
@@ -167,23 +188,27 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end){
         vec3 p=origin+direction*mix(begin,end,float(k)/4.0);
         layers[k]=cloudLayers(p,weather(p));
     }
-    int steps=int(clamp(ceil((end-begin)*149597870.7/.65),24.0,128.0));
-    float step=(end-begin)/float(steps);
+    float travel=end-begin;
+    // Keep each sample in place when the path grows by a fraction of a step.
+    float step=clamp(.65/auToKm,travel/128.0,travel/24.0);
     vec4 result=vec4(0,0,0,1);
     for(int i=0;i<128;++i){
-        if(i>=steps)break;
-        vec3 p=origin+direction*(begin+(float(i)+.5)*step);
-        float knot=(float(i)+.5)*4.0/float(steps);
+        float start=float(i)*step;
+        if(start>=travel)break;
+        float interval=min(step,travel-start);
+        float midpoint=start+.5*interval;
+        vec3 p=origin+direction*(begin+midpoint);
+        float knot=4.0*midpoint/travel;
         int index=min(3,int(knot));
-        vec3 localLayers=mix(layers[index],layers[index+1],fract(knot));
-        float density=cloudDensity(p,localLayers);if(density<.001)continue;
+        vec3 localLayers=mix(layers[index],layers[index+1],clamp(knot-float(index),0.0,1.0));
+        float density=cloudDensity(p,localLayers);if(density<=0.0)continue;
         vec3 sun=normalize(lightPosition-planetCenter-p);
         float shadow=cloudDensity(p+sun*(2.4/auToKm),localLayers)*4.5;
         float daylight=smoothstep(-.12,.10,dot(normalize(p),sun));
         float phase=.25+.65*pow(max(dot(direction,sun),0.0),8.0);
         vec3 lighting=vec3(.12,.17,.25)*(.08+.92*daylight)
             +vec3(1.0,.96,.88)*daylight*exp(-shadow)*(.55+phase);
-        float passing=exp(-density*step*149597870.7);
+        float passing=exp(-density*interval*auToKm);
         result.rgb+=result.a*(1.0-passing)*lighting;
         result.a*=passing;
         if(result.a<.00003){result.a=0.0;break;}
@@ -193,73 +218,14 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end){
 
 float cloudSunlight(vec3 p,vec3 sun){
     vec2 shell=sphereInterval(p,sun,planetRadius+2.2/auToKm);
-    if(shell.y<0.0)return 1.0;
+    float distance=shell.y-max(0.0,shell.x);
+    if(distance<=0.0)return 1.0;
     vec3 entry=p+sun*shell.y;
     float slope=max(.18,dot(normalize(entry),sun));
     // Project actual gaps in the low cloud bank down the incident light path.
     vec3 layers=cloudLayers(entry,weather(entry));
     float dense=cloudDensity(entry,layers)+.55*cloudDensity(entry+sun*(1.3/(slope*auToKm)),layers);
-    return exp(-dense*5.5/slope);
-}
-
-vec3 particleScatter(vec3 cell){
-    vec3 p=fract(cell*vec3(.1031,.1030,.0973));
-    p+=dot(p,p.yxz+33.33);
-    return fract((p.xxy+p.yxx)*p.zyx);
-}
-vec3 precipitation(vec3 direction,float finish,float daylight){
-    float limit=finish*auToKm*1000.0;
-    if(limit<.8 || localPrecipitation.x+localPrecipitation.y<.012)return vec3(0);
-    vec4 middle=inverseViewProjection*vec4(0,0,1,1);
-    vec3 forward=normalize(middle.xyz-cameraPosition*middle.w);
-    vec3 ray=cloudFrame*direction/max(.40,dot(forward,direction));
-    vec3 up=precipitationUp,east=precipitationEast,north=cross(up,east);
-    float wind=length(precipitationWind);
-    vec3 accumulation=vec3(0);
-    for(int i=0;i<4;++i){
-        float layer=float(i);
-        float depth=1.65*pow(2.18,layer)+.37*layer;
-        vec3 point=ray*depth;
-        float distance=length(point);
-        float visible=1.0-smoothstep(limit-.65,limit,distance);
-        if(visible<=0.0)break;
-        vec3 local=vec3(dot(point,east),dot(point,north),dot(point,up));
-        vec3 noisePoint=local*.23+precipitationNoise+vec3(15.1,21.9,9.2)*layer;
-        float gust=cloudNoise(noisePoint);
-        float eddy=cloudNoise(noisePoint.yzx*1.6+27.0);
-        vec2 curl=vec2(gust-.5,eddy-.5);
-        float pocket=smoothstep(.26,.73,gust*.7+eddy*.3);
-        if(localPrecipitation.x>.01){
-            vec3 r=local;
-            r.xy+=local.z*precipitationWind/(8.6+layer*1.7)+curl*(.08+.012*wind);
-            vec3 rc=rainOrigin[i]+r*vec3(7,7,1.0);
-            vec3 rainCell=mod(floor(rc),256.0);
-            vec3 scatter=particleScatter(rainCell);
-            vec3 dropOffset=fract(rc)-.5-(scatter-.5)*vec3(.72,.72,.55);
-            float radius=clamp(distance*.008,.024,.13)*mix(.62,1.5,scatter.z);
-            float lengthFactor=mix(.10,.30,scatter.x);
-            float drop=(1.0-smoothstep(radius*.12,radius,length(dropOffset.xy)))
-                *(1.0-smoothstep(lengthFactor*.4,lengthFactor,abs(dropOffset.z)));
-            drop*=1.0-smoothstep(localPrecipitation.x*(.35+.42*pocket),localPrecipitation.x*(.35+.42*pocket)+.12,
-                cloudHash(rainCell+5.0));
-            accumulation+=vec3(.60,.72,.85)*drop*visible*mix(.12,.53,scatter.y);
-        }
-        if(localPrecipitation.y>.01){
-            vec3 s=local;
-            s.xy+=curl*(.21+.037*wind);
-            s.z+=(eddy-.5)*(.20+.012*wind);
-            vec3 sc=snowOrigin[i]+s*2.8;
-            vec3 snowCell=mod(floor(sc),256.0)+17.0;
-            vec3 scatter=particleScatter(snowCell);
-            vec3 flakeOffset=fract(sc)-.5-(scatter-.5)*.70;
-            float size=clamp(.048+distance*.002,.051,.096)*mix(.43,1.54,scatter.y);
-            float flake=1.0-smoothstep(size*.22,size,length(flakeOffset*vec3(1.0,1.0,mix(.72,1.15,scatter.z))));
-            flake*=1.0-smoothstep(localPrecipitation.y*(.38+.54*pocket),localPrecipitation.y*(.38+.54*pocket)+.13,
-                cloudHash(snowCell+71.0));
-            accumulation+=vec3(.82,.90,1.0)*flake*visible*mix(.33,.81,scatter.x);
-        }
-    }
-    return accumulation*(.27+.73*daylight+.65*localPrecipitation.z);
+    return exp(-dense*5.5/slope*smoothstep(0.0,3.0,distance*auToKm));
 }
 
 float lightningBolt(vec3 origin,vec3 direction,float finish){
@@ -300,13 +266,13 @@ vec3 auroralLight(vec3 origin,vec3 direction,float finish){
         float angle=atan(dot(n,north),dot(n,east));
         float colatitude=acos(clamp(abs(dot(n,axis)),0.0,1.0));
         float folds=sin(angle*7.0+auroraMotion.x)*.018+sin(angle*13.0-auroraMotion.y)*.008;
-        float oval=exp(-pow((colatitude-.32-folds)/.022,2.0));
+        float oval=gaussian((colatitude-.32-folds)/.022);
         if(oval<.001)continue;
         float rays=.18+.82*pow(.5+.5*sin(angle*83.0+sin(angle*17.0+auroraMotion.x)*3.0+auroraMotion.y),2.0);
         float ripples=.55+.45*cloudNoise(n*75.0+vec3(auroraMotion.z,auroraMotion.x,0));
-        float green=exp(-pow((height/top-.38)/.16,2.0));
-        float red=exp(-pow((height/top-.75)/.21,2.0));
-        float purple=exp(-pow((height/top-.28)/.055,2.0));
+        float green=gaussian((height/top-.38)/.16);
+        float red=gaussian((height/top-.75)/.21);
+        float purple=gaussian((height/top-.28)/.055);
         vec3 sun=normalize(lightPosition-planetCenter-p);
         float night=1.0-smoothstep(-.15,.18,dot(normalize(p),sun));
         vec3 emission=vec3(.06,1.0,.20)*green+vec3(.34,.015,.05)*red+vec3(.14,.035,.30)*purple;
@@ -440,6 +406,7 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
     return vec4(color,0);
 }
 
+)"+R"(
 void main() {
     vec2 uv=screenPosition*.5+.5;
     vec4 source = texture(scene, uv);
@@ -574,10 +541,8 @@ void main() {
         background=background*cloudT+mix(sheetLight,volume.rgb,volumeWeight);
         if(!waterReceiver)sourceEligibility*=cloudT;
     }
-    // Spend the highest sample count on long paths through the limb and
-    // horizon. Short paths through the same atmosphere need fewer samples.
-    float pathInRadii=(finish-start)/planetRadius;
-    int samples=detailedScattering?16+int(8.0*smoothstep(.003,.045,pathInRadii)+.5):12;
+    // Adjacent rays must keep the same quadrature when viewing the bright limb.
+    int samples=detailedScattering?24:12;
     int lightSamples=detailedScattering?8:4;
     // Quadratic intervals resolve the dense air next to a landed camera.
     // Earth-like Rayleigh and aerosol scale heights, scaled with body radius.
@@ -599,7 +564,8 @@ void main() {
     vec3 transmittance = vec3(1);
     vec3 scattering = vec3(0);
     const float shaftTop=3.7;
-    bool shafts=earthClouds && altitudeKm<shaftTop && !waterReceiver && opaqueDepth>.99995;
+    float shaftViewWeight=earthClouds && !waterReceiver && opaqueDepth>.99995
+        ?1.0-smoothstep(2.6,shaftTop,altitudeKm):0.0;
     for (int sampleIndex = 0; sampleIndex < samples; ++sampleIndex) {
         float u0=float(sampleIndex)/float(samples),u1=float(sampleIndex+1)/float(samples);
         float begin=mix(start,finish,u0*u0),end=mix(start,finish,u1*u1);
@@ -612,6 +578,13 @@ void main() {
         vec3 sunDirection = normalize(lightPosition - planetCenter - samplePosition);
         vec2 shadow = sphereInterval(samplePosition, sunDirection, planetRadius);
         float illumination = shadow.x > 0.0 && shadow.y >= shadow.x ? 0.0 : 1.0;
+        if(earthAtmosphere){
+            // The solar disc clears the local horizon gradually at dawn and dusk.
+            float radius=1.0+altitude/planetRadius;
+            float horizon=-sqrt(max(0.0,(radius-1.0)*(radius+1.0)))/radius;
+            float elevation=dot(normalize(samplePosition),sunDirection);
+            illumination=smoothstep(horizon-.00465,horizon+.00465,elevation);
+        }
         float cosine = dot(direction, sunDirection);
         float rayleighPhase = .75 * (1.0 + cosine * cosine);
         const float g=.76;
@@ -643,11 +616,12 @@ void main() {
         vec3 extinction=betaRayleigh*density+betaMie*haze*1.1+betaOzone*ozone+mistExtinction;
         vec3 segment=exp(-extinction*interval);
         float directionalMie=miePhase;
-        if(shafts && illumination>0.0 && altitude*auToKm<shaftTop && cosine>.37){
-            // Air in cloud shadows receives mostly diffuse light; clear gaps
-            // carry a concentrated forward-scattering beam down to the ground.
+        float shaftWeight=shaftViewWeight*(1.0-smoothstep(2.2,shaftTop,altitude*auToKm))*smoothstep(.30,.47,cosine);
+        if(shaftWeight>0.0 && illumination>0.0){
+            // Clouds attenuate direct sunlight. Clear gaps retain the same
+            // scattering as clear air, which keeps the shaft borders continuous.
             float direct=cloudSunlight(samplePosition,sunDirection);
-            directionalMie*=mix(.24,2.25,direct);
+            directionalMie*=mix(1.0,mix(.24,1.0,direct),shaftWeight);
         }
         vec3 scatterCoefficient=betaRayleigh*density*rayleighPhase+betaMie*haze*directionalMie;
         vec3 single=(scatterCoefficient*sunTransmission*.30+mistScattering)/max(extinction,vec3(1e-10));
@@ -664,7 +638,6 @@ void main() {
         float fog=1.0-exp(-finish*auToKm*(.17*localPrecipitation.x+.27*localPrecipitation.y));
         vec3 skyLit=vec3(.12,.17,.23)*(.06+.94*daylight);
         color=mix(color,skyLit,fog*.67);
-        color+=precipitation(direction,finish,daylight);
         float flash=localPrecipitation.z;
         if(flash>.008){
             float glow=pow(max(0.0,dot(direction,normalize(lightningOffset))),6.0);
@@ -686,14 +659,16 @@ void main() {
     }
     glGenVertexArrays(1, &vao);
     glGenFramebuffers(1,&diskForegroundFramebuffer);
-    return true;
+    if(precipitation.Initialize())return true;
+    Release();
+    return false;
 }
 
-void Atmosphere::Render(const glm::mat4& viewProjection, const glm::vec3& camera,
-                        const glm::vec3& center, float radius, bool logarithmicDepth,
-                        const glm::vec3& lightPosition,bool earthClouds,double seconds,const glm::mat3& rotation,bool oceanReflections,float waterSpecularScale,
+void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camera,
+                        const glm::dvec3& center, double radius, bool logarithmicDepth,
+                        const glm::vec3& lightPosition,bool earthClouds,double seconds,const glm::dmat3& rotation,bool oceanReflections,float waterSpecularScale,
                         const PlanetWeather::State* weather,glm::vec2 marineHazeLight,bool captureDiskForeground,bool renderAir,
-                        float depthBelowWater,bool reflectionCapture,Scattering scattering) const {
+                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity) const {
 #ifdef RENDER_ENGINE_DX12
     oceanReflections = oceanReflections && NativeDX12::ScreenSpaceReflectionsEnabled();
 #endif
@@ -704,10 +679,10 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::vec3& camera
     if (viewport[2] <= 0 || viewport[3] <= 0)
         return;
     if(glm::length(center-camera)>radius*2) {
-        const auto clip=viewProjection*glm::vec4(center,1);
+        const auto clip=viewProjection*glm::vec4(glm::vec3(center),1);
         if(clip.w<=0)return;
         const float projectionScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
-        const float screenRadius=radius*1.10f*projectionScale/clip.w;
+        const float screenRadius=static_cast<float>(radius*1.10*projectionScale/clip.w);
         if(screenRadius*viewport[3]*.5f<1.0f)return;
         const auto ndc=glm::vec2(clip)/clip.w;
         if(std::abs(ndc.x)>1+screenRadius || std::abs(ndc.y)>1+screenRadius)return;
@@ -742,11 +717,11 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::vec3& camera
     const auto inverse = glm::inverse(viewProjection);
     glUniformMatrix4fv(glGetUniformLocation(program, "inverseViewProjection"), 1, GL_FALSE, glm::value_ptr(inverse));
     glUniformMatrix4fv(glGetUniformLocation(program, "viewProjection"), 1, GL_FALSE, glm::value_ptr(viewProjection));
-    glUniform3fv(glGetUniformLocation(program, "cameraPosition"), 1, glm::value_ptr(camera));
-    glUniform3fv(glGetUniformLocation(program, "planetCenter"), 1, glm::value_ptr(center));
+    glUniform3fv(glGetUniformLocation(program, "cameraPosition"), 1, glm::value_ptr(glm::vec3(camera)));
+    glUniform3fv(glGetUniformLocation(program, "planetCenter"), 1, glm::value_ptr(glm::vec3(center)));
     glUniform3fv(glGetUniformLocation(program, "lightPosition"), 1, glm::value_ptr(lightPosition));
     glUniform2f(glGetUniformLocation(program, "marineHazeLight"), marineHazeLight.x, marineHazeLight.y);
-    glUniform1f(glGetUniformLocation(program, "planetRadius"), radius);
+    glUniform1f(glGetUniformLocation(program, "planetRadius"), static_cast<float>(radius));
     glUniform1i(glGetUniformLocation(program, "earthAtmosphere"), scattering!=Scattering::Standard);
     glUniform1i(glGetUniformLocation(program, "detailedScattering"), scattering==Scattering::DetailedEarth);
     glUniform1f(glGetUniformLocation(program,"depthBelowWater"),depthBelowWater);
@@ -756,52 +731,22 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::vec3& camera
     glUniform1f(glGetUniformLocation(program,"cloudTime"),static_cast<float>(std::remainder(seconds,86400.0*100)));
     glUniform1f(glGetUniformLocation(program,"waveTime"),static_cast<float>(std::remainder(seconds,6.283185307179586)));
     glUniform1f(glGetUniformLocation(program,"waterSpecularScale"),waterSpecularScale);
-    const auto cloudFrame=glm::transpose(rotation);
-    const glm::dvec3 cameraMetres=glm::dmat3(cloudFrame)*glm::dvec3(camera-center)*149597870700.0;
+    const auto cloudFrame=glm::mat3(glm::transpose(rotation));
+    const glm::dvec3 cameraMetres=glm::transpose(rotation)*(camera-center)*Astronomy::metresPerAu;
     const auto waterOrigin=glm::vec3(glm::mod(cameraMetres,glm::dvec3(4096)));
     glUniform3fv(glGetUniformLocation(program,"waterOriginMetres"),1,glm::value_ptr(waterOrigin));
     glUniformMatrix3fv(glGetUniformLocation(program,"cloudFrame"),1,GL_FALSE,glm::value_ptr(cloudFrame));
+    const bool localWeather=std::abs(glm::length(camera-center)-radius)*Astronomy::metresPerAu<13500;
     PlanetWeather::LocalConditions conditions;
-    if(earthClouds && weather && renderAir && depthBelowWater<=0 && !reflectionCapture){
-        const double distance=glm::length(cameraMetres);
-        const float altitude=static_cast<float>((glm::length(camera-center)-radius)*149597870700.0);
-        if(distance>0)conditions=PlanetWeather::Conditions(*weather,glm::vec3(cameraMetres/distance),altitude,seconds);
-    }
+    if(localWeather && earthClouds && weather && renderAir && depthBelowWater<=0)
+        conditions=PlanetWeather::ConditionsAtView(*weather,camera-center,radius,rotation,seconds);
+    const float amount=conditions.rain+conditions.snow;
+    glUniform2f(glGetUniformLocation(program,"precipitationCloud"),amount,conditions.cloudBaseMetres*.001f);
     const int precipitationLocation=glGetUniformLocation(program,"localPrecipitation");
-    glUniform3f(precipitationLocation,conditions.rain,conditions.snow,conditions.flash);
-    if(conditions.rain+conditions.snow>.012){
-        const auto up=glm::normalize(glm::dvec3(glm::round(glm::normalize(cameraMetres)*600.0))/600.0);
-        const auto east=glm::normalize(glm::cross(std::abs(up.y)<.98?glm::dvec3(0,1,0):glm::dvec3(0,0,1),up));
-        const auto north=glm::cross(up,east);
-        const auto wind=glm::dvec3(conditions.wind);
-        const auto crosswind=glm::cross(up,wind);
-        const auto phase=[](double angle){return std::remainder(angle,6.283185307179586);};
-        const double gust=phase(seconds*.71),veer=phase(seconds*.41);
-        const auto drift=wind*(seconds+.29*std::sin(gust)/.71)+crosswind*(.22*std::sin(veer)/.41);
-        const auto surfaceWind=wind*(1+.29*std::cos(gust))+crosswind*(.22*std::cos(veer));
-        const auto origin=[&](const glm::dvec3& point,const glm::dvec3& scale){
-            return glm::vec3(glm::mod(glm::dvec3(glm::dot(point,east),glm::dot(point,north),glm::dot(point,up))*scale,
-                glm::dvec3(256)));
-        };
-        std::array<glm::vec3,4> rainOrigin{},snowOrigin{};
-        for(unsigned i=0;i<rainOrigin.size();++i){
-            const double lane=static_cast<double>(i);
-            const auto rainPoint=cameraMetres+up*((8.6+lane*1.7)*seconds+lane*19.)-drift*(.70+lane*.09);
-            const double flutter=seconds*(1.15+lane*.31)+lane*1.61;
-            const auto snowPoint=cameraMetres+up*((.53+lane*.34)*seconds+lane*17.3)-drift*(.46+lane*.14)
-                +(.16+.021*glm::length(wind))*(east*std::sin(phase(flutter))+north*std::cos(phase(flutter*.9)));
-            rainOrigin[i]=origin(rainPoint,{7,7,1});
-            snowOrigin[i]=origin(snowPoint,glm::dvec3(2.8));
-        }
-        const glm::vec3 noisePhase(2.6*std::sin(gust+.2),2.2*std::cos(veer),1.7*std::sin(phase(seconds*.29)));
-        const auto lightning=rotation*conditions.bolt;
-        glUniform3fv(glGetUniformLocation(program,"precipitationUp"),1,glm::value_ptr(glm::vec3(up)));
-        glUniform3fv(glGetUniformLocation(program,"precipitationEast"),1,glm::value_ptr(glm::vec3(east)));
-        glUniform2f(glGetUniformLocation(program,"precipitationWind"),static_cast<float>(glm::dot(surfaceWind,east)),
-            static_cast<float>(glm::dot(surfaceWind,north)));
-        glUniform3fv(glGetUniformLocation(program,"precipitationNoise"),1,glm::value_ptr(noisePhase));
-        glUniform3fv(glGetUniformLocation(program,"rainOrigin"),4,glm::value_ptr(rainOrigin[0]));
-        glUniform3fv(glGetUniformLocation(program,"snowOrigin"),4,glm::value_ptr(snowOrigin[0]));
+    if(reflectionCapture)glUniform3f(precipitationLocation,0,0,0);
+    else glUniform3f(precipitationLocation,conditions.rain,conditions.snow,conditions.flash);
+    if(!reflectionCapture && amount>.012f){
+        const auto lightning=glm::vec3(rotation*glm::dvec3(conditions.bolt));
         glUniform3fv(glGetUniformLocation(program,"lightningOffset"),1,glm::value_ptr(lightning));
         if(conditions.thunderTime>=0)thunderTime=conditions.thunderTime;
     }
@@ -857,9 +802,16 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::vec3& camera
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(localWeather && !reflectionCapture){
+        if(weather && amount>.012f)
+            precipitation.Render(viewProjection,logarithmicDepth,camera-center,radius,rotation,
+                glm::normalize(lightPosition-glm::vec3(camera)),surfaceGravity,seconds,*weather,conditions);
+        else precipitation.Clear();
+    }
 }
 
 void Atmosphere::Release() {
+    precipitation.Release();
     if (program) glDeleteProgram(program);
     if (vao) glDeleteVertexArrays(1, &vao);
     for(auto* copy:{&cameraCopy,&reflectionCopy}){

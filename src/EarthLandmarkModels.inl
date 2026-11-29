@@ -1,7 +1,8 @@
 // Procedural landmark geometry. Lengths are metres in the site's east/up/south frame.
 const Paint ivory(.79f,.76f,.65f,0), charcoal(.23f,.26f,.27f,0);
 const Paint roofTile(.45f,.16f,.09f,0), glazedTile(.10f,.26f,.28f,0);
-const Paint copperPatina(.28f,.56f,.43f,0), windowGlass(.11f,.24f,.31f,.02f);
+const Paint copperPatina(.28f,.56f,.43f,0), windowGlass(.11f,.24f,.31f,-1.f);
+const Paint curtainWall(.11f,.24f,.31f,-2.f);
 
 void LandmarkBeam(Builder& mesh,V start,V end,float width,Paint paint) {
     const V along=glm::normalize(end-start);
@@ -121,7 +122,7 @@ void LandmarkLiberty(Builder& mesh,float width,float height,float depth) {
     LandmarkBeam(mesh,point(-.09f,.733f,0),point(-.21f,.843f,0),baseWidth*.088f,copperPatina);
     LandmarkBeam(mesh,point(-.21f,.843f,0),point(-.245f,.925f,.015f),baseWidth*.065f,copperPatina);
     mesh.Round(point(-.245f,.918f,.015f),baseWidth*.03f,baseWidth*.045f,height*.032f,copperPatina,12);
-    LandmarkEllipsoid(mesh,point(-.245f,.972f,.015f),point(.038f,.028f,.038f),bronze);
+    LandmarkEllipsoid(mesh,point(-.245f,.972f,.015f),point(.038f,.028f,.038f),Paint(.90f,.57f,.21f,1.1f));
     LandmarkBeam(mesh,point(.09f,.729f,0),point(.15f,.646f,.12f),baseWidth*.078f,copperPatina);
     mesh.Box(point(.105f,.646f,.14f),point(.134f,.113f,.035f),copperPatina);
 }
@@ -310,11 +311,11 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
         const float radius=std::min(width*.173f,depth*.46f);
         for(int side:{-1,1}){
             const float x=width*.29f*side;
-            mesh.Round({x,-footing,0},radius,radius,height*.42f+footing,windowGlass,24);
+            mesh.Round({x,-footing,0},radius,radius,height*.42f+footing,curtainWall,24);
             for(int stage=0;stage<10;++stage){
                 const float y=height*(.42f+stage*.046f);
                 const float r=radius*(1-stage*.088f);
-                mesh.Round({x,y,0},r,r*.99f,height*.046f,windowGlass,24);
+                mesh.Round({x,y,0},r,r*.99f,height*.046f,curtainWall,24);
             }
             for(int story=1;story<70;++story){
                 const float progress=story/70.f*.88f;
@@ -330,7 +331,7 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
     }
     case LandmarkForm::BurjKhalifa: {
         const float core=width*.144f;
-        mesh.Round({0,-footing,0},core,core,height*.75f+footing,windowGlass,24);
+        mesh.Round({0,-footing,0},core,core,height*.75f+footing,curtainWall,24);
         for(int wing=0;wing<3;++wing){
             const float azimuth=glm::two_pi<float>()*wing/3;
             const V axis(std::cos(azimuth),0,std::sin(azimuth));
@@ -340,7 +341,7 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
                 const float wingLength=width*(.54f-tier*.067f);
                 const float wingWidth=width*(.235f-tier*.025f);
                 const V center=axis*(wingLength*.41f)+V(0,y-(tier==0?footing:0),0);
-                mesh.Box(center,{wingLength,next-center.y,wingWidth},windowGlass,axis);
+                mesh.Box(center,{wingLength,next-center.y,wingWidth},curtainWall,axis);
                 for(int floor=1;floor<13;++floor){
                     const float level=glm::mix(y,next,floor/13.f);
                     mesh.Box({center.x,level,center.z},{wingLength*1.012f,height*.0013f,wingWidth*1.04f},
@@ -348,7 +349,7 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
                 }
             }
         }
-        mesh.Round(p(0,.75f,0),core*.72f,core*.46f,height*.09f,windowGlass,24);
+        mesh.Round(p(0,.75f,0),core*.72f,core*.46f,height*.09f,curtainWall,24);
         mesh.Round(p(0,.84f,0),core*.46f,core*.22f,height*.071f,ivory,18);
         mesh.Round(p(0,.911f,0),core*.22f,core*.033f,height*.089f,ivory,12);
         break;
@@ -415,9 +416,9 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
         break;
     }
     case LandmarkForm::Skyscraper: {
-        mesh.Box({0,-footing,0},{width,height*.53f+footing,depth},windowGlass);
-        mesh.Box(p(0,.53f,0),p(.78f,.25f,.78f),windowGlass);
-        mesh.Box(p(0,.78f,0),p(.53f,.155f,.53f),windowGlass);
+        mesh.Box({0,-footing,0},{width,height*.53f+footing,depth},curtainWall);
+        mesh.Box(p(0,.53f,0),p(.78f,.25f,.78f),curtainWall);
+        mesh.Box(p(0,.78f,0),p(.53f,.155f,.53f),curtainWall);
         for(int i=1;i<=44;++i){
             const float y=i*.0209f;
             const float band=y<.53f?1.017f:y<.78f?.798f:.544f;
