@@ -253,6 +253,7 @@
     <ClInclude Include="src\CameraMotion.h" />
     <ClInclude Include="src\ObjectLoader.h" />
     <ClInclude Include="src\WindowManager.h" />
+    <ClInclude Include="src\ReleaseVersion.h" />
     <ClInclude Include="src\PlanetAudio.h" />
   </ItemGroup>
   <ItemDefinitionGroup>
@@ -291,7 +292,22 @@ copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(TargetDir)assets\great-wa
 copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(TargetDir)assimp-vc143-mtd.dll"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <ItemGroup>
+    <ResourceCompile Include="src\ReleaseVersion.rc" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="GenerateReleaseVersion" BeforeTargets="ClCompile;ResourceCompile">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)tools\WriteReleaseVersion.ps1&quot; -Repository &quot;$(MSBuildProjectDirectory)&quot; -OutputFile &quot;$(IntDir)ReleaseVersion.generated.h&quot;"
+          WorkingDirectory="$(ProjectDir)" />
+  </Target>
   <Target Name="DeployProjectNotice" AfterTargets="Build">
     <Copy SourceFiles="$(MSBuildProjectDirectory)\NOTICE.txt" DestinationFolder="$(OutDir)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\LICENSE" DestinationFiles="$(OutDir)LICENSE-Render-Engine.txt" />

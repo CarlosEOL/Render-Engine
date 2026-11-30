@@ -3,6 +3,7 @@
 #include <thread>
 
 #include "WindowManager.h"
+#include "ReleaseVersion.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -12,6 +13,10 @@ using namespace std;
 int RunEngine(int argc,char** argv) {
     using clock = chrono::steady_clock;
     float deltaTime = 0.0f;
+    if(argc>1 && std::string(argv[1])=="--version"){
+        std::cout<<RENDER_ENGINE_RELEASE_NAME<<'\n';
+        return 0;
+    }
     if(argc>1 && std::string(argv[1])=="--audio-check")return PlanetAudio::RunChecks()?0:1;
 
     std::cout << "[Startup] Initializing the window system..." << std::endl;

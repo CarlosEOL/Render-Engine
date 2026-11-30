@@ -1,0 +1,28 @@
+name: Record beta branch push
+
+on:
+  push:
+    branches:
+      - build/dx12
+
+permissions:
+  contents: write
+
+jobs:
+  record-push:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Record the accepted push
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="render-engine-beta/push-${GITHUB_RUN_NUMBER}"
+          endpoint="repos/${GITHUB_REPOSITORY}/git"
+          if existing=$(gh api "${endpoint}/ref/tags/${tag}" --jq .object.sha 2>/dev/null); then
+            test "$existing" = "$GITHUB_SHA"
+          else
+            gh api --method POST "${endpoint}/refs" -f "ref=refs/tags/${tag}" -f "sha=${GITHUB_SHA}" >/dev/null
+          fi

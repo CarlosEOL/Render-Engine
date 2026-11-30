@@ -1,4 +1,4 @@
-# Render-Engine
+# Render-Engine 1.0 Beta
 3D Render Engine with GLFW, GLAD, GLEW & glm
 
 ## Independent hobby project
@@ -12,6 +12,8 @@ Please keep the complete fan build noncommercial. The MIT license permits commer
 ## Native DX12 and OpenGL builds
 
 OpenGL and native DirectX 12 share the same Planetorium and Quantum simulations. Launch OpenGL from `build/current/bin/Render-Engine.exe` or DX12 from `build/dx12/Release/bin/Render-Engine-DX12.exe`. To build DX12, run `Build-DX12.cmd Release`.
+
+Beta versions start at `1.0.0`. Each commit since the beta baseline adds one to the patch number. Each successful push that updates `build/dx12` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
 
 DX12 includes experimental **Performance > NVIDIA DLSS** Quality, Balanced, Performance and DLAA modes on supported hardware, with native rendering as the default/fallback. Stable views accumulate samples; scene changes conservatively reset history. Frame Generation and Ray Reconstruction are not integrated. See [migration changes and reasons](docs/DX12_MIGRATION.md) and [DLSS scope](docs/DLSS_2026-11-12.md).
 

@@ -11,6 +11,7 @@
 #include "NearbyGalaxies.h"
 #include "CelestialPhenomena.h"
 #include "WindowManager.h"
+#include "ReleaseVersion.h"
 #include "CameraZoom.h"
 #include "InterstellarWorlds.h"
 #include "ObjectLoader.h"
@@ -45,11 +46,11 @@ std::vector<float> WindowManager::currentModelVertices;
 
 namespace {
     void SetApplicationTitle(GLFWwindow* window,const std::string& title) {
+        std::string identified=RENDER_ENGINE_RELEASE_NAME " | "+title;
 #ifdef RENDER_ENGINE_DX12
-        const auto identified=title+" | DX12";glfwSetWindowTitle(window,identified.c_str());
-#else
-        glfwSetWindowTitle(window,title.c_str());
+        identified+=" | DX12";
 #endif
+        glfwSetWindowTitle(window,identified.c_str());
     }
     void PresentFrame(GLFWwindow* window) {
 #ifdef RENDER_ENGINE_DX12
@@ -966,7 +967,7 @@ void WindowManager::OpenMainMenu() {
     DrawMenuBar(glfwGetWin32Window(window));
 #endif
     mainMenu.Show(AppMenu::Page::Home);
-    SetApplicationTitle(window,"Render-Engine | Main menu");
+    SetApplicationTitle(window,"Main menu");
 }
 
 void WindowManager::PrepareCurrentBrowser() {
@@ -1460,7 +1461,7 @@ void WindowManager::UpdateTitle() {
     std::ostringstream title;
     const auto calendar = inStarSystem ? starSystem.LocalCalendar(simulationTime) : std::string{};
     const bool adaptive=optics.UsesAutoExposure(visionProfile,hdrMode);
-    title << "Render-Engine | " << (inStarSystem ? starSystem.Host().name : showBlackHole ? "Gargantua-inspired" : "Model")
+    title << (inStarSystem ? starSystem.Host().name : showBlackHole ? "Gargantua-inspired" : "Model")
           << (blackHoleJourney.tesseract?" | Tesseract":"")
           << " | " << CameraOptics::Name(visionProfile)
           << (hdrMode?" | HDR":adaptive?" | Pure exposure (auto)":" | Pure exposure (fixed)")
@@ -2591,7 +2592,7 @@ void WindowManager::InitializeGLFW()
 
 void WindowManager::MakeNewWindow() {
     std::cout << "[Startup] Creating the application window..." << std::endl;
-    window = glfwCreateWindow(WIDTH, HEIGHT, "Render-Engine A0.1 | Playing", nullptr, nullptr);
+    window = glfwCreateWindow(WIDTH, HEIGHT, RENDER_ENGINE_RELEASE_NAME " | Loading", nullptr, nullptr);
     if (!window) {
         std::cerr << "Failed to create GLFW window\n";
         glfwTerminate();
