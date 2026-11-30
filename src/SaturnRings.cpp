@@ -1,33 +1,93 @@
 #include "SaturnRings.h"
+#include "AssetManager.h"
 #include "Astronomy.h"
 #include "glad/glad.h"
 #include <cmath>
+#include <filesystem>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 
 unsigned int compileShaderProgram(const char *, const char *);
 
+namespace {
+unsigned LoadSaturnMap(const char* name, bool wraps) {
+  auto path = std::filesystem::path("assets/saturn") / name;
+#ifdef _WIN32
+  wchar_t executable[32768];
+  const auto length = GetModuleFileNameW(nullptr, executable, 32768);
+  if (length > 0 && length < 32768)
+    path = std::filesystem::path(executable).parent_path() / path;
+#endif
+  const unsigned texture = AssetManager::LoadTexture(path.string().c_str());
+  if (texture) {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wraps ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, 0);
+  }
+  return texture;
+}
+}
+
+glm::dmat3 SaturnRings::Orientation(double seconds) {
+  // IAU J2000 pole, converted from Earth's equator to the engine's ecliptic axes.
+  constexpr double ra = glm::radians(40.589), dec = glm::radians(83.537);
+  constexpr double obliquity = glm::radians(23.4392911);
+  const glm::dvec3 equatorial(std::cos(ra)*std::cos(dec), std::sin(ra)*std::cos(dec), std::sin(dec));
+  const glm::dvec3 celestialNorth(0, std::cos(obliquity), -std::sin(obliquity));
+  const glm::dvec3 pole(equatorial.x,
+      equatorial.z*std::cos(obliquity)-equatorial.y*std::sin(obliquity),
+      -equatorial.y*std::cos(obliquity)-equatorial.z*std::sin(obliquity));
+  const auto meridian = glm::normalize(glm::cross(celestialNorth,pole));
+  const glm::dmat4 frame(glm::dmat3(meridian,pole,glm::cross(meridian,pole)));
+  const double angle = glm::radians(std::remainder(38.90+810.7939024*seconds/Astronomy::secondsPerDay,360.0));
+  return glm::dmat3(glm::rotate(frame,angle,glm::dvec3(0,1,0)));
+}
+
 const char *SaturnRings::ShaderFunctions() {
   return R"(
-float saturnRingDepth(float km){
-    float tau=0.0;
-    if(km>=66900.0 && km<74491.0)tau=.003;
-    if(km>=74658.0 && km<92000.0)tau=.12;
-    if(km>=92000.0 && km<117507.0)tau=1.6;
-    if(km>=117507.0 && km<122340.0)tau=.025;
-    if(km>=122340.0 && km<136780.0)tau=.65;
-    if(abs(km-133584.0)<162.0 || abs(km-136505.0)<21.0)tau=.0005;
-    float fine=.78+.13*sin(km*.041)+.06*sin(km*.117)+.03*sin(km*.79);
-    float detailFilter=1.0-smoothstep(1.0,12.0,fwidth(km));
-    tau*=mix(.85,fine,detailFilter)*(.9+.1*sin(km*.003));
-    float fWidth=max(25.0,fwidth(km));
-    tau+=.08*exp(-pow((km-140220.0)/fWidth,2.0))*25.0/fWidth;
-    return tau;
+uniform sampler2D saturnRingProfile;
+uniform vec2 saturnRadiiKm;
+uniform bool saturnRingProfileLoaded;
+
+float saturnRingDepth(float km,float footprint){
+    if(km<66000.0 || km>141000.0)return 0.0;
+    // The profile stores normal opacity (1 - transmittance), filtered over
+    // the radial pixel footprint before converting back to optical depth.
+    float tau;
+    if(saturnRingProfileLoaded){
+        float u=(km-66000.0)/75000.0;
+        float lod=max(0.0,log2(max(footprint,.01)*8192.0/75000.0));
+        float opacity=textureLod(saturnRingProfile,vec2(u,.5),lod).r;
+        tau=-log(max(.008,1.0-opacity));
+    }else{
+        tau=km<74658.0 || km>=136780.0?0.0:
+            km<92000.0?.12:km<117507.0?1.6:km<122340.0?.035:.65;
+    }
+    float dRing=.0025*smoothstep(66900.0,70000.0,km)*(1.0-smoothstep(74000.0,74658.0,km));
+    float width=max(32.0,footprint*.5);
+    float fRing=.12*exp(-pow((km-140220.0)/width,2.0))*32.0/width;
+    return tau+dRing+fRing;
 }
 )";
+}
+
+void SaturnRings::BindSurface(unsigned int surfaceProgram) const {
+  glUniform2f(glGetUniformLocation(surfaceProgram,"saturnRadiiKm"),equatorialRadiusKm,polarRadiusKm);
+  glUniform1i(glGetUniformLocation(surfaceProgram,"saturnRingProfileLoaded"),ringProfile!=0);
+  glUniform1i(glGetUniformLocation(surfaceProgram,"saturnRingProfile"),8);
+  glActiveTexture(GL_TEXTURE8);
+  glBindTexture(GL_TEXTURE_2D,ringProfile);
+  glUniform1i(glGetUniformLocation(surfaceProgram,"saturnCloudMapLoaded"),cloudMap!=0);
+  glUniform1i(glGetUniformLocation(surfaceProgram,"saturnCloudMap"),9);
+  glActiveTexture(GL_TEXTURE9);
+  glBindTexture(GL_TEXTURE_2D,cloudMap);
+  glActiveTexture(GL_TEXTURE0);
 }
 
 bool SaturnRings::Initialize() {
@@ -63,27 +123,43 @@ in vec3 localKm,relativePosition,rockNormal;
 in float variation;
 uniform mat3 orientation;
 uniform vec3 sunlight;
-uniform float planetRadiusKm;
+uniform float sunAngularRadius;
 uniform bool particles;
 out vec4 color;
 void main(){
-    float km=length(localKm.xz),tau=saturnRingDepth(km);
-    if(tau<.0001)discard;
+    float km=length(localKm.xz);
+    float tau=saturnRingDepth(km,particles?0.0:fwidth(km));
     vec3 light=normalize(transpose(orientation)*sunlight);
-    float along=dot(localKm,light);
-    float shadow=along<0.0 && dot(localKm,localKm)-along*along<planetRadiusKm*planetRadiusKm?.025:1.0;
-    vec3 tint=mix(vec3(.40,.32,.22),vec3(.87,.82,.69),smoothstep(85000.0,123000.0,km));
+    vec3 inverseRadii=1.0/saturnRadiiKm.xyx;
+    vec3 origin=localKm*inverseRadii, scaledLight=light*inverseRadii;
+    float closest=max(0.0,-dot(origin,scaledLight)/dot(scaledLight,scaledLight));
+    float distanceToAxis=length(origin+closest*scaledLight);
+    float penumbra=max(.00005,closest*sunAngularRadius/saturnRadiiKm.x+.5*fwidth(distanceToAxis));
+    float shadow=smoothstep(1.0-penumbra,1.0+penumbra,distanceToAxis);
+    if(tau<.0001)discard;
+    vec3 tint=mix(vec3(.60,.49,.36),vec3(.85,.79,.67),smoothstep(82900.0,98500.0,km));
+    tint=mix(tint,vec3(.76,.74,.68),smoothstep(120000.0,128000.0,km));
     vec3 view=normalize(-relativePosition);
     if(particles){
         if(length(relativePosition)*149597870700.0>650.0 || variation>min(1.0,tau))discard;
-        float diffuse=.1+.9*max(0.0,dot(normalize(rockNormal),sunlight));
-        color=vec4(tint*(.7+.5*variation)*diffuse*shadow,1);
+        float diffuse=max(0.0,dot(normalize(rockNormal),sunlight));
+        color=vec4(tint*(.7+.5*variation)*(diffuse*shadow+.015),1);
     }else{
-        float angle=max(.015,abs(dot(normalize(rockNormal),view)));
-        float opacity=1.0-exp(-tau/angle);
-        float front=abs(dot(normalize(rockNormal),sunlight));
-        float back=pow(max(0.0,dot(view,-sunlight)),6.0)*.3;
-        color=vec4(tint*(.12+.88*sqrt(front)+back)*shadow,opacity);
+        float emissionAngle=dot(rockNormal,view);
+        float mu=max(.008,abs(emissionAngle)),muSun=max(.001,abs(light.y));
+        float passing=exp(-tau/mu),opacity=1.0-passing;
+        float phase=dot(view,sunlight);
+        float reflected=(muSun/(mu+muSun))*(1.0-exp(-tau*(1.0/mu+1.0/muSun)));
+        float transmitted=abs(muSun-mu)>.003
+            ?muSun*(exp(-tau/muSun)-passing)/(muSun-mu)
+            :tau*passing/mu;
+        float densityVariation=mix(.91,1.06,smoothstep(.75,4.4,tau));
+        float front=reflected*densityVariation*(1.27+.24*pow(max(0.0,phase),16.0));
+        float back=transmitted*(.53+2.0*pow(max(0.0,-phase),10.0));
+        float lit=mix(back,front,smoothstep(-.001,.001,sign(emissionAngle)*light.y));
+        // Multiple scattering gives the dense rings a weak glow on the unlit side.
+        lit+=opacity*.084*sqrt(muSun);
+        color=vec4(tint*(lit*shadow+.003*opacity),opacity);
     }
     gl_FragDepth=log2(1.0+length(relativePosition)*1e12)/log2(1.0+20000.0*1e12);
 }
@@ -95,6 +171,8 @@ void main(){
     Release();
     return false;
   }
+  ringProfile = LoadSaturnMap("ring-opacity.png",false);
+  cloudMap = LoadSaturnMap("cassini-clouds.png",true);
   const auto upload = [](unsigned int &vao, unsigned int &buffer,
                          const std::vector<glm::vec3> &vertices) {
     glGenVertexArrays(1, &vao);
@@ -112,7 +190,7 @@ void main(){
     return glm::vec3(radius * std::cos(a), 0, radius * std::sin(a));
   };
   for (int i = 0; i < 1024; ++i) {
-    auto a = point(i, 66900), b = point(i, 140500), c = point(i + 1, 140500),
+    auto a = point(i, 66900), b = point(i, outerRadiusKm), c = point(i + 1, outerRadiusKm),
          d = point(i + 1, 66900);
     vertices.insert(vertices.end(), {a, b, c, a, c, d});
   }
@@ -133,24 +211,27 @@ void main(){
 
 void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
                          const glm::dmat3 &frame, const glm::dvec3 &sunlight,
-                         double radius, double gravity, double seconds) const {
+                         double gravity, double seconds) const {
   if (!program)
     return;
   const auto clip = vp * glm::vec4(glm::vec3(center), 1);
-  if (clip.w <= 0 && glm::length(center) > 140500000 / Astronomy::metresPerAu)
+  if (clip.w <= 0 && glm::length(center) > outerRadiusKm*1000 / Astronomy::metresPerAu)
     return;
-  GLint oldProgram, oldVao, src, dst;
+  GLint oldProgram, oldVao, src, dst, srcAlpha, dstAlpha;
   GLboolean depthMask;
   glGetIntegerv(GL_CURRENT_PROGRAM, &oldProgram);
   glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &oldVao);
   glGetIntegerv(GL_BLEND_SRC_RGB, &src);
   glGetIntegerv(GL_BLEND_DST_RGB, &dst);
+  glGetIntegerv(GL_BLEND_SRC_ALPHA, &srcAlpha);
+  glGetIntegerv(GL_BLEND_DST_ALPHA, &dstAlpha);
   glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
   const bool blend = glIsEnabled(GL_BLEND), cull = glIsEnabled(GL_CULL_FACE);
   glUseProgram(program);
   glDisable(GL_CULL_FACE);
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE_MINUS_SRC_ALPHA);
+  BindSurface(program);
   glUniformMatrix4fv(glGetUniformLocation(program, "vp"), 1, GL_FALSE,
                      glm::value_ptr(vp));
   auto orientation = glm::mat3(frame);
@@ -160,8 +241,8 @@ void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
                glm::value_ptr(glm::vec3(center)));
   glUniform3fv(glGetUniformLocation(program, "sunlight"), 1,
                glm::value_ptr(glm::vec3(glm::normalize(sunlight))));
-  glUniform1f(glGetUniformLocation(program, "planetRadiusKm"),
-              static_cast<float>(radius * Astronomy::metresPerAu / 1000));
+  glUniform1f(glGetUniformLocation(program, "sunAngularRadius"),
+              static_cast<float>(Astronomy::solarRadiusAu/glm::length(sunlight)));
   glUniform1i(glGetUniformLocation(program, "particles"), false);
   glDepthMask(GL_FALSE);
   glBindVertexArray(vao);
@@ -169,7 +250,7 @@ void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
   const auto localCamera =
       glm::transpose(frame) * (-center) * Astronomy::metresPerAu;
   const double r = glm::length(glm::dvec2(localCamera.x, localCamera.z));
-  if (std::abs(localCamera.y) < 650 && r > 66900000 && r < 140500000) {
+  if (std::abs(localCamera.y) < 650 && r > 66900000 && r < outerRadiusKm*1000) {
     // A bounded co-moving visual patch; all 1024 ice pieces are placed on GPU.
     const double phase = std::remainder(
         std::sqrt(gravity / std::pow(r / Astronomy::metresPerAu, 3)) * seconds,
@@ -195,7 +276,7 @@ void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
     glDrawArraysInstanced(GL_TRIANGLES, 0, rockCount, 1024);
   }
   glDepthMask(depthMask);
-  glBlendFunc(src, dst);
+  glBlendFuncSeparate(src,dst,srcAlpha,dstAlpha);
   if (!blend)
     glDisable(GL_BLEND);
   if (cull)
@@ -204,6 +285,10 @@ void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
   glUseProgram(oldProgram);
 }
 void SaturnRings::Release() {
+  for (auto value : {ringProfile, cloudMap})
+    if (value)
+      glDeleteTextures(1, &value);
+  ringProfile = cloudMap = 0;
   for (auto value : {vao, rockVao})
     if (value)
       glDeleteVertexArrays(1, &value);

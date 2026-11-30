@@ -205,6 +205,7 @@
     <ClCompile Include="src\ObjectLoader.cpp" />
     <ClCompile Include="src\TinyObjectLoaderImpl.cpp" />
     <ClCompile Include="src\WindowManager.cpp" />
+    <ClCompile Include="src\PlanetAudio.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\AssetManager.h" />
@@ -252,6 +253,7 @@
     <ClInclude Include="src\CameraMotion.h" />
     <ClInclude Include="src\ObjectLoader.h" />
     <ClInclude Include="src\WindowManager.h" />
+    <ClInclude Include="src\PlanetAudio.h" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <PostBuildEvent>
@@ -271,6 +273,14 @@ copy /Y "$(ProjectDir)assets\earth\earth-relief.png" "$(TargetDir)assets\earth\e
 copy /Y "$(ProjectDir)assets\earth\elevation-*.bin" "$(TargetDir)assets\earth\"
 copy /Y "$(ProjectDir)assets\earth\earth-color.jpg" "$(TargetDir)assets\earth\earth-color.jpg"
 copy /Y "$(ProjectDir)assets\earth\CREDITS.md" "$(TargetDir)assets\earth\CREDITS.md"
+if not exist "$(TargetDir)assets\saturn" mkdir "$(TargetDir)assets\saturn"
+copy /Y "$(ProjectDir)assets\saturn\cassini-clouds.png" "$(TargetDir)assets\saturn\cassini-clouds.png"
+copy /Y "$(ProjectDir)assets\saturn\ring-opacity.png" "$(TargetDir)assets\saturn\ring-opacity.png"
+copy /Y "$(ProjectDir)assets\saturn\CREDITS.md" "$(TargetDir)assets\saturn\CREDITS.md"
+if not exist "$(TargetDir)assets\mars" mkdir "$(TargetDir)assets\mars"
+copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(TargetDir)assets\mars\viking-color.jpg"
+copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(TargetDir)assets\mars\mola-elevation.png"
+copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(TargetDir)assets\mars\CREDITS.md"
 if not exist "$(TargetDir)assets\nyc" mkdir "$(TargetDir)assets\nyc"
 copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(TargetDir)assets\nyc\city.bin"
 copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(TargetDir)assets\nyc\relief.png"

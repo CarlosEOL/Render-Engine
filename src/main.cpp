@@ -12,6 +12,7 @@ using namespace std;
 int RunEngine(int argc,char** argv) {
     using clock = chrono::steady_clock;
     float deltaTime = 0.0f;
+    if(argc>1 && std::string(argv[1])=="--audio-check")return PlanetAudio::RunChecks()?0:1;
 
     std::cout << "[Startup] Initializing the window system..." << std::endl;
     WindowManager window;
@@ -53,6 +54,7 @@ int RunEngine(int argc,char** argv) {
         glfwTerminate();return success?0:1;
     }
 
+    window.StartEnvironmentalAudio();
     // Main application loop
     auto lastTime = clock::now();
     while (!window.isClosed()) {

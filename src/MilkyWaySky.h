@@ -6,7 +6,7 @@
 class MilkyWaySky {
 public:
     bool Initialize();
-    void Render(const glm::mat4& viewProjection,const glm::dvec3& worldCamera) const;
+    void Render(const glm::mat4& viewProjection,const glm::dvec3& worldCamera,float diffuseGain=1.f) const;
     void Invalidate() const { valid=false; blending=false; motionSampleValid=false; lastMotion=-1e30; }
     void ObserveCamera(const glm::dvec3& worldCamera,double realSeconds,float fieldOfView,int viewportHeight) const;
     void SetAdaptiveQuality(bool enabled) const {adaptive=enabled;motionSampleValid=false;lastMotion=-1e30;}

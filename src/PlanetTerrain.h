@@ -10,6 +10,9 @@ namespace PlanetTerrain {
     const char* ShaderFunctions();
     const char* SurfaceDetailShaderFunctions();
     std::filesystem::path EarthAssetPath(const char* filename);
+    std::filesystem::path MarsAssetPath(const char* filename);
+    float MarsElevationMetres(const glm::dvec3& direction);
+    unsigned LoadMarsReliefTexture();
     bool HasEarthMap();
     glm::vec3 EarthGeography(const glm::vec3& direction,bool detailed=true);
     unsigned LoadEarthReliefTexture();

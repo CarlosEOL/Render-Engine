@@ -1,4 +1,5 @@
 #pragma once
+#include "PlanetAudio.h"
 #include "Atmosphere.h"
 #include "EarthWonders.h"
 #include "NewYorkCity.h"
@@ -86,7 +87,8 @@ class StarSystem
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
     PlanetWeather::State WeatherState(int planet,double seconds) const;
-    double LocalThunder() const { return atmosphere.LocalThunder(); }
+    PlanetAudio::Environment LocalAudio(double seconds,const glm::vec3& listenerRight,
+        const glm::vec3& listenerVelocity={}) const;
     glm::dmat3 WeatherFrame(int planet,double seconds) const {return RotationDouble(planet,seconds);}
     void SetWormholeEnabled(bool enabled){wormhole.SetEnabled(enabled);}
     void SetWormholeDiagnostic(bool enabled){wormhole.SetDiagnostic(enabled);}
@@ -192,6 +194,8 @@ class StarSystem
     bool earthCloudsEnabled=true;
     bool earthMapsLoaded=false;
     unsigned earthReliefTexture=0,earthColorTexture=0;
+    unsigned marsReliefTexture=0,marsColorTexture=0;
+    bool marsMapsLoaded=false;
     unsigned earthDetailTexture=0,cityReliefTexture=0;
     glm::ivec2 earthDetailOrigin{0};
     bool weatherEnabled=true;

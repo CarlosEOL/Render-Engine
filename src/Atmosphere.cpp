@@ -1,5 +1,6 @@
 #include "glad/glad.h"
 #include "Atmosphere.h"
+#include "GiantAtmosphere.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -8,6 +9,56 @@
 #include <glm/gtc/type_ptr.hpp>
 
 unsigned int compileShaderProgram(const char*, const char*);
+
+const char* Atmosphere::SunlightShaderFunctions() {
+    return R"(
+const float ozonePeakRadius=.00392;
+const float ozoneHalfWidth=.00235;
+const float aerosolExtinction=1.1;
+
+// Coefficients are optical depth per planet radius. Scale heights are
+// fractions of that same radius so both terrain and sky use the same air.
+void sunlightExtinction(float radiusKm,bool mars,out vec3 rayleigh,out vec3 aerosol,
+                        out vec3 ozone,out vec2 scaleHeight){
+    rayleigh=vec3(37.0,86.0,210.0);
+    aerosol=vec3(22.0);
+    ozone=vec3(4.1,12.0,.55);
+    scaleHeight=vec2(.00125,.000188);
+    if(mars){
+        rayleigh=vec3(.00024,.00049,.00115)*radiusKm;
+        aerosol=vec3(.027,.020,.014)*radiusKm;
+        ozone=vec3(0);
+        scaleHeight=vec2(10.8,9.5)/radiusKm;
+    }
+}
+
+vec2 surfaceAirColumn(float mu,float height,vec2 scaleHeight){
+    // Curved exponential atmosphere. Approach 1/mu for a high Sun and
+    // the finite tangent column sqrt(pi*R/(2*H)) at the horizon.
+    vec2 airMass=2.0/(vec2(mu)+sqrt(mu*mu+2.54647909*scaleHeight*(1.0-mu*mu)/(1.0+height)));
+    return scaleHeight*exp(-height/scaleHeight)*airMass;
+}
+
+vec3 surfaceSunlight(int airModel,float radiusKm,float height,float solarElevation){
+    if(airModel==0)return vec3(1);
+    height=max(height,0.0);
+    float horizon=-sqrt(height*(2.0+height))/(1.0+height);
+    float visible=smoothstep(horizon-.00465,horizon+.00465,solarElevation);
+    float mu=clamp(solarElevation,0.0,1.0);
+    vec3 rayleigh,aerosol,ozone;
+    vec2 scaleHeight;
+    sunlightExtinction(radiusKm,airModel==2,rayleigh,aerosol,ozone,scaleHeight);
+    vec2 column=surfaceAirColumn(mu,height,scaleHeight);
+    float ozoneHeight=clamp((height-ozonePeakRadius)/ozoneHalfWidth,-1.0,1.0);
+    float fraction=ozoneHeight<0.0?1.0-.5*(1.0+ozoneHeight)*(1.0+ozoneHeight):
+                                  .5*(1.0-ozoneHeight)*(1.0-ozoneHeight);
+    float ozoneMu=sqrt(mu*mu+max(.0006,2.0*(ozonePeakRadius-height))*(1.0-mu*mu));
+    vec3 opticalDepth=rayleigh*column.x+aerosol*(aerosolExtinction*column.y)
+        +ozone*(ozoneHalfWidth*fraction/ozoneMu);
+    return exp(-opticalDepth)*visible;
+}
+)";
+}
 
 bool Atmosphere::Initialize() {
     const char* vertex = R"(
@@ -19,7 +70,8 @@ void main() {
     gl_Position = vec4(screenPosition, 0.0, 1.0);
 }
 )";
-    const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::ShaderFunctions()+PlanetWeather::SurfaceShaderFunctions()+R"(
+    const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::ShaderFunctions()+
+        PlanetWeather::SurfaceShaderFunctions()+SunlightShaderFunctions()+R"(
 in vec2 screenPosition;
 out vec4 fragColor;
 uniform sampler2D scene;
@@ -33,6 +85,14 @@ uniform vec3 cameraPosition;
 uniform vec3 planetCenter;
 uniform vec3 lightPosition;
 uniform float planetRadius;
+uniform float auroraFlattening;
+uniform float giantVolumeWeight;
+uniform vec3 giantWindPhase;
+uniform bool saturnAurora;
+uniform bool martianAtmosphere;
+uniform int surfaceSunModel;
+uniform float giantDepthScale;
+uniform vec3 giantGas,giantHaze,giantUpperDeck,giantMiddleDeck,giantLowerDeck;
 uniform bool earthAtmosphere;
 uniform bool detailedScattering;
 uniform bool earthClouds;
@@ -250,7 +310,8 @@ float lightningBolt(vec3 origin,vec3 direction,float finish){
 vec3 auroralLight(vec3 origin,vec3 direction,float finish){
     if(auroraAxis.w<=0.0)return vec3(0);
     float km=149597870.7;
-    float top=min(350.0,planetRadius*km*.09),base=top*.26;
+    bool saturn=saturnAurora;
+    float top=min(saturn?1400.0:350.0,planetRadius*km*.09),base=top*.26;
     vec2 outer=sphereInterval(origin,direction,planetRadius+top/km);
     vec2 inner=sphereInterval(origin,direction,planetRadius+base/km);
     float begin=max(0.0,outer.x),end=min(finish,outer.y);
@@ -266,7 +327,7 @@ vec3 auroralLight(vec3 origin,vec3 direction,float finish){
         float angle=atan(dot(n,north),dot(n,east));
         float colatitude=acos(clamp(abs(dot(n,axis)),0.0,1.0));
         float folds=sin(angle*7.0+auroraMotion.x)*.018+sin(angle*13.0-auroraMotion.y)*.008;
-        float oval=gaussian((colatitude-.32-folds)/.022);
+        float oval=gaussian((colatitude-(saturn?.27:.32)-folds)/.022);
         if(oval<.001)continue;
         float rays=.18+.82*pow(.5+.5*sin(angle*83.0+sin(angle*17.0+auroraMotion.x)*3.0+auroraMotion.y),2.0);
         float ripples=.55+.45*cloudNoise(n*75.0+vec3(auroraMotion.z,auroraMotion.x,0));
@@ -276,6 +337,7 @@ vec3 auroralLight(vec3 origin,vec3 direction,float finish){
         vec3 sun=normalize(lightPosition-planetCenter-p);
         float night=1.0-smoothstep(-.15,.18,dot(normalize(p),sun));
         vec3 emission=vec3(.06,1.0,.20)*green+vec3(.34,.015,.05)*red+vec3(.14,.035,.30)*purple;
+        if(saturn)emission=.10*(vec3(.82,.035,.10)*green+vec3(.45,.075,.78)*red);
         light+=emission*oval*rays*ripples*night*step*km*.004*auroraAxis.w;
     }
     return light;
@@ -352,9 +414,12 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
         +texture(scene,hitUv+texel*vec2(0,1)).rgb+texture(scene,hitUv-texel*vec2(0,1)).rgb)*.125;
     float fresnel=.0204+.9796*pow(1.0-max(dot(n,-direction),0.0),5.0);
     float analyticSpecular=clamp((waterMask-.1)/.3,0.0,1.0)*waterSpecularScale;
-    // Replace the material's white analytic stripe only where a valid screen
+    // Replace the material's direct solar highlight only where a valid screen
     // reflection exists; retain that fallback when the source goes offscreen.
-    vec3 transmitted=max(background-vec3(analyticSpecular*confidence),vec3(0));
+    float altitude=max(0.0,length(water)/planetRadius-1.0);
+    float sunElevation=dot(radial,normalize(lightPosition-planetCenter-water));
+    vec3 directSun=surfaceSunlight(surfaceSunModel,planetRadius*auToKm,altitude,sunElevation);
+    vec3 transmitted=max(background-directSun*(analyticSpecular*confidence),vec3(0));
     return mix(transmitted,reflectedLight,fresnel*confidence);
 }
 
@@ -407,6 +472,89 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
 }
 
 )"+R"(
+vec4 giantCloudMaterial(vec3 pointKm,float height,vec3 sunlightLocal){
+    // The zero-altitude ellipsoid is the 1 bar reference level. Approximate
+    // the upper ammonia, hydrosulfide and deeper water condensation decks.
+    const vec3 lower=vec3(-43.0,-132.0,-299.0),upper=vec3(35.0,-60.0,-146.0);
+    float topFade=1.0-smoothstep(82.0,145.0,height);
+    float baseGas=.0029*exp(clamp((-height-80.0)/88.0,-5.0,4.4))*topFade;
+    float haze=.0018*smoothstep(-105.0,-5.0,height)*topFade;
+    vec3 material=baseGas*giantGas+haze*giantHaze;
+    float extinction=baseGas+haze;
+    for(int deck=0;deck<3;++deck){
+        if(height<lower[deck]-18.0 || height>upper[deck]+18.0)continue;
+        float sine=sin(giantWindPhase[deck]),cosine=cos(giantWindPhase[deck]);
+        vec2 drift=mat2(cosine,-sine,sine,cosine)*pointKm.xz;
+        vec3 longitude=vec3(drift.x,pointKm.y*.36,drift.y);
+        float bank=cloudNoise(longitude*.009+float(deck)*31.72);
+        float shifted=height-(bank-.5)*34.0;
+        float envelope=smoothstep(lower[deck],lower[deck]+13.0,shifted)
+            *(1.0-smoothstep(upper[deck]-11.0,upper[deck],shifted));
+        if(envelope<=0.0)continue;
+        vec3 billowPoint=longitude*.037+vec3(-.047,.053,.036)*height+float(deck)*12.23;
+        float billow=cloudNoise(billowPoint);
+        float wisps=cloudNoise(billowPoint*3.13+vec3(11.2,-7.7,6.1));
+        float structure=bank*.43+billow*.43+wisps*.14;
+        float density=envelope*smoothstep(.41,.65,structure);
+        density*=deck==0?.32:deck==1?.24:.19;
+        // Sample the nearby cloud toward the Sun to expose sun-facing
+        // billows and leave the dense lee side in soft shadow.
+        float upstream=cloudNoise(billowPoint+.45*sunlightLocal+vec3(-.13,.24,.10));
+        float shade=exp(-3.0*envelope*smoothstep(.38,.72,bank*.43+upstream*.57));
+        vec3 tint=deck==0?giantUpperDeck:deck==1?giantMiddleDeck:giantLowerDeck;
+        material+=density*tint*(.39+.72*shade);
+        extinction+=density;
+    }
+    return vec4(material,extinction);
+}
+
+vec4 giantCloudVolume(vec3 origin,vec3 ray,float geometryEnd,vec3 background){
+    float topKm=145.0*giantDepthScale,bottomKm=-640.0*giantDepthScale;
+    vec3 deepGas=.00065*(giantGas*vec3(1.0/.61,.585/.51,.369/.40));
+    float originHeight=(length(origin)-planetRadius)*auToKm;
+    if(originHeight<bottomKm)return vec4(deepGas,0);
+    vec2 shell=sphereInterval(origin,ray,planetRadius+topKm/auToKm);
+    float start=max(0.0,shell.x),finish=min(shell.y,geometryEnd);
+    if(finish<=start)return vec4(background,1);
+    vec2 deep=sphereInterval(origin,ray,planetRadius+bottomKm/auToKm);
+    bool meetsDeep=deep.x>0.0 && deep.y>deep.x && deep.x<finish;
+    if(meetsDeep)finish=deep.x;
+    float travel=min(840.0*giantDepthScale/auToKm,finish-start);
+    const int samples=80;
+    float stepSize=max(travel/float(samples),.68*giantDepthScale/auToKm);
+    float transmission=1.0;
+    vec3 radiance=vec3(0);
+    vec3 sun=normalize(lightPosition-planetCenter);
+    vec3 sunlightLocal=cloudFrame*sun;
+    float phase=.75+.70*pow(max(dot(ray,sun),0.0),7.0);
+    // Fixed screen-space stratification avoids coherent sampling bands
+    // without changing the seed on each frame.
+    float jitter=.41+.18*cloudCellHash(ivec3(gl_FragCoord.xy,109));
+    for(int index=0;index<samples;++index){
+        float along=stepSize*float(index);
+        if(along>=travel || transmission<.002)break;
+        float step=min(stepSize,travel-along);
+        vec3 samplePoint=origin+ray*(start+along+jitter*step);
+        float altitude=(length(samplePoint)-planetRadius)*auToKm/giantDepthScale;
+        vec3 localKm=cloudFrame*samplePoint*auToKm;
+        vec4 cloud=giantCloudMaterial(localKm,altitude,sunlightLocal);
+        float incidence=dot(normalize(samplePoint),sun);
+        float day=smoothstep(-.10,.09,incidence);
+        float overhead=.10+.85*(1.0-smoothstep(-45.0,33.0,altitude))
+            +1.0*(1.0-smoothstep(-133.0,-57.0,altitude))
+            +2.1*(1.0-smoothstep(-299.0,-144.0,altitude));
+        float direct=day*exp(-overhead/max(.21,incidence));
+        float ambient=(.023+.111*day)*exp(-max(0.0,-altitude)/155.0)*smoothstep(-630.0,-475.0,altitude);
+        vec3 cloudColor=cloud.rgb/max(.00001,cloud.a);
+        vec3 light=deepGas+cloudColor*(ambient+direct*phase*exp(-4.8*cloud.a));
+        float passing=exp(-cloud.a*step*auToKm/giantDepthScale);
+        radiance+=transmission*(1.0-passing)*light;
+        transmission*=passing;
+    }
+    return vec4(radiance+transmission*(meetsDeep?deepGas:background),meetsDeep?0.0:transmission);
+}
+
+)"+R"(
 void main() {
     vec2 uv=screenPosition*.5+.5;
     vec4 source = texture(scene, uv);
@@ -429,10 +577,50 @@ void main() {
     if(reflectionOnly){
         fragColor=vec4(oceanReflection(background,viewOrigin,direction,opaqueDepth),source.a);return;
     }
+    if(auroraFlattening>1.0){
+        // Trace the aurora in ellipsoid-scaled coordinates. The cloud deck
+        // supplies the orbital color and scene depth.
+        vec3 pole=vec3(cloudFrame[0].y,cloudFrame[1].y,cloudFrame[2].y);
+        vec3 origin=viewOrigin+pole*dot(viewOrigin,pole)*(auroraFlattening-1.0);
+        vec3 ray=direction+pole*dot(direction,pole)*(auroraFlattening-1.0);
+        float distanceScale=length(ray);
+        ray/=distanceScale;
+        float finish=opaqueDepth<1.0?depthDistance(opaqueDepth)*distanceScale:20000.0;
+        // At telescope distances the root discriminant loses precision for
+        // a thin shell. Move the ray origin just outside the auroral layer.
+        float originShift=-dot(origin,ray)-1.12*planetRadius;
+        if(originShift>0.0){
+            origin=cross(ray,cross(origin,ray))-1.12*planetRadius*ray;
+            finish-=originShift;
+        }
+        vec2 ground=sphereInterval(origin,ray,planetRadius);
+        bool hitsGlobe=ground.x>0.0 && ground.y>ground.x;
+        float auroraEnd=hitsGlobe?min(finish,ground.x):finish;
+        vec3 aurora=auroralLight(origin,ray,auroraEnd);
+        vec3 color=background+aurora;
+        float visibility=1.0;
+        if(giantVolumeWeight>0.0){
+            // During the orbital-to-local blend, the globe provides
+            // the distant color. Its reference pressure level is permeable
+            // to the cloud ray; closer geometry still stops the march.
+            bool mappedGlobe=giantVolumeWeight<1.0 && opaqueDepth<1.0 && hitsGlobe &&
+                finish>=ground.x-2.0/auToKm;
+            float cloudEnd=mappedGlobe?20000.0:finish;
+            vec3 behindClouds=(mappedGlobe?vec3(0):background);
+            bool beneathClouds=(length(viewOrigin+pole*dot(viewOrigin,pole)*(auroraFlattening-1.0))-planetRadius)*auToKm<145.0*giantDepthScale;
+            if(beneathClouds)behindClouds+=aurora;
+            vec4 volume=giantCloudVolume(origin,ray,cloudEnd,behindClouds);
+            if(!beneathClouds)volume.rgb+=aurora;
+            color=mix(color,volume.rgb,giantVolumeWeight);
+            visibility=mix(1.0,volume.a,giantVolumeWeight);
+        }
+        fragColor=vec4(color,source.a*visibility);
+        return;
+    }
     float viewDistance=length(viewOrigin);
     vec3 origin=viewOrigin;
     float rayOffset=0.0;
-    if(earthAtmosphere && viewDistance>planetRadius*8.0){
+    if((earthAtmosphere || martianAtmosphere) && viewDistance>planetRadius*8.0){
         float closestDistance=-dot(viewOrigin,direction);
         if(closestDistance>planetRadius*2.0){
             // Move the integration origin just outside the atmosphere. At a
@@ -467,7 +655,7 @@ void main() {
         }
         finish = min(finish, geometryDistance);
     }
-    if(hitsGround)finish=min(finish,ground.x);
+    if(hitsGround && !martianAtmosphere)finish=min(finish,ground.x);
     if (finish <= start) {
         fragColor = vec4(background, source.a);
         return;
@@ -541,6 +729,7 @@ void main() {
         background=background*cloudT+mix(sheetLight,volume.rgb,volumeWeight);
         if(!waterReceiver)sourceEligibility*=cloudT;
     }
+)"+R"(
     // Adjacent rays must keep the same quadrature when viewing the bright limb.
     int samples=detailedScattering?24:12;
     int lightSamples=detailedScattering?8:4;
@@ -548,9 +737,11 @@ void main() {
     // Earth-like Rayleigh and aerosol scale heights, scaled with body radius.
     // Light-path extinction produces a warm low Sun; Mie forward scattering
     // supplies the circumsolar aureole without introducing an optical emitter.
-    vec3 betaRayleigh = vec3(37.0, 86.0, 210.0) / planetRadius;
-    vec3 betaMie = vec3(22.0) / planetRadius;
-    vec3 betaOzone = vec3(4.1, 12.0, .55) / planetRadius;
+    vec3 betaRayleigh,betaMie,betaOzone;
+    vec2 scaleHeight;
+    sunlightExtinction(planetRadius*auToKm,martianAtmosphere,betaRayleigh,betaMie,betaOzone,scaleHeight);
+    betaRayleigh/=planetRadius;betaMie/=planetRadius;betaOzone/=planetRadius;
+    float rayleighHeight=planetRadius*scaleHeight.x,aerosolHeight=planetRadius*scaleHeight.y;
     float betaMist=0.0,mistHalfAngle=0.0,mistRadiance=0.0;
     if(marineHazeLight.x>0.0){
         betaMist=19.0/planetRadius;
@@ -572,9 +763,9 @@ void main() {
         float interval=end-begin;
         vec3 samplePosition = origin + direction * ((begin+end)*.5);
         float altitude = max(length(samplePosition) - planetRadius, 0.0);
-        float density = exp(-altitude / (planetRadius * 0.00125));
-        float haze = exp(-altitude / (planetRadius * .000188));
-        float ozone = max(0.0,1.0-abs(altitude/planetRadius-.00392)/.00235);
+        float density = exp(-altitude / rayleighHeight);
+        float haze = exp(-altitude / aerosolHeight);
+        float ozone = max(0.0,1.0-abs(altitude/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
         vec3 sunDirection = normalize(lightPosition - planetCenter - samplePosition);
         vec2 shadow = sphereInterval(samplePosition, sunDirection, planetRadius);
         float illumination = shadow.x > 0.0 && shadow.y >= shadow.x ? 0.0 : 1.0;
@@ -596,9 +787,10 @@ void main() {
             for(int lightSample=0;lightSample<lightSamples;++lightSample){
                 float u=(float(lightSample)+.5)/float(lightSamples);
                 float h=max(0.0,length(samplePosition+sunDirection*(sunlightLength*u*u))-planetRadius);
-                float rd=exp(-h/(planetRadius*.00125)),md=exp(-h/(planetRadius*.000188));
-                float od=max(0.0,1.0-abs(h/planetRadius-.00392)/.00235);
-                sunlightDepth+=(betaRayleigh*rd+betaMie*md*1.1+betaOzone*od)*(sunlightLength*2.0*u/float(lightSamples));
+                float rd=exp(-h/rayleighHeight),md=exp(-h/aerosolHeight);
+                float od=max(0.0,1.0-abs(h/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
+                sunlightDepth+=(betaRayleigh*rd+betaMie*md*aerosolExtinction+betaOzone*od)
+                    *(sunlightLength*2.0*u/float(lightSamples));
             }
         }
         vec3 sunTransmission=exp(-sunlightDepth)*illumination;
@@ -613,7 +805,7 @@ void main() {
             // The droplets also scatter blue skylight into the marine layer.
             mistScattering=vec3(.88,1.04,1.43)*mistExtinction*mistRadiance*visibleDisk;
         }
-        vec3 extinction=betaRayleigh*density+betaMie*haze*1.1+betaOzone*ozone+mistExtinction;
+        vec3 extinction=betaRayleigh*density+betaMie*haze*aerosolExtinction+betaOzone*ozone+mistExtinction;
         vec3 segment=exp(-extinction*interval);
         float directionalMie=miePhase;
         float shaftWeight=shaftViewWeight*(1.0-smoothstep(2.2,shaftTop,altitude*auToKm))*smoothstep(.30,.47,cosine);
@@ -623,7 +815,11 @@ void main() {
             float direct=cloudSunlight(samplePosition,sunDirection);
             directionalMie*=mix(1.0,mix(.24,1.0,direct),shaftWeight);
         }
-        vec3 scatterCoefficient=betaRayleigh*density*rayleighPhase+betaMie*haze*directionalMie;
+        // Dust scatters warm light over most of the sky, with a cooler,
+        // narrow forward lobe close to the low Sun on Mars.
+        vec3 dustColor=martianAtmosphere
+            ?mix(vec3(1.0,.84,.69),vec3(.42,.82,1.75),smoothstep(.991,.9998,cosine)):vec3(1.0);
+        vec3 scatterCoefficient=betaRayleigh*density*rayleighPhase+betaMie*haze*directionalMie*dustColor;
         vec3 single=(scatterCoefficient*sunTransmission*.30+mistScattering)/max(extinction,vec3(1e-10));
         // Bounded second-order approximation brightens the lower blue sky.
         vec3 multiple=vec3(.055,.095,.16)*(1.0-exp(-density*.6))*(.03+.97*illumination);
@@ -668,7 +864,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
                         const glm::dvec3& center, double radius, bool logarithmicDepth,
                         const glm::vec3& lightPosition,bool earthClouds,double seconds,const glm::dmat3& rotation,bool oceanReflections,float waterSpecularScale,
                         const PlanetWeather::State* weather,glm::vec2 marineHazeLight,bool captureDiskForeground,bool renderAir,
-                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity) const {
+                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity,const GiantAtmosphere::Profile* giant) const {
 #ifdef RENDER_ENGINE_DX12
     oceanReflections = oceanReflections && NativeDX12::ScreenSpaceReflectionsEnabled();
 #endif
@@ -722,7 +918,28 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glUniform3fv(glGetUniformLocation(program, "lightPosition"), 1, glm::value_ptr(lightPosition));
     glUniform2f(glGetUniformLocation(program, "marineHazeLight"), marineHazeLight.x, marineHazeLight.y);
     glUniform1f(glGetUniformLocation(program, "planetRadius"), static_cast<float>(radius));
-    glUniform1i(glGetUniformLocation(program, "earthAtmosphere"), scattering!=Scattering::Standard);
+    glUniform1i(glGetUniformLocation(program,"martianAtmosphere"),scattering==Scattering::Mars);
+    glUniform1i(glGetUniformLocation(program,"surfaceSunModel"),renderAir?SurfaceSunModel(scattering):0);
+    glUniform1i(glGetUniformLocation(program,"saturnAurora"),giant==&GiantAtmosphere::saturn);
+    glUniform1f(glGetUniformLocation(program,"auroraFlattening"),
+        giant?static_cast<float>(giant->FlatteningScale()):1.f);
+    if(giant){
+        glUniform1f(glGetUniformLocation(program,"giantDepthScale"),static_cast<float>(giant->depthScale));
+        glUniform1f(glGetUniformLocation(program,"giantVolumeWeight"),
+            GiantAtmosphere::VolumeWeight(*giant,GiantAtmosphere::AltitudeKm(*giant,camera-center,rotation[1])));
+        const auto wind=[&](double speedKmPerSecond){
+            return static_cast<float>(std::remainder(seconds*speedKmPerSecond/giant->equatorialKm,6.283185307179586));
+        };
+        glUniform3f(glGetUniformLocation(program,"giantWindPhase"),wind(giant->windKmPerSecond.x),
+            wind(giant->windKmPerSecond.y),wind(giant->windKmPerSecond.z));
+        glUniform3fv(glGetUniformLocation(program,"giantGas"),1,glm::value_ptr(giant->gas));
+        glUniform3fv(glGetUniformLocation(program,"giantHaze"),1,glm::value_ptr(giant->haze));
+        glUniform3fv(glGetUniformLocation(program,"giantUpperDeck"),1,glm::value_ptr(giant->upperDeck));
+        glUniform3fv(glGetUniformLocation(program,"giantMiddleDeck"),1,glm::value_ptr(giant->middleDeck));
+        glUniform3fv(glGetUniformLocation(program,"giantLowerDeck"),1,glm::value_ptr(giant->lowerDeck));
+    }
+    glUniform1i(glGetUniformLocation(program, "earthAtmosphere"),
+        scattering==Scattering::Earth || scattering==Scattering::DetailedEarth);
     glUniform1i(glGetUniformLocation(program, "detailedScattering"), scattering==Scattering::DetailedEarth);
     glUniform1f(glGetUniformLocation(program,"depthBelowWater"),depthBelowWater);
     glUniform1i(glGetUniformLocation(program,"earthClouds"),earthClouds);
@@ -748,7 +965,6 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     if(!reflectionCapture && amount>.012f){
         const auto lightning=glm::vec3(rotation*glm::dvec3(conditions.bolt));
         glUniform3fv(glGetUniformLocation(program,"lightningOffset"),1,glm::value_ptr(lightning));
-        if(conditions.thunderTime>=0)thunderTime=conditions.thunderTime;
     }
     glUniform1i(glGetUniformLocation(program, "scene"), 0);
     glUniform1i(glGetUniformLocation(program, "sceneDepth"), 1);

@@ -132,7 +132,11 @@ uniform vec3 redTca;
 uniform vec3 blueTca;
 uniform vec3 vignetting;
 uniform vec2 sensorScale;
+uniform vec2 captureSlope;
 uniform float exposureGain;
+uniform float diffractionSigma;
+uniform bool fixedInstrument;
+uniform bool geometricVignetting;
 
 float undoTca(float distorted, vec3 terms) {
     float radius = distorted;
@@ -174,6 +178,14 @@ void main() {
         return;
     }
     vec3 color=gradedScene(uv,0.0);
+    if(diffractionSigma>.18){
+        // Unit-sum approximation to the visible-light diffraction core.
+        vec2 stepSize=texel*diffractionSigma*1.82574;
+        color=color*.4+.15*(textureLod(scene,uv+vec2(stepSize.x,0),0).rgb
+            +textureLod(scene,uv-vec2(stepSize.x,0),0).rgb
+            +textureLod(scene,uv+vec2(0,stepSize.y),0).rgb
+            +textureLod(scene,uv-vec2(0,stepSize.y),0).rgb);
+    }
     if(radius>0.00001 && (any(notEqual(redTca,vec3(0,0,1))) || any(notEqual(blueTca,vec3(0,0,1))))){
         float redScale=undoDistortion(undoTca(radius,redTca))/radius;
         float blueScale=undoDistortion(undoTca(radius,blueTca))/radius;
@@ -192,7 +204,12 @@ void main() {
     float vignetteRadiusSquared = radius * radius / 3.25;
     color *= max(0.01, 1.0 + vignetteRadiusSquared * (vignetting.x
         + vignetteRadiusSquared * (vignetting.y + vignetteRadiusSquared * vignetting.z)));
-    color+=texture(bloom,uv).rgb;
+    if(geometricVignetting){
+        vec2 slope=mapped*captureSlope;
+        float cosineSquared=1.0/(1.0+dot(slope,slope));
+        color*=cosineSquared*cosineSquared;
+    }
+    if(!fixedInstrument)color+=texture(bloom,uv).rgb;
     vec3 opticalLight=vec3(0);
     // Analytic optical signatures, not measured coating/internal reflection data.
     if(profile>0 && flareStrength>0) {
@@ -679,14 +696,17 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         return;
     int viewport[4];
     glGetIntegerv(GL_VIEWPORT, viewport);
-    const bool adaptive=!hdrMode && autoExposure;
+    const bool instrument=LensCalibration::IsInstrument(profile);
+    const bool hubble=profile==LensCalibration::hubbleProfile;
+    const bool adaptive=UsesAutoExposure(profile,hdrMode);
+    if(hubble)flareStrength=0;
     const auto diskRadius=1.5f*blackHoleHint.z*glm::vec2(float(viewport[3])/viewport[2],1);
     const auto diskCenter=glm::vec2(blackHoleHint);
     const bool diskVisible=blackHoleVisibility && blackHoleHint.z>0 &&
         glm::all(glm::greaterThan(diskCenter+diskRadius,glm::vec2(0))) &&
         glm::all(glm::lessThan(diskCenter-diskRadius,glm::vec2(1)));
     const auto diskHint=diskVisible?blackHoleHint:glm::vec3(-1,-1,0);
-    const bool gradeDisk=hdrMode && diskVisible;
+    const bool gradeDisk=hdrMode && diskVisible && !instrument;
     glActiveTexture(GL_TEXTURE0);
     if (!reuseScene || !resolvedScene)
     {
@@ -734,7 +754,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         exposureMeter.Update(resolvedScene,stellarHint,realSeconds,diskHint,reuseScene,adaptive,
             atmosphereMetering,marineMetering);
     else if(!gradeDisk)exposureMeter.Reset();
-    PrepareBloom(source,hdrMode);
+    if(!instrument)PrepareBloom(source,hdrMode);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);
     if (profile > 0 && flareStrength > 0 && (flareInput!=source || flareStellarHint!=stellarHint))
     {
@@ -756,7 +776,8 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
     glUseProgram(program);
-    glUniform3fv(glGetUniformLocation(program,"stellarHint"),1,glm::value_ptr(stellarHint));
+    const auto gradeHint=instrument?glm::vec3(-1,-1,0):stellarHint;
+    glUniform3fv(glGetUniformLocation(program,"stellarHint"),1,glm::value_ptr(gradeHint));
     glUniform1i(glGetUniformLocation(program, "scene"), 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, flareTexture);
@@ -786,10 +807,14 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glUniform3fv(glGetUniformLocation(program, "blueTca"), 1, glm::value_ptr(lens.blueTca));
     glUniform3fv(glGetUniformLocation(program, "vignetting"), 1, glm::value_ptr(lens.vignetting));
     const float aspect = static_cast<float>(width) / height;
-    const float zoom =
-        std::tan(glm::radians(fieldOfView * 0.5f)) / std::tan(glm::radians(FieldOfView(profile, aspect) * 0.5f));
+    const float tangent=std::tan(glm::radians(fieldOfView*.5f));
+    const float zoom=tangent/std::tan(glm::radians(FieldOfView(profile,aspect)*.5f));
     glUniform2f(glGetUniformLocation(program, "sensorScale"), 1.5f * zoom, 1.5f * zoom / aspect);
-    glUniform1f(glGetUniformLocation(program, "exposureGain"), std::exp2(exposureEv));
+    glUniform2f(glGetUniformLocation(program,"captureSlope"),tangent*aspect,tangent);
+    glUniform1i(glGetUniformLocation(program,"geometricVignetting"),instrument && !hubble && lens.vignetting==glm::vec3(0));
+    glUniform1i(glGetUniformLocation(program,"fixedInstrument"),instrument);
+    glUniform1f(glGetUniformLocation(program,"diffractionSigma"),hubble?LensCalibration::HubbleBlurPixels(fieldOfView,resolvedExtent.y):0.f);
+    glUniform1f(glGetUniformLocation(program, "exposureGain"), LensCalibration::ExposureGain(profile,exposureEv));
     glUniform1i(glGetUniformLocation(program, "hdrMode"), hdrMode);
     glUniform2f(glGetUniformLocation(program, "texel"), 1.f/resolvedExtent.x, 1.f/resolvedExtent.y);
     glDisable(GL_DEPTH_TEST);

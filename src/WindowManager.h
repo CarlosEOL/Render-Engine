@@ -43,6 +43,7 @@ public:
     void Update(float&);
     bool isClosed();
     void ReleaseGraphics();
+    void StartEnvironmentalAudio() { environmentAudio.Start(); }
     double GetSimulationTime() const { return simulationTime; }
     int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
     bool RunRenderChecks(const std::string& directory, bool uiOnly = false, bool galaxyOnly = false, bool lensingOnly = false, bool wormholeOnly = false,
@@ -102,6 +103,7 @@ private:
     void SetGalaxyMagnitudeLimit(float value);
     double CameraMagnification() const;
     float EffectiveMagnitudeLimit() const;
+    float EffectiveGalaxyMagnitudeLimit() const;
     void SyncCameraMagnitude();
     void RenderSpeedToast();
     void ApplyVisionProfile(int profile);
@@ -183,10 +185,17 @@ private:
     void* nativeDlssMenu = nullptr;
     static constexpr int WeatherMenuCommand = 1380;
     static constexpr int RayTracingMenuCommand = 1381;
+    static constexpr int EnvironmentalAudioMenuCommand = 1382;
+    void UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu={});
+    PlanetAudio::Player environmentAudio;
+    bool environmentAudioEnabled=true;
+    float audioSampleElapsed=.08f;
+    glm::vec3 audioVelocity{0};
+    double lastAudioTime=0;
     bool weatherEnabled = true;
     CameraOptics optics;
     bool opticsReady = false;
-    int visionProfile = 0;
+    int visionProfile = LensCalibration::defaultProfile;
     float lensAspect = static_cast<float>(WIDTH) / HEIGHT;
     float exposureEv = 0.0f;
     float limitingMagnitude=7;
@@ -228,7 +237,7 @@ private:
     bool mouseCaptured = false;
     bool zoomDragging = false;
     double cameraSpeed = 1.0;
-    float fieldOfView = 45.0f;
+    float fieldOfView = LensCalibration::FieldOfView(LensCalibration::defaultProfile,float(WIDTH)/HEIGHT);
     double simulationTime = 0.0;
     double localTime = 0.0;
     bool simulationPlaying = false;

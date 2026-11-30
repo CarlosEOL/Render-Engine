@@ -32,7 +32,7 @@ cbuffer View : register(b0) {
     uint4 region;        // Left, top, width, height
     uint4 options;       // Depth/sky flags, underwater, reflection, refraction
     float4 sky;          // Local zenith and atmospheric contribution
-    uint4 lighting;      // Area emitter count and whether a weather flash is active
+    uint4 lighting;      // Area emitter count, weather flash, dry pack ice
     AreaLight emitters[12];
     AreaLight weatherLight;
 };
@@ -96,14 +96,6 @@ float3 Normal(Hit hit, float3 incident) {
 
 float4 Project(float3 location) {
     return mul(projection, float4(eyeScale.xyz + location / eyeScale.w, 1));
-}
-
-float Depth(float3 location, float4 clip) {
-    if ((options.x & 1) != 0) {
-        const float au = length(location) / 149597870700.0;
-        return log2(1 + au * 1e12) / log2(1 + 20000.0 * 1e12);
-    }
-    return clip.z / clip.w * .5 + .5;
 }
 
 float RasterDistance(float depth, float3 direction) {
@@ -182,13 +174,15 @@ float3 Radiance(Hit hit, float3 origin, float3 direction) {
     uint2 pixel;
     // The bottom is absent from the above-water raster. Its projected depth
     // can round to the same value as a different surface at long distances.
-    if (material.kind != Bottom && Lookup(clip, pixel) &&
-        abs(rasterDepth[pixel] - Depth(location, clip)) < .00002) {
+    if (material.kind != Bottom && Lookup(clip, pixel)) {
         const float4 sampleColor = rasterColor[pixel];
         if (sampleColor.a < .049 || sampleColor.a > .405) {
+            const float range = length(location);
+            const float error = abs(RasterDistance(rasterDepth[pixel],location/max(.001,range))-range);
+            const float agreement = 1-smoothstep(max(.025,range*.000035),max(.10,range*.00015),error);
             const float2 uv = clip.xy/clip.w*.5+.5;
             const float2 edge = min(uv,1-uv);
-            return lerp(approximate,sampleColor.rgb,smoothstep(0,.055,min(edge.x,edge.y)));
+            return lerp(approximate,sampleColor.rgb,agreement*smoothstep(0,.055,min(edge.x,edge.y)));
         }
     }
     return approximate;
@@ -262,6 +256,7 @@ float3 ReconstructReflection(uint2 pixel, float3 normal, bool water) {
     const float3 fallback = water ? WaterEnvironment(direction) : Environment(direction);
     if (center.a == -1) return fallback;
     const float depth = rasterDepth[pixel];
+    const float wet = water ? waterNormal[pixel].a : 0;
     float4 combined = 0;
     float referenceHit = -2;
     [unroll] for (int y = -1; y <= 1; ++y) {
@@ -271,14 +266,16 @@ float3 ReconstructReflection(uint2 pixel, float3 normal, bool water) {
             if (any(neighbor < int2(region.xy)) || any(neighbor >= int2(region.xy + region.zw))) continue;
             const float4 candidate = reflectionSamples[neighbor];
             const float4 guide = reflectionGuide[neighbor];
+            const float wetDifference = water ? abs(wet-waterNormal[neighbor].a) : 0;
             if (candidate.a < -1 || (water ? guide.a >= 0 : guide.a <= 0) ||
-                abs(rasterDepth[neighbor]-depth) > .0016 || dot(guide.xyz,normal) < .88) continue;
+                wetDifference > .3 || abs(rasterDepth[neighbor]-depth) > .0016 || dot(guide.xyz,normal) < .88) continue;
             if (!water) {
                 if (referenceHit < -1) referenceHit = candidate.a;
                 if ((candidate.a < 0) != (referenceHit < 0)) continue;
             }
             const float weight = exp(-abs(rasterDepth[neighbor]-depth)*2400)
                 * pow(saturate(dot(guide.xyz,normal)),16)
+                * (1-smoothstep(.06,.30,wetDifference))
                 * (water || candidate.a < 0 ? 1 : exp(-abs(candidate.a-referenceHit)/max(2.0,referenceHit*.15)));
             combined += float4(water && candidate.a < 0 ? fallback : candidate.rgb,1) * weight;
         }
@@ -309,19 +306,22 @@ void main(uint3 id : SV_DispatchThreadID) {
         const bool waterTag = original.a >= .049 && original.a <= .405;
         const float4 wave = waterTag ? waterNormal[pixel] : 0;
         const bool rasterWater = wave.a > 0;
+        const float rasterRange = RasterDistance(rasterZ,direction);
+        const float primarySlack = max(.08,abs(rasterRange)*.00017);
         Hit surface;
+        surface.distance = -1;
+        surface.geometry = surface.primitive = 0;
         if (rasterWater) {
             // The raster pass already resolved the wave and its exact wet
             // coverage. Avoid selecting a second surface at the shoreline.
-            surface.distance = RasterDistance(rasterZ,direction);
-            surface.geometry = surface.primitive = 0;
-        } else {
-            surface = Trace(0, direction, lightRange.w, Primary);
+            surface.distance = rasterRange;
+        } else if (rasterRange > .015 && rasterRange < lightRange.w + primarySlack) {
+            surface = Trace(0, direction, min(lightRange.w,rasterRange+primarySlack), Primary);
         }
         if (surface.distance >= 0) {
             const float3 location = direction * surface.distance;
-            const float depthError = abs(rasterZ - Depth(location, Project(location)));
-            const float agreement = rasterWater ? 1 : 1 - smoothstep(.000002,.000012,depthError);
+            const float depthError = abs(rasterRange-surface.distance);
+            const float agreement = rasterWater ? 1 : 1-smoothstep(primarySlack*.25,primarySlack,depthError);
             const float geometryInfluence = 1 - smoothstep(lightRange.w*.8,lightRange.w,surface.distance);
             const float influence = agreement * (rasterWater ? 1 : geometryInfluence);
             if (influence > 0) {
@@ -343,10 +343,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                     const Hit occluder = Trace(exterior, lightRange.xyz, lightRange.w, Shadow);
                     if (occluder.distance >= 0) {
                         const float shadow = water ? smoothstep(.035,.10,dot(geometryNormal,lightRange.xyz)) : 1;
-                        color *= 1 - .62*shadow*geometryInfluence;
+                        color *= 1 - .62*shadow*geometryInfluence*(water ? waterCoverage : 1);
                     }
                 }
-                if (!water && !glass) {
+                // The clear view over solid pack ice is lit by the sky and
+                // direct sunlight. Keep local emitter and shadow rays active.
+                if (!water && !glass && (lighting.z == 0 || material.kind != Surface)) {
                     const float3 tangent = normalize(cross(abs(normal.y) < .96 ? float3(0,1,0) : float3(1,0,0), normal));
                     const float3 bitangent = cross(normal, tangent);
                     const float3 first = normalize(normal + tangent * .58 + bitangent * .67);
@@ -365,10 +367,22 @@ void main(uint3 id : SV_DispatchThreadID) {
                     const float3 bent = refract(direction, normal, water ? 1.0 / 1.333 : 1.0 / 1.5);
                     const Hit through = Trace(interior, bent, water ? 110.0 : lightRange.w, Transmitted);
                     if (through.distance >= 0) {
+                        float trust = 1;
+                        const float encodedDepth = length(wave.xyz);
+                        if (rasterWater && encodedDepth > 1.5) {
+                            // Fade mismatched submerged geometry into the
+                            // filtered raster refraction at wet/dry edges.
+                            const float mappedDepth = clamp((encodedDepth-2)*110,0,110);
+                            const float hitDepth = -dot(interior + bent*through.distance-location,geometryNormal);
+                            const float error = abs(mappedDepth-hitDepth);
+                            trust = smoothstep(.5,3.5,mappedDepth)
+                                * (1-smoothstep(.22+mappedDepth*.10,.85+mappedDepth*.40,error))
+                                * smoothstep(.55,.99,waterCoverage);
+                        }
                         const float3 absorption = water ? exp(-through.distance * float3(.18, .067, .036)) : float3(.92, .96, .99);
                         const float3 light = Radiance(through, interior, bent);
                         color = lerp(color, light * absorption + color * (1 - absorption),
-                            (1 - fresnel) * geometryInfluence * (water ? .86 * waterCoverage : .96));
+                            (1 - fresnel) * geometryInfluence * (water ? .86 * waterCoverage : .96)*trust);
                     }
                 }
                 if (options.z != 0 && (water || glass || f0 > .001)) {
@@ -404,7 +418,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         if(lighting.x+lighting.y != 0 && options.y == 0){
-            const float distance = RasterDistance(rasterZ,direction);
+            const float distance = rasterRange;
             const bool matched = !rasterWater && surface.distance>=0 &&
                 abs(surface.distance-distance)<max(.08,distance*.0005);
             float3 normal = 0;

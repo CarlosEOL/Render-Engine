@@ -46,6 +46,14 @@ copy /Y "$(ProjectDir)assets\earth\earth-relief.png" "$(OutDir)assets\earth\eart
 copy /Y "$(ProjectDir)assets\earth\elevation-*.bin" "$(OutDir)assets\earth\" &gt;nul
 copy /Y "$(ProjectDir)assets\earth\earth-color.jpg" "$(OutDir)assets\earth\earth-color.jpg" &gt;nul
 copy /Y "$(ProjectDir)assets\earth\CREDITS.md" "$(OutDir)assets\earth\CREDITS.md" &gt;nul
+if not exist "$(OutDir)assets\saturn" mkdir "$(OutDir)assets\saturn"
+copy /Y "$(ProjectDir)assets\saturn\cassini-clouds.png" "$(OutDir)assets\saturn\cassini-clouds.png" &gt;nul
+copy /Y "$(ProjectDir)assets\saturn\ring-opacity.png" "$(OutDir)assets\saturn\ring-opacity.png" &gt;nul
+copy /Y "$(ProjectDir)assets\saturn\CREDITS.md" "$(OutDir)assets\saturn\CREDITS.md" &gt;nul
+if not exist "$(OutDir)assets\mars" mkdir "$(OutDir)assets\mars"
+copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(OutDir)assets\mars\viking-color.jpg" &gt;nul
+copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(OutDir)assets\mars\mola-elevation.png" &gt;nul
+copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(OutDir)assets\mars\CREDITS.md" &gt;nul
 if not exist "$(OutDir)assets\nyc" mkdir "$(OutDir)assets\nyc"
 copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(OutDir)assets\nyc\city.bin" &gt;nul
 copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(OutDir)assets\nyc\relief.png" &gt;nul

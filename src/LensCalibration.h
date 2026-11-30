@@ -6,9 +6,12 @@
 // License: https://creativecommons.org/licenses/by-sa/3.0/
 #pragma once
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <cmath>
 
 namespace LensCalibration {
+    inline constexpr int hubbleProfile=7;
+    inline constexpr int defaultProfile=hubbleProfile;
     struct Profile {
         const char* name;
         float focalLength;
@@ -17,22 +20,52 @@ namespace LensCalibration {
         glm::vec3 redTca; // b, c, v
         glm::vec3 blueTca;
         glm::vec3 vignetting;
+        float fNumber=0;
+        float exposureSeconds=0;
     };
     inline const Profile profiles[] = {
         {"Free camera", 0, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0}},
         {"Human vision approximation", 0, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0}},
-        {"Canon EF 50mm f/1.2L", 50, 2, {0.00476f,-0.01688f,0.00748f}, {0,0,1}, {0,0,1}, {0,0,0}},
-        {"Nikkor 14-24mm at 14mm", 14, 1, {-0.01343f,0,0}, {0.0000628f,0,1.0001266f}, {-0.0000429f,0,1.0001134f}, {0,0,0}},
-        {"ZEISS Otus 85mm f/1.4", 85, 1, {0.001793f,0,0}, {0,0,1}, {0,0,1}, {0,0,0}},
-        {"Ideal 200mm telephoto", 200, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0}},
+        {"Canon EF 50mm f/1.2L", 50, 2, {0.00476f,-0.01688f,0.00748f}, {0,0,1}, {0,0,1}, {0,0,0},1.2f,1.f/60},
+        {"Nikkor 14-24mm at 14mm", 14, 1, {-0.01343f,0,0}, {0.0000628f,0,1.0001266f}, {-0.0000429f,0,1.0001134f}, {0,0,0},2.8f,1.f/60},
+        {"ZEISS Otus 85mm f/1.4", 85, 1, {0.001793f,0,0}, {0,0,1}, {0,0,1}, {0,0,0},1.4f,1.f/60},
+        {"Ideal 200mm f/4 telephoto", 200, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0},4.f,1.f/60},
         // Distagon vignetting measured at f/2, focus distance 1000 m.
-        {"ZEISS Distagon 35mm f/2", 35, 2, {0.00786f,-0.02862f,0.01911f}, {0,0,1.0001515f}, {0,0,1.0001430f}, {-1.9515f,2.1666f,-0.9851f}}
+        {"ZEISS Distagon 35mm f/2", 35, 2, {0.00786f,-0.02862f,0.01911f}, {0,0,1.0001515f}, {0,0,1.0001430f}, {-1.9515f,2.1666f,-0.9851f},2.f,1.f/60},
+        // STScI WFC3 Instrument Handbook: visible-light UVIS, f/31 and 162 arcsec wide.
+        {"Hubble WFC3 / UVIS", 74400, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0},31.f,2.f}
     };
+    inline constexpr int profileCount=sizeof(profiles)/sizeof(profiles[0]);
+    inline bool IsInstrument(int profile){return profiles[profile].fNumber>0;}
+    inline float ExposureSeconds(int profile,float ev){return profiles[profile].exposureSeconds*std::exp2(ev);}
+    inline float ExposureGain(int profile,float ev){
+        if(!IsInstrument(profile))return std::exp2(ev);
+        // Relative irradiance and integration, referenced to f/2.8 at 1/60 s.
+        const float aperture=2.8f/profiles[profile].fNumber;
+        return 60.f*ExposureSeconds(profile,ev)*aperture*aperture;
+    }
+    inline float InstrumentMagnitudeLimit(int profile,float catalogueLimit,float ev){
+        const auto& lens=profiles[profile];
+        const float pupil=lens.focalLength/lens.fNumber;
+        const float relativePupil=pupil/(50.f/2.8f);
+        // Approximate background-limited detection. The signal threshold
+        // improves with the square root of collecting area times exposure.
+        const float areaTime=relativePupil*relativePupil*60.f*ExposureSeconds(profile,ev);
+        return glm::clamp(catalogueLimit+1.25f*std::log10(areaTime),-2.f,30.f);
+    }
     inline float FieldOfView(int profile,float aspect){
         if(profile==0)return 45.f;
         if(profile==1)return glm::degrees(2.f*std::atan(std::tan(glm::radians(50.f))/aspect));
+        if(profile==hubbleProfile)
+            return glm::degrees(2.f*std::atan(std::tan(glm::radians(81.f/3600.f))/std::max(1.f,aspect)));
         const auto& lens=profiles[profile];
         const float focal=lens.focalLength*(lens.distortionModel==2?1.f-lens.distortion.x-lens.distortion.y-lens.distortion.z:1.f);
         return glm::degrees(2.f*std::atan(18.f/(focal*aspect)));
+    }
+    inline float HubbleBlurPixels(float verticalFov,int height){
+        constexpr float mirrorMetres=2.4f,wavelengthMetres=550e-9f;
+        const float diffraction=(1.028f/2.355f)*wavelengthMetres/mirrorMetres;
+        const float pixelIntegration=glm::radians(.04f/3600.f)/std::sqrt(12.f);
+        return std::hypot(diffraction,pixelIntegration)*height/(2.f*std::tan(glm::radians(verticalFov*.5f)));
     }
 }

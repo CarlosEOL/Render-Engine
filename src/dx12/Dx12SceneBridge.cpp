@@ -2267,6 +2267,7 @@ void SetRayMaterial(RayMaterial material, bool only) {
 }
 bool ResolveRayScene(unsigned environment) { return bridge && C().FinishRays(environment); }
 unsigned long long RayPassCount() { return C().rays.PassCount(); }
+unsigned long long PackIceRayPassCount() { return C().rays.PackIcePassCount(); }
 unsigned RayGeometryCount(RayKind kind) { return C().rays.GeometryCount(kind); }
 RayCoverage InspectRayCoverage(std::vector<float>* environmentLuminance) {
   auto& scene = C();

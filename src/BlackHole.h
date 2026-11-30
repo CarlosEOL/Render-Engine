@@ -1,4 +1,5 @@
 #pragma once
+#include "PlanetAudio.h"
 
 #include <glm/mat4x4.hpp>
 #include <array>
@@ -49,8 +50,13 @@ public:
     void SetOceanReflectionsEnabled(bool enabled) { oceanReflectionsEnabled=enabled; }
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
-    double LocalThunder() const { return atmosphere.LocalThunder(); }
+    PlanetAudio::Environment LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
+        const glm::vec3& listenerRight,const glm::vec3& listenerVelocity={}) const;
     void SetGalaxyAutoExposure(bool enabled){if(galaxies.SetAutoExposure(enabled))skyCubeDirty=true;}
+    void SetInstrumentSky(bool enabled){
+        if(instrumentSky==enabled)return;
+        instrumentSky=enabled;skyCubeDirty=true;
+    }
     unsigned int LensingSourceDepthTexture() const { return cameraLensCopy.depth; }
     unsigned int WormholeSky(double seconds=0) const;
     static glm::dvec3 GargantuaWormholePosition(double seconds);
@@ -221,6 +227,7 @@ private:
     StellarActivity stellarActivity;
     GalaxyBackground galaxies;
     MilkyWaySky milkyWay;
+    bool instrumentSky=false;
     KerrWormhole gargantuaWormhole;
     unsigned int solarWormholeSky=0;
     mutable WormholeSkyCache wormholeSkyCache;

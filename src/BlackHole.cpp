@@ -1276,6 +1276,39 @@ PlanetWeather::State BlackHole::MillerWeather(double seconds) const {
         weatherEnabled?weatherWindScale:0,weatherEnabled?weatherStormScale:0);
 }
 
+PlanetAudio::Environment BlackHole::LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
+        const glm::vec3& listenerRight,const glm::vec3& listenerVelocity) const {
+    using PlanetAudio::Terrain;
+    constexpr Terrain terrain[]{Terrain::Ocean,Terrain::Ice,Terrain::Desert};
+    for(int planet=0;planet<3;++planet){
+        const auto centre=PlanetPosition(seconds,planet);
+        const auto delta=camera-centre;
+        const double distance=glm::length(delta);
+        const float altitude=static_cast<float>((distance-bodies[planet].radius)*Astronomy::metresPerAu);
+        if(distance<=0 || altitude>80000)continue;
+        const auto rotation=PlanetRotationDouble(seconds,planet);
+        const auto radial=delta/distance;
+        const auto local=glm::transpose(rotation)*radial;
+        const float height=planet==0?altitude:static_cast<float>((distance-PlanetLandingRadius(local,planet)
+            +Astronomy::observerClearanceAu)*Astronomy::metresPerAu);
+        auto weather=MillerWeather(seconds);
+        if(planet!=0){
+            PlanetWeather::Profile profile;
+            profile.seed=4417+planet*271;
+            profile.wind=planet==1?18.f:12.f;
+            profile.temperature=planet==1?145.f:322.f;
+            profile.radiusMetres=bodies[planet].radius*Astronomy::metresPerAu;
+            profile.atmosphere=true;
+            profile.waterCycle=false;
+            weather=PlanetWeather::Make(profile,seconds,weatherEnabled?weatherWindScale:0,0);
+        }
+        const float daylight=glm::smoothstep(-.15f,.23f,static_cast<float>(glm::dot(radial,glm::normalize(-centre))));
+        return PlanetAudio::Sample(terrain[planet],weather,rotation,radial,altitude,height,
+            planet==0?waterDepth:0.f,planet==0?1.f:0.f,daylight,listenerRight,seconds,listenerVelocity);
+    }
+    return {};
+}
+
 double BlackHole::PlanetSurfaceRadius(const glm::vec3& worldDirection, double seconds, int planet) const {
     const auto direction=glm::vec3(glm::transpose(PlanetRotationDouble(seconds,planet))*glm::dvec3(worldDirection));
     const float phase = static_cast<float>(std::remainder(seconds, glm::two_pi<double>()));
@@ -1289,7 +1322,6 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                       const glm::vec3& physicalObserverBeta,bool physicalObserver,bool captureDiskForeground,
                       float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky) const {
     atmosphere.ResetDiskForeground();
-    if(!captureReflectionSky)atmosphere.ResetLocalThunder();
     if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin)>1))BuildSkyCube();
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
     const glm::mat4 identity(1.0f);
@@ -1689,7 +1721,10 @@ void BlackHole::UploadStream(const glm::dvec3& camera) const {
 
 void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons,double seconds,const glm::dvec3& detector,bool includeLocal,float starPointSize) const {
     if(includeLocal)UploadStream(camera);
-    if(!photons)milkyWay.Render(vp,camera);
+    // Local diffuse-sky radiance relative to the scenic free-camera grade.
+    // Apply the fixed calibration before shutter gain so long exposures still
+    // collect faint sky light.
+    if(!photons)milkyWay.Render(vp,camera,instrumentSky?1.f/256.f:1.f);
     if(!photons)galaxies.Render(vp,camera,galaxyMagnitudeLimit,includeLocal);
     const bool blend=glIsEnabled(GL_BLEND);GLint src,dst,srcA,dstA;
     glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);

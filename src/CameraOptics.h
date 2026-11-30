@@ -2,6 +2,7 @@
 #include <glm/glm.hpp>
 #include <array>
 #include "ExposureMeter.h"
+#include "LensCalibration.h"
 
 class CameraOptics
 {
@@ -11,7 +12,9 @@ class CameraOptics
     void Render(int profile, float fieldOfView, float exposureEv, bool hdrMode, float flareStrength = .45f,
                 bool reuseScene = false, float realSeconds = 1.0f/60) const;
     void SetAutoExposure(bool value) { autoExposure = value; exposureMeter.Reset(); }
-    bool IsAutoExposure() const { return autoExposure; }
+    bool UsesAutoExposure(int profile,bool hdrMode) const {
+        return !hdrMode && autoExposure && !LensCalibration::IsInstrument(profile);
+    }
     void SetAtmosphereMetering(float weight) { atmosphereMetering = weight; }
     void SetMarineMetering(float weight) { marineMetering = weight; }
     void SetReferenceGlare(bool value) { referenceGlare = value; }

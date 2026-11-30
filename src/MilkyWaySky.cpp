@@ -153,6 +153,7 @@ uniform mat3 worldToGalactic;
 uniform sampler2D milkyWay;
 uniform sampler2D previousMilkyWay;
 uniform float cacheBlend;
+uniform float diffuseGain;
 uniform bool currentPreview,previousPreview;
 uniform vec3 cameraKpc;
 )")+MilkyWayModel::ShaderFunctions()+appearance+R"(
@@ -192,7 +193,7 @@ void main(){
    light+=fine*.8*weight/max(abs(ray.y),.12);
   }
  }
- color=vec4(max(light,vec3(0)),0);
+ color=vec4(max(light,vec3(0))*mix(diffuseGain,1.0,exteriorWeight),0);
 }
 )";
     bakeProgram=compileShaderProgram(vertex,bake.c_str());
@@ -284,7 +285,7 @@ float MilkyWaySky::BlendFraction() const {
     const float t=blending?glm::clamp(static_cast<float>((glfwGetTime()-lastBake)/fadeSeconds),0.f,1.f):1.f;
     return t*t*t*(t*(6*t-15)+10);
 }
-void MilkyWaySky::Render(const glm::mat4& vp,const glm::dvec3& camera) const {
+void MilkyWaySky::Render(const glm::mat4& vp,const glm::dvec3& camera,float diffuseGain) const {
     if(!displayProgram)return;
     const bool depth=glIsEnabled(GL_DEPTH_TEST)==GL_TRUE,blend=glIsEnabled(GL_BLEND)==GL_TRUE;
     GLboolean depthMask;glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
@@ -307,6 +308,7 @@ void MilkyWaySky::Render(const glm::mat4& vp,const glm::dvec3& camera) const {
     glUniform1i(glGetUniformLocation(displayProgram,"previousMilkyWay"),2);
     lastDrawBlend=BlendFraction();
     glUniform1f(glGetUniformLocation(displayProgram,"cacheBlend"),lastDrawBlend);
+    glUniform1f(glGetUniformLocation(displayProgram,"diffuseGain"),diffuseGain);
     glUniform1i(glGetUniformLocation(displayProgram,"currentPreview"),bakedMoving);
     glUniform1i(glGetUniformLocation(displayProgram,"previousPreview"),blending?previousMoving:bakedMoving);
     const auto local=glm::vec3(MilkyWayModel::ToModelKpc(camera));

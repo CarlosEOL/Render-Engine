@@ -28,6 +28,7 @@ struct RayView {
     bool logarithmic = true, underwater = false, reflection = true, refraction = true;
     glm::vec4 sky{0.f};
     bool marineWater = false;
+    bool isolatedPackIce = false;
 };
 // Positions, source area, and falloff are in camera-relative metres.
 struct RayAreaLight {
@@ -46,6 +47,7 @@ void SetRayWeatherLight(const RayAreaLight& light);
 void SetRayMaterial(RayMaterial material, bool only = false);
 bool ResolveRayScene(unsigned environment = 0);
 unsigned long long RayPassCount();
+unsigned long long PackIceRayPassCount();
 unsigned RayGeometryCount(RayKind kind);
 struct RayCoverage {
     unsigned receivers = 0, sampled = 0, reflectedHits = 0, waterNormals = 0;

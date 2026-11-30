@@ -121,7 +121,7 @@ void StarSystem::LoadSolarSystem()
          76,
          true,
          true,
-         {.32, .68, .73}},
+         {.43, .66, .67}},
         {"Neptune",
          30.06992276,
          .00859048,
@@ -135,7 +135,7 @@ void StarSystem::LoadSolarSystem()
          72,
          true,
          true,
-         {.12, .28, .74}},
+         {.37, .55, .67}},
         {"Pluto",
          39.482,
          .2488,
@@ -188,7 +188,8 @@ void StarSystem::LoadSolarSystem()
         body.massEarth = d.massEarth;
         body.temperature = d.temperature;
         body.daySeconds = d.day * Astronomy::secondsPerDay;
-        body.tilt = index == 2 ? .4091f : index == 5 ? glm::radians(26.73f) : index == 6 ? 1.706f : .05f;
+        constexpr float marsAndGiantTilts[]{25.19f,3.13f,26.73f,97.77f,28.32f};
+        body.tilt=index>=3 && index<=7?glm::radians(marsAndGiantTilts[index-3]):index==2?.4091f:.05f;
         body.seed = 100 + index * 719;
         body.seaLevel = index == 2 ? .03f : -1;
         body.gas = d.gas;

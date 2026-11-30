@@ -304,12 +304,17 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     descriptors.ptr += descriptorStride;
     device->CreateUnorderedAccessView(guides, nullptr, &target, descriptors);
 
+    const bool packIce=view.isolatedPackIce && !normals;
+    const bool reflections=view.reflection && (!packIce || std::any_of(geometries.begin(),geometries.end(),[](const auto& geometry){
+        const auto& material=geometry.material;
+        return material.kind==RayKind::Glass || material.reflectivity>.001f || material.capturesWaterNormal;
+    }));
     const float scale = view.logarithmic ? static_cast<float>(Astronomy::metresPerAu) : 1.f;
     const GpuView config{view.viewProjection, glm::inverse(view.viewProjection), glm::vec4(view.eye, scale),
         glm::vec4(view.light, view.range), viewport,
         glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u) |
-            (sky && view.marineWater ? 4u : 0u), view.underwater, view.reflection, view.refraction),view.sky,
-        glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,0,0),lights,weatherLight};
+            (sky && view.marineWater ? 4u : 0u), view.underwater, reflections, view.refraction),view.sky,
+        glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,packIce?1:0,0),lights,weatherLight};
     const auto constants = allocateUpload(sizeof(config));
     std::memcpy(constants.data, &config, sizeof(config));
     commands->SetDescriptorHeaps(1, &heap);
@@ -322,15 +327,18 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     commands->SetComputeRootDescriptorTable(4, gpuDescriptors);
     commands->SetComputeRoot32BitConstant(5, 0, 0);
     commands->Dispatch((viewport.z+7)/8, (viewport.w+7)/8, 1);
-    D3D12_RESOURCE_BARRIER ready[3]{};
-    ID3D12Resource* produced[] = {output,samples,guides};
-    for (unsigned i=0;i<3;++i) {
-        ready[i].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-        ready[i].UAV.pResource = produced[i];
+    if(packIce)++packIcePasses;
+    if(reflections){
+        D3D12_RESOURCE_BARRIER ready[3]{};
+        ID3D12Resource* produced[] = {output,samples,guides};
+        for (unsigned i=0;i<3;++i) {
+            ready[i].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            ready[i].UAV.pResource = produced[i];
+        }
+        commands->ResourceBarrier(3,ready);
+        commands->SetComputeRoot32BitConstant(5, 1, 0);
+        commands->Dispatch((viewport.z+7)/8, (viewport.w+7)/8, 1);
     }
-    commands->ResourceBarrier(3,ready);
-    commands->SetComputeRoot32BitConstant(5, 1, 0);
-    commands->Dispatch((viewport.z+7)/8, (viewport.w+7)/8, 1);
     ++passes;
     return true;
 }

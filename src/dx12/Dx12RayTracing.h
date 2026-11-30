@@ -37,6 +37,7 @@ public:
     bool Capturing() const { return capturing; }
     bool HasGeometry() const { return !geometries.empty(); }
     unsigned long long PassCount() const { return passes; }
+    unsigned long long PackIcePassCount() const { return packIcePasses; }
     unsigned GeometryCount(RayKind kind) const { return tracedKinds[static_cast<unsigned>(kind)]; }
 
 private:
@@ -63,7 +64,7 @@ private:
     UINT lightCount = 0;
     std::array<unsigned, 6> tracedKinds{};
     UINT vertexCount = 0;
-    unsigned long long passes = 0;
+    unsigned long long passes = 0,packIcePasses = 0;
     bool capturing = false;
 };
 

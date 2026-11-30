@@ -272,8 +272,7 @@ namespace {
     }
 }
 
-std::filesystem::path PlanetTerrain::EarthAssetPath(const char* filename){
-    const auto relative=std::filesystem::path("assets/earth")/filename;
+static std::filesystem::path PlanetAssetPath(const std::filesystem::path& relative){
 #ifdef _WIN32
     wchar_t executable[32768];
     const auto length=GetModuleFileNameW(nullptr,executable,32768);
@@ -283,6 +282,73 @@ std::filesystem::path PlanetTerrain::EarthAssetPath(const char* filename){
     }
 #endif
     return relative;
+}
+
+std::filesystem::path PlanetTerrain::EarthAssetPath(const char* filename){
+    return PlanetAssetPath(std::filesystem::path("assets/earth")/filename);
+}
+
+std::filesystem::path PlanetTerrain::MarsAssetPath(const char* filename){
+    return PlanetAssetPath(std::filesystem::path("assets/mars")/filename);
+}
+
+namespace {
+struct MarsRelief {
+    int width=0,height=0;
+    std::unique_ptr<stbi_us,decltype(&stbi_image_free)> samples{nullptr,stbi_image_free};
+
+    MarsRelief(){
+        const auto path=PlanetTerrain::MarsAssetPath("mola-elevation.png");
+        stbi_set_flip_vertically_on_load(true);
+        int channels=0;
+        samples.reset(stbi_load_16(path.string().c_str(),&width,&height,&channels,1));
+    }
+};
+
+const MarsRelief& MarsMap(){
+    static const MarsRelief relief;
+    return relief;
+}
+}
+
+float PlanetTerrain::MarsElevationMetres(const glm::dvec3& direction){
+    const auto& relief=MarsMap();
+    if(!relief.samples)return 0.f;
+    const double longitude=std::atan2(-direction.z,direction.x)/glm::two_pi<double>()+.5;
+    const double latitude=std::asin(glm::clamp(direction.y,-1.,1.))/glm::pi<double>()+.5;
+    const double x=longitude*relief.width-.5;
+    const double y=glm::clamp(latitude*relief.height-.5,0.,static_cast<double>(relief.height-1));
+    const int column=static_cast<int>(std::floor(x)),row=static_cast<int>(y);
+    const auto sample=[&](int i,int j){
+        return static_cast<float>(relief.samples.get()[j*relief.width+(i+relief.width)%relief.width])-32768.f;
+    };
+    const int nextRow=std::min(row+1,relief.height-1);
+    const float u=static_cast<float>(x-column),v=static_cast<float>(y-row);
+    return glm::mix(glm::mix(sample(column,row),sample(column+1,row),u),
+        glm::mix(sample(column,nextRow),sample(column+1,nextRow),u),v);
+}
+
+unsigned PlanetTerrain::LoadMarsReliefTexture(){
+    const auto& relief=MarsMap();
+    if(!relief.samples)return 0;
+    // The two channels retain the signed metre samples across both graphics
+    // backends. Decode after interpolation since the encoding is linear.
+    const size_t texels=static_cast<size_t>(relief.width)*relief.height;
+    std::vector<std::array<unsigned char,4>> pixels(texels,{0,0,0,255});
+    for(size_t i=0;i<texels;++i){
+        const auto sample=relief.samples.get()[i];
+        pixels[i][0]=static_cast<unsigned char>(sample>>8);
+        pixels[i][1]=static_cast<unsigned char>(sample&255);
+    }
+    unsigned texture=0;
+    glGenTextures(1,&texture);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,relief.width,relief.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return texture;
 }
 
 bool PlanetTerrain::HasEarthMap(){return bool(Geography().pixels);}
@@ -647,7 +713,7 @@ vec2 earthMapUv(vec3 n){
     return vec2(longitude/6.28318530718+.5,earthMapAtan2(horizontal,-n.y)/3.14159265359);
 }
 
-vec4 earthReliefSample(ivec2 lower,vec2 f,ivec2 size){
+vec4 samplePackedRelief(sampler2D reliefMap,ivec2 lower,vec2 f,ivec2 size){
     ivec2 upper=lower+1;
     lower.x=(lower.x+size.x)%size.x;
     upper.x=(upper.x+size.x)%size.x;
@@ -655,14 +721,14 @@ vec4 earthReliefSample(ivec2 lower,vec2 f,ivec2 size){
     upper.y=clamp(upper.y,0,size.y-1);
     // Interpolate in full precision. Filtering the packed bytes in UNORM can
     // round the high byte before height decoding and shift the ground.
-    return mix(mix(texelFetch(earthReliefMap,lower,0),texelFetch(earthReliefMap,ivec2(upper.x,lower.y),0),f.x),
-               mix(texelFetch(earthReliefMap,ivec2(lower.x,upper.y),0),texelFetch(earthReliefMap,upper,0),f.x),f.y);
+    return mix(mix(texelFetch(reliefMap,lower,0),texelFetch(reliefMap,ivec2(upper.x,lower.y),0),f.x),
+               mix(texelFetch(reliefMap,ivec2(lower.x,upper.y),0),texelFetch(reliefMap,upper,0),f.x),f.y);
 }
 
 vec4 earthGeography(vec3 n){
     ivec2 size=textureSize(earthReliefMap,0);
     vec2 coordinate=earthMapUv(n)*vec2(size)-.5;
-    return earthReliefSample(ivec2(floor(coordinate)),fract(coordinate),size);
+    return samplePackedRelief(earthReliefMap,ivec2(floor(coordinate)),fract(coordinate),size);
 }
 
 bool preciseEarthPatch(){
@@ -684,7 +750,7 @@ vec2 earthPatchMapOffset(vec2 metres){
 vec4 earthPatchGeography(vec2 uvOffset){
     ivec2 size=textureSize(earthReliefMap,0);
     vec2 pixel=earthPatchReliefOrigin.zw+uvOffset*vec2(size);
-    return earthReliefSample(ivec2(earthPatchReliefOrigin.xy)+ivec2(floor(pixel)),fract(pixel),size);
+    return samplePackedRelief(earthReliefMap,ivec2(earthPatchReliefOrigin.xy)+ivec2(floor(pixel)),fract(pixel),size);
 }
 
 #ifdef RENDER_EARTH_CITY

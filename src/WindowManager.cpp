@@ -2,8 +2,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <mmsystem.h>
-#pragma comment(lib,"winmm.lib")
 #define GLFW_EXPOSE_NATIVE_WIN32
 #endif
 #include "glad/glad.h"
@@ -30,7 +28,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <iomanip>
@@ -47,43 +44,6 @@ glm::vec3 WindowManager::cameraUp    = glm::vec3(0.0f, 1.0f, 0.0f);
 std::vector<float> WindowManager::currentModelVertices;
 
 namespace {
-#ifdef _WIN32
-    void PlayThunder() {
-        struct ThunderWave {
-            char riff[4]={'R','I','F','F'};
-            uint32_t riffBytes=36+48000*2;
-            char wave[8]={'W','A','V','E','f','m','t',' '};
-            uint32_t formatBytes=16;
-            uint16_t pcm=1,channels=1;
-            uint32_t rate=12000,bytesPerSecond=24000;
-            uint16_t alignment=2,bits=16;
-            char data[4]={'d','a','t','a'};
-            uint32_t sampleBytes=48000*2;
-            std::array<int16_t,48000> samples{};
-        };
-        static_assert(offsetof(ThunderWave,samples)==44);
-        static const ThunderWave thunder=[](){
-            ThunderWave sound;
-            uint32_t seed=918724;
-            float low=0,rumble=0;
-            for(unsigned i=0;i<sound.samples.size();++i){
-                seed=seed*1664525u+1013904223u;
-                const float noise=float(seed>>8)/8388608.f-1.f;
-                low+=.11f*(noise-low);rumble+=.028f*(low-rumble);
-                const float t=i/12000.f;
-                const float attack=glm::smoothstep(0.f,.045f,t);
-                const float echoes=.52f*std::exp(-t*1.2f)+.33f*std::exp(-std::abs(t-.52f)*4.f)
-                    +.27f*std::exp(-std::abs(t-1.38f)*2.3f);
-                const float level=attack*(1-glm::smoothstep(3.f,4.f,t));
-                const float signal=(3.8f*rumble*echoes+low*.52f*std::exp(-t*11.f))*level;
-                sound.samples[i]=static_cast<int16_t>(glm::clamp(signal,-1.f,1.f)*21600.f);
-            }
-            return sound;
-        }();
-        PlaySoundA(reinterpret_cast<const char*>(&thunder),nullptr,SND_MEMORY|SND_ASYNC|SND_NODEFAULT);
-    }
-#endif
-
     void SetApplicationTitle(GLFWwindow* window,const std::string& title) {
 #ifdef RENDER_ENGINE_DX12
         const auto identified=title+" | DX12";glfwSetWindowTitle(window,identified.c_str());
@@ -326,11 +286,20 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     manager.sceneCacheValid=false;
     if (key == GLFW_KEY_F10 || key == 3030) { manager.OpenMainMenu(); return; }
     if (manager.mainMenu.Visible()) return;
+    if(key==EnvironmentalAudioMenuCommand){
+        manager.environmentAudioEnabled=!manager.environmentAudioEnabled;
+        manager.audioSampleElapsed=0;
+        if(!manager.environmentAudioEnabled)manager.environmentAudio.Set({});
+#ifdef _WIN32
+        CheckMenuItem(static_cast<HMENU>(manager.nativeViewMenu),EnvironmentalAudioMenuCommand,
+            MF_BYCOMMAND | (manager.environmentAudioEnabled?MF_CHECKED:MF_UNCHECKED));
+#endif
+        manager.ShowStatusToast(manager.environmentAudioEnabled?"Environmental audio on":"Environmental audio off");
+        return;
+    }
     if(key==WeatherMenuCommand){
         manager.weatherEnabled=!manager.weatherEnabled;
-#ifdef _WIN32
-        if(!manager.weatherEnabled)PlaySoundA(nullptr,nullptr,0);
-#endif
+        manager.audioSampleElapsed=.08f;
         manager.starSystem.SetWeatherEnabled(manager.weatherEnabled);
         manager.blackHole.SetWeatherEnabled(manager.weatherEnabled);
 #ifdef _WIN32
@@ -360,7 +329,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if(key==1370 || key==1371 || key==1372){manager.SetMagnitudeLimit(key==1371?7.f:manager.limitingMagnitude+(key==1370?-.2f:.2f));return;}
     if((mods&GLFW_MOD_CONTROL) && (key==GLFW_KEY_LEFT_BRACKET || key==GLFW_KEY_RIGHT_BRACKET)){manager.SetMagnitudeLimit(manager.limitingMagnitude+(key==GLFW_KEY_LEFT_BRACKET?-.2f:.2f));return;}
     if(key==1326 || key==1327){manager.starSystem.SetStellarCorona(key==1326);manager.blackHole.SetStellarCorona(key==1326);return;}
-    if(key==1202 || key==1203){manager.optics.SetAutoExposure(key==1202);manager.UpdateTitle();return;}
+    if(key==1202 || key==1203){manager.optics.SetAutoExposure(key==1202);manager.sceneCacheValid=false;manager.UpdateTitle();return;}
     if(key==1204 || key==1205){manager.optics.SetBlackHoleVisibility(key==1204);return;}
     if(key==1223 || key==1224){manager.optics.SetReferenceGlare(key==1223);return;}
     if(key==1324 || key==1325){
@@ -484,7 +453,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         else handled = false;
         if (handled) { manager.SyncCameraAngles(); manager.RefreshPanel(); return; }
     }
-    if (key >= 1000 && key <= 1006) {
+    if (key >= 1000 && key < 1000+LensCalibration::profileCount) {
         manager.ApplyVisionProfile(key - 1000);
     } else if (key >= 1100 && key <= 1108) {
         const float exposureLevels[] = {-8, -4, -2, 0, 2, 4, 8, 12, 16};
@@ -709,6 +678,7 @@ void WindowManager::LookAtPlanet(){
 
 void WindowManager::ApplyVisionProfile(int profile) {
     visionProfile = profile;
+    sceneCacheValid=false;
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
     int logicalWidth,logicalHeight;
@@ -1045,7 +1015,7 @@ void WindowManager::StartSolarSystem() {
     scenePanel.SetCurrentSystemName(starSystem.Host().name);
     scenePanel.SetBrowser(true,false);
     starSystem.Overview(cameraFront,cameraUp);
-    fieldOfView=45; SyncCameraAngles(); ResizeInterface(); RefreshPanel(); UpdateTitle();
+    ApplyVisionProfile(visionProfile); SyncCameraAngles(); ResizeInterface(); RefreshPanel(); UpdateTitle();
 #ifdef _WIN32
     SetFocus(glfwGetWin32Window(window));
 #endif
@@ -1139,7 +1109,20 @@ void WindowManager::EnterSelectedSystem(bool overview,bool continuousFlight) {
         inStarSystem=true; showBlackHole=false; observerGravity=landed=false;
     }
     if (overview) starSystem.Overview(cameraFront,cameraUp);
-    else starSystem.GoToSelected(simulationTime,cameraFront,cameraUp);
+    else {
+        starSystem.GoToSelected(simulationTime,cameraFront,cameraUp);
+        if(starSystem.IsSolarSystem() && starSystem.Selected()==WormholePhysics::SaturnIndex){
+            // Fit the entire ring system inside the active lens, including the
+            // narrow Hubble field. Preserve the direction of approach.
+            const auto center=starSystem.Position(WormholePhysics::SaturnIndex,simulationTime);
+            const auto offset=starSystem.camera-center;
+            const double halfAngle=std::atan(std::tan(glm::radians(fieldOfView*.5))*
+                std::min(1.f,lensAspect));
+            const double ringRadius=SaturnRings::outerRadiusKm*1000/Astronomy::metresPerAu;
+            const double distance=1.06*ringRadius/std::sin(halfAngle);
+            if(glm::length(offset)<distance)starSystem.camera=center+glm::normalize(offset)*distance;
+        }
+    }
     SyncCameraAngles(); RefreshPanel(); UpdateTitle();
 }
 
@@ -1345,7 +1328,7 @@ std::string ElapsedClock(double elapsed) {
 
 void WindowManager::RefreshPanel() {
     RefreshObjectEditor();
-    scenePanel.SetMagnitude(EffectiveMagnitudeLimit(),limitingMagnitude,CameraZoom::MagnitudeLimit(galaxyLimitingMagnitude,CameraMagnification()));
+    scenePanel.SetMagnitude(EffectiveMagnitudeLimit(),limitingMagnitude,EffectiveGalaxyMagnitudeLimit());
     if (mainMenu.Visible()) return;
     std::ostringstream playback;
     if(quantumMode)playback<<"STATE t = "<<std::fixed<<std::setprecision(3)<<quantum.Time()<<"\r\n"<<(simulationPlaying?"PLAYING":"PAUSED")<<"  |  "<<quantumRates[quantumRateIndex]<<"x";
@@ -1476,11 +1459,15 @@ void WindowManager::UpdateTitle() {
     }
     std::ostringstream title;
     const auto calendar = inStarSystem ? starSystem.LocalCalendar(simulationTime) : std::string{};
+    const bool adaptive=optics.UsesAutoExposure(visionProfile,hdrMode);
     title << "Render-Engine | " << (inStarSystem ? starSystem.Host().name : showBlackHole ? "Gargantua-inspired" : "Model")
           << (blackHoleJourney.tesseract?" | Tesseract":"")
           << " | " << CameraOptics::Name(visionProfile)
-          << (hdrMode ? " | HDR" : optics.IsAutoExposure()?" | Pure exposure (auto)":" | Pure exposure (manual)")
-          << ((!hdrMode && optics.IsAutoExposure())?" | EV bias ":" | EV ") << std::showpos << exposureEv << std::noshowpos
+          << (hdrMode?" | HDR":adaptive?" | Pure exposure (auto)":" | Pure exposure (fixed)")
+          << (adaptive?" | EV bias ":" | EV ") << std::showpos << exposureEv << std::noshowpos;
+    if(LensCalibration::IsInstrument(visionProfile))
+        title<<" | "<<std::setprecision(3)<<LensCalibration::ExposureSeconds(visionProfile,exposureEv)<<" s";
+    title
           << (followPlanet ? " | Miller flyby" : "")
           << (followSpacecraft ? " | Spacecraft" : "")
           << (followSelected ? (followSelectedRotation?" | Following rotation":" | Following position") : "")
@@ -1606,7 +1593,10 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
         const float delta = static_cast<float>(lastY - ypos);
         lastX = xpos;
         lastY = ypos;
-        manager.fieldOfView = glm::clamp(manager.fieldOfView - delta * 0.1f,
+        const float next=manager.visionProfile==LensCalibration::hubbleProfile && !manager.interiorVehicle
+            ? glm::degrees(2.f*std::atan(std::tan(glm::radians(manager.fieldOfView*.5f))*std::exp2(-delta*.012f)))
+            : manager.fieldOfView-delta*.1f;
+        manager.fieldOfView = glm::clamp(next,
             CameraZoom::MinimumFieldOfView(manager.interiorVehicle?75:CameraOptics::FieldOfView(manager.visionProfile,manager.lensAspect)),90.0f);
         manager.ShowZoomToast();
         return;
@@ -2067,7 +2057,10 @@ void WindowManager::ShowZoomToast(bool force){
     SyncCameraMagnitude();
     const double magnification=CameraMagnification();
     std::ostringstream message;
-    message<<"Zoom "<<std::fixed<<std::setprecision(2)<<magnification<<"x  |  "<<std::setprecision(1)<<fieldOfView<<" deg  |  Mag "<<std::setprecision(2)<<EffectiveMagnitudeLimit();
+    message<<"Zoom "<<std::fixed<<std::setprecision(2)<<magnification<<"x  |  ";
+    if(fieldOfView<1.f)message<<std::setprecision(1)<<fieldOfView*3600.f<<" arcsec";
+    else message<<std::setprecision(1)<<fieldOfView<<" deg";
+    message<<"  |  Mag "<<std::setprecision(2)<<EffectiveMagnitudeLimit();
     ShowStatusToast(message.str());
     speedToastUntil=now+1.0;
 }
@@ -2159,16 +2152,51 @@ unsigned WindowManager::PrepareReflectionSky(bool catalogue) {
 }
 #endif
 
+void WindowManager::UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu){
+    if(!environmentAudio.Running() || !environmentAudioEnabled)return;
+    if(mainMenu.Visible() || quantumMode || interiorVehicle || blackHoleJourney.inside ||
+        (!inStarSystem && !(showBlackHole && blackHoleReady))){
+        environmentAudio.Set({});
+        audioSampleElapsed=.08f;
+        audioVelocity=glm::vec3(0);
+        lastAudioTime=simulationTime;
+        return;
+    }
+    if(elapsed>0){
+        const double distance=glm::length(movementAu);
+        const double scale=Astronomy::metresPerAu/elapsed;
+        const glm::vec3 velocity(movementAu*std::min(scale,180.0/std::max(distance,1e-30)));
+        audioVelocity=glm::mix(audioVelocity,velocity,1.f-std::exp(-elapsed*12.f));
+    }
+    audioSampleElapsed+=elapsed;
+    if(audioSampleElapsed<.08f)return;
+    audioSampleElapsed=0;
+    const auto right=glm::normalize(glm::cross(cameraFront,cameraUp));
+    const auto conditions=inStarSystem?starSystem.LocalAudio(simulationTime,right,audioVelocity):
+        blackHole.LocalAudio(cameraPos,simulationTime,static_cast<float>(DepthBelowWater()),right,audioVelocity);
+    const bool delayedThunder=weatherEnabled && simulationPlaying && timeRateIndex==0
+        && previousTime<simulationTime && simulationTime-lastAudioTime<.5
+        && conditions.thunderTime>=0 && lastAudioTime<conditions.thunderTime && conditions.thunderTime<=simulationTime;
+    environmentAudio.Set(conditions,delayedThunder);
+    lastAudioTime=simulationTime;
+}
+
 void WindowManager::Update(float& dT) {
     glfwPollEvents();
     if (isClosed()) return;
     int fullWidth,fullHeight,logicalWidth,logicalHeight;
     glfwGetFramebufferSize(window,&fullWidth,&fullHeight);
     glfwGetWindowSize(window,&logicalWidth,&logicalHeight);
-    if (fullWidth<=0 || fullHeight<=0 || logicalWidth<=0) return;
+    if (fullWidth<=0 || fullHeight<=0 || logicalWidth<=0) {
+        environmentAudio.Set({});
+        lastAudioTime=simulationTime;
+        audioVelocity=glm::vec3(0);
+        return;
+    }
     const int sceneWidth=fullWidth-scenePanel.Width()*fullWidth/logicalWidth;
     glViewport(0,0,glm::max(1,sceneWidth),fullHeight);
     if (mainMenu.Visible()) {
+        UpdateEnvironmentalAudio(dT,simulationTime);
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         glClearColor(.005f,.01f,.02f,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2176,6 +2204,7 @@ void WindowManager::Update(float& dT) {
     }
     if(!quantumMode){if(blackHole.SetSkyRefreshDeferred(zoomDragging))sceneCacheValid=false;SyncCameraMagnitude();}
     if (quantumMode) {
+        UpdateEnvironmentalAudio(dT,simulationTime);
         ProcessCamera(window,dT);
         idleFrame=false;
         if (simulationPlaying) quantum.Advance(glm::min(static_cast<double>(dT),.1)*quantumRates[quantumRateIndex]);
@@ -2226,11 +2255,26 @@ void WindowManager::Update(float& dT) {
         } else cameraPos += position - lastSelectedPosition;
         lastSelectedPosition = position;
     }
+    // Remove scripted orbital carry from the velocity heard near a planet.
+    // In free fall include the observer displacement applied this frame.
+    const bool audioSystem=inStarSystem;
+    const int audioTarget=activeSystemTarget;
+    const auto carriedPosition=inStarSystem?starSystem.camera:cameraPos;
+    const auto motionOrigin=falling?previousFlightCamera:carriedPosition;
     ProcessCamera(window, dT);
     UpdateBlackHoleJourney(previousFlightCamera,dT);
     UpdateWormholeTransit(previousFlightCamera,previousTime,dT);
     UpdateNearbySystem();
     UpdateNavigationAnchor();
+    if(audioSystem!=inStarSystem || audioTarget!=activeSystemTarget){
+        audioVelocity=glm::vec3(0);
+        audioSampleElapsed=.08f;
+        lastAudioTime=simulationTime;
+        UpdateEnvironmentalAudio(dT,previousTime);
+    }else{
+        const auto motionEnd=inStarSystem?starSystem.camera:cameraPos;
+        UpdateEnvironmentalAudio(dT,previousTime,motionEnd-motionOrigin);
+    }
     if(!falling){
         if(inStarSystem)cameraClockRate=starSystem.ObserverClockRate(simulationTime);
         else if(showBlackHole){
@@ -2386,7 +2430,8 @@ void WindowManager::Update(float& dT) {
 #ifdef RENDER_ENGINE_DX12
     if(NativeDX12::ReconstructionNeedsFrame())glViewport(0,0,reconstructionSize.x,reconstructionSize.y);
 #endif
-    blackHole.SetGalaxyAutoExposure(!hdrMode && optics.IsAutoExposure());
+    blackHole.SetGalaxyAutoExposure(optics.UsesAutoExposure(visionProfile,hdrMode));
+    blackHole.SetInstrumentSky(LensCalibration::IsInstrument(visionProfile));
     // Build remote environments only when a mouth can occupy visible pixels.
     // These caches do not move the active observer or its streamed star cells.
     const double portalRange=1000*WormholePhysics::ThroatRadiusAu();
@@ -2408,9 +2453,6 @@ void WindowManager::Update(float& dT) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     unsigned reflectionSky=0;
 
-#ifdef _WIN32
-    double thunder=-1;
-#endif
     if(blackHoleJourney.atLimit){
         optics.SetBlackHoleHint({-1,-1,0});optics.SetStellarHint({-1,-1,0});optics.SetSystemSources({},0);
     }else if (inStarSystem && starSystemReady) {
@@ -2418,6 +2460,7 @@ void WindowManager::Update(float& dT) {
 #ifdef RENDER_ENGINE_DX12
         if(blackHoleReady && !starSystem.IsCore() && NativeDX12::HardwareRaysEnabled() &&
             starSystem.HasLocalReflectionReceivers(simulationTime))reflectionSky=PrepareReflectionSky(true);
+        else pendingReflectionFace=-1;
 #endif
         if(blackHoleReady && !starSystem.IsCore()){
             const auto skyProjection=glm::perspective(glm::radians(fieldOfView),aspectRatio,.00001f,20000.f);
@@ -2435,9 +2478,6 @@ void WindowManager::Update(float& dT) {
         else {
             starSystem.Render(fieldOfView,aspectRatio,cameraFront,cameraUp,simulationTime,photonView,
                 blackHoleReady && starSystem.IsSolarSystem()?gargantuaPortalSky:0,reflectionSky);
-#ifdef _WIN32
-            thunder=starSystem.LocalThunder();
-#endif
         }
         if(pendingSystemTarget>=10 && pendingSystemTarget!=activeSystemTarget)
             blackHole.RenderCatalogueSelection(projection*glm::lookAt(glm::vec3(0),cameraFront,cameraUp),
@@ -2450,14 +2490,12 @@ void WindowManager::Update(float& dT) {
 #ifdef RENDER_ENGINE_DX12
         if(!blackHoleJourney.inside && DepthBelowWater()<=0 && NativeDX12::HardwareRaysEnabled() &&
             blackHole.HasLocalReflectionReceivers(cameraPos,simulationTime))reflectionSky=PrepareReflectionSky(false);
+        else pendingReflectionFace=-1;
 #endif
         blackHole.Render(projection * view, cameraPos, simulationTime,
             interiorVehicle?glm::vec3(blackHole.CockpitPose(interiorVehicle,simulationTime).velocity)
                 :observerGravity || horizonReached ? glm::vec3(observer.velocity) : glm::vec3(0.0f),trajectories,selectedTarget,interiorVehicle,glm::vec3(physicalBeta),physicalObserver,hdrMode,
             static_cast<float>(DepthBelowWater()),reflectionSky);
-#ifdef _WIN32
-        if(!interiorVehicle)thunder=blackHole.LocalThunder();
-#endif
         optics.SetDiskForegroundTexture(blackHole.DiskForegroundTexture());
         if(interiorVehicle)vehicleInterior.Render(projection*view,glm::mat3(lastCabinRotation),interiorVehicle>=2,
             static_cast<float>(blackHole.SpacecraftFuelSeconds()/InterstellarWorlds::FuelSeconds));
@@ -2505,10 +2543,6 @@ void WindowManager::Update(float& dT) {
         glBindVertexArray(0);
     }
     
-#ifdef _WIN32
-    if(weatherEnabled && simulationPlaying && timeRateIndex==0 && thunder>=0 &&
-        previousTime<thunder && thunder<=simulationTime && simulationTime-previousTime<.5)PlayThunder();
-#endif
     if(blackHoleJourney.tesseract){
         optics.SetBlackHoleHint({-1,-1,0});optics.SetStellarHint({-1,-1,0});optics.SetSystemSources({},0);
         const auto inverse=glm::transpose(InterstellarWorlds::Orientation());
@@ -2684,6 +2718,7 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_B,L"Boost (B)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F2,L"Orbits (F2)");
     AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,WeatherMenuCommand,L"Weather");
+    AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,EnvironmentalAudioMenuCommand,L"Environmental audio");
     AppendMenuW(viewMenu,MF_STRING,1362,L"Object information (Shift+F2)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F3,L"Find object (F3)");
     AppendMenuW(viewMenu,MF_STRING,1361,L"Nearby systems (Shift+F3)");
@@ -2699,12 +2734,13 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(viewMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(magnitudeMenu),L"Star magnitude limit");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F5,L"Object editor (F5)");
     const HMENU visionMenu = CreatePopupMenu();
+    AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::hubbleProfile, L"Hubble WFC3 / UVIS (default)");
     AppendMenuW(visionMenu, MF_STRING, 1000, L"Free camera");
     AppendMenuW(visionMenu, MF_STRING, 1001, L"Human vision (approx.)");
     AppendMenuW(visionMenu, MF_STRING, 1002, L"Canon EF 50mm f/1.2L (Lensfun)");
     AppendMenuW(visionMenu, MF_STRING, 1003, L"Nikkor 14-24mm at 14mm (Lensfun)");
     AppendMenuW(visionMenu, MF_STRING, 1004, L"ZEISS Otus 85mm (Lensfun)");
-    AppendMenuW(visionMenu, MF_STRING, 1005, L"Ideal 200mm telephoto");
+    AppendMenuW(visionMenu, MF_STRING, 1005, L"Ideal 200mm f/4 telephoto");
     AppendMenuW(visionMenu, MF_STRING, 1006, L"ZEISS Distagon 35mm f/2 (Lensfun)");
     AppendMenuW(visionMenu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(visionMenu,MF_STRING,1326,L"Stellar corona sprites on (default)");
@@ -2718,11 +2754,11 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(viewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(visionMenu), L"Vision / Lens");
     const HMENU exposureMenu = CreatePopupMenu();
     AppendMenuW(exposureMenu, MF_STRING, 1200, L"HDR tone mapping (F7)");
-    AppendMenuW(exposureMenu, MF_STRING, 1201, L"Pure exposure / auto adaptation (F7)");
-    AppendMenuW(exposureMenu,MF_STRING,1202,L"Auto exposure on - default (Pure mode)");
-    AppendMenuW(exposureMenu,MF_STRING,1203,L"Auto exposure off / manual EV");
-    AppendMenuW(exposureMenu,MF_STRING,1204,L"Black hole visibility assist on - default");
-    AppendMenuW(exposureMenu,MF_STRING,1205,L"Black hole visibility assist off");
+    AppendMenuW(exposureMenu, MF_STRING, 1201, L"Pure exposure (F7)");
+    AppendMenuW(exposureMenu,MF_STRING,1202,L"Free camera / human vision auto exposure on");
+    AppendMenuW(exposureMenu,MF_STRING,1203,L"Free camera / human vision auto exposure off");
+    AppendMenuW(exposureMenu,MF_STRING,1204,L"Free camera / human vision black hole assist on");
+    AppendMenuW(exposureMenu,MF_STRING,1205,L"Free camera / human vision black hole assist off");
     AppendMenuW(exposureMenu, MF_SEPARATOR, 0, nullptr);
     const wchar_t* exposureNames[] = {L"-8 EV", L"-4 EV", L"-2 EV", L"0 EV", L"+2 EV", L"+4 EV", L"+8 EV", L"+12 EV", L"+16 EV"};
     for (int level = 0; level < 9; ++level)
@@ -2829,6 +2865,7 @@ void WindowManager::MakeNewWindow() {
 }
 
 void WindowManager::ReleaseGraphics() {
+    environmentAudio.Stop();
     navigationPanel.Release();
     controlsPanel.Release();
     objectEditor.Release();
@@ -2880,9 +2917,18 @@ double WindowManager::CameraMagnification() const {
 void WindowManager::SetGalaxyMagnitudeLimit(float value){
     galaxyLimitingMagnitude=glm::clamp(value,-2.f,30.f);SyncCameraMagnitude();sceneCacheValid=false;RefreshPanel();UpdateTitle();
 }
-float WindowManager::EffectiveMagnitudeLimit() const {return CameraZoom::MagnitudeLimit(limitingMagnitude,CameraMagnification());}
+float WindowManager::EffectiveMagnitudeLimit() const {
+    return LensCalibration::IsInstrument(visionProfile)
+        ? LensCalibration::InstrumentMagnitudeLimit(visionProfile,limitingMagnitude,exposureEv)
+        : CameraZoom::MagnitudeLimit(limitingMagnitude,CameraMagnification());
+}
+float WindowManager::EffectiveGalaxyMagnitudeLimit() const {
+    return LensCalibration::IsInstrument(visionProfile)
+        ? LensCalibration::InstrumentMagnitudeLimit(visionProfile,galaxyLimitingMagnitude,exposureEv)
+        : CameraZoom::MagnitudeLimit(galaxyLimitingMagnitude,CameraMagnification());
+}
 void WindowManager::SyncCameraMagnitude(){
-    blackHole.SetGalaxyMagnitudeLimit(CameraZoom::MagnitudeLimit(galaxyLimitingMagnitude,CameraMagnification()));
+    blackHole.SetGalaxyMagnitudeLimit(EffectiveGalaxyMagnitudeLimit());
     const float next=EffectiveMagnitudeLimit();
     if(next!=appliedMagnitudeLimit){appliedMagnitudeLimit=next;blackHole.SetMagnitudeLimit(next);sceneCacheValid=false;}
 }
