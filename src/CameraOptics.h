@@ -21,7 +21,7 @@ class CameraOptics
     void SetReferenceGlare(bool value) { referenceGlare = value; }
     void SetStellarHint(const glm::vec3& value) { stellarHint = value; }
     // xy = projected centre, z = angular radius / vertical FOV, w = 1 star,
-    // 0 accretion flow. A count of zero deliberately accepts no sources.
+    // 0 accretion flow. Zero accepts no sources; -1 finds point sources across the image.
     void SetSystemSources(const std::array<glm::vec4,8>& sources,int count);
     void SetBlackHoleHint(const glm::vec3& value) { blackHoleHint=value; }
     void SetDiskForegroundTexture(unsigned int texture) { diskForegroundTexture=texture; }

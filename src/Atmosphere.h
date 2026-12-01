@@ -6,7 +6,7 @@ namespace GiantAtmosphere { struct Profile; }
 
 class Atmosphere {
 public:
-    enum class Scattering { Standard, Earth, DetailedEarth, Mars, Stellar, Venus };
+    enum class Scattering { Standard, Earth, DetailedEarth, Mars, Stellar, Venus, RuggedGround };
     static constexpr Scattering EarthScattering(double cameraDistanceAu) {
         return cameraDistanceAu <= .5 ? Scattering::DetailedEarth : Scattering::Earth;
     }

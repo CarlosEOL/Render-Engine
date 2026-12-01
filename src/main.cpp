@@ -35,8 +35,9 @@ int RunEngine(int argc,char** argv) {
     const bool solarPerformanceCheck=argc>1 && std::string(argv[1])=="--solar-performance-check";
     const bool exposureChecks=argc>1 && std::string(argv[1])=="--exposure-check";
     const bool planetChecks=argc>1 && std::string(argv[1])=="--planet-check";
+    const bool edmundAtmosphereChecks=argc>1 && std::string(argv[1])=="--edmund-atmosphere-check";
     const bool renderChecks=uiChecks || galaxyChecks || lensingChecks || wormholeChecks || weatherChecks || rayChecks || wondersChecks ||
-        precipitationChecks || shorelineChecks || cityChecks || earthAtmosphereChecks || exposureChecks || solarPerformanceCheck || planetChecks ||
+        precipitationChecks || shorelineChecks || cityChecks || earthAtmosphereChecks || exposureChecks || solarPerformanceCheck || planetChecks || edmundAtmosphereChecks ||
         (argc>1 && std::string(argv[1])=="--render-check");
     if(renderChecks){std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}
 #ifdef RENDER_ENGINE_DX12
@@ -48,7 +49,7 @@ int RunEngine(int argc,char** argv) {
     cout << "Made a new window.\n" << endl;
     if(renderChecks) {
         bool success=solarPerformanceCheck?window.RunSolarPerformanceCheck():window.RunRenderChecks(argc>2?argv[2]:"build/render-checks",uiChecks,galaxyChecks,lensingChecks,wormholeChecks,
-            weatherChecks,rayChecks,wondersChecks,precipitationChecks,shorelineChecks,cityChecks,earthAtmosphereChecks,exposureChecks,planetChecks);
+            weatherChecks,rayChecks,wondersChecks,precipitationChecks,shorelineChecks,cityChecks,earthAtmosphereChecks,exposureChecks,planetChecks,edmundAtmosphereChecks);
 #ifdef RENDER_ENGINE_DX12
         const auto errors=NativeDX12::SceneValidationErrors();
         std::cout<<"DX12 scene validation errors="<<errors<<"\n";

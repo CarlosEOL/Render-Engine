@@ -53,9 +53,9 @@ public:
     PlanetAudio::Environment LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
         const glm::vec3& listenerRight,const glm::vec3& listenerVelocity={}) const;
     void SetGalaxyAutoExposure(bool enabled){if(galaxies.SetAutoExposure(enabled))skyCubeDirty=true;}
-    void SetInstrumentSky(bool enabled,bool hubble){
-        if(instrumentSky==enabled && hubbleStars==hubble)return;
-        instrumentSky=enabled;hubbleStars=hubble;skyCubeDirty=true;
+    void SetInstrumentSky(bool enabled,bool telescope,bool infrared){
+        if(instrumentSky==enabled && telescopeStars==telescope && infraredStars==infrared)return;
+        instrumentSky=enabled;telescopeStars=telescope;infraredStars=infrared;skyCubeDirty=true;
     }
     unsigned int LensingSourceDepthTexture() const { return cameraLensCopy.depth; }
     unsigned int WormholeSky(double seconds=0) const;
@@ -228,7 +228,7 @@ private:
     StellarActivity stellarActivity;
     GalaxyBackground galaxies;
     MilkyWaySky milkyWay;
-    bool instrumentSky=false,hubbleStars=false;
+    bool instrumentSky=false,telescopeStars=false,infraredStars=false;
     KerrWormhole gargantuaWormhole;
     unsigned int solarWormholeSky=0;
     mutable WormholeSkyCache wormholeSkyCache;

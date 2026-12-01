@@ -134,6 +134,7 @@ uniform vec3 giantWindPhase;
 uniform bool saturnAurora;
 uniform bool martianAtmosphere;
 uniform bool venusAtmosphere;
+uniform bool ruggedGround;
 uniform float airDensity,venusWindPhase;
 uniform int surfaceSunModel;
 uniform float giantDepthScale;
@@ -712,7 +713,9 @@ void main() {
         }
         finish = min(finish, geometryDistance);
     }
-    if(hitsGround && !martianAtmosphere)finish=min(finish,ground.x);
+    // The opaque terrain depth is authoritative near displaced surfaces.
+    // The reference sphere can cross a line of sight through a real valley.
+    if(hitsGround && !martianAtmosphere && !(ruggedGround && viewDistance<planetRadius*1.05))finish=min(finish,ground.x);
     if (finish <= start) {
         fragColor = vec4(background, source.a);
         return;
@@ -840,9 +843,10 @@ void main() {
     sunlightExtinction(planetRadius*auToKm,martianAtmosphere,betaRayleigh,betaMie,betaOzone,scaleHeight);
     betaRayleigh*=airDensity/planetRadius;betaMie*=airDensity/planetRadius;betaOzone*=airDensity/planetRadius;
     float rayleighHeight=planetRadius*scaleHeight.x,aerosolHeight=planetRadius*scaleHeight.y;
-    float betaMist=0.0,mistHalfAngle=0.0,mistRadiance=0.0;
+    float betaMist=0.0,betaSeaSpray=0.0,mistHalfAngle=0.0,mistRadiance=0.0;
     if(marineHazeLight.x>0.0){
         betaMist=19.0/planetRadius;
+        betaSeaSpray=500.0/planetRadius;
         mistHalfAngle=atan(marineHazeLight.x/length(lightPosition-planetCenter))*.48;
         // Sea mist spreads the disk's light over a broad forward lobe.
         const float g=.54;
@@ -852,6 +856,7 @@ void main() {
     }
     vec3 transmittance = vec3(1);
     vec3 scattering = vec3(0);
+    float sprayOpticalDepth=0.0;
     const float shaftTop=3.7;
     float shaftViewWeight=earthClouds && !waterReceiver && opaqueDepth>.99995
         ?1.0-smoothstep(2.6,shaftTop,altitudeKm):0.0;
@@ -866,16 +871,13 @@ void main() {
         float ozone = max(0.0,1.0-abs(altitude/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
         vec3 sunDirection = normalize(lightPosition - planetCenter - samplePosition);
         float elevation=clamp(dot(normalize(samplePosition),sunDirection),-1.0,1.0);
-        float illumination;
-        if(earthAtmosphere){
-            // The solar disc clears the local horizon gradually at dawn and dusk.
-            float radius=1.0+altitude/planetRadius;
-            float horizon=-sqrt(max(0.0,(radius-1.0)*(radius+1.0)))/radius;
-            illumination=smoothstep(horizon-.00465,horizon+.00465,elevation);
-        }else{
-            vec2 shadow=sphereInterval(samplePosition,sunDirection,planetRadius);
-            illumination=shadow.x>0.0 && shadow.y>=shadow.x?0.0:1.0;
-        }
+        // A sample in a valley can be below the reference radius and still
+        // above real terrain. A positive sphere-entry root fails at that point
+        // and would abruptly turn the night-side air into daylight.
+        float radius=1.0+altitude/planetRadius;
+        float horizon=-sqrt((radius-1.0)*(radius+1.0))/radius;
+        float lightAboveHorizon=elevation-horizon;
+        float illumination=smoothstep(-.00465,.00465,lightAboveHorizon);
         float cosine = dot(direction, sunDirection);
         float rayleighPhase = .75 * (1.0 + cosine * cosine);
         const float g=.76;
@@ -914,6 +916,13 @@ void main() {
             float visibleDisk=smoothstep(-mistHalfAngle,mistHalfAngle,elevation);
             // The droplets also scatter blue skylight into the marine layer.
             mistScattering=vec3(.88,1.04,1.43)*mistExtinction*mistRadiance*visibleDisk;
+            // Sea spray adds broadband extinction along the shallow path
+            // above the ocean. Its softer scattered light prevents a thin,
+            // intensely red image of the disk from dominating the horizon.
+            float sprayExtinction=betaSeaSpray*exp(-altitude/(planetRadius*.00016));
+            sprayOpticalDepth+=sprayExtinction*interval;
+            mistExtinction+=sprayExtinction;
+            mistScattering+=vec3(1.0,.94,.84)*sprayExtinction*(.053*mistRadiance)*visibleDisk;
         }
         vec3 extinction=betaRayleigh*density+betaMie*haze*aerosolExtinction+betaOzone*ozone+mistExtinction;
         vec3 segment=exp(-extinction*interval);
@@ -931,13 +940,23 @@ void main() {
             ?mix(vec3(1.0,.84,.69),vec3(.42,.82,1.75),smoothstep(.991,.9998,cosine)):vec3(1.0);
         vec3 scatterCoefficient=betaRayleigh*density*rayleighPhase+betaMie*haze*directionalMie*dustColor;
         vec3 single=(scatterCoefficient*sunTransmission*.30+mistScattering)/max(extinction,vec3(1e-10));
-        // Bounded second-order approximation brightens the lower blue sky.
-        vec3 multiple=vec3(.055,.095,.16)*(1.0-exp(-density*.6))*(.03+.97*illumination);
+        // Indirect daylight lingers through twilight and fades in full shadow.
+        float twilight=smoothstep(-.095,.00465,lightAboveHorizon);
+        vec3 multiple=vec3(.055,.095,.16)*(1.0-exp(-density*.6))*mix(illumination,twilight,.26);
         scattering+=transmittance*(1.0-segment)*(single+multiple);
         transmittance *= segment;
     }
     if(waterReceiver && source.a>=.099)sourceEligibility=.1+(source.a-.1)*dot(transmittance,vec3(.2126,.7152,.0722));
-    vec3 color=background*transmittance+scattering+auroralLight(origin,direction,finish)*sqrt(transmittance);
+    vec3 transmitted=background*transmittance;
+    if(sprayOpticalDepth>0.0){
+        // Approximate the broadband veil from unresolved scattering in the
+        // spray. Keep the transmitted luminance and the warmer sunset hue.
+        const vec3 luminance=vec3(.2126,.7152,.0722);
+        const vec3 warm=vec3(1.045,1.0,.89);
+        float veil=.78*(1.0-exp(-1.65*sprayOpticalDepth));
+        transmitted=mix(transmitted,warm*(dot(transmitted,luminance)/dot(warm,luminance)),veil);
+    }
+    vec3 color=transmitted+scattering+auroralLight(origin,direction,finish)*sqrt(transmittance);
     if(localPrecipitation.x+localPrecipitation.y>.012){
         float sunUp=dot(normalize(origin),normalize(lightPosition-cameraPosition));
         float daylight=smoothstep(-.16,.20,sunUp);
@@ -1039,6 +1058,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glUniform1f(glGetUniformLocation(program, "planetRadius"), static_cast<float>(radius));
     glUniform1i(glGetUniformLocation(program,"martianAtmosphere"),scattering==Scattering::Mars);
     glUniform1i(glGetUniformLocation(program,"venusAtmosphere"),scattering==Scattering::Venus);
+    glUniform1i(glGetUniformLocation(program,"ruggedGround"),scattering==Scattering::RuggedGround);
     glUniform1f(glGetUniformLocation(program,"airDensity"),airDensity);
     if(scattering==Scattering::Venus){
         const double phase=6.283185307179586*std::remainder(seconds/(4.*86400.),1.);

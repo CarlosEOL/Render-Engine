@@ -11,6 +11,7 @@
 
 namespace LensCalibration {
     inline constexpr int hubbleProfile=7;
+    inline constexpr int webbProfile=8;
     inline constexpr int defaultProfile=hubbleProfile;
     struct Profile {
         const char* name;
@@ -33,10 +34,13 @@ namespace LensCalibration {
         // Distagon vignetting measured at f/2, focus distance 1000 m.
         {"ZEISS Distagon 35mm f/2", 35, 2, {0.00786f,-0.02862f,0.01911f}, {0,0,1.0001515f}, {0,0,1.0001430f}, {-1.9515f,2.1666f,-0.9851f},2.f,1.f/60},
         // STScI WFC3 Instrument Handbook: visible-light UVIS, f/31 and 162 arcsec wide.
-        {"Hubble WFC3 / UVIS", 74400, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0},31.f,2.f}
+        {"Hubble WFC3 / UVIS", 74400, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0},31.f,2.f},
+        // STScI NIRCam short-wavelength imaging, one 2.2 arcmin module.
+        {"James Webb / NIRCam", 131400, 0, {0,0,0}, {0,0,1}, {0,0,1}, {0,0,0},20.f,2.f}
     };
     inline constexpr int profileCount=sizeof(profiles)/sizeof(profiles[0]);
     inline bool IsInstrument(int profile){return profiles[profile].fNumber>0;}
+    inline constexpr bool IsSpaceTelescope(int profile){return profile==hubbleProfile || profile==webbProfile;}
     inline float ExposureSeconds(int profile,float ev){return profiles[profile].exposureSeconds*std::exp2(ev);}
     inline float ExposureGain(int profile,float ev){
         if(!IsInstrument(profile))return std::exp2(ev);
@@ -46,7 +50,7 @@ namespace LensCalibration {
     }
     inline float InstrumentMagnitudeLimit(int profile,float catalogueLimit,float ev){
         const auto& lens=profiles[profile];
-        const float pupil=lens.focalLength/lens.fNumber;
+        const float pupil=profile==webbProfile?1000.f*std::sqrt(4.f*25.f/3.14159265f):lens.focalLength/lens.fNumber;
         const float relativePupil=pupil/(50.f/2.8f);
         // Approximate background-limited detection. The signal threshold
         // improves with the square root of collecting area times exposure.
@@ -56,19 +60,25 @@ namespace LensCalibration {
     inline float FieldOfView(int profile,float aspect){
         if(profile==0)return 45.f;
         if(profile==1)return glm::degrees(2.f*std::atan(std::tan(glm::radians(50.f))/aspect));
-        if(profile==hubbleProfile)
-            return glm::degrees(2.f*std::atan(std::tan(glm::radians(81.f/3600.f))/std::max(1.f,aspect)));
+        if(IsSpaceTelescope(profile)){
+            const float halfFieldArcseconds=profile==webbProfile?66.f:81.f;
+            return glm::degrees(2.f*std::atan(std::tan(glm::radians(halfFieldArcseconds/3600.f))/std::max(1.f,aspect)));
+        }
         const auto& lens=profiles[profile];
         const float focal=lens.focalLength*(lens.distortionModel==2?1.f-lens.distortion.x-lens.distortion.y-lens.distortion.z:1.f);
         return glm::degrees(2.f*std::atan(18.f/(focal*aspect)));
     }
     inline float NavigationFieldOfView(int profile,float aspect){
-        return FieldOfView(profile==hubbleProfile?0:profile,aspect);
+        return FieldOfView(IsSpaceTelescope(profile)?0:profile,aspect);
     }
-    inline float HubbleBlurPixels(float verticalFov,int height){
-        constexpr float mirrorMetres=2.4f,wavelengthMetres=550e-9f;
+    inline float TelescopeBlurPixels(int profile,float verticalFov,int height){
+        if(!IsSpaceTelescope(profile))return 0;
+        const bool webb=profile==webbProfile;
+        const float mirrorMetres=webb?6.5f:2.4f;
+        const float wavelengthMetres=webb?2e-6f:550e-9f;
         const float diffraction=(1.028f/2.355f)*wavelengthMetres/mirrorMetres;
-        const float pixelIntegration=glm::radians(.04f/3600.f)/std::sqrt(12.f);
+        const float pixelArcseconds=webb?.031f:.04f;
+        const float pixelIntegration=glm::radians(pixelArcseconds/3600.f)/std::sqrt(12.f);
         return std::hypot(diffraction,pixelIntegration)*height/(2.f*std::tan(glm::radians(verticalFov*.5f)));
     }
 }

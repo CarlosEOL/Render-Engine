@@ -93,7 +93,7 @@ bool WindowManager::RunSolarPerformanceCheck(){
 }
 
 // Optional hidden-window GPU smoke checks; normal application startup never runs this.
-bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,bool galaxyOnly,bool lensingOnly,bool wormholeOnly,bool weatherOnly,bool rayOnly,bool wondersOnly,bool precipitationOnly,bool shorelineOnly,bool cityOnly,bool earthAtmosphereOnly,bool exposureOnly,bool planetOnly)
+bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,bool galaxyOnly,bool lensingOnly,bool wormholeOnly,bool weatherOnly,bool rayOnly,bool wondersOnly,bool precipitationOnly,bool shorelineOnly,bool cityOnly,bool earthAtmosphereOnly,bool exposureOnly,bool planetOnly,bool edmundAtmosphereOnly)
 {
     if (!blackHoleReady || !starSystemReady || !quantumReady || !opticsReady)
         return false;
@@ -247,7 +247,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         const bool fixed=LensCalibration::IsInstrument(profile);
         const float initialLimit=EffectiveMagnitudeLimit();
         MouseCallback(window,100,100);MouseCallback(window,100,-10000);
-        const double expected=profile==LensCalibration::hubbleProfile
+        const double expected=LensCalibration::IsSpaceTelescope(profile)
             ?CameraZoom::Magnification(LensCalibration::NavigationFieldOfView(profile,lensAspect),CameraOptics::FieldOfView(profile,lensAspect))
             :CameraZoom::Maximum;
         if(std::abs(CameraMagnification()-expected)>1e-3 ||
@@ -256,7 +256,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         if(std::abs(CameraMagnification()-1)>1e-5 || EffectiveMagnitudeLimit()!=initialLimit)fail();
     }
     ApplyVisionProfile(0);SyncCameraMagnitude();speedToastUntil=0;
-    std::cout<<"Zoom checks: Hubble reaches its native field, other profiles reach 20x; all reset and keep instrument magnitude fixed\n";
+    std::cout<<"Zoom checks: space telescopes reach their native fields; all lenses reset and keep instrument magnitude fixed\n";
     const auto finderCamera=starSystem.camera;const double finderTime=simulationTime;
     navigationPanel.Toggle(NavigationPanel::Mode::Finder,false);navigationPanel.SetQuery("Earth");navigationPanel.Refresh();
     captureUi("ui-object-finder",navigationPanel.NativeHandle());
@@ -365,6 +365,81 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             fail();
         return pixels;
     };
+    if(edmundAtmosphereOnly){
+        StartGargantua();
+        scenePanel.SetVisible(false);
+        ResizeInterface();
+        simulationPlaying=false;
+        selectedTarget=-1;
+        trajectories=false;
+        visionProfile=0;
+        fieldOfView=48;
+        lensFlareStrength=0;
+        hdrMode=true;
+        optics.SetAutoExposure(false);
+        blackHoleResolution=1;
+        const auto target=blackHole.ResolveTarget(3,simulationTime);
+        const auto source=glm::normalize(-target.position);
+        const auto east=glm::normalize(glm::cross(source,glm::dvec3(0,1,0)));
+        const auto north=glm::cross(east,source);
+        const auto view=[&](double elevation){
+            const double angle=glm::radians(elevation);
+            auto radial=glm::dvec3(0);
+            double surfaceRadius=0;
+            // Exercise the horizon below the reference ellipsoid, where the
+            // terrain depth can disagree with an analytic ground intersection.
+            for(int index=0;index<32;++index){
+                const double longitude=index*glm::two_pi<double>()/32;
+                radial=source*std::sin(angle)+(east*std::cos(longitude)+north*std::sin(longitude))*std::cos(angle);
+                surfaceRadius=blackHole.PlanetSurfaceRadius(glm::vec3(radial),simulationTime,2);
+                if(surfaceRadius<target.radius-500./Astronomy::metresPerAu)break;
+            }
+            const auto tangent=glm::normalize(glm::cross(radial,source));
+            cameraPos=target.position+radial*(surfaceRadius+2./Astronomy::metresPerAu);
+            cameraFront=glm::vec3(glm::normalize(tangent+.03*radial));
+            cameraUp=glm::vec3(radial);
+            SyncCameraAngles();
+        };
+        const auto render=[&](const char* name,bool enabled,int& width,int& height){
+            blackHole.SetAtmospheresEnabled(enabled);
+            sceneCacheValid=false;
+            capture(name,false,{},true);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D,optics.SceneTexture());
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&width);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&height);
+            std::vector<float> pixels(static_cast<size_t>(width)*height*4);
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,pixels.data());
+            if(glGetError()!=GL_NO_ERROR || pixels.empty())fail();
+            return pixels;
+        };
+        const auto addedSkyLight=[&](double angle,const char* label){
+            view(angle);
+            int width=0,height=0;
+            const auto vacuum=render((std::string(label)+"-no-air").c_str(),false,width,height);
+            const auto sky=render(label,true,width,height);
+            if(vacuum.size()!=sky.size() || sky.empty()){fail();return 0.;}
+            double brightestRow=0;
+            for(int y=height*48/100;y<height*85/100;++y){
+                double light=0;
+                for(int x=width*2/5;x<width*3/5;++x){
+                    const auto p=(static_cast<size_t>(y)*width+x)*4;
+                    const float difference=sky[p+2]-vacuum[p+2];
+                    if(!std::isfinite(difference))fail();
+                    light+=std::max(0.f,difference);
+                }
+                brightestRow=std::max(brightestRow,light/(width*3/5-width*2/5));
+            }
+            return brightestRow;
+        };
+        const double night=addedSkyLight(-28,"edmund-night-horizon");
+        const double twilight=addedSkyLight(-3,"edmund-twilight-horizon");
+        const double day=addedSkyLight(20,"edmund-day-horizon");
+        std::cout<<"Edmund atmospheric blue radiance night="<<night<<" twilight="<<twilight<<" day="<<day<<"\n";
+        if(night>2e-5 || twilight<night+1e-4 || day<twilight+.002)fail();
+        std::cout<<"Edmund atmosphere checks "<<(success?"PASSED":"FAILED")<<"\n";
+        return success;
+    }
     if(planetOnly){
         StartSolarSystem();
         scenePanel.SetVisible(false);
@@ -3247,6 +3322,17 @@ void main(){
         capture("saturn-hubble-go-to");
         starSystem.SelectPlanet(-1);
 
+        KeyCallback(window,1000+LensCalibration::webbProfile,0,GLFW_PRESS,0);
+        if(visionProfile!=LensCalibration::webbProfile || std::abs(CameraMagnification()-1.)>.01 ||
+           optics.UsesAutoExposure(visionProfile,false))fail();
+        KeyCallback(window,1021,0,GLFW_PRESS,0);
+        const float webbWidth=glm::degrees(2.f*std::atan(std::tan(glm::radians(fieldOfView*.5f))*std::max(1.f,lensAspect)))*3600.f;
+        std::cout<<"Webb NIRCam calibrated module width="<<webbWidth<<" arcseconds\n";
+        if(std::abs(webbWidth-132.f)>.01f)fail();
+        aimAtSaturn(-starSystem.Position(5,simulationTime),{0,1,0},3.3);
+        capture("saturn-webb-nircam-framing");
+        KeyCallback(window,1020,0,GLFW_PRESS,0);
+
         // View Saturn's northern hemisphere from above the ring plane during
         // the season of Cassini's natural-color polar portrait.
         simulationTime=5030*Astronomy::secondsPerDay;
@@ -3453,6 +3539,24 @@ void main(){
             std::cout<<CameraOptics::Name(profile)<<" fixed exposure: dim/bright context "
                 <<int(dark)<<'/'<<int(bright)<<"; +1 EV linear signal ratio "<<ratio<<"\n";
         }
+        constexpr int diffractionSize=256;
+        glViewport(0,0,diffractionSize,diffractionSize);
+        instrument.BeginFrame();
+        glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);glScissor(127,127,2,2);
+        glClearColor(18,16,13,1);glClear(GL_COLOR_BUFFER_BIT);glDisable(GL_SCISSOR_TEST);
+        instrument.SetStellarHint({.5f,.5f,.002f});
+        instrument.SetSystemSources({},-1);
+        instrument.Render(LensCalibration::webbProfile,CameraOptics::FieldOfView(LensCalibration::webbProfile,1),0,false,1);
+        glReadBuffer(GL_BACK);
+        const auto diffractionAt=[](int x,int y){
+            std::array<unsigned char,4> pixel{};
+            glReadPixels(x,y,1,1,GL_RGB,GL_UNSIGNED_BYTE,pixel.data());
+            return int(pixel[0]);
+        };
+        const int mainSpike=diffractionAt(128,144),horizontalSpike=diffractionAt(144,128),offSpike=diffractionAt(139,139);
+        std::cout<<"Webb diffraction main="<<mainSpike<<" horizontal="<<horizontalSpike<<" between="<<offSpike<<"\n";
+        if(mainSpike<=horizontalSpike+8 || horizontalSpike<=offSpike+4)fail();
         instrument.Release();glReadBuffer(GL_FRONT);
         StartGargantua();scenePanel.SetVisible(false);ResizeInterface();
         // Keep the ordinary cloud layer and avoid a rain deck covering the disk.
@@ -3461,6 +3565,48 @@ void main(){
         fieldOfView=65;visionProfile=0;lensFlareStrength=0;exposureEv=0;adaptiveBlackHoleQuality=false;
         const auto centre=BlackHole::PlanetPosition(0),toward=glm::normalize(-centre);
         const auto tangent=glm::normalize(glm::cross(toward,glm::dvec3(0,1,0)));
+        // Sweep the grazing views where only part of the lensed arc is above the ocean.
+        KeyCallback(window,1200,0,GLFW_PRESS,0);
+        const auto checkGrazing=[&](const std::string& suffix,std::initializer_list<int> elevations){
+            constexpr double pitchSlope=.23;
+            for(int elevation:elevations){
+                const double angle=glm::radians(static_cast<double>(elevation));
+                const auto up=glm::normalize(toward*std::sin(angle)+tangent*std::cos(angle));
+                const auto forward=glm::normalize(toward-up*glm::dot(up,toward));
+                const auto right=glm::cross(forward,up);
+                cameraPos=centre+up*(blackHole.PlanetSurfaceRadius(glm::vec3(up),0)+1.5/Astronomy::metresPerAu);
+                cameraFront=glm::vec3(glm::normalize(forward+up*pitchSlope+right*.13));
+                cameraUp=glm::vec3(up);SyncCameraAngles();sceneCacheValid=false;
+                const auto name="miller-grazing-horizon-"+std::to_string(elevation)+suffix;
+                const auto pixels=capture(name.c_str());
+                int width,height;glfwGetFramebufferSize(window,&width,&height);
+                const double horizon=.5-pitchSlope/(2*std::tan(glm::radians(fieldOfView*.5f)));
+                const size_t waterEnd=static_cast<size_t>(width)*static_cast<int>(height*horizon)*3;
+                size_t orangeSky=0,orangeWater=0;
+                for(size_t p=0;p<pixels.size();p+=3){
+                    if(pixels[p]-pixels[p+1]<=45 || pixels[p+1]-pixels[p+2]<=35)continue;
+                    if(p<waterEnd)++orangeWater;else ++orangeSky;
+                }
+                std::cout<<name<<" strongly orange sky="<<orangeSky<<" water="<<orangeWater<<"\n";
+                if(orangeSky>pixels.size()/3/400)fail();
+            }
+        };
+        checkGrazing("",{-14,-10,-6,-3,0});
+#ifdef RENDER_ENGINE_DX12
+        if(NativeDX12::HardwareRaysAvailable()){
+            const auto passes=NativeDX12::RayPassCount();
+            NativeDX12::SetHardwareRays(true);
+            NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+            checkGrazing("-dxr-native",{-10,-6,0});
+            if(NativeDX12::DlssAvailable()){
+                NativeDX12::SetDlssMode(NativeDX12::DlssMode::Balanced);
+                checkGrazing("-dxr-balanced",{-10,-6,0});
+            }
+            if(NativeDX12::RayPassCount()<=passes)fail();
+            NativeDX12::SetHardwareRays(false);
+            NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+        }
+#endif
         const auto radial=glm::normalize(toward*.02+tangent);
         cameraPos=centre+radial*(blackHole.PlanetSurfaceRadius(glm::vec3(radial),0)+2/Astronomy::metresPerAu);
         cameraFront=glm::vec3(toward);cameraUp=glm::vec3(radial);SyncCameraAngles();

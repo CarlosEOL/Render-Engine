@@ -460,8 +460,8 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     }
     if (key >= 1000 && key < 1000+LensCalibration::profileCount) {
         manager.ApplyVisionProfile(key - 1000);
-    } else if (key == 1020) {
-        manager.ApplyVisionProfile(LensCalibration::hubbleProfile);
+    } else if (key == 1020 || key == 1021) {
+        manager.ApplyVisionProfile(key==1020?LensCalibration::hubbleProfile:LensCalibration::webbProfile);
         manager.fieldOfView = CameraOptics::FieldOfView(manager.visionProfile,manager.lensAspect);
         manager.ShowZoomToast(true);
     } else if (key >= 1100 && key <= 1108) {
@@ -955,13 +955,13 @@ void WindowManager::ResizeInterface() {
     scenePanel.Resize(width,height);
     if (visionProfile>0 && height>0 && width>scenePanel.Width()) {
         const float nextAspect=static_cast<float>(width-scenePanel.Width())/height;
-        // Hubble's wide finder keeps a constant vertical view. At the
+        // A telescope's wide finder keeps a constant vertical view. At the
         // detector field, resizing must preserve the calibrated framing.
-        const bool nativeHubble=visionProfile==LensCalibration::hubbleProfile &&
+        const bool nativeTelescope=LensCalibration::IsSpaceTelescope(visionProfile) &&
             std::abs(fieldOfView-CameraOptics::FieldOfView(visionProfile,lensAspect))<.00001f;
-        const float oldBase=nativeHubble
+        const float oldBase=nativeTelescope
             ?CameraOptics::FieldOfView(visionProfile,lensAspect):LensCalibration::NavigationFieldOfView(visionProfile,lensAspect);
-        const float newBase=nativeHubble
+        const float newBase=nativeTelescope
             ?CameraOptics::FieldOfView(visionProfile,nextAspect):LensCalibration::NavigationFieldOfView(visionProfile,nextAspect);
         const float zoom=std::tan(glm::radians(fieldOfView*.5f))/std::tan(glm::radians(oldBase*.5f));
         lensAspect=nextAspect;
@@ -1129,7 +1129,7 @@ void WindowManager::EnterSelectedSystem(bool overview,bool continuousFlight) {
         starSystem.GoToSelected(simulationTime,cameraFront,cameraUp);
         if(starSystem.IsSolarSystem() && starSystem.Selected()==WormholePhysics::SaturnIndex){
             // Fit the entire ring system inside the active lens, including the
-            // narrow Hubble field. Preserve the direction of approach.
+            // narrow telescope field. Preserve the direction of approach.
             const auto center=starSystem.Position(WormholePhysics::SaturnIndex,simulationTime);
             const auto offset=starSystem.camera-center;
             const double halfAngle=std::atan(std::tan(glm::radians(fieldOfView*.5))*
@@ -1613,7 +1613,7 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
         const float delta = static_cast<float>(lastY - ypos);
         lastX = xpos;
         lastY = ypos;
-        const bool telescope=manager.visionProfile==LensCalibration::hubbleProfile && !manager.interiorVehicle;
+        const bool telescope=LensCalibration::IsSpaceTelescope(manager.visionProfile) && !manager.interiorVehicle;
         const float base=LensCalibration::NavigationFieldOfView(manager.visionProfile,manager.lensAspect);
         const float next=telescope
             ? glm::degrees(2.f*std::atan(std::tan(glm::radians(manager.fieldOfView*.5f))*std::exp2(-delta*.012f)))
@@ -2410,7 +2410,7 @@ void WindowManager::Update(float& dT) {
         const auto offset=inStarSystem && nearest==activeSystemTarget?-starSystem.camera:inStarSystem?(member.position-systemOriginAu)-starSystem.camera:member.position-cameraPos;
         optics.SetStellarHint(projectEmitter(offset,member.radius,true));
     }
-    optics.SetSystemSources(opticalMembers,opticalMemberCount);
+    optics.SetSystemSources(opticalMembers,visionProfile==LensCalibration::webbProfile?-1:opticalMemberCount);
     const std::array<double,24> signature={preciseCamera.x,preciseCamera.y,preciseCamera.z,
         cameraFront.x,cameraFront.y,cameraFront.z,cameraUp.x,cameraUp.y,cameraUp.z,
         simulationTime,fieldOfView,static_cast<double>(sceneWidth),static_cast<double>(fullHeight),
@@ -2450,7 +2450,8 @@ void WindowManager::Update(float& dT) {
     if(NativeDX12::ReconstructionNeedsFrame())glViewport(0,0,reconstructionSize.x,reconstructionSize.y);
 #endif
     blackHole.SetGalaxyAutoExposure(optics.UsesAutoExposure(visionProfile,hdrMode));
-    blackHole.SetInstrumentSky(LensCalibration::IsInstrument(visionProfile),visionProfile==LensCalibration::hubbleProfile);
+    blackHole.SetInstrumentSky(LensCalibration::IsInstrument(visionProfile),LensCalibration::IsSpaceTelescope(visionProfile),
+        visionProfile==LensCalibration::webbProfile);
     // Build remote environments only when a mouth can occupy visible pixels.
     // These caches do not move the active observer or its streamed star cells.
     if(!blackHoleJourney.inside && blackHoleReady && starSystemReady){
@@ -2758,6 +2759,8 @@ void WindowManager::MakeNewWindow() {
     const HMENU visionMenu = CreatePopupMenu();
     AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::hubbleProfile, L"Hubble WFC3 / UVIS (default)");
     AppendMenuW(visionMenu, MF_STRING, 1020, L"Hubble native field of view");
+    AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::webbProfile, L"James Webb / NIRCam");
+    AppendMenuW(visionMenu, MF_STRING, 1021, L"James Webb native field of view");
     AppendMenuW(visionMenu, MF_STRING, 1000, L"Free camera");
     AppendMenuW(visionMenu, MF_STRING, 1001, L"Human vision (approx.)");
     AppendMenuW(visionMenu, MF_STRING, 1002, L"Canon EF 50mm f/1.2L (Lensfun)");

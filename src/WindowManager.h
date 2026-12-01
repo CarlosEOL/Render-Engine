@@ -49,7 +49,7 @@ public:
     bool RunSolarPerformanceCheck();
     bool RunRenderChecks(const std::string& directory, bool uiOnly = false, bool galaxyOnly = false, bool lensingOnly = false, bool wormholeOnly = false,
         bool weatherOnly=false,bool rayOnly=false,bool wondersOnly=false,bool precipitationOnly=false,bool shorelineOnly=false,bool cityOnly=false,
-        bool earthAtmosphereOnly=false,bool exposureOnly=false,bool planetOnly=false);
+        bool earthAtmosphereOnly=false,bool exposureOnly=false,bool planetOnly=false,bool edmundAtmosphereOnly=false);
 
     static void FramebufferSizeCallback(GLFWwindow* window, int width, int height);
     static void MouseCallback(GLFWwindow* window, double xPos, double yPos);

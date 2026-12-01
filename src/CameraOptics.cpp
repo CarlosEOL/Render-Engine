@@ -136,6 +136,7 @@ uniform vec2 captureSlope;
 uniform float exposureGain;
 uniform float diffractionSigma;
 uniform bool fixedInstrument;
+uniform bool webbDiffraction;
 uniform bool geometricVignetting;
 
 float undoTca(float distorted, vec3 terms) {
@@ -179,7 +180,7 @@ void main() {
     }
     vec3 color=gradedScene(uv,0.0);
     if(diffractionSigma>.18){
-        // Unit-sum approximation to the visible-light diffraction core.
+        // Unit-sum approximation to the instrument's diffraction core.
         vec2 stepSize=texel*diffractionSigma*1.82574;
         color=color*.4+.15*(textureLod(scene,uv+vec2(stepSize.x,0),0).rgb
             +textureLod(scene,uv-vec2(stepSize.x,0),0).rgb
@@ -245,11 +246,21 @@ void main() {
             float rank=emitter.z*(1.0+min(emitter.w*40.0,2.0));
             // Independent optical centers: weaker sources never move the main
             // star's flare, and their combined ghost energy stays subordinate.
-            if(source!=primary && !systemScoped)energy=min(energy*.12*pow(clamp(rank/max(strongest,.0001),0.0,1.0),2.0),primaryEnergy*.08);
+            if(source!=primary && !systemScoped && !webbDiffraction)energy=min(energy*.12*pow(clamp(rank/max(strongest,.0001),0.0,1.0),2.0),primaryEnergy*.08);
             float sourceRadius=emitter.w;
             float coreRadius=.018+sourceRadius*.7;
             float halo=coreRadius*coreRadius/(r*r+coreRadius*coreRadius)*exp(-r/(coreRadius*4.0));
-            if(profile==1) {
+            if(webbDiffraction){
+                // Six main spikes from the hexagonal mirror and two weaker
+                // horizontal spikes from the support struts, for point sources.
+                float pointWeight=1.0-smoothstep(.001,.009,sourceRadius);
+                float width=max(texel.y*.75,.00055)+r*.003;
+                float axisOffset=r*sin(3.0*(sourceAngle-.5235987756))/(3.0*width);
+                float horizontalOffset=p.y/width;
+                float mainSpikes=exp(-axisOffset*axisOffset-r/.044);
+                float shortSpikes=exp(-horizontalOffset*horizontalOffset-r/.021);
+                opticalLight+=tint*energy*pointWeight*(mainSpikes*.48+shortSpikes*.20)/(1.0+r/.016);
+            }else if(profile==1) {
                 float irregular=.8+.2*cos(7*sourceAngle+sin(11*sourceAngle));
                 opticalLight+=tint*energy*halo*(.65+.35*irregular);
             }else{
@@ -625,7 +636,7 @@ void CameraOptics::BeginFrame()
 }
 
 void CameraOptics::SetSystemSources(const std::array<glm::vec4,8>& sources,int count) {
-    count=glm::clamp(count,0,8);
+    count=glm::clamp(count,-1,8);
     if(systemSourceCount==count && systemSources==sources)return;
     systemSources=sources;
     systemSourceCount=count;
@@ -698,6 +709,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glGetIntegerv(GL_VIEWPORT, viewport);
     const bool instrument=LensCalibration::IsInstrument(profile);
     const bool hubble=profile==LensCalibration::hubbleProfile;
+    const bool webb=profile==LensCalibration::webbProfile;
     const bool adaptive=UsesAutoExposure(profile,hdrMode);
     if(hubble)flareStrength=0;
     const auto diskRadius=1.5f*blackHoleHint.z*glm::vec2(float(viewport[3])/viewport[2],1);
@@ -813,7 +825,8 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glUniform2f(glGetUniformLocation(program,"captureSlope"),tangent*aspect,tangent);
     glUniform1i(glGetUniformLocation(program,"geometricVignetting"),instrument && !hubble && lens.vignetting==glm::vec3(0));
     glUniform1i(glGetUniformLocation(program,"fixedInstrument"),instrument);
-    glUniform1f(glGetUniformLocation(program,"diffractionSigma"),hubble?LensCalibration::HubbleBlurPixels(fieldOfView,resolvedExtent.y):0.f);
+    glUniform1i(glGetUniformLocation(program,"webbDiffraction"),webb);
+    glUniform1f(glGetUniformLocation(program,"diffractionSigma"),LensCalibration::TelescopeBlurPixels(profile,fieldOfView,resolvedExtent.y));
     glUniform1f(glGetUniformLocation(program, "exposureGain"), LensCalibration::ExposureGain(profile,exposureEv));
     glUniform1i(glGetUniformLocation(program, "hdrMode"), hdrMode);
     glUniform2f(glGetUniformLocation(program, "texel"), 1.f/resolvedExtent.x, 1.f/resolvedExtent.y);

@@ -88,6 +88,7 @@ uniform bool stellarPackets;
 uniform vec3 detectorHigh,detectorLow;
 uniform float stellarSeconds;
 uniform float limitingMagnitude;
+uniform bool infraredStars;
 uniform mat4 model;
 uniform bool patchEnabled;
 uniform mat4 viewProjection;
@@ -137,6 +138,14 @@ void main() {
         relativePosition=(position-cameraPosition)+(positionLow-cameraLow);
         if(streamed)sourceLuminosity*=1.0-smoothstep(residencyRadius*.65,residencyRadius,length(relativePosition));
         if(!stellarPackets){
+            if(infraredStars){
+                // Estimate the 2 micron to visible flux ratio from catalogue
+                // temperature, with a Sun-like source as the calibration point.
+                float temperature=max(2500.0,sourceTemperature);
+                float ratio=(exp(26159.6/temperature)-1.0)/(exp(7193.9/temperature)-1.0);
+                const float solarRatio=(exp(26159.6/5772.0)-1.0)/(exp(7193.9/5772.0)-1.0);
+                sourceLuminosity*=clamp(ratio/solarRatio,.12,4.0);
+            }
             float pc=max(length(relativePosition)/206264.806247,1e-12);
             float magnitude=4.74-2.5*log(max(sourceLuminosity,1e-12))/log(10.0)+5.0*log(pc/10.0)/log(10.0);
             float starVisibility=1.0-smoothstep(limitingMagnitude-.2,limitingMagnitude+.2,magnitude);
@@ -181,7 +190,7 @@ uniform bool patchEnabled;
 uniform bool physicalObserver;
 uniform sampler2D stellarCorona;
 uniform float limitingMagnitude;
-uniform bool hubbleStars;
+uniform bool telescopeStars,infraredStars;
 
 void main() {
 #ifdef WRITE_RAY_WATER_NORMAL
@@ -262,7 +271,7 @@ void main() {
         vec4 corona=texture(stellarCorona,mat2(c,-s,s,c)*psf*.5+.5);
         float core=exp(-pointRadius*35.0)*4.0;
         float streamers=dot(corona.rgb,vec3(.2126,.7152,.0722))*corona.a*.12;
-        if(hubbleStars){
+        if(telescopeStars){
             float detected=limitingMagnitude-magnitude;
             float rawFlux=1.6*pow(10.0,.4*(min(detected,22.0)-3.7));
             // A fixed display shoulder keeps bright stars distinct when a
@@ -273,6 +282,12 @@ void main() {
             streamers*=size;
         }
         vec3 tint = blackbody(max(sourceTemperature,2500.0));
+        if(infraredStars){
+            // Map representative NIRCam wavelengths (3.56, 2.0 and 1.15 um)
+            // to display RGB and balance a Sun-like continuum to neutral.
+            const vec3 wavelengthScale=vec3(4041.5,7193.9,12511.1);
+            tint=(exp(wavelengthScale/5772.0)-1.0)/(exp(wavelengthScale/max(sourceTemperature,2500.0))-1.0);
+        }
         tint/=max(max(tint.r,tint.g),max(tint.b,.00001));
         fragColor = vec4(tint * flux*(core+streamers),pointRadius<.08?1.0:0.0);
     } else if (surface == 5 || surface == 9) {
@@ -758,9 +773,14 @@ void main() {
         float diskCoverage=smoothstep(.5,4.0,diskLight/max(skyLight,gargantuaAppearance?.0001:.006));
         if(diskCoverage>0.0)opticalEligibility=2.0+diskCoverage;
     }
-    // Warm-white inner light and amber filaments for the authored movie look.
-    // Other black-hole presets retain their own spectra and colour treatment.
-    if(gargantuaAppearance)plasma*=vec3(1.16,1.02,.78);
+    if(gargantuaAppearance){
+        // Grade only the disk's emitted RGB, keeping its original luminance
+        // and the background's transmission through the plasma.
+        plasma*=vec3(1.16,1.02,.78);
+        float luminance=dot(plasma,luminanceWeights);
+        vec3 tint=mix(vec3(1.06,1.0,.88),vec3(1.01,1.0,.985),smoothstep(.3,8.0,luminance));
+        plasma=mix(plasma,tint*(luminance/dot(tint,luminanceWeights)),.18);
+    }
     fragColor = vec4(clamp(radiance*flowTransmission + plasma,vec3(0),vec3(60000)), opticalEligibility);
     if(hotFlowDiagnostic)fragColor=vec4(vec3(flowTransmission),0);
     if(lensingDiagnostic)fragColor=vec4(crossedDisk?vec3(0,1,0):rayResult==1?vec3(1,0,0):rayResult==2?vec3(0,1,0):rayResult==3?vec3(0,0,1):vec3(1,0,1),0);
@@ -1611,7 +1631,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         if(!foregroundAtmosphere[planet]){
             atmosphere.Render(viewProjection,glm::dvec3(0),center,bodies[planet].radius,true,-cameraFloat,
                 planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::dmat3(PlanetRotation(seconds,planet)),false,1,&weather,
-                planet==0?diskRadiance:glm::vec2(0),false,true,0,captureReflectionSky);
+                planet==0?diskRadiance:glm::vec2(0),false,true,0,captureReflectionSky,
+                planet==0?Atmosphere::Scattering::Standard:Atmosphere::Scattering::RuggedGround);
         }
     }
     if (photonView && !captureReflectionSky) {
@@ -1664,7 +1685,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                 planet==0 && weatherEnabled && weatherCloudsEnabled,seconds,glm::dmat3(PlanetRotation(seconds,planet)),
                 !captureReflectionSky && planet==0 && oceanReflectionsEnabled,.65f,&weather,
                 planet==0?diskRadiance:glm::vec2(0),captureDiskForeground,true,0,captureReflectionSky,
-                Atmosphere::Scattering::Standard,
+                planet==0?Atmosphere::Scattering::Standard:Atmosphere::Scattering::RuggedGround,
                 static_cast<float>(9.80665*InterstellarWorlds::Get(planet).massEarth/
                     std::pow(InterstellarWorlds::Get(planet).radiusEarth,2)));
     }
@@ -1762,7 +1783,8 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     glUniform1i(glGetUniformLocation(program,"streamed"),false);
     glUniform1f(glGetUniformLocation(program,"stellarSeconds"),static_cast<float>(seconds));
     glUniform1f(glGetUniformLocation(program,"limitingMagnitude"),magnitudeLimit);
-    glUniform1i(glGetUniformLocation(program,"hubbleStars"),hubbleStars);
+    glUniform1i(glGetUniformLocation(program,"telescopeStars"),telescopeStars);
+    glUniform1i(glGetUniformLocation(program,"infraredStars"),infraredStars);
     stellarActivity.BindCorona(program,3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);
@@ -1777,7 +1799,7 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     for(const auto& batch:starBatches){
         const auto delta=batch.center-camera;const auto clip=precise*glm::dvec4(delta,1);
         const double distance=std::max(3.0,glm::length(delta)-batch.radius);
-        const bool visible=StellarPhotometry::Visible(batch.maxLuminosity,distance,magnitudeLimit)
+        const bool visible=StellarPhotometry::Visible(batch.maxLuminosity*(infraredStars?4.0:1.0),distance,magnitudeLimit)
             && (photons || (clip.w+clip.x>=-batch.radius*left && clip.w-clip.x>=-batch.radius*right && clip.w+clip.y>=-batch.radius*bottom && clip.w-clip.y>=-batch.radius*top));
         if(visible){if(runFirst<0)runFirst=batch.first;runCount+=batch.count;}else flush();
     }
