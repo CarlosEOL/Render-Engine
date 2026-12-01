@@ -14,11 +14,13 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec3 color;
 layout(location=3) in vec4 rootScale;
 layout(location=4) in vec4 variation;
+layout(location=5) in vec2 bladeUv;
 uniform mat4 viewProjection;
 uniform mat3 tangentFrame;
 uniform vec2 current;
 uniform float swayPhase;
 out vec3 relativeMetres,leafNormal,leafColor;
+out vec2 leafUv;
 void main(){
     float c=cos(variation.x),s=sin(variation.x);
     mat2 turn=mat2(c,-s,s,c);
@@ -32,21 +34,30 @@ void main(){
     n.y-=dot(bend,n.xz)*flex*(2.0-flex);
     relativeMetres=rootScale.xyz+tangentFrame*(p*rootScale.w);
     leafNormal=tangentFrame*n;
-    leafColor=color*variation.z;
+    leafColor=color*variation.z*mix(vec3(1.0),vec3(1.27,.86,.71),variation.w);
+    leafUv=bladeUv;
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
         const char* fragment=R"(#version 330 core
 in vec3 relativeMetres,leafNormal,leafColor;
+in vec2 leafUv;
 uniform vec3 lightDirection;
 uniform float daylight;
 out vec4 result;
 void main(){
     vec3 normal=normalize(leafNormal)*(gl_FrontFacing?1.0:-1.0);
     float incidence=dot(normal,lightDirection);
-    vec3 light=vec3(.044,.060,.075)+daylight*(vec3(.21,.31,.36)+max(incidence,0.0)*vec3(.62,.70,.62));
-    light+=daylight*max(-incidence,0.0)*vec3(.25,.52,.20);
-    result=vec4(leafColor*light,0);
+    vec3 light=vec3(.044,.060,.075)+daylight*(vec3(.21,.28,.33)+max(incidence,0.0)*vec3(.66,.70,.65));
+    light+=daylight*max(-incidence,0.0)*vec3(.30,.42,.20);
+    float edge=abs(leafUv.x);
+    float detail=1.0-smoothstep(.18,.65,max(fwidth(leafUv.x),fwidth(leafUv.y)*16.0));
+    float vein=(1.0-smoothstep(.04,.17,edge))*(1.0-.55*leafUv.y);
+    float mottling=sin(leafUv.y*83.0+leafUv.x*4.0)*sin(leafUv.y*27.0-leafUv.x*7.0);
+    float wear=.27*smoothstep(.72,1.0,leafUv.y)+.14*smoothstep(.72,1.0,edge);
+    vec3 pigment=mix(leafColor,leafColor*vec3(1.18,.67,.54)+vec3(.018,.007,0),wear);
+    pigment*=.94+detail*(.12*vein+.085*mottling);
+    result=vec4(pigment*light,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -72,6 +83,8 @@ void main(){
             glVertexAttribPointer(i,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsets[i]));
             glEnableVertexAttribArray(i);
         }
+        glVertexAttribPointer(5,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,uv)));
+        glEnableVertexAttribArray(5);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
         for(unsigned i=0;i<2;++i){
             glVertexAttribPointer(3+i,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(i*sizeof(glm::vec4)));
@@ -124,11 +137,13 @@ void main(){
             if(batch.empty())continue;
             glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
+            constexpr glm::vec3 pigments[]={{.083f,.171f,.062f},{.203f,.125f,.048f},{.217f,.147f,.054f}};
             NativeDX12::SetRayMaterial({NativeDX12::RayKind::Submerged,NativeDX12::RaySpace::RelativeMetres,
-                {0.18f,.31f,.08f},0.02f});
+                pigments[kind],0.02f});
 #endif
             glDrawArraysInstanced(GL_TRIANGLES,first[kind],count[kind],static_cast<GLsizei>(batch.size()));
             drawn+=batch.size();
+            drawnKinds|=1u<<kind;
         }
 #ifdef RENDER_ENGINE_DX12
         NativeDX12::SetRayMaterial({});
@@ -137,8 +152,9 @@ void main(){
         if(culling)glEnable(GL_CULL_FACE);
     }
 
-    void ClearCount(){drawn=0;}
+    void ClearCount(){drawn=0;drawnKinds=0;}
     std::size_t Drawn() const {return drawn;}
+    unsigned DrawnKinds() const {return drawnKinds;}
     void Release(){
         if(program)glDeleteProgram(program);
         if(vao)glDeleteVertexArrays(1,&vao);
@@ -151,7 +167,7 @@ void main(){
     }
 
 private:
-    struct Vertex{glm::vec3 position,normal,color;};
+    struct Vertex{glm::vec3 position,normal,color;glm::vec2 uv;};
     struct Instance{glm::vec4 rootScale,variation;};
     struct Plant{glm::dvec3 root;glm::vec4 variation;float scale;unsigned kind;};
 
@@ -184,14 +200,38 @@ private:
             const float latitudeWeight=std::abs(n.y);
             const float placement=PlanetVegetation::Unit(key+23);
             unsigned kind=0;
-            if(latitudeWeight>.26f && depth>3.5f && placement<.16f+.26f*bed)kind=2;
+            if(latitudeWeight>.39f && depth>3.5f && placement<.16f+.26f*bed)kind=2;
             else if((placement<.35f || depth>17.f) && depth<25.f)kind=1;
             else if(depth>17.f || placement>.35f+.60f*bed)continue;
-            const float scale=std::min(.65f+.84f*PlanetVegetation::Unit(key+29),depth/(kind==2?4.8f:1.2f));
-            plants.push_back({radial*(radius-depth-.045),
-                {PlanetVegetation::Unit(key+31)*glm::two_pi<float>(),PlanetVegetation::Unit(key+37)*glm::two_pi<float>(),
-                 .79f+.43f*PlanetVegetation::Unit(key+41),0},scale,kind});
+            const auto plantAt=[&](const glm::dvec3& site,float atDepth,unsigned plantSeed){
+                const float naturalSize=.32f+(kind==2?1.72f:1.51f)*std::pow(PlanetVegetation::Unit(plantSeed+29),1.42f);
+                const float scale=std::min(naturalSize,atDepth/(kind==2?4.8f:1.16f));
+                plants.push_back({site*(radius-atDepth-.045),
+                    {PlanetVegetation::Unit(plantSeed+31)*glm::two_pi<float>(),PlanetVegetation::Unit(plantSeed+37)*glm::two_pi<float>(),
+                     .72f+.46f*PlanetVegetation::Unit(plantSeed+41),PlanetVegetation::Unit(plantSeed+59)},scale,kind});
+            };
+            plantAt(radial,depth,key);
+            const double crowd=glm::smoothstep(.34,.78,static_cast<double>(bed));
+            const int neighbours=static_cast<int>(crowd*(kind==0?4.8:kind==1?2.8:1.8));
+            if(neighbours==0)continue;
+            const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),radial)),north=glm::cross(radial,east);
+            for(int index=0;index<neighbours;++index){
+                const unsigned neighbourSeed=key+941u*(index+1);
+                const double angle=PlanetVegetation::Unit(neighbourSeed+2)*glm::two_pi<double>();
+                const double spacing=.38+1.28*PlanetVegetation::Unit(neighbourSeed+3);
+                const auto neighbour=glm::normalize(radial+(east*std::cos(angle)+north*std::sin(angle))*(spacing/radius));
+                const auto direction=glm::vec3(neighbour);
+                const auto habitat=PlanetTerrain::EarthGeography(direction,false);
+                if(habitat.y<=.5f || habitat.z>=.5f)continue;
+                const float bedDepth=PlanetTerrain::WaterDepthMetres(direction,seed,0.f,radius,true);
+                if(bedDepth>=(kind==2?3.5f:.75f) && bedDepth<=32.f)plantAt(neighbour,bedDepth,neighbourSeed);
+            }
         }
+        const auto centre=up*radius;
+        std::sort(plants.begin(),plants.end(),[&](const Plant& a,const Plant& b){
+            const auto da=a.root-centre,db=b.root-centre;
+            return glm::dot(da,da)<glm::dot(db,db);
+        });
     }
 
     static void Ribbon(std::vector<Vertex>& mesh,const glm::vec3& start,const glm::vec3& end,
@@ -199,10 +239,15 @@ private:
         const auto sample=[&](float u,float edge){
             const auto tangent=end-start+bow*(1.0f-2.0f*u);
             const auto point=glm::mix(start,end,u)+bow*(u*(1.0f-u));
-            const float taper=glm::mix(.64f,1.0f,std::sin(u*glm::pi<float>()))*(1.0f-.95f*u*u);
-            const auto normal=glm::normalize(glm::cross(side,tangent));
-            return Vertex{point+side*(edge*width*taper*(1.f+.16f*std::sin(u*19.0f))),normal,
-                color*(.58f+.53f*u)};
+            const float taper=glm::mix(.36f,1.0f,glm::smoothstep(0.f,.24f,u))*(1.0f-.93f*u*u);
+            const auto axis=glm::normalize(tangent);
+            const auto lateral=glm::normalize(side-axis*glm::dot(side,axis));
+            const auto bend=glm::cross(axis,lateral);
+            const float twist=.51f*std::sin(u*4.65f+start.y);
+            const auto spread=lateral*std::cos(twist)+bend*std::sin(twist);
+            const auto normal=glm::normalize(glm::cross(spread,axis));
+            return Vertex{point+spread*(edge*width*taper*(1.f+.17f*std::sin(u*19.0f))),normal,
+                color*(.55f+.56f*u),{edge,u}};
         };
         for(int segment=0;segment<segments;++segment){
             const float a=static_cast<float>(segment)/segments,b=static_cast<float>(segment+1)/segments;
@@ -213,7 +258,7 @@ private:
 
     static void GrowMesh(std::vector<Vertex>& mesh,int kind){
         if(kind==2){
-            const glm::vec3 olive(.25f,.34f,.064f);
+            const glm::vec3 olive(.237f,.169f,.057f);
             Ribbon(mesh,{0,0,0},{.25f,3.65f,-.14f},{.07f,0,.24f},{1,0,0},.044f,olive,13);
             for(int j=0;j<9;++j){
                 const float h=.62f+.31f*j,angle=2.4f*j;
@@ -225,7 +270,7 @@ private:
             return;
         }
         const bool grass=kind==0;
-        const glm::vec3 tint=grass?glm::vec3(.16f,.39f,.063f):glm::vec3(.34f,.25f,.065f);
+        const glm::vec3 tint=grass?glm::vec3(.093f,.194f,.057f):glm::vec3(.258f,.153f,.055f);
         for(int j=0;j<(grass?8:5);++j){
             const float angle=j*2.399963f;
             const glm::vec3 outward(std::cos(angle),0,std::sin(angle)),side(-outward.z,0,outward.x);
@@ -246,4 +291,5 @@ private:
     std::vector<Plant> plants;
     glm::dvec3 cacheCentre{0};
     std::size_t drawn=0;
+    unsigned drawnKinds=0;
 };
