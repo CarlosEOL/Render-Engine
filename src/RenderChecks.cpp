@@ -3567,15 +3567,17 @@ void main(){
         const auto tangent=glm::normalize(glm::cross(toward,glm::dvec3(0,1,0)));
         // Sweep the grazing views where only part of the lensed arc is above the ocean.
         KeyCallback(window,1200,0,GLFW_PRESS,0);
-        const auto checkGrazing=[&](const std::string& suffix,std::initializer_list<int> elevations){
-            constexpr double pitchSlope=.23;
+        const auto checkGrazing=[&](const std::string& suffix,std::initializer_list<int> elevations,bool close=false){
+            fieldOfView=close?28.f:65.f;
+            const double pitchSlope=close?.17:.23;
+            const double yawSlope=close?.02:.13;
             for(int elevation:elevations){
                 const double angle=glm::radians(static_cast<double>(elevation));
                 const auto up=glm::normalize(toward*std::sin(angle)+tangent*std::cos(angle));
                 const auto forward=glm::normalize(toward-up*glm::dot(up,toward));
                 const auto right=glm::cross(forward,up);
                 cameraPos=centre+up*(blackHole.PlanetSurfaceRadius(glm::vec3(up),0)+1.5/Astronomy::metresPerAu);
-                cameraFront=glm::vec3(glm::normalize(forward+up*pitchSlope+right*.13));
+                cameraFront=glm::vec3(glm::normalize(forward+up*pitchSlope+right*yawSlope));
                 cameraUp=glm::vec3(up);SyncCameraAngles();sceneCacheValid=false;
                 const auto name="miller-grazing-horizon-"+std::to_string(elevation)+suffix;
                 const auto pixels=capture(name.c_str());
@@ -3592,21 +3594,25 @@ void main(){
             }
         };
         checkGrazing("",{-14,-10,-6,-3,0});
+        checkGrazing("-close",{-6,0},true);
 #ifdef RENDER_ENGINE_DX12
         if(NativeDX12::HardwareRaysAvailable()){
             const auto passes=NativeDX12::RayPassCount();
             NativeDX12::SetHardwareRays(true);
             NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
             checkGrazing("-dxr-native",{-10,-6,0});
+            checkGrazing("-close-dxr-native",{-6,0},true);
             if(NativeDX12::DlssAvailable()){
                 NativeDX12::SetDlssMode(NativeDX12::DlssMode::Balanced);
                 checkGrazing("-dxr-balanced",{-10,-6,0});
+                checkGrazing("-close-dxr-balanced",{-6,0},true);
             }
             if(NativeDX12::RayPassCount()<=passes)fail();
             NativeDX12::SetHardwareRays(false);
             NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
         }
 #endif
+        fieldOfView=65;
         const auto radial=glm::normalize(toward*.02+tangent);
         cameraPos=centre+radial*(blackHole.PlanetSurfaceRadius(glm::vec3(radial),0)+2/Astronomy::metresPerAu);
         cameraFront=glm::vec3(toward);cameraUp=glm::vec3(radial);SyncCameraAngles();
