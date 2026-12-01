@@ -17,6 +17,7 @@ class CameraOptics
     }
     void SetAtmosphereMetering(float weight) { atmosphereMetering = weight; }
     void SetMarineMetering(float weight) { marineMetering = weight; }
+    void SetGalacticCore(bool value) { galacticCore = value; }
     void SetReferenceGlare(bool value) { referenceGlare = value; }
     void SetStellarHint(const glm::vec3& value) { stellarHint = value; }
     // xy = projected centre, z = angular radius / vertical FOV, w = 1 star,
@@ -55,7 +56,7 @@ class CameraOptics
     bool frameActive = false;
     bool autoExposure = true, referenceGlare = true;
     float atmosphereMetering = 0, marineMetering = 0;
-    bool blackHoleVisibility=true;
+    bool blackHoleVisibility=true,galacticCore=false;
     ExposureMeter exposureMeter;
     glm::vec3 stellarHint = glm::vec3(-1,-1,0);
     glm::vec3 blackHoleHint=glm::vec3(-1,-1,0);

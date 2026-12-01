@@ -292,6 +292,10 @@ std::filesystem::path PlanetTerrain::MarsAssetPath(const char* filename){
     return PlanetAssetPath(std::filesystem::path("assets/mars")/filename);
 }
 
+std::filesystem::path PlanetTerrain::MercuryAssetPath(const char* filename){
+    return PlanetAssetPath(std::filesystem::path("assets/mercury")/filename);
+}
+
 namespace {
 struct MarsRelief {
     int width=0,height=0;

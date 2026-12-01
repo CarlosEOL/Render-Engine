@@ -21,6 +21,7 @@ uniform bool cachedTarget;
 uniform bool cameraMetering;
 uniform float atmosphereMetering;
 uniform float marineMetering;
+uniform bool galacticCore;
 uniform float realSeconds;
 layout(location=0) out vec4 state;
 
@@ -117,7 +118,7 @@ void main(){
             if(accumulated*4>=diskSamples*3){upperLog=logPeak;break;}
         }
         diskEv=clamp(log2(.90)-upperLog,-18.0,8.0);
-        float diskTarget=mix(log2(2.4)-medianLog,diskEv,marineMetering);
+        float diskTarget=galacticCore?min(target,diskEv):mix(log2(2.4)-medianLog,diskEv,marineMetering);
         target=mix(target,diskTarget,diskWeight);
     }
     if(cameraMetering && atmosphereMetering<1.0 && stellarHint.z*dimensions.y>=2.0){
@@ -202,10 +203,11 @@ void main(){
 
 void ExposureMeter::Update(unsigned int scene, const glm::vec3 &stellarHint,
                            float seconds,const glm::vec3& blackHoleHint,
-                           bool reuseScene,bool cameraMetering,float atmosphereMetering,float marineMetering) const {
+                           bool reuseScene,bool cameraMetering,float atmosphereMetering,float marineMetering,
+                           bool galacticCore) const {
   if (!program)
     return;
-  const bool initialize=!valid || lastCameraMetering!=cameraMetering;
+  const bool initialize=!valid || lastCameraMetering!=cameraMetering || lastGalacticCore!=galacticCore;
   const bool cachedTarget=reuseScene && !initialize && lastAtmosphereMetering==atmosphereMetering &&
       lastMarineMetering==marineMetering;
   const float elapsed=std::clamp(seconds,0.f,.25f);
@@ -213,6 +215,7 @@ void ExposureMeter::Update(unsigned int scene, const glm::vec3 &stellarHint,
   if(cachedTarget && (!cameraMetering || settlingSeconds>=5.f || elapsed==0))return;
   settlingSeconds=initialize?5.f:cachedTarget?settlingSeconds+elapsed:0.f;
   lastCameraMetering=cameraMetering;
+  lastGalacticCore=galacticCore;
   lastAtmosphereMetering=atmosphereMetering;
   lastMarineMetering=marineMetering;
   int viewport[4], oldFramebuffer, oldProgram, oldVao, activeTexture,
@@ -253,6 +256,7 @@ void ExposureMeter::Update(unsigned int scene, const glm::vec3 &stellarHint,
   glUniform1i(glGetUniformLocation(program, "cameraMetering"), cameraMetering);
   glUniform1f(glGetUniformLocation(program, "atmosphereMetering"), atmosphereMetering);
   glUniform1f(glGetUniformLocation(program, "marineMetering"), marineMetering);
+  glUniform1i(glGetUniformLocation(program, "galacticCore"), galacticCore);
   glUniform1f(glGetUniformLocation(program, "realSeconds"), elapsed);
   glBindVertexArray(vao);
   glDrawArrays(GL_TRIANGLES, 0, 3);

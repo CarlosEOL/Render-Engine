@@ -330,7 +330,8 @@ void GalaxyBackground::DrawVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);glActiveTexture(GL_TEXTURE0);
 }
 
-void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition,float magnitudeLimit,bool localVolumes) const {
+void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition,float magnitudeLimit,
+                              bool localVolumes,float localVolumeScale) const {
     if (!program || !texture)
         return;
     std::array<const VolumeGalaxy*,2> selected{};
@@ -415,7 +416,7 @@ void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3&
         float brightness=static_cast<float>(glm::clamp(1.2*std::pow(10.,-.4*(mu-21)),.008,3.0));
         brightness*=static_cast<float>(1-glm::smoothstep(limit-.3,limit+.3,apparent));
         if(galaxy.id>=10)brightness*=static_cast<float>(glm::smoothstep(40.0,100.0,distanceKpc));
-        DrawVolume(volumeCaches[i],galaxy,viewProjection,weights[i],brightness);
+        DrawVolume(volumeCaches[i],galaxy,viewProjection,weights[i],brightness*localVolumeScale);
     }
     if(depth)glEnable(GL_DEPTH_TEST);
     glBindTexture(GL_TEXTURE_2D, 0);

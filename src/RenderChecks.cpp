@@ -15,6 +15,7 @@
 #include "CelestialPhenomena.h"
 #include "MilkyWayModel.h"
 #include "GiantAtmosphere.h"
+#include "PlanetTerrain.h"
 #include "NearbyGalaxies.h"
 #include "WormholePhysics.h"
 #include "TesseractSpace.h"
@@ -34,11 +35,65 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <tuple>
 unsigned int compileShaderProgram(const char*,const char*);
 
+bool WindowManager::RunSolarPerformanceCheck(){
+    if(!blackHoleReady || !starSystemReady || !opticsReady)return false;
+#ifdef RENDER_ENGINE_DX12
+    NativeDX12::SetSceneSwapInterval(0);
+#else
+    glfwSwapInterval(0);
+#endif
+    StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
+    lensFlareStrength=0;
+    const auto benchmark=[&](const char* label){
+        float dt=1.f/60;
+        sceneCacheValid=false;
+        for(int warmup=0;warmup<6;++warmup)Update(dt);
+        glFinish();
+        auto ms=std::array<double,3>{};
+        constexpr int frames=12;
+        for(double& batch:ms){
+            const auto start=std::chrono::steady_clock::now();
+            for(int frame=0;frame<frames;++frame)Update(dt);
+            glFinish();
+            batch=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/frames;
+        }
+        std::sort(ms.begin(),ms.end());
+        std::cout<<label<<" | "<<ms[1]<<" ms/frame | "<<1000/ms[1]<<" FPS | "
+            <<blackHole.LastSubmittedStars()<<" stars submitted | "<<starSystem.DrawnAsteroidMarkers()<<" belt markers\n";
+    };
+    benchmark("Solar overview paused");
+    simulationPlaying=true;
+    benchmark("Solar overview playing");
+    trajectories=false;
+    benchmark("Solar overview without orbits");
+    const auto earth=starSystem.Position(2,0);
+    const auto sun=glm::normalize(-earth);
+    const auto tangent=glm::normalize(glm::cross(glm::dvec3(0,1,0),sun));
+    const auto radial=glm::normalize(sun*.25+tangent);
+    starSystem.camera=earth+radial*(Astronomy::earthRadiusAu*2.2);
+    cameraFront=-glm::vec3(radial);cameraUp={0,1,0};
+    benchmark("Earth orbit");
+    starSystem.SetEarthClouds(false);
+    benchmark("Earth orbit without clouds");
+    starSystem.SetEarthClouds(true);
+    starSystem.camera=earth+radial*(Astronomy::earthRadiusAu+4000/Astronomy::metresPerAu);
+    cameraFront=glm::vec3(glm::normalize(sun-radial*.40));cameraUp=glm::vec3(radial);
+    benchmark("Earth atmosphere");
+    starSystem.SetEarthClouds(false);
+    benchmark("Earth atmosphere without clouds");
+    starSystem.SetEarthClouds(true);
+#ifdef RENDER_ENGINE_DX12
+    if(NativeDX12::SetHardwareRays(true))benchmark("Earth atmosphere DXR");
+#endif
+    return !isClosed() && glGetError()==GL_NO_ERROR;
+}
+
 // Optional hidden-window GPU smoke checks; normal application startup never runs this.
-bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,bool galaxyOnly,bool lensingOnly,bool wormholeOnly,bool weatherOnly,bool rayOnly,bool wondersOnly,bool precipitationOnly,bool shorelineOnly,bool cityOnly,bool earthAtmosphereOnly,bool exposureOnly)
+bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,bool galaxyOnly,bool lensingOnly,bool wormholeOnly,bool weatherOnly,bool rayOnly,bool wondersOnly,bool precipitationOnly,bool shorelineOnly,bool cityOnly,bool earthAtmosphereOnly,bool exposureOnly,bool planetOnly)
 {
     if (!blackHoleReady || !starSystemReady || !quantumReady || !opticsReady)
         return false;
@@ -128,7 +183,15 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
     StartSolarSystem();
     if(visionProfile!=LensCalibration::hubbleProfile ||
         std::abs(CameraOptics::FieldOfView(visionProfile,1.f)*3600.f-162.f)>.01f ||
+        fieldOfView<40.f || fieldOfView>50.f ||
+        glm::length(starSystem.camera)>100 ||
         std::abs(CameraMagnification()-1)>.01f)fail();
+    const float wideMagnitude=EffectiveMagnitudeLimit();
+    KeyCallback(window,1020,0,GLFW_PRESS,0);
+    if(std::abs(fieldOfView-CameraOptics::FieldOfView(visionProfile,lensAspect))>.00001f ||
+        CameraMagnification()<900 || wideMagnitude!=EffectiveMagnitudeLimit())fail();
+    MouseButtonCallback(window,GLFW_MOUSE_BUTTON_MIDDLE,GLFW_PRESS,0);
+    if(std::abs(CameraMagnification()-1)>.01f || fieldOfView<40.f)fail();
     const bool startupFocus=isFocused;
     isFocused=true;
     const int startupFrameLimit=GetFrameLimit();
@@ -184,13 +247,16 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         const bool fixed=LensCalibration::IsInstrument(profile);
         const float initialLimit=EffectiveMagnitudeLimit();
         MouseCallback(window,100,100);MouseCallback(window,100,-10000);
-        if(std::abs(CameraMagnification()-20)>1e-3 ||
+        const double expected=profile==LensCalibration::hubbleProfile
+            ?CameraZoom::Magnification(LensCalibration::NavigationFieldOfView(profile,lensAspect),CameraOptics::FieldOfView(profile,lensAspect))
+            :CameraZoom::Maximum;
+        if(std::abs(CameraMagnification()-expected)>1e-3 ||
             std::abs(EffectiveMagnitudeLimit()-(fixed?initialLimit:13.50515f))>.001f || limitingMagnitude!=7)fail();
         zoomDragging=false;MouseButtonCallback(window,GLFW_MOUSE_BUTTON_MIDDLE,GLFW_PRESS,0);
         if(std::abs(CameraMagnification()-1)>1e-5 || EffectiveMagnitudeLimit()!=initialLimit)fail();
     }
     ApplyVisionProfile(0);SyncCameraMagnitude();speedToastUntil=0;
-    std::cout<<"Zoom checks: all profiles reach 20x and reset; instrument magnitude stays fixed\n";
+    std::cout<<"Zoom checks: Hubble reaches its native field, other profiles reach 20x; all reset and keep instrument magnitude fixed\n";
     const auto finderCamera=starSystem.camera;const double finderTime=simulationTime;
     navigationPanel.Toggle(NavigationPanel::Mode::Finder,false);navigationPanel.SetQuery("Earth");navigationPanel.Refresh();
     captureUi("ui-object-finder",navigationPanel.NativeHandle());
@@ -299,6 +365,99 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             fail();
         return pixels;
     };
+    if(planetOnly){
+        StartSolarSystem();
+        scenePanel.SetVisible(false);
+        ResizeInterface();
+        trajectories=false;
+        simulationPlaying=false;
+        simulationTime=0;
+        visionProfile=0;
+        fieldOfView=48;
+        const auto orbit=[&](int index){
+            const auto& body=starSystem.Planets()[index];
+            const auto center=starSystem.Position(index,simulationTime);
+            const auto day=glm::normalize(-center);
+            const auto up=glm::dvec3(0,1,0);
+            const auto radial=glm::normalize(day+.27*glm::cross(up,day)+.24*up);
+            cameraFront=glm::vec3(-radial);
+            cameraUp=glm::vec3(glm::normalize(up-radial*glm::dot(up,radial)));
+            SyncCameraAngles();
+            starSystem.camera=center+radial*body.radiusEarth*Astronomy::earthRadiusAu*3.65;
+            sceneCacheValid=false;
+            capture(body.name.c_str());
+        };
+        for(int index=0;index<8;++index)orbit(index);
+        if(!std::filesystem::exists(PlanetTerrain::MercuryAssetPath("messenger-mosaic.jpg")))fail();
+        const auto venusCenter=starSystem.Position(1,simulationTime);
+        const auto venusDay=glm::normalize(-venusCenter);
+        const auto venusHorizon=glm::normalize(glm::cross(venusDay,glm::dvec3(0,1,0)));
+        cameraFront=glm::vec3(glm::normalize(venusHorizon-venusDay*.04));
+        cameraUp=glm::vec3(venusDay);
+        SyncCameraAngles();
+        starSystem.camera=venusCenter+venusDay*(6059e3/Astronomy::metresPerAu);
+        sceneCacheValid=false;
+        capture("venus-below-cloud-deck");
+
+        StarSystem survey;
+        int giantSystem=-1,giantIndex=-1,oceanSystem=-1,oceanIndex=-1;
+        int rocky=0,giants=0,oceans=0;
+        for(int id=10;id<160;++id){
+            survey.Generate(id,Universe::StarName(Universe::StarIndex(id)));
+            const auto& worlds=survey.Planets();
+            for(int index=0;index<static_cast<int>(worlds.size());++index){
+                const auto& body=worlds[index];
+                const auto* giant=survey.GiantProfile(index);
+                if(giant){
+                    ++giants;
+                    if(!body.gas || giant->polarKm>=giant->equatorialKm || giant->depthScale<=0 || body.HasSurfaceLiquid())fail();
+                    if(giantSystem<0){giantSystem=id;giantIndex=index;}
+                }else{
+                    ++rocky;
+                    if(body.gas || body.atmosphere!=(body.pressureBars>0))fail();
+                    if(body.HasSurfaceLiquid()){
+                        ++oceans;
+                        if(oceanSystem<0){oceanSystem=id;oceanIndex=index;}
+                        const double boiling=1/(1/373.15-std::log(body.pressureBars)/4890.);
+                        if(body.pressureBars<.00612 || body.temperature<273.16 || body.temperature>=boiling)fail();
+                    }else if(body.life!=StarSystem::Planet::Life::None)fail();
+                }
+            }
+        }
+        std::cout<<"Generated bodies sampled: "<<rocky<<" solid, "<<giants<<" giant, "<<oceans<<" with surface water\n";
+        if(rocky==0 || giantSystem<0 || oceans==0)fail();
+        if(oceanSystem>=0){
+            SelectCatalogue(oceanSystem);
+            EnterSelectedSystem(true);
+            orbit(oceanIndex);
+        }
+        if(giantSystem>=0){
+            SelectCatalogue(giantSystem);
+            EnterSelectedSystem(true);
+            orbit(giantIndex);
+            const auto& giant=*starSystem.GiantProfile(giantIndex);
+            const auto center=starSystem.Position(giantIndex,simulationTime);
+            const auto pole=starSystem.WeatherFrame(giantIndex,simulationTime)[1];
+            const auto day=glm::normalize(-center);
+            const auto radial=glm::normalize(day-pole*glm::dot(day,pole));
+            const auto tangent=glm::normalize(glm::cross(radial,pole));
+            cameraFront=glm::vec3(glm::normalize(tangent-.20*radial));
+            cameraUp=glm::vec3(radial);
+            SyncCameraAngles();
+            const auto sample=[&](const char* name,double scaledAltitude){
+                starSystem.camera=center+radial*(giant.RadiusAu()+scaledAltitude*giant.depthScale/GiantAtmosphere::kmPerAu);
+                sceneCacheValid=false;
+                const auto pixels=capture(name,false,{},true);
+                return std::accumulate(pixels.begin(),pixels.end(),0.0)/pixels.size();
+            };
+            const auto upper=sample("generated-giant-upper-clouds",5);
+            const auto deep=sample("generated-giant-deep-clouds",-420);
+            std::cout<<"Generated giant cloud luminance upper="<<upper<<" deep="<<deep<<"\n";
+            if(upper<=deep+3)fail();
+        }
+        std::cout<<"Planet checks "<<(success?"PASSED":"FAILED")<<" with "<<captures<<" captures\n";
+        return success;
+    }
     if(earthAtmosphereOnly){
         static_assert(Atmosphere::EarthScattering(.499)==Atmosphere::Scattering::DetailedEarth);
         static_assert(Atmosphere::EarthScattering(.5)==Atmosphere::Scattering::DetailedEarth);
@@ -2097,6 +2256,60 @@ void main(){
         simulationPlaying=false;simulationTime=0;trajectories=false;lensFlareStrength=0;visionProfile=0;
         navigationSelectionValid=false;fieldOfView=45;exposureEv=0;
         KeyCallback(window,1200,0,GLFW_PRESS,0);
+        const auto paired=navigationCatalog.Find("Gargantua Wormhole",0);
+        if(paired.size()!=1 || paired.front().system!=0 || paired.front().body!=12 || !paired.front().wormhole){
+            std::cerr<<"Paired mouth lookup failed\n";fail();return;
+        }
+        ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.Object(-2,2,0));
+        capture("earth-before-wormhole-go-to");
+        if(!inStarSystem || starSystem.Selected()!=2)fail();
+        const auto jumpStart=std::chrono::steady_clock::now();
+#ifdef _WIN32
+        navigationPanel.Toggle(NavigationPanel::Mode::Finder,false);
+        navigationPanel.SetQuery("Gargantua Wormhole");navigationPanel.Refresh();
+        const auto finder=static_cast<HWND>(navigationPanel.NativeHandle());
+        ListView_SetItemState(GetDlgItem(finder,5),0,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+        SendMessageW(finder,WM_COMMAND,MAKEWPARAM(8,BN_CLICKED),0);
+#else
+        ActivateNavigation(NavigationPanel::Action::Go,paired.front());
+#endif
+        const auto jumpMouth=BlackHole::GargantuaWormholePosition(simulationTime);
+        const double jumpDistance=glm::length(cameraPos-jumpMouth)/WormholePhysics::ThroatRadiusAu();
+        if(inStarSystem || !showBlackHole || selectedTarget!=12 || jumpDistance<2 || jumpDistance>20){
+            std::cerr<<"Earth Go to did not reach the Gargantua mouth\n";fail();
+        }
+        capture("gargantua-wormhole-go-to-from-earth");
+        if(!solarPortalSky){std::cerr<<"Wormhole view of Saturn did not load after Go to\n";fail();}
+        std::cout<<"Earth to Gargantua Go to and first frame: "
+            <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-jumpStart).count()<<" ms\n";
+
+        ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.Object(-2,2,0));
+        starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        if(!inStarSystem || !starSystem.IsLanded())fail();
+#ifdef RENDER_ENGINE_DX12
+        const bool hardwareRays=NativeDX12::SetHardwareRays(true);
+#endif
+        capture("earth-surface-before-wormhole-jump",false,{},true);
+        KeyCallback(window,1020,0,GLFW_PRESS,0);
+        const float nativeField=fieldOfView;
+        ActivateNavigation(NavigationPanel::Action::Select,paired.front());
+        KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+        const double narrowDistance=glm::length(cameraPos-jumpMouth);
+        const double visibleFraction=WormholePhysics::ThroatRadiusAu()/
+            (narrowDistance*std::tan(glm::radians(fieldOfView*.5)));
+        if(inStarSystem || selectedTarget!=12 || fieldOfView!=nativeField ||
+            visibleFraction<.25 || visibleFraction>.55){
+            std::cerr<<"Gargantua wormhole did not fit the native Hubble field after the keyboard jump\n";fail();
+        }
+        capture("gargantua-wormhole-go-to-hubble-native");
+        if(!solarPortalSky)fail();
+#ifdef RENDER_ENGINE_DX12
+        if(NativeDX12::HardwareRaysEnabled()!=hardwareRays)fail();
+        NativeDX12::SetHardwareRays(false);
+        NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+#endif
+        StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();trajectories=false;
+        KeyCallback(window,1000,0,GLFW_PRESS,0);
         int mouth=-1;
         for(int i=0;i<static_cast<int>(starSystem.Planets().size());++i)if(starSystem.Planets()[i].wormhole)mouth=i;
         if(mouth<0){std::cerr<<"Saturn wormhole missing\n";fail();return;}
@@ -2175,8 +2388,6 @@ void main(){
         cameraFront={0,0,-1};cameraUp={0,1,0};
         starSystem.SetWormholeEnabled(false);sceneCacheValid=false;const auto distant=capture("saturn-wormhole-distant-off");
         starSystem.SetWormholeEnabled(true);sceneCacheValid=false;if(distant!=capture("saturn-wormhole-distant-on")){std::cerr<<"Distant wormhole changed Earth view\n";fail();}
-        const auto paired=navigationCatalog.Find("Gargantua Wormhole",0);
-        if(paired.size()!=1 || paired.front().system!=0 || paired.front().body!=12 || !paired.front().wormhole){std::cerr<<"Paired mouth lookup failed\n";fail();}
         const double throat=WormholePhysics::ThroatRadiusAu();
         const auto saturnMouth=StarSystem::SaturnWormholePosition(0),gargantuaMouth=BlackHole::GargantuaWormholePosition(0);
         const auto transfer=WormholePhysics::SaturnToGargantuaRotation();
@@ -2200,7 +2411,6 @@ void main(){
         std::cout<<"Wormhole checks "<<(success?"PASSED":"FAILED")<<": "<<failedLines.size()<<" failed locations\n";
     };
     if(wormholeOnly){checkWormhole();return success;}
-    if(lensingOnly){checkLensing();return success;}
     const auto checkGalaxy=[&](){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         showWireframe=false;glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -2534,9 +2744,65 @@ void main(){
         for(size_t p=0;p<status.size();p+=3){if(status[p]<30 && status[p+1]>100 && status[p+2]<30)++disk;if(status[p]>100 && status[p+1]<30 && status[p+2]>100)++unresolved;}
         if(disk>50 || unresolved>status.size()/3*.03){std::cerr<<"Sagittarius used an opaque disk or exhausted excessive rays\n";fail();}
         blackHole.SetLensingDiagnostic(false);sceneCacheValid=false;KeyCallback(window,1201,0,GLFW_PRESS,0);optics.SetAutoExposure(true);
-        capture("sgr-a-hot-flow-auto");KeyCallback(window,1200,0,GLFW_PRESS,0);
+        const auto automatic=capture("sgr-a-hot-flow-auto");
+        size_t clipped=0;
+        for(size_t p=0;p<automatic.size();p+=3)
+            if(std::min({automatic[p],automatic[p+1],automatic[p+2]})>248)++clipped;
+        if(clipped>automatic.size()/300){
+            std::cerr<<"Sagittarius was washed out by automatic exposure\n";fail();
+        }
+        KeyCallback(window,1200,0,GLFW_PRESS,0);
         std::cout<<"Sagittarius checks "<<(success?"PASSED":"FAILED")<<"\n";
     };
+    const auto checkGalacticDisks=[&](){
+        StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
+        simulationPlaying=false;simulationTime=0;trajectories=false;visionProfile=0;
+        fieldOfView=55;lensFlareStrength=0;exposureEv=0;
+        KeyCallback(window,1200,0,GLFW_PRESS,0);
+        double previousEmission=0,brightestGenerated=0,quasarLight=0,quasarMean=0,hotFlowMean=0;
+        for(int id=GalacticCores::firstId;id<GalacticCores::firstId+GalacticCores::count;++id){
+            const auto core=GalacticCores::Get(id);
+            const double isco=KerrSpacetime::ProgradeIsco(core.RadiusAu(),core.spin);
+            if(core.DiskOuterRadiusAu()<=isco || core.diskOuterRadii>20 || core.emission<=0)fail();
+            if(!core.hotFlow && !core.quasar){
+                if(core.emission!=GalacticCores::Get(id).emission || core.emission==previousEmission)fail();
+                previousEmission=core.emission;
+            }
+            SelectCatalogue(id);EnterSelectedSystem(true);
+            const double radiusInView=glm::length(starSystem.camera)/core.DiskOuterRadiusAu();
+            if(radiusInView<2.5 || radiusInView>3.0)fail();
+            const std::string label=core.hotFlow?"sgr-a-disk":core.quasar?"ton-618-disk":
+                "generated-black-hole-"+std::to_string(id-GalacticCores::firstId);
+            const auto pixels=capture((label+"-hdr").c_str());
+            size_t illuminated=0;
+            double light=0;
+            for(size_t p=0;p<pixels.size();p+=3){
+                const double luma=.2126*pixels[p]+.7152*pixels[p+1]+.0722*pixels[p+2];
+                if(luma>42){++illuminated;light+=luma;}
+            }
+            if(illuminated<pixels.size()/3000 || illuminated>pixels.size()/8)fail();
+            std::cout<<label<<" outer radius="<<core.DiskOuterRadiusAu()<<" AU; emission="<<core.emission
+                <<"; illuminated pixels="<<illuminated<<"; display light="<<light<<"\n";
+            const double mean=light/std::max<size_t>(1,illuminated);
+            if(core.hotFlow)hotFlowMean=mean;
+            else if(core.quasar){quasarLight=light;quasarMean=mean;}
+            else brightestGenerated=std::max(brightestGenerated,light);
+            if(core.quasar || id==GalacticCores::firstId+1){
+                starSystem.camera*=12;
+                sceneCacheValid=false;
+                const auto distant=capture((label+"-distant").c_str());
+                size_t distantLit=0;
+                for(size_t p=0;p<distant.size();p+=3)
+                    if(.2126*distant[p]+.7152*distant[p+1]+.0722*distant[p+2]>42)++distantLit;
+                if(distantLit>=illuminated/2)fail();
+            }
+        }
+        // Sagittarius fills more of the image with thin gas. Compare the
+        // brightness of lit pixels instead of penalizing its wider halo.
+        if(quasarLight<=brightestGenerated || quasarMean<=hotFlowMean)fail();
+        std::cout<<"Galactic disk checks "<<(success?"PASSED":"FAILED")<<"\n";
+    };
+    if(lensingOnly){checkLensing();checkGalacticDisks();checkSagittarius();return success;}
     const auto checkCoastAndBirds=[&](){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;lensFlareStrength=0;fieldOfView=74;visionProfile=0;exposureEv=0;
@@ -2761,7 +3027,7 @@ void main(){
         if(!std::all_of(seen.begin(),seen.end(),[](bool b){return b;})){std::cerr<<"Missing visible living-planet tree species / grass\n";fail();}
         for(int id=GalacticCores::firstId;id<GalacticCores::firstId+GalacticCores::count;++id){
             SelectCatalogue(id);EnterSelectedSystem(true);const auto core=GalacticCores::Get(id);
-            const auto frame=core.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation();
+            const auto frame=core.diskFrame;
             const double horizon=KerrSpacetime::Horizon(core.RadiusAu(),core.spin);
             starSystem.camera=frame*glm::dvec3(horizon*.98,0,0);horizonReached=observerGravity=false;blackHoleJourney.Reset();
             UpdateBlackHoleJourney(frame*glm::dvec3(horizon*1.1,0,0),.25f);
@@ -2948,6 +3214,9 @@ void main(){
         simulationPlaying=false;trajectories=false;lensFlareStrength=0;exposureEv=0;
         KeyCallback(window,1000+LensCalibration::hubbleProfile,0,GLFW_PRESS,0);
         KeyCallback(window,1201,0,GLFW_PRESS,0);
+        const auto finder=capture("hubble-wide-finder-solar-system");
+        if(finder.empty() || std::abs(CameraMagnification()-1)>.01f)fail();
+        KeyCallback(window,1020,0,GLFW_PRESS,0);
         const auto aimAtSaturn=[&](glm::dvec3 offset,glm::dvec3 up,double distance){
             offset=glm::normalize(offset);
             starSystem.camera=starSystem.Position(5,simulationTime)+offset*distance;

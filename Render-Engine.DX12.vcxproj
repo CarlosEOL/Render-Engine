@@ -54,6 +54,9 @@ if not exist "$(OutDir)assets\mars" mkdir "$(OutDir)assets\mars"
 copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(OutDir)assets\mars\viking-color.jpg" &gt;nul
 copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(OutDir)assets\mars\mola-elevation.png" &gt;nul
 copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(OutDir)assets\mars\CREDITS.md" &gt;nul
+if not exist "$(OutDir)assets\mercury" mkdir "$(OutDir)assets\mercury"
+copy /Y "$(ProjectDir)assets\mercury\messenger-mosaic.jpg" "$(OutDir)assets\mercury\messenger-mosaic.jpg" &gt;nul
+copy /Y "$(ProjectDir)assets\mercury\CREDITS.md" "$(OutDir)assets\mercury\CREDITS.md" &gt;nul
 if not exist "$(OutDir)assets\nyc" mkdir "$(OutDir)assets\nyc"
 copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(OutDir)assets\nyc\city.bin" &gt;nul
 copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(OutDir)assets\nyc\relief.png" &gt;nul

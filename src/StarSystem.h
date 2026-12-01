@@ -1,6 +1,7 @@
 #pragma once
 #include "PlanetAudio.h"
 #include "Atmosphere.h"
+#include "GiantAtmosphere.h"
 #include "EarthWonders.h"
 #include "NewYorkCity.h"
 #include "StellarActivity.h"
@@ -17,6 +18,7 @@
 #include <vector>
 #include <limits>
 #include <cstdint>
+#include <cmath>
 #include <functional>
 
 struct GLFWwindow;
@@ -38,7 +40,7 @@ class StarSystem
     };
     struct Planet
     {
-        enum class Palette { Climate, Lunar };
+        enum class Palette { Climate, Lunar, Basalt, Ice, DryRock, Lava };
         enum class Life { None, Microbial, Multicellular };
         std::string name;
         std::string classification;
@@ -59,9 +61,15 @@ class StarSystem
         bool metalCore = true,magneticField = false;
         Life life = Life::None;
         bool earthPoles = false;
+        double pressureBars = 0;
+        GiantAtmosphere::Profile envelope{};
         bool HasMulticellularLife() const {return life==Life::Multicellular;}
         bool HasSurfaceLiquid() const {
             return !gas && !wormhole && palette==Palette::Climate && (earthPoles || seaLevel>-1);
+        }
+        float AtmosphericDensity(bool solar) const {
+            if(solar || !atmosphere || gas)return 1;
+            return glm::clamp(static_cast<float>(std::pow(pressureBars,.4)),.12f,2.7f);
         }
     };
 
@@ -126,6 +134,7 @@ class StarSystem
     void RenderOverlays(float fieldOfView,float aspect,const glm::vec3& front,const glm::vec3& up,
                         double seconds,bool trajectories,bool showSelection,int lensProfile=0);
     void GoToSelected(double seconds, glm::vec3 &front, glm::vec3 &up);
+    const GiantAtmosphere::Profile* GiantProfile(int planet) const;
     void ToggleLanding(double seconds, glm::vec3 &front, glm::vec3 &up);
     void Overview(glm::vec3 &front, glm::vec3 &up);
     bool Pick(const glm::vec3 &direction, double seconds, double tolerance = .012);
@@ -195,6 +204,8 @@ class StarSystem
     bool earthMapsLoaded=false;
     unsigned earthReliefTexture=0,earthColorTexture=0;
     unsigned marsReliefTexture=0,marsColorTexture=0;
+    unsigned mercuryColorTexture=0;
+    bool mercuryMapLoaded=false;
     bool marsMapsLoaded=false;
     unsigned earthDetailTexture=0,cityReliefTexture=0;
     glm::ivec2 earthDetailOrigin{0};

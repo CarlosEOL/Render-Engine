@@ -62,6 +62,9 @@ namespace LensCalibration {
         const float focal=lens.focalLength*(lens.distortionModel==2?1.f-lens.distortion.x-lens.distortion.y-lens.distortion.z:1.f);
         return glm::degrees(2.f*std::atan(18.f/(focal*aspect)));
     }
+    inline float NavigationFieldOfView(int profile,float aspect){
+        return FieldOfView(profile==hubbleProfile?0:profile,aspect);
+    }
     inline float HubbleBlurPixels(float verticalFov,int height){
         constexpr float mirrorMetres=2.4f,wavelengthMetres=550e-9f;
         const float diffraction=(1.028f/2.355f)*wavelengthMetres/mirrorMetres;

@@ -46,9 +46,10 @@ public:
     void StartEnvironmentalAudio() { environmentAudio.Start(); }
     double GetSimulationTime() const { return simulationTime; }
     int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
+    bool RunSolarPerformanceCheck();
     bool RunRenderChecks(const std::string& directory, bool uiOnly = false, bool galaxyOnly = false, bool lensingOnly = false, bool wormholeOnly = false,
         bool weatherOnly=false,bool rayOnly=false,bool wondersOnly=false,bool precipitationOnly=false,bool shorelineOnly=false,bool cityOnly=false,
-        bool earthAtmosphereOnly=false,bool exposureOnly=false);
+        bool earthAtmosphereOnly=false,bool exposureOnly=false,bool planetOnly=false);
 
     static void FramebufferSizeCallback(GLFWwindow* window, int width, int height);
     static void MouseCallback(GLFWwindow* window, double xPos, double yPos);
@@ -159,8 +160,6 @@ private:
     ScenePanel scenePanel;
     StarSystem starSystem;
     StarSystem previewSystem;
-    StarSystem solarPortalSystem;
-    bool solarPortalReady=false;
     float wormholeCooldown=0;
     unsigned gargantuaPortalSky=0,solarPortalSky=0;
     QuantumSimulation quantum;
@@ -237,7 +236,7 @@ private:
     bool mouseCaptured = false;
     bool zoomDragging = false;
     double cameraSpeed = 1.0;
-    float fieldOfView = LensCalibration::FieldOfView(LensCalibration::defaultProfile,float(WIDTH)/HEIGHT);
+    float fieldOfView = LensCalibration::NavigationFieldOfView(LensCalibration::defaultProfile,float(WIDTH)/HEIGHT);
     double simulationTime = 0.0;
     double localTime = 0.0;
     bool simulationPlaying = false;

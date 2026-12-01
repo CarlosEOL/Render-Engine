@@ -189,11 +189,17 @@ void StarSystem::LoadSolarSystem()
         body.temperature = d.temperature;
         body.daySeconds = d.day * Astronomy::secondsPerDay;
         constexpr float marsAndGiantTilts[]{25.19f,3.13f,26.73f,97.77f,28.32f};
-        body.tilt=index>=3 && index<=7?glm::radians(marsAndGiantTilts[index-3]):index==2?.4091f:.05f;
+        body.tilt=index>=3 && index<=7?glm::radians(marsAndGiantTilts[index-3]):
+            glm::radians(index==0?.034f:index==1?2.64f:index==2?23.44f:2.86f);
         body.seed = 100 + index * 719;
         body.seaLevel = index == 2 ? .03f : -1;
         body.gas = d.gas;
         body.atmosphere = d.atmosphere;
+        constexpr double pressureBars[]{0,92,1.01325,.00636,1,1,1,1};
+        if(index<8)body.pressureBars=pressureBars[index];
+        if(index==0)body.palette=Planet::Palette::Lunar;
+        if(index==1)body.palette=Planet::Palette::Basalt;
+        if(index==8 || index==11)body.palette=Planet::Palette::Ice;
         body.magneticField=index==0 || index==2 || (index>=4 && index<=7);
         body.life=index==2?Planet::Life::Multicellular:Planet::Life::None;
         body.earthPoles=index==2;

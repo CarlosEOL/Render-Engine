@@ -62,11 +62,16 @@ int whTrace(vec3 camera,vec3 direction,out vec3 escaped) {
     float pt=sqrt(sigma*delta/A)-2.0*m*a*r/A*y.L.z;
     y.radial=vec2(2.0*sqrt(r-1.0),sqrt(sigma/(r-a*a))*dot(direction,y.n));
     float escapeEll=2.0*sqrt(max(60.0,r*1.5)-1.0);
-    for(int step=0;step<320;++step) {
+    int budget=r>60.0?384:320;
+    for(int step=0;step<budget;++step) {
         WhState k1=whDerivative(y,pt);
         float h=min(.8,.09*(1.0+abs(y.radial.x)));
+        // Telescope views start thousands of throat radii out. Cover the
+        // weak-field legs proportionally and keep the local throat steps.
+        float radius=1.0+.25*y.radial.x*y.radial.x;
+        h+=.16*max(0.0,radius-60.0);
         h=min(h,.12*(1.0+abs(y.radial.x))/max(abs(k1.radial.x),.001));
-        h=min(h,.07/max(length(k1.n),.001));
+        h=min(h,.07/max(length(k1.n),1e-7));
         WhState k2=whDerivative(whOffset(y,k1,.5*h),pt);
         WhState k3=whDerivative(whOffset(y,k2,.5*h),pt);
         WhState k4=whDerivative(whOffset(y,k3,h),pt);

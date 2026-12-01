@@ -39,6 +39,22 @@ inline const Profile* SolarProfile(bool solarSystem,int planet) {
         ?solarProfiles[planet-firstSolarGiant]:nullptr;
 }
 
+inline Profile Procedural(double radiusKm,double massEarth,double temperature,double daySeconds,
+                          bool hydrogenGiant,const glm::vec3& color) {
+    // q estimates centrifugal acceleration relative to gravity at the
+    // equator. Use an illustrative flattening within the giant-planet range.
+    const double omega=6.283185307179586/std::max(5.*3600,std::abs(daySeconds));
+    const double radiusMetres=radiusKm*1000;
+    const double gravity=3.986004418e14*massEarth/(radiusMetres*radiusMetres);
+    const double flattening=glm::clamp(.65*omega*omega*radiusMetres/gravity,.002,.12);
+    const double depth=glm::clamp((temperature/135.)*(10./gravity),.3,2.8);
+    const auto gas=color*.70f;
+    const auto haze=glm::mix(color,glm::vec3(.90f,.91f,.94f),.43f);
+    const auto upper=glm::mix(color,glm::vec3(.95f,.92f,.85f),hydrogenGiant?.58f:.32f);
+    const glm::dvec3 wind=hydrogenGiant?glm::dvec3(.16,-.07,.04):glm::dvec3(-.21,.12,.08);
+    return {radiusKm,radiusKm*(1-flattening),depth,gas,haze,upper,color,color*.58f,wind};
+}
+
 inline glm::dvec3 EllipsoidCoordinates(const Profile& profile,const glm::dvec3& position,const glm::dvec3& pole) {
     return position+pole*glm::dot(position,pole)*(profile.FlatteningScale()-1.0);
 }

@@ -66,15 +66,20 @@ void main(){
     return true;
 }
 
-void KerrWormhole::Render(const glm::mat4& vp,const glm::dvec3& center,double radiusAu,unsigned int skyCube,bool reverse) const {
-    if(!enabled || !program || !skyCube || radiusAu<=0)return;
-    int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
+bool KerrWormhole::InView(const glm::mat4& vp,const glm::dvec3& center,double radiusAu,int height) {
+    if(radiusAu<=0 || height<=0)return false;
     const auto clip=vp*glm::vec4(glm::vec3(center),1);
     const float verticalScale=glm::length(glm::vec3(vp[0][1],vp[1][1],vp[2][1]));
     const float horizontalScale=glm::length(glm::vec3(vp[0][0],vp[1][0],vp[2][0]));
-    if(clip.w<=0 || radiusAu/std::max(radiusAu,glm::length(center))*verticalScale*viewport[3]<.75)return;
+    if(clip.w<=0 || radiusAu/std::max(radiusAu,glm::length(center))*verticalScale*height<.75)return false;
     const float reach=static_cast<float>(radiusAu)*5*std::max(horizontalScale,verticalScale);
-    if(std::abs(clip.x)>clip.w+reach || std::abs(clip.y)>clip.w+reach)return;
+    return std::abs(clip.x)<=clip.w+reach && std::abs(clip.y)<=clip.w+reach;
+}
+
+void KerrWormhole::Render(const glm::mat4& vp,const glm::dvec3& center,double radiusAu,unsigned int skyCube,bool reverse) const {
+    if(!enabled || !program || !skyCube)return;
+    int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
+    if(!InView(vp,center,radiusAu,viewport[3]))return;
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,color);
     if(width!=viewport[2] || height!=viewport[3]){
         width=viewport[2];height=viewport[3];

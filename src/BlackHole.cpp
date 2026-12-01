@@ -181,6 +181,7 @@ uniform bool patchEnabled;
 uniform bool physicalObserver;
 uniform sampler2D stellarCorona;
 uniform float limitingMagnitude;
+uniform bool hubbleStars;
 
 void main() {
 #ifdef WRITE_RAY_WATER_NORMAL
@@ -261,6 +262,16 @@ void main() {
         vec4 corona=texture(stellarCorona,mat2(c,-s,s,c)*psf*.5+.5);
         float core=exp(-pointRadius*35.0)*4.0;
         float streamers=dot(corona.rgb,vec3(.2126,.7152,.0722))*corona.a*.12;
+        if(hubbleStars){
+            float detected=limitingMagnitude-magnitude;
+            float rawFlux=1.6*pow(10.0,.4*(min(detected,22.0)-3.7));
+            // A fixed display shoulder keeps bright stars distinct when a
+            // deep limiting magnitude would otherwise saturate them together.
+            flux=rawFlux/pow(1.0+rawFlux/.48,.74)*starVisibility;
+            float size=smoothstep(0.5,11.0,detected);
+            core=exp(-pointRadius*mix(48.0,7.5,size))*4.0;
+            streamers*=size;
+        }
         vec3 tint = blackbody(max(sourceTemperature,2500.0));
         tint/=max(max(tint.r,tint.g),max(tint.b,.00001));
         fragColor = vec4(tint * flux*(core+streamers),pointRadius<.08?1.0:0.0);
@@ -443,7 +454,7 @@ void main() {
     float firstEmissionDistance=1e30;
     // Distant observers need the empty weak-field approach and escape legs in
     // addition to the strong-field orbit. Budget exhaustion is not a shadow.
-    int effectiveBudget=observerRadius>diskRadii.y*16.0?384:rayStepBudget;
+    int effectiveBudget=observerRadius>diskRadii.y*(gargantuaAppearance?16.0:6.0)?384:rayStepBudget;
     bool usedNearHoleReserve=false;
     // Retain actual-horizon tracing where a nearby finite emitter may sit
     // inside the otherwise empty capture region.
@@ -473,11 +484,11 @@ void main() {
             rayResult=3;break;
         }
 
-        float interval = clamp(radius * (spinning?.06:.055), 0.003, spinning?(accretionModel!=0?2.0:1.0):.45);
+        float interval = clamp(radius * (spinning?.06:.055), 0.003, spinning?(!gargantuaAppearance?2.0:1.0):.45);
         // AU-sized fixed steps exhausted the budget before a ray from Mann's
         // distance ever reached Gargantua. Resolve the weak-field approach
         // proportionally, retaining fine steps around the disk and photon shell.
-        float weakFieldStart=accretionModel==1 || quasarJet?diskRadii.y*2.0:horizonRadius*(2.0*1.03/.24);
+        float weakFieldStart=gargantuaAppearance?horizonRadius*(2.0*1.03/.24):diskRadii.y*1.4;
         if(radius>weakFieldStart)interval=max(interval,radius*(spinning?.18:.10));
         // Geometry controls the step; the emitting slab is integrated per segment.
 
@@ -514,42 +525,43 @@ void main() {
         // a resolved measurement of TON 618's jet geometry.
         if(quasarJet){
             vec3 p=toDisk*midpoint/horizonRadius;
-            float axial=abs(p.z),radial=length(p.xy),width=.12+axial*.045;
-            float edge=smoothstep(.7,1.6,axial)*(1.0-smoothstep(18.0,26.0,axial));
+            float axial=abs(p.z),radial=length(p.xy),width=.15+axial*.055;
+            float edge=smoothstep(1.0,2.2,axial)*(1.0-smoothstep(.45,.75,axial*horizonRadius/diskRadii.y));
             float density=exp(-radial*radial/(width*width))*edge;
             density*=.7+.3*valueNoise(vec3(p.xy*8.0,axial*3.0-plasmaTime*.4));
             vec3 velocity=diskAxis*sign(p.z)*.35;
             float shift=clamp(frequencyRatio(midRadius,observerRadius,velocity,-normalize(tangent)),.15,4.0);
             float passing=exp(-density*segmentLength/horizonRadius*.18);
-            plasma+=flowTransmission*(1.0-passing)*blackbody(12500.0*shift/(1.0+axial*.10))*pow(shift,3.0)*diskEmission*12.0;
+            plasma+=flowTransmission*(1.0-passing)*blackbody(diskTemperature*shift/(1.0+axial*.12))*pow(shift,3.0)*diskEmission*.12;
             flowTransmission*=passing;
         }
         if(accretionModel==2){
-            // Optically thick, geometrically thick quasar illustration. Four
+            // Integrate the quasar's flared, optically thick disk. Four
             // bounded volume samples per geodesic segment resolve sheared knots
             // without storing or integrating gas particles on the CPU.
             for(int cloudSample=0;cloudSample<4;++cloudSample){
                 vec3 samplePoint=mix(position,nextPosition,(float(cloudSample)+.5)/4.0);
                 vec3 p=toDisk*samplePoint/horizonRadius;
                 float rho=length(p.xy),inner=diskRadii.x/horizonRadius,outer=diskRadii.y/horizonRadius;
-                float section=(rho-outer*.52)/(outer*.48);
-                float radialProfile=pow(max(0.0,1.0-section*section),.7);
-                float thickness=max(.04,(.20+.16*rho)*radialProfile)*diskThickness;
-                float envelope=smoothstep(inner*.92,inner*1.25,rho)*(1.0-smoothstep(outer*.75,outer,rho));
+                float radial=(rho-inner)/(outer-inner);
+                float thickness=(.06+.065*rho)*diskThickness;
+                float envelope=smoothstep(0.0,.13,radial)*(1.0-smoothstep(.63,1.0,radial));
                 if(envelope>.0001 && abs(p.z)<thickness*3.0){
                     float angle=atan(p.y,p.x)-flowTime/(pow(max(2.0*rho,3.0),1.5)+blackHoleSpin);
                     float whirl=angle+.8*log(max(rho/inner,1.0));
                     vec3 q=vec3(cos(whirl),sin(whirl),p.z/thickness)*(3.0+rho*1.4);
                     q.xy+=.45*vec2(sin(q.z*1.7+rho),cos(q.z*1.3-rho));
-                    float footprint=max(length(samplePoint-cameraPosition)*rayPixelAngle,segmentLength*.25)/horizonRadius*(3.0+rho*1.4)/max(thickness,.15);
+                    float footprint=max(length(samplePoint-cameraPosition)*rayPixelAngle,segmentLength*.125)/horizonRadius
+                        *max(2.4,1.4*abs(dot(normalize(segment),diskAxis))/thickness);
                     float turbulent=filteredFbm(q+vec3(0,0,flowTime*.006),footprint);
                     float vortex=.5+.5*sin(5.0*whirl+rho*2.7+turbulent*9.0);
-                    float density=envelope*exp(-.5*pow(p.z/thickness,2.0))
-                        *mix(.12,2.5,smoothstep(.22,.78,turbulent))*(.55+.45*vortex);
+                    float vertical=abs(p.z)/thickness;
+                    float density=envelope*exp(-.5*vertical*vertical)*(1.0-smoothstep(2.0,3.0,vertical))
+                        *mix(.55,1.85,smoothstep(.22,.78,turbulent))*(.75+.25*vortex);
                     float shift=spinning?kerrDiskShift(max(rho*horizonRadius,diskRadii.x*1.02),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,vec3(0),direction):1.0;
-                    float temperature=diskTemperature*pow(max(rho/inner,1.0),-.75)*mix(.80,1.15,turbulent);
-                    float passing=exp(-density*segmentLength/horizonRadius*.85/4.0);
-                    plasma+=flowTransmission*(1.0-passing)*blackbody(temperature*shift)*pow(clamp(shift,.1,4.0),3.0)*diskEmission*1.4*(.35+.9*turbulent*turbulent);
+                    float temperature=diskTemperature*pow(max(rho/inner,1.0),-.63)*mix(.91,1.09,turbulent);
+                    float passing=exp(-density*segmentLength/horizonRadius*2.8/4.0);
+                    plasma+=flowTransmission*(1.0-passing)*blackbody(temperature*shift)*pow(clamp(shift,.1,4.0),3.0)*diskEmission;
                     flowTransmission*=passing;
                     if(density>.01){crossedDisk=true;firstEmissionDistance=min(firstEmissionDistance,travelled+segmentLength*(float(cloudSample)+.5)/4.0);}
                 }
@@ -559,13 +571,14 @@ void main() {
         if(accretionModel==1){
             // Original RIAF-style illustration, not a GRMHD/measured spectrum.
             vec3 p=toDisk*midpoint/horizonRadius;
-            float rho=length(p.xy),height=abs(p.z),inner=diskRadii.x/horizonRadius;
-            if(rho<25.0 && height<22.0){
-                float envelope=smoothstep(inner*.85,inner*1.3,rho)*(1.0-smoothstep(17.0,24.0,rho));
-                float thickness=(.25+.38*rho)*diskThickness;
+            float rho=length(p.xy),height=abs(p.z),inner=diskRadii.x/horizonRadius,outer=diskRadii.y/horizonRadius;
+            if(length(p)<outer){
+                float outerFade=1.0-smoothstep(.68,1.0,length(p)/outer);
+                float envelope=smoothstep(inner*.85,inner*1.3,rho)*outerFade;
+                float thickness=(.22+.28*rho)*diskThickness;
                 float density=envelope*exp(-.5*p.z*p.z/(thickness*thickness))*pow(max(rho/inner,1.0),-1.1);
                 float cone=.65+height*.45,width=.45+height*.15;
-                float wind=exp(-pow((rho-cone)/width,2.0)-height/9.0)*smoothstep(1.5,3.0,height)*(1.0-smoothstep(16.0,22.0,height));
+                float wind=exp(-pow((rho-cone)/width,2.0)-height/4.0)*smoothstep(1.5,3.0,height)*outerFade;
                 if(density+wind>.0001){
                     float emissionTime=flowTime-2.0*(travelled+.5*segmentLength)/horizonRadius;
                     float angle=atan(p.y,p.x)-emissionTime/(pow(max(2.0*rho,3.0),1.5)+blackHoleSpin);
@@ -687,8 +700,15 @@ void main() {
         tangent = nextTangent;
     }
     // Exhausting the integrator is not evidence that a ray reached infinity.
-    if(!hit && rayResult!=3){hit=true;opticalEligibility=0.0;}
-    if(!hit) {
+    if(!hit && rayResult!=3){
+        if(gargantuaAppearance || insideHorizon){hit=true;opticalEligibility=0.0;}
+        else{
+            // An unfinished exterior ray has no reliable sky deflection.
+            vec4 source=texture(sourceScene,originalUv);
+            radiance=source.rgb;opticalEligibility=source.a;
+        }
+    }
+    if(!hit && rayResult==3) {
         vec3 incoming=normalize(tangent);
         vec4 skySample=texture(sky,incoming);
         radiance=skySample.rgb;opticalEligibility=skySample.a;
@@ -727,16 +747,15 @@ void main() {
     // own emissive plasma remains an eligible optical light source.
     // Keep extreme blueshift within finite RGBA16F storage; this is a numeric
     // target limit, not an event-horizon blackout or a change in ray geometry.
-    if(accretionModel==1 && dot(plasma,vec3(.2126,.7152,.0722))>.0001)opticalEligibility=1.0;
     // Alpha 2..3 identifies disk emission; the fractional part carries optical
     // eligibility through foreground weather. Ordinary stellar sources use 0..1.
     const vec3 luminanceWeights=vec3(.2126,.7152,.0722);
     float diskLight=dot(plasma,luminanceWeights);
-    if(crossedDisk && diskLight>.0001)opticalEligibility=3.0;
-    else if(crossedDiskVolume && diskLight>.0001){
+    if(gargantuaAppearance && crossedDisk && diskLight>.0001)opticalEligibility=3.0;
+    else if((crossedDisk || crossedDiskVolume || accretionModel==1) && diskLight>.0001){
         float skyLight=dot(radiance*flowTransmission,luminanceWeights);
         // Fade the disk grading into faint gas at the edge of the flow.
-        float diskCoverage=smoothstep(.5,4.0,diskLight/max(skyLight,.0001));
+        float diskCoverage=smoothstep(.5,4.0,diskLight/max(skyLight,gargantuaAppearance?.0001:.006));
         if(diskCoverage>0.0)opticalEligibility=2.0+diskCoverage;
     }
     // Warm-white inner light and amber filaments for the authored movie look.
@@ -1719,13 +1738,14 @@ void BlackHole::UploadStream(const glm::dvec3& camera) const {
     glBindVertexArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
 }
 
-void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons,double seconds,const glm::dvec3& detector,bool includeLocal,float starPointSize) const {
+void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons,double seconds,const glm::dvec3& detector,
+                                 bool includeLocal,float starPointSize,float diffuseSkyScale) const {
     if(includeLocal)UploadStream(camera);
     // Local diffuse-sky radiance relative to the scenic free-camera grade.
     // Apply the fixed calibration before shutter gain so long exposures still
     // collect faint sky light.
-    if(!photons)milkyWay.Render(vp,camera,instrumentSky?1.f/256.f:1.f);
-    if(!photons)galaxies.Render(vp,camera,galaxyMagnitudeLimit,includeLocal);
+    if(!photons)milkyWay.Render(vp,camera,std::min(diffuseSkyScale,instrumentSky?1.f/256.f:1.f));
+    if(!photons)galaxies.Render(vp,camera,galaxyMagnitudeLimit,includeLocal,diffuseSkyScale);
     const bool blend=glIsEnabled(GL_BLEND);GLint src,dst,srcA,dstA;
     glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);
     glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
@@ -1742,6 +1762,7 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     glUniform1i(glGetUniformLocation(program,"streamed"),false);
     glUniform1f(glGetUniformLocation(program,"stellarSeconds"),static_cast<float>(seconds));
     glUniform1f(glGetUniformLocation(program,"limitingMagnitude"),magnitudeLimit);
+    glUniform1i(glGetUniformLocation(program,"hubbleStars"),hubbleStars);
     stellarActivity.BindCorona(program,3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);
@@ -1783,7 +1804,7 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     glBlendFuncSeparate(src,dst,srcA,dstA);if(!blend)glDisable(GL_BLEND);
 }
 
-void BlackHole::BuildSkyCube(const glm::dvec3& origin) const {
+void BlackHole::BuildSkyCube(const glm::dvec3& origin,float diffuseSkyScale) const {
     const auto cameraSubmissionCount=lastSubmittedStars;
     skyCubeOrigin=origin;
     skyCubeDirty=false;
@@ -1807,7 +1828,7 @@ void BlackHole::BuildSkyCube(const glm::dvec3& origin) const {
         const auto vp=projection*glm::lookAt(glm::vec3(0),directions[face],ups[face]);
         // Remote wormhole environment capture must not evict the camera's
         // local star cells, selection state or GPU residency.
-        RenderBackground(vp,origin,false,0,glm::dvec3(0),false);
+        RenderBackground(vp,origin,false,0,glm::dvec3(0),false,7.f,diffuseSkyScale);
     }
     glBindVertexArray(0);glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);glDeleteFramebuffers(1,&capture);
@@ -1844,7 +1865,7 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     glUniform1i(glGetUniformLocation(lensProgram,"gargantuaAppearance"),!core);
     const auto preset=core?GalacticCores::Get(coreId):GalacticCores::Get(GalacticCores::firstId);
     const bool hotFlow=core && preset.hotFlow;
-    const auto orientation=hotFlow?glm::mat4(GalacticCores::HotFlowFrame()):DiskOrientation();
+    const auto orientation=core?glm::mat4(preset.diskFrame):DiskOrientation();
     const auto inverse=glm::inverse(vp),diskInverse=glm::inverse(orientation);
     const auto cameraFloat=glm::vec3(camera),axis=glm::vec3(orientation*glm::vec4(0,0,1,0));
     glUniformMatrix4fv(glGetUniformLocation(lensProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
@@ -1869,7 +1890,7 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     const bool spinning=std::abs(lensSpin)>.0001 || lensCharge!=0;
     glUniform1f(glGetUniformLocation(lensProgram,"blackHoleSpin"),static_cast<float>(lensSpin));
     glUniform1f(glGetUniformLocation(lensProgram,"blackHoleCharge"),static_cast<float>(lensCharge));
-    glUniform1i(glGetUniformLocation(lensProgram,"rayStepBudget"),hotFlow || (core && preset.quasar)?std::max(256,rayBudget):rayBudget);
+    glUniform1i(glGetUniformLocation(lensProgram,"rayStepBudget"),core?std::max(256,rayBudget):rayBudget);
     glUniform1i(glGetUniformLocation(lensProgram,"lensingDiagnostic"),lensingDiagnostic);
     const double horizon=KerrSpacetime::Horizon(horizonRadius,lensSpin,lensCharge);
     glUniform1f(glGetUniformLocation(lensProgram,"captureRadius"),static_cast<float>(horizon));
@@ -1880,8 +1901,13 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     const double observerMetricRadius=KerrSpacetime::Radius(glm::dmat3(diskInverse)*camera,horizonRadius,lensSpin);
     glUniform1f(glGetUniformLocation(lensProgram,"captureStopRadius"),static_cast<float>(
         spinning && observerMetricRadius>photonStop*1.02?std::max(horizon,photonStop):horizon*.9999));
-    glUniform2f(glGetUniformLocation(lensProgram,"diskRadii"),spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin,lensCharge)):innerDiskRadius,hotFlow?horizonRadius*24.f:core && preset.quasar?horizonRadius*12.f:core?outerDiskRadius:GargantuaDiskOuterRadius());
-    glUniform1f(glGetUniformLocation(lensProgram,"diskPhase"),static_cast<float>(std::remainder(OrbitalMechanics::MeanMotion(gravitationalParameter,core?outerDiskRadius:GargantuaDiskOuterRadius())*seconds,glm::two_pi<double>())));
+    // Core-space camera and time are already normalized to the shader's
+    // Schwarzschild radius. Keep the emitting boundary in those same units.
+    const float outer=core?static_cast<float>(preset.diskOuterRadii*horizonRadius):GargantuaDiskOuterRadius();
+    glUniform2f(glGetUniformLocation(lensProgram,"diskRadii"),spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin,lensCharge)):innerDiskRadius,outer);
+    const double frequency=core?Astronomy::lightSpeedAu/(.5*horizonRadius*(std::pow(2*preset.diskOuterRadii,1.5)+lensSpin))
+        :OrbitalMechanics::MeanMotion(gravitationalParameter,outer);
+    glUniform1f(glGetUniformLocation(lensProgram,"diskPhase"),static_cast<float>(std::remainder(frequency*seconds,glm::two_pi<double>())));
     glUniform1f(glGetUniformLocation(lensProgram,"plasmaTime"),static_cast<float>(seconds/timeScale));
     glUniform1i(glGetUniformLocation(lensProgram,"sourceScene"),0);glUniform1i(glGetUniformLocation(lensProgram,"sourceDepth"),1);glUniform1i(glGetUniformLocation(lensProgram,"sky"),2);
     const bool blending=glIsEnabled(GL_BLEND);glDisable(GL_BLEND);
@@ -1944,8 +1970,11 @@ unsigned int BlackHole::WormholeSky(double seconds) const {
 
 void BlackHole::RenderCore(const glm::mat4& vp,const glm::dvec3& localCamera,int coreId,double seconds,bool physicalObserver,const glm::vec3& physicalBeta) const{
     const auto core=GalacticCores::Get(coreId);
-    if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin-core.position)>1.0))BuildSkyCube(core.position);
-    RenderBackground(vp,core.position+localCamera);
+    // Local galaxy volumes are calibrated for wide galactic views. At the
+    // nucleus that gain overwhelms disk contrast and the black-hole shadow.
+    constexpr float diffuseSkyScale=.008f;
+    if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin-core.position)>1.0))BuildSkyCube(core.position,diffuseSkyScale);
+    RenderBackground(vp,core.position+localCamera,false,0,glm::dvec3(0),true,7.f,diffuseSkyScale);
     const double scale=Astronomy::gargantuaHorizonAu/core.RadiusAu();
     RenderLensing(vp,localCamera*scale,seconds*scale,glm::vec3(0),physicalBeta,physicalObserver,coreId);
 }

@@ -4,11 +4,53 @@
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
+#include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 #include <glm/gtc/type_ptr.hpp>
 
 unsigned int compileShaderProgram(const char*, const char*);
+
+namespace {
+constexpr int sunlightWidth=256,sunlightHeight=128;
+
+unsigned UploadEarthSunColumns(){
+    // Reuse the atmosphere shader's 4- and 8-sample sunlight integrals.
+    // Store the three density columns in planet-radius units.
+    std::vector<glm::vec4> columns(sunlightWidth*sunlightHeight*2);
+    for(int row=0;row<sunlightHeight;++row){
+        const double v=static_cast<double>(row)/(sunlightHeight-1);
+        const double radius=1+.025*v*v;
+        for(int column=0;column<sunlightWidth;++column){
+            const double u=2.0*column/(sunlightWidth-1)-1;
+            const double along=radius*std::copysign(u*u,u);
+            const double length=std::max(0.0,std::sqrt(along*along+1.025*1.025-radius*radius)-along);
+            for(int quality=0;quality<2;++quality){
+                glm::dvec3 density(0);
+                const int samples=quality==0?4:8;
+                for(int i=0;i<samples;++i){
+                    const double t=(i+.5)/samples;
+                    const double distance=length*t*t;
+                    const double height=std::max(0.0,std::sqrt(radius*radius+distance*(2*along+distance))-1);
+                    density+=glm::dvec3(std::exp(-height/.00125),std::exp(-height/.000188),
+                        std::max(0.0,1-std::abs(height-.00392)/.00235))*(length*2*t/samples);
+                }
+                columns[((quality*sunlightHeight+row)*sunlightWidth)+column]=glm::vec4(glm::vec3(density),0);
+            }
+        }
+    }
+    unsigned texture;
+    glGenTextures(1,&texture);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,sunlightWidth,sunlightHeight*2,0,GL_RGBA,GL_FLOAT,columns.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return texture;
+}
+}
 
 const char* Atmosphere::SunlightShaderFunctions() {
     return R"(
@@ -41,6 +83,7 @@ vec2 surfaceAirColumn(float mu,float height,vec2 scaleHeight){
 
 vec3 surfaceSunlight(int airModel,float radiusKm,float height,float solarElevation){
     if(airModel==0)return vec3(1);
+    if(airModel==3)return vec3(1.0,.72,.46)*(.38*smoothstep(-.14,.78,solarElevation));
     height=max(height,0.0);
     float horizon=-sqrt(height*(2.0+height))/(1.0+height);
     float visible=smoothstep(horizon-.00465,horizon+.00465,solarElevation);
@@ -90,14 +133,17 @@ uniform float giantVolumeWeight;
 uniform vec3 giantWindPhase;
 uniform bool saturnAurora;
 uniform bool martianAtmosphere;
+uniform bool venusAtmosphere;
+uniform float airDensity,venusWindPhase;
 uniform int surfaceSunModel;
 uniform float giantDepthScale;
 uniform vec3 giantGas,giantHaze,giantUpperDeck,giantMiddleDeck,giantLowerDeck;
 uniform bool earthAtmosphere;
 uniform bool detailedScattering;
+uniform sampler2D earthSunColumns;
 uniform bool earthClouds;
 uniform bool thinPolarClouds;
-uniform float cloudTime;
+uniform float cloudTime,orbitalCloudHeightKm;
 uniform mat3 cloudFrame;
 uniform bool oceanReflections;
 uniform bool reflectionOnly;
@@ -196,29 +242,40 @@ vec3 cloudLayers(vec3 p,float coverage){
     return vec3(deck,convective,cirrus);
 }
 float cloudDensity(vec3 p,vec3 layers){
-    float height=(length(p)-planetRadius)*auToKm;
+    float radius=length(p);
+    float height=(radius-planetRadius)*auToKm;
     if(height<cloudBottom || height>cloudTop)return 0.0;
-    vec3 local=cloudCoordinates(normalize(cloudFrame*p))*length(p)*auToKm;
-    float shape=cloudNoise(local*.23+weatherParameters.z);
-    float detail=cloudNoise(local*.74);
     float deck=smoothstep(.79,1.23,height)*(1.0-smoothstep(2.25,3.8,height));
-    deck*=smoothstep(.08,.45,layers.x)*max(0.0,layers.x-(.12+.17*shape)*(1.0-layers.x));
+    deck*=smoothstep(.08,.45,layers.x);
     float top=mix(4.0,12.6,smoothstep(.34,.79,layers.y));
     float column=smoothstep(1.25,1.85,height)*(1.0-smoothstep(top*.64,top,height));
-    column*=smoothstep(.40,.72,layers.y*.75+shape*.52+detail*.15);
+    column*=layers.y;
     float ice=smoothstep(7.4,8.6,height)*(1.0-smoothstep(11.2,13.8,height));
-    ice*=layers.z*smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
+    ice*=layers.z;
+    float weatherHeight=height-precipitationCloud.y;
+    // No density function can contribute outside its layer's support.
+    float localWeight=0.0;
+    if(precipitationCloud.x>.012 && weatherHeight>0.0 && weatherHeight<1.71){
+        float range=length(p/radius-normalize(cameraPosition-planetCenter))*weatherParameters.w;
+        localWeight=1.0-smoothstep(3500.0,19000.0,range);
+    }
+    if(deck+column+ice+localWeight<=0.0)return 0.0;
+    vec3 local=cloudCoordinates(normalize(cloudFrame*p))*radius*auToKm;
+    float shape=deck+column+localWeight>0.0?cloudNoise(local*.23+weatherParameters.z):0.0;
+    float detail=column+localWeight>0.0?cloudNoise(local*.74):0.0;
+    deck*=max(0.0,layers.x-(.12+.17*shape)*(1.0-layers.x));
+    column*=smoothstep(.40,.72,layers.y*.75+shape*.52+detail*.15);
+    if(ice>0.0)ice*=smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
     // The same weather event that spawns particles thickens the cloud
     // directly above the observer, including when the ground is elevated.
     float localDeck=0.0;
-    if(precipitationCloud.x>.012){
-        float range=length(normalize(p)-normalize(cameraPosition-planetCenter))*weatherParameters.w;
-        float aboveBase=height-precipitationCloud.y-.38*shape;
+    if(localWeight>0.0){
+        float aboveBase=weatherHeight-.38*shape;
         float stratus=smoothstep(0.0,.18,aboveBase)*(1.0-smoothstep(.64,1.33,aboveBase));
         localDeck=2.75*smoothstep(.012,.12,precipitationCloud.x)*stratus
-            *(1.0-smoothstep(3500.0,19000.0,range))*mix(.46,1.3,detail);
+            *localWeight*mix(.46,1.3,detail);
     }
-    return max(localDeck,.72*deck+.68*column*layers.y+.25*ice);
+    return max(localDeck,.72*deck+.68*column+.25*ice);
 }
 
 )"+R"(
@@ -620,7 +677,7 @@ void main() {
     float viewDistance=length(viewOrigin);
     vec3 origin=viewOrigin;
     float rayOffset=0.0;
-    if((earthAtmosphere || martianAtmosphere) && viewDistance>planetRadius*8.0){
+    if((earthAtmosphere || martianAtmosphere || venusAtmosphere) && viewDistance>planetRadius*8.0){
         float closestDistance=-dot(viewOrigin,direction);
         if(closestDistance>planetRadius*2.0){
             // Move the integration origin just outside the atmosphere. At a
@@ -660,6 +717,47 @@ void main() {
         fragColor = vec4(background, source.a);
         return;
     }
+    if(venusAtmosphere){
+        vec2 outer=sphereInterval(origin,direction,planetRadius+72.0/auToKm);
+        vec2 inner=sphereInterval(origin,direction,planetRadius+48.0/auToKm);
+        float cloudStart=max(start,outer.x),cloudEnd=min(finish,outer.y);
+        if(inner.y>inner.x){
+            if(cloudStart<inner.x)cloudEnd=min(cloudEnd,inner.x);
+            else cloudStart=max(cloudStart,inner.y);
+        }
+        float cloudKm=max(0.0,(cloudEnd-cloudStart)*auToKm);
+        vec3 cloudPoint=origin+direction*(cloudKm>0.0?(cloudStart+cloudEnd)*.5:start);
+        vec3 cloudNormal=normalize(cloudPoint);
+        vec3 local=cloudNormal*cloudFrame;
+        float c=cos(venusWindPhase),s=sin(venusWindPhase);
+        local.xz=mat2(c,s,-s,c)*local.xz;
+        float latitude=asin(clamp(local.y,-1.0,1.0));
+        float broad=cloudNoise(vec3(local.x*5.0,latitude*27.0,local.z*5.0));
+        float detail=cloudNoise(vec3(local.x*15.0,latitude*83.0+broad*2.0,local.z*15.0));
+        float light=smoothstep(-.12,.96,dot(cloudNormal,normalize(lightPosition-planetCenter)));
+        float underside=smoothstep(-.25,.35,dot(cloudNormal,direction));
+        vec3 cloudColor=mix(vec3(.93,.84,.69),vec3(.50,.33,.16),underside);
+        cloudColor*=light*(.86+.16*broad+.09*detail)+.003;
+        float cloudTransmission=exp(-cloudKm*.22);
+
+        // Integrate the lower haze only along the portion visible in front of the cloud deck.
+        float hazeEnd=cloudKm>0.0?cloudStart:finish;
+        float hazeStart=inner.y>inner.x?max(start,inner.x):hazeEnd;
+        hazeEnd=max(hazeStart,min(hazeEnd,inner.y));
+        float stepSize=(hazeEnd-hazeStart)/6.0;
+        float column=0.0;
+        for(int i=0;i<6;++i){
+            float t=hazeStart+(float(i)+.5)*stepSize;
+            float altitude=max(0.0,(length(origin+direction*t)-planetRadius)*auToKm);
+            column+=exp(-altitude/10.0);
+        }
+        float hazeTransmission=exp(-.041*column*stepSize*auToKm);
+        float hazeDay=smoothstep(-.15,.80,dot(normalize(origin+direction*hazeStart),normalize(lightPosition-planetCenter)));
+        vec3 hazeColor=vec3(.41,.265,.125)*(.009+.81*hazeDay);
+        vec3 color=mix(cloudColor,background,cloudTransmission);
+        fragColor=vec4(mix(hazeColor,color,hazeTransmission),source.a*cloudTransmission*hazeTransmission);
+        return;
+    }
     float sourceEligibility=diskEmitter?source.a-2.0:source.a;
     bool waterReceiver=source.a>=.049 && source.a<=.405 && opaqueDepth<.99999;
     float altitudeKm=(viewDistance-planetRadius)*auToKm;
@@ -670,7 +768,7 @@ void main() {
         vec2 cloudShell=sphereInterval(origin,direction,planetRadius+cloudTop/auToKm);
         vec2 cloudBase=sphereInterval(origin,direction,planetRadius+cloudBottom/auToKm);
         float cloudBegin=max(0.0,cloudShell.x),cloudEnd=min(finish,cloudShell.y);
-        vec2 sheet=sphereInterval(origin,direction,planetRadius+5500.0/149597870700.0);
+        vec2 sheet=sphereInterval(origin,direction,planetRadius+orbitalCloudHeightKm/auToKm);
         float sheetDistance=sheet.x>0.0?sheet.x:sheet.y;
         float sheetOpticalDepth=0.0;vec3 sheetSource=vec3(0);
         if(sheetDistance>=start && sheetDistance<finish){
@@ -740,7 +838,7 @@ void main() {
     vec3 betaRayleigh,betaMie,betaOzone;
     vec2 scaleHeight;
     sunlightExtinction(planetRadius*auToKm,martianAtmosphere,betaRayleigh,betaMie,betaOzone,scaleHeight);
-    betaRayleigh/=planetRadius;betaMie/=planetRadius;betaOzone/=planetRadius;
+    betaRayleigh*=airDensity/planetRadius;betaMie*=airDensity/planetRadius;betaOzone*=airDensity/planetRadius;
     float rayleighHeight=planetRadius*scaleHeight.x,aerosolHeight=planetRadius*scaleHeight.y;
     float betaMist=0.0,mistHalfAngle=0.0,mistRadiance=0.0;
     if(marineHazeLight.x>0.0){
@@ -767,30 +865,43 @@ void main() {
         float haze = exp(-altitude / aerosolHeight);
         float ozone = max(0.0,1.0-abs(altitude/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
         vec3 sunDirection = normalize(lightPosition - planetCenter - samplePosition);
-        vec2 shadow = sphereInterval(samplePosition, sunDirection, planetRadius);
-        float illumination = shadow.x > 0.0 && shadow.y >= shadow.x ? 0.0 : 1.0;
+        float elevation=clamp(dot(normalize(samplePosition),sunDirection),-1.0,1.0);
+        float illumination;
         if(earthAtmosphere){
             // The solar disc clears the local horizon gradually at dawn and dusk.
             float radius=1.0+altitude/planetRadius;
             float horizon=-sqrt(max(0.0,(radius-1.0)*(radius+1.0)))/radius;
-            float elevation=dot(normalize(samplePosition),sunDirection);
             illumination=smoothstep(horizon-.00465,horizon+.00465,elevation);
+        }else{
+            vec2 shadow=sphereInterval(samplePosition,sunDirection,planetRadius);
+            illumination=shadow.x>0.0 && shadow.y>=shadow.x?0.0:1.0;
         }
         float cosine = dot(direction, sunDirection);
         float rayleighPhase = .75 * (1.0 + cosine * cosine);
         const float g=.76;
         float miePhase=(1.0-g*g)/pow(max(1.0+g*g-2.0*g*cosine,.001),1.5);
-        float sunlightLength=max(0.0,sphereInterval(samplePosition,sunDirection,planetRadius*1.025).y);
         vec3 sunlightDepth=vec3(0);
         if(illumination>0.0){
-            // Quadratically spaced samples concentrate work near dense air.
-            for(int lightSample=0;lightSample<lightSamples;++lightSample){
-                float u=(float(lightSample)+.5)/float(lightSamples);
-                float h=max(0.0,length(samplePosition+sunDirection*(sunlightLength*u*u))-planetRadius);
-                float rd=exp(-h/rayleighHeight),md=exp(-h/aerosolHeight);
-                float od=max(0.0,1.0-abs(h/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
-                sunlightDepth+=(betaRayleigh*rd+betaMie*md*aerosolExtinction+betaOzone*od)
-                    *(sunlightLength*2.0*u/float(lightSamples));
+            if(earthAtmosphere){
+                vec2 extent=vec2(textureSize(earthSunColumns,0));
+                vec2 layerSize=extent*vec2(1.0,.5);
+                float mu=.5+.5*sign(elevation)*sqrt(abs(elevation));
+                float height=sqrt(clamp(altitude/(planetRadius*.025),0.0,1.0));
+                vec2 pixel=.5+vec2(mu,height)*(layerSize-1.0);
+                if(detailedScattering)pixel.y+=layerSize.y;
+                vec3 column=textureLod(earthSunColumns,pixel/extent,0.0).rgb*planetRadius;
+                sunlightDepth=betaRayleigh*column.x+betaMie*column.y*aerosolExtinction+betaOzone*column.z;
+            }else{
+                float sunlightLength=max(0.0,sphereInterval(samplePosition,sunDirection,planetRadius*1.025).y);
+                // Quadratically spaced samples concentrate work near dense air.
+                for(int lightSample=0;lightSample<lightSamples;++lightSample){
+                    float u=(float(lightSample)+.5)/float(lightSamples);
+                    float h=max(0.0,length(samplePosition+sunDirection*(sunlightLength*u*u))-planetRadius);
+                    float rd=exp(-h/rayleighHeight),md=exp(-h/aerosolHeight);
+                    float od=max(0.0,1.0-abs(h/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
+                    sunlightDepth+=(betaRayleigh*rd+betaMie*md*aerosolExtinction+betaOzone*od)
+                        *(sunlightLength*2.0*u/float(lightSamples));
+                }
             }
         }
         vec3 sunTransmission=exp(-sunlightDepth)*illumination;
@@ -800,7 +911,6 @@ void main() {
             mistExtinction=betaMist*exp(-altitude/(planetRadius*.00061));
             // The upper disk can light marine droplets after its center has
             // set. Approximate the visible fraction of the extended emitter.
-            float elevation=dot(normalize(samplePosition),sunDirection);
             float visibleDisk=smoothstep(-mistHalfAngle,mistHalfAngle,elevation);
             // The droplets also scatter blue skylight into the marine layer.
             mistScattering=vec3(.88,1.04,1.43)*mistExtinction*mistRadiance*visibleDisk;
@@ -864,7 +974,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
                         const glm::dvec3& center, double radius, bool logarithmicDepth,
                         const glm::vec3& lightPosition,bool earthClouds,double seconds,const glm::dmat3& rotation,bool oceanReflections,float waterSpecularScale,
                         const PlanetWeather::State* weather,glm::vec2 marineHazeLight,bool captureDiskForeground,bool renderAir,
-                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity,const GiantAtmosphere::Profile* giant) const {
+                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity,const GiantAtmosphere::Profile* giant,float airDensity) const {
 #ifdef RENDER_ENGINE_DX12
     oceanReflections = oceanReflections && NativeDX12::ScreenSpaceReflectionsEnabled();
 #endif
@@ -908,7 +1018,16 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, depthTexture);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], textureWidth, textureHeight);
+    const bool earth=scattering==Scattering::Earth || scattering==Scattering::DetailedEarth;
+    GLint previousColumns=0;
+    if(earth){
+        glActiveTexture(GL_TEXTURE3);glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousColumns);
+        if(!earthSunColumns)earthSunColumns=UploadEarthSunColumns();
+        else glBindTexture(GL_TEXTURE_2D,earthSunColumns);
+        glActiveTexture(GL_TEXTURE1);
+    }
     glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"earthSunColumns"),3);
     PlanetWeather::Upload(program,weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
     const auto inverse = glm::inverse(viewProjection);
     glUniformMatrix4fv(glGetUniformLocation(program, "inverseViewProjection"), 1, GL_FALSE, glm::value_ptr(inverse));
@@ -919,6 +1038,12 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glUniform2f(glGetUniformLocation(program, "marineHazeLight"), marineHazeLight.x, marineHazeLight.y);
     glUniform1f(glGetUniformLocation(program, "planetRadius"), static_cast<float>(radius));
     glUniform1i(glGetUniformLocation(program,"martianAtmosphere"),scattering==Scattering::Mars);
+    glUniform1i(glGetUniformLocation(program,"venusAtmosphere"),scattering==Scattering::Venus);
+    glUniform1f(glGetUniformLocation(program,"airDensity"),airDensity);
+    if(scattering==Scattering::Venus){
+        const double phase=6.283185307179586*std::remainder(seconds/(4.*86400.),1.);
+        glUniform1f(glGetUniformLocation(program,"venusWindPhase"),static_cast<float>(phase));
+    }
     glUniform1i(glGetUniformLocation(program,"surfaceSunModel"),renderAir?SurfaceSunModel(scattering):0);
     glUniform1i(glGetUniformLocation(program,"saturnAurora"),giant==&GiantAtmosphere::saturn);
     glUniform1f(glGetUniformLocation(program,"auroraFlattening"),
@@ -938,11 +1063,15 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glUniform3fv(glGetUniformLocation(program,"giantMiddleDeck"),1,glm::value_ptr(giant->middleDeck));
         glUniform3fv(glGetUniformLocation(program,"giantLowerDeck"),1,glm::value_ptr(giant->lowerDeck));
     }
-    glUniform1i(glGetUniformLocation(program, "earthAtmosphere"),
-        scattering==Scattering::Earth || scattering==Scattering::DetailedEarth);
+    glUniform1i(glGetUniformLocation(program,"earthAtmosphere"),earth);
     glUniform1i(glGetUniformLocation(program, "detailedScattering"), scattering==Scattering::DetailedEarth);
     glUniform1f(glGetUniformLocation(program,"depthBelowWater"),depthBelowWater);
     glUniform1i(glGetUniformLocation(program,"earthClouds"),earthClouds);
+    // The distant cloud sheet clears the maximum relief of the procedural globe.
+    // The local march still resolves clouds that sit below mountains.
+    const double orbitalCloudHeight=scattering==Scattering::Stellar?
+        std::max(5.5,radius*149597870.7*.0039):5.5;
+    glUniform1f(glGetUniformLocation(program,"orbitalCloudHeightKm"),static_cast<float>(orbitalCloudHeight));
     glUniform1i(glGetUniformLocation(program,"oceanReflections"),oceanReflections);
     glUniform1i(glGetUniformLocation(program,"reflectionOnly"),false);
     glUniform1f(glGetUniformLocation(program,"cloudTime"),static_cast<float>(std::remainder(seconds,86400.0*100)));
@@ -1016,6 +1145,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(earth){glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,previousColumns);}
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
     if(localWeather && !reflectionCapture){
@@ -1030,6 +1160,8 @@ void Atmosphere::Release() {
     precipitation.Release();
     if (program) glDeleteProgram(program);
     if (vao) glDeleteVertexArrays(1, &vao);
+    if(earthSunColumns)glDeleteTextures(1,&earthSunColumns);
+    earthSunColumns=0;
     for(auto* copy:{&cameraCopy,&reflectionCopy}){
         if(copy->color)glDeleteTextures(1,&copy->color);
         if(copy->depth)glDeleteTextures(1,&copy->depth);

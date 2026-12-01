@@ -706,7 +706,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         glm::all(glm::greaterThan(diskCenter+diskRadius,glm::vec2(0))) &&
         glm::all(glm::lessThan(diskCenter-diskRadius,glm::vec2(1)));
     const auto diskHint=diskVisible?blackHoleHint:glm::vec3(-1,-1,0);
-    const bool gradeDisk=hdrMode && diskVisible && !instrument;
+    const bool gradeDisk=hdrMode && diskVisible && !instrument && !galacticCore;
     glActiveTexture(GL_TEXTURE0);
     if (!reuseScene || !resolvedScene)
     {
@@ -752,7 +752,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     }
     if(adaptive)
         exposureMeter.Update(resolvedScene,stellarHint,realSeconds,diskHint,reuseScene,adaptive,
-            atmosphereMetering,marineMetering);
+            atmosphereMetering,marineMetering,galacticCore);
     else if(!gradeDisk)exposureMeter.Reset();
     if(!instrument)PrepareBloom(source,hdrMode);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);

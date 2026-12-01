@@ -16,7 +16,8 @@ public:
     bool Initialize();
     bool SetAutoExposure(bool enabled){const bool changed=autoExposure!=enabled;autoExposure=enabled;return changed;}
     static constexpr int DistantGalaxyCount = 256;
-    void Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition,float magnitudeLimit=7.f,bool localVolumes=true) const;
+    void Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition,float magnitudeLimit=7.f,
+        bool localVolumes=true,float localVolumeScale=1.f) const;
     void ObserveCamera(const glm::dvec3& camera,double seconds) const;
     void SetAdaptiveQuality(bool enabled) const {adaptive=enabled;motionValid=false;}
     bool NeedsFrame() const;

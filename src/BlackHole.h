@@ -53,9 +53,9 @@ public:
     PlanetAudio::Environment LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
         const glm::vec3& listenerRight,const glm::vec3& listenerVelocity={}) const;
     void SetGalaxyAutoExposure(bool enabled){if(galaxies.SetAutoExposure(enabled))skyCubeDirty=true;}
-    void SetInstrumentSky(bool enabled){
-        if(instrumentSky==enabled)return;
-        instrumentSky=enabled;skyCubeDirty=true;
+    void SetInstrumentSky(bool enabled,bool hubble){
+        if(instrumentSky==enabled && hubbleStars==hubble)return;
+        instrumentSky=enabled;hubbleStars=hubble;skyCubeDirty=true;
     }
     unsigned int LensingSourceDepthTexture() const { return cameraLensCopy.depth; }
     unsigned int WormholeSky(double seconds=0) const;
@@ -68,7 +68,8 @@ public:
     size_t ResidentStarCells() const {return catalogue.ResidentCells();}
     void SetGalaxyMagnitudeLimit(float value){value=glm::clamp(value,-2.f,30.f);if(galaxyMagnitudeLimit!=value){galaxyMagnitudeLimit=value;skyCubeDirty=true;}}
     void RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons=false,
-        double seconds=0,const glm::dvec3& detector=glm::dvec3(0),bool includeLocal=true,float starPointSize=7.f) const;
+        double seconds=0,const glm::dvec3& detector=glm::dvec3(0),bool includeLocal=true,float starPointSize=7.f,
+        float diffuseSkyScale=1.f) const;
     void RenderCore(const glm::mat4& vp,const glm::dvec3& localCamera,int coreId,double seconds,
         bool physicalObserver=false,const glm::vec3& physicalBeta=glm::vec3(0)) const;
     std::vector<int> NearbyStars(const glm::dvec3& camera) const { return catalogue.Nearby(camera); }
@@ -178,7 +179,7 @@ private:
     mutable size_t lastSubmittedStars=0;
     struct StarBatch {glm::dvec3 center;double radius;float maxLuminosity;int first,count;};
     std::vector<StarBatch> starBatches;
-    void BuildSkyCube(const glm::dvec3& origin=glm::dvec3(0)) const;
+    void BuildSkyCube(const glm::dvec3& origin=glm::dvec3(0),float diffuseSkyScale=1.f) const;
     void RenderLensing(const glm::mat4& viewProjection,const glm::dvec3& camera,double seconds,const glm::vec3& beta,
                        const glm::vec3& physicalBeta,bool physicalObserver,int coreId=-1,bool reflectionCapture=false) const;
     Mesh sphere;
@@ -227,7 +228,7 @@ private:
     StellarActivity stellarActivity;
     GalaxyBackground galaxies;
     MilkyWaySky milkyWay;
-    bool instrumentSky=false;
+    bool instrumentSky=false,hubbleStars=false;
     KerrWormhole gargantuaWormhole;
     unsigned int solarWormholeSky=0;
     mutable WormholeSkyCache wormholeSkyCache;

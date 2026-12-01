@@ -7,6 +7,7 @@ public:
     void Release();
     void SetEnabled(bool value) {enabled=value;}
     void SetDiagnostic(bool value) {diagnostic=value;}
+    static bool InView(const glm::mat4& vp,const glm::dvec3& centerFromCamera,double radiusAu,int height);
     void Render(const glm::mat4& vp,const glm::dvec3& centerFromCamera,double radiusAu,
                 unsigned int skyCube,bool reverse=false) const;
 private:

@@ -6,12 +6,14 @@ namespace GiantAtmosphere { struct Profile; }
 
 class Atmosphere {
 public:
-    enum class Scattering { Standard, Earth, DetailedEarth, Mars, Stellar };
+    enum class Scattering { Standard, Earth, DetailedEarth, Mars, Stellar, Venus };
     static constexpr Scattering EarthScattering(double cameraDistanceAu) {
         return cameraDistanceAu <= .5 ? Scattering::DetailedEarth : Scattering::Earth;
     }
     static constexpr int SurfaceSunModel(Scattering scattering) {
-        return scattering==Scattering::Mars?2:scattering==Scattering::Standard?0:1;
+        if(scattering==Scattering::Mars)return 2;
+        if(scattering==Scattering::Venus)return 3;
+        return scattering==Scattering::Standard?0:1;
     }
     static const char* SunlightShaderFunctions();
 
@@ -23,7 +25,7 @@ public:
                 const PlanetWeather::State* weather=nullptr,
                 glm::vec2 marineHazeLight=glm::vec2(0),bool captureDiskForeground=false,bool renderAir=true,
                 float depthBelowWater=0,bool reflectionCapture=false,Scattering scattering=Scattering::Standard,
-                float surfaceGravity=9.80665f,const GiantAtmosphere::Profile* giant=nullptr) const;
+                float surfaceGravity=9.80665f,const GiantAtmosphere::Profile* giant=nullptr,float airDensity=1) const;
     void ResetDiskForeground() const { diskForegroundIndex=-1; }
     unsigned int DiskForegroundTexture() const {
         return diskForegroundIndex<0?0:diskForeground[diskForegroundIndex].texture;
@@ -37,6 +39,7 @@ private:
         int width=0,height=0;
     };
     mutable SceneCopy cameraCopy,reflectionCopy;
+    mutable unsigned earthSunColumns=0;
     unsigned int diskForegroundFramebuffer=0;
     struct ForegroundLayer {
         unsigned int texture=0;

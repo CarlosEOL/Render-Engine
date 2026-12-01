@@ -428,6 +428,10 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if (key==706) { manager.PrepareCurrentBrowser(); manager.scenePanel.ToggleBrowser(true); manager.ResizeInterface(); return; }
     if(key==GLFW_KEY_G && manager.navigationSelectionValid && (manager.navigationSelection.kind==NavigationEntry::Kind::Nebula || manager.navigationSelection.kind==NavigationEntry::Kind::Galaxy || manager.navigationSelection.kind==NavigationEntry::Kind::Asteroid || manager.navigationSelection.kind==NavigationEntry::Kind::Barycentre || manager.navigationSelection.kind==NavigationEntry::Kind::Craft || manager.navigationSelection.kind==NavigationEntry::Kind::SurfaceRegion)){manager.GoToNavigation(manager.navigationSelection);return;}
     if (key==GLFW_KEY_G) {
+        if(manager.navigationSelectionValid && manager.navigationSelection.wormhole &&
+            manager.navigationSelection.system==0){
+            manager.GoToNavigation(manager.navigationSelection);return;
+        }
         if (manager.pendingSystemTarget!=0) { manager.EnterSelectedSystem(false); return; }
         if (manager.inStarSystem) {
             manager.inStarSystem=false; manager.showBlackHole=true;
@@ -456,6 +460,10 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     }
     if (key >= 1000 && key < 1000+LensCalibration::profileCount) {
         manager.ApplyVisionProfile(key - 1000);
+    } else if (key == 1020) {
+        manager.ApplyVisionProfile(LensCalibration::hubbleProfile);
+        manager.fieldOfView = CameraOptics::FieldOfView(manager.visionProfile,manager.lensAspect);
+        manager.ShowZoomToast(true);
     } else if (key >= 1100 && key <= 1108) {
         const float exposureLevels[] = {-8, -4, -2, 0, 2, 4, 8, 12, 16};
         manager.exposureEv = exposureLevels[key - 1100];
@@ -687,7 +695,7 @@ void WindowManager::ApplyVisionProfile(int profile) {
     if (logicalWidth>0) width-=scenePanel.Width()*width/logicalWidth;
     if (width > 0 && height > 0)
         lensAspect = static_cast<float>(width) / height;
-    fieldOfView = CameraOptics::FieldOfView(profile, lensAspect);
+    fieldOfView = LensCalibration::NavigationFieldOfView(profile,lensAspect);
 }
 
 void WindowManager::ToggleLanding() {
@@ -778,7 +786,7 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
     if (!observerGravity)
         return;
     const auto preset=GalacticCores::Get(core?activeSystemTarget:GalacticCores::firstId);
-    const auto fromDisk=core && preset.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation(),toDisk=glm::transpose(fromDisk);
+    const auto fromDisk=core?preset.diskFrame:InterstellarWorlds::Orientation(),toDisk=glm::transpose(fromDisk);
     const double rs=core?preset.RadiusAu():BlackHole::HorizonRadius(),spin=core?preset.spin:blackHole.Spin();
     const double charge=core?0:blackHole.Charge();
     const int source=core?activeSystemTarget:0;auto& position=core?starSystem.camera:cameraPos;
@@ -820,7 +828,7 @@ void WindowManager::UpdateBlackHoleJourney(const glm::dvec3& previousCamera,floa
         blackHoleJourney.Reset();interiorLanding=interiorGrounded=interiorDrift=false;interiorVerticalSpeed=0;return;
     }
     const auto preset=GalacticCores::Get(core?activeSystemTarget:GalacticCores::firstId);
-    const auto frame=core && preset.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation();
+    const auto frame=core?preset.diskFrame:InterstellarWorlds::Orientation();
     const auto inverse=glm::transpose(frame);
     const double rs=core?preset.RadiusAu():BlackHole::HorizonRadius(),spin=core?preset.spin:blackHole.Spin();
     const double charge=core?0:blackHole.Charge();
@@ -947,10 +955,17 @@ void WindowManager::ResizeInterface() {
     scenePanel.Resize(width,height);
     if (visionProfile>0 && height>0 && width>scenePanel.Width()) {
         const float nextAspect=static_cast<float>(width-scenePanel.Width())/height;
-        const float zoom=std::tan(glm::radians(fieldOfView*.5f))
-            /std::tan(glm::radians(CameraOptics::FieldOfView(visionProfile,lensAspect)*.5f));
+        // Hubble's wide finder keeps a constant vertical view. At the
+        // detector field, resizing must preserve the calibrated framing.
+        const bool nativeHubble=visionProfile==LensCalibration::hubbleProfile &&
+            std::abs(fieldOfView-CameraOptics::FieldOfView(visionProfile,lensAspect))<.00001f;
+        const float oldBase=nativeHubble
+            ?CameraOptics::FieldOfView(visionProfile,lensAspect):LensCalibration::NavigationFieldOfView(visionProfile,lensAspect);
+        const float newBase=nativeHubble
+            ?CameraOptics::FieldOfView(visionProfile,nextAspect):LensCalibration::NavigationFieldOfView(visionProfile,nextAspect);
+        const float zoom=std::tan(glm::radians(fieldOfView*.5f))/std::tan(glm::radians(oldBase*.5f));
         lensAspect=nextAspect;
-        fieldOfView=glm::degrees(2*std::atan(zoom*std::tan(glm::radians(CameraOptics::FieldOfView(visionProfile,lensAspect)*.5f))));
+        fieldOfView=glm::degrees(2*std::atan(zoom*std::tan(glm::radians(newBase*.5f))));
     }
 }
 
@@ -1283,7 +1298,11 @@ void WindowManager::GoToNavigation(const NavigationEntry& entry){
         if(entry.system==0){
             inStarSystem=false;showBlackHole=true;interiorVehicle=0;landed=observerGravity=followSelected=followSpacecraft=followPlanet=false;
             const auto target=blackHole.ResolveTarget(entry.body<0?0:entry.body,simulationTime);
-            cameraPos=target.position+glm::dvec3(0,0,std::max(static_cast<double>(target.radius)*6,100.0/Astronomy::metresPerAu));cameraFront={0,0,-1};cameraUp={0,1,0};cameraSpeed=target.radius*.25;sceneCacheValid=false;SyncCameraAngles();RefreshPanel();return;
+            double distance=std::max(static_cast<double>(target.radius)*6,100.0/Astronomy::metresPerAu);
+            if(entry.wormhole)
+                distance=std::max(distance,2.0*target.radius/std::tan(glm::radians(fieldOfView*.5)));
+            cameraPos=target.position+glm::dvec3(0,0,distance);cameraFront={0,0,-1};cameraUp={0,1,0};
+            cameraSpeed=target.radius*.25;sceneCacheValid=false;SyncCameraAngles();RefreshPanel();UpdateTitle();return;
         }
         EnterSelectedSystem(false);
         if(entry.kind==Kind::Asteroid || entry.kind==Kind::Barycentre){
@@ -1365,7 +1384,7 @@ void WindowManager::RefreshPanel() {
         auto info=system.Information(simulationTime);
         if(!navigationAnchorName.empty())info+="\nNavigation reference: "+navigationAnchorName+"\n";
         if(navigationSelectionValid){std::ostringstream distance;distance<<std::setprecision(8)<<navigationSelection.Distance(navigationAnchorAu,navigationLocalAu)/Astronomy::auPerLightYear;info+="Selected distance from reference: "+distance.str()+" ly\n";}
-        if (system.IsSolarSystem()) info+="\n1:1 physical radii and distances\nJ2000 frozen Keplerian elements\n4096 representative belt/KBO markers\nPlanet surfaces are procedural illustrations.\n";
+        if (system.IsSolarSystem()) info+="\n1:1 physical radii and distances\nJ2000 frozen Keplerian elements\n4096 representative belt/KBO markers\nMercury, Earth, Mars and Saturn use observational maps.\n";
         scenePanel.SetInformation(info);
     } else {
         std::string info="GARGANTUA (inspired by Interstellar)\nSupermassive black hole\nMass: 100 million solar masses\nSchwarzschild reference radius: 1.974 AU\nCraft dynamics: Schwarzschild approximation\nAge: fictional / unspecified\n\n";
@@ -1529,7 +1548,7 @@ void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int acti
         }
     }
     if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS) {
-        manager.fieldOfView = CameraOptics::FieldOfView(manager.visionProfile, manager.lensAspect);
+        manager.fieldOfView = LensCalibration::NavigationFieldOfView(manager.visionProfile,manager.lensAspect);
         if(manager.interiorVehicle)manager.fieldOfView=75;
         manager.ShowZoomToast(true);
     }
@@ -1594,11 +1613,14 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
         const float delta = static_cast<float>(lastY - ypos);
         lastX = xpos;
         lastY = ypos;
-        const float next=manager.visionProfile==LensCalibration::hubbleProfile && !manager.interiorVehicle
+        const bool telescope=manager.visionProfile==LensCalibration::hubbleProfile && !manager.interiorVehicle;
+        const float base=LensCalibration::NavigationFieldOfView(manager.visionProfile,manager.lensAspect);
+        const float next=telescope
             ? glm::degrees(2.f*std::atan(std::tan(glm::radians(manager.fieldOfView*.5f))*std::exp2(-delta*.012f)))
             : manager.fieldOfView-delta*.1f;
-        manager.fieldOfView = glm::clamp(next,
-            CameraZoom::MinimumFieldOfView(manager.interiorVehicle?75:CameraOptics::FieldOfView(manager.visionProfile,manager.lensAspect)),90.0f);
+        const float minimum=telescope?CameraOptics::FieldOfView(manager.visionProfile,manager.lensAspect)
+            :CameraZoom::MinimumFieldOfView(manager.interiorVehicle?75:base);
+        manager.fieldOfView = glm::clamp(next,minimum,90.f);
         manager.ShowZoomToast();
         return;
     }
@@ -2326,6 +2348,7 @@ void WindowManager::Update(float& dT) {
     const bool millerView=!inStarSystem && showBlackHole && blackHoleReady &&
         !interiorVehicle && !blackHoleJourney.inside && DepthBelowWater()<=0;
     optics.SetMarineMetering(millerView?blackHole.MarineMeteringWeight(cameraPos,simulationTime):0.f);
+    optics.SetGalacticCore(inStarSystem && starSystem.IsCore());
     optics.SetStellarHint(glm::vec3(-1,-1,0));
     optics.SetBlackHoleHint(glm::vec3(-1,-1,0));
     std::array<glm::vec4,8> opticalMembers{};int opticalMemberCount=0;
@@ -2357,19 +2380,14 @@ void WindowManager::Update(float& dT) {
     }
     // Disk metering follows the visible object, independently of which nearby
     // stellar system owns lens flares at the camera's position.
-    if(coreView){
-        const double radius=inStarSystem?GalacticCores::Get(activeSystemTarget).RadiusAu()
-            *(GalacticCores::Get(activeSystemTarget).hotFlow?24:GalacticCores::Get(activeSystemTarget).quasar?12:4.3)
-            :blackHole.GargantuaDiskOuterRadius();
-        optics.SetBlackHoleHint(projectEmitter(inStarSystem?-starSystem.camera:-cameraPos,radius,false,false));
-    }
+    const double diskRadius=inStarSystem && starSystem.IsCore()?GalacticCores::Get(activeSystemTarget).DiskOuterRadiusAu()
+        :blackHole.GargantuaDiskOuterRadius();
+    if(coreView)optics.SetBlackHoleHint(projectEmitter(inStarSystem?-starSystem.camera:-cameraPos,diskRadius,false,false));
     if(groupOwnsOptics){
         const auto coreOffset=inStarSystem?(-systemOriginAu-starSystem.camera):-cameraPos;
-        double radius=blackHole.GargantuaDiskOuterRadius();
-        if(inStarSystem && starSystem.IsCore()){const auto core=GalacticCores::Get(activeSystemTarget);radius=core.RadiusAu()*(core.hotFlow?24:core.quasar?12:4.3);}
         // Core scenes use their own local origin; their world location can be
         // far from the legacy Gargantua origin.
-        const auto diskHint=projectEmitter(inStarSystem && starSystem.IsCore()?-starSystem.camera:coreOffset,radius,false);
+        const auto diskHint=projectEmitter(inStarSystem && starSystem.IsCore()?-starSystem.camera:coreOffset,diskRadius,false);
         optics.SetBlackHoleHint(diskHint);
         if(!inStarSystem || companionView){
             for(int id=4;id<=8;++id){
@@ -2432,18 +2450,22 @@ void WindowManager::Update(float& dT) {
     if(NativeDX12::ReconstructionNeedsFrame())glViewport(0,0,reconstructionSize.x,reconstructionSize.y);
 #endif
     blackHole.SetGalaxyAutoExposure(optics.UsesAutoExposure(visionProfile,hdrMode));
-    blackHole.SetInstrumentSky(LensCalibration::IsInstrument(visionProfile));
+    blackHole.SetInstrumentSky(LensCalibration::IsInstrument(visionProfile),visionProfile==LensCalibration::hubbleProfile);
     // Build remote environments only when a mouth can occupy visible pixels.
     // These caches do not move the active observer or its streamed star cells.
-    const double portalRange=1000*WormholePhysics::ThroatRadiusAu();
-    if(!blackHoleJourney.inside && blackHoleReady){
+    if(!blackHoleJourney.inside && blackHoleReady && starSystemReady){
+        const auto portalView=projection*glm::lookAt(glm::vec3(0),cameraFront,cameraUp);
+        const double throat=WormholePhysics::ThroatRadiusAu();
         if(inStarSystem && starSystem.IsSolarSystem()
-            && glm::length(starSystem.camera-StarSystem::SaturnWormholePosition(simulationTime))<portalRange)
+            && KerrWormhole::InView(portalView,StarSystem::SaturnWormholePosition(simulationTime)-starSystem.camera,throat,fullHeight))
             gargantuaPortalSky=blackHole.WormholeSky(simulationTime);
         if(!inStarSystem && showBlackHole
-            && glm::length(cameraPos-WormholePhysics::GargantuaPosition(simulationTime))<portalRange){
-            if(!solarPortalReady){solarPortalSystem.LoadSolarSystem();solarPortalReady=solarPortalSystem.Initialize();}
-            if(solarPortalReady)solarPortalSky=solarPortalSystem.WormholeSky(simulationTime,[&](const auto& vp,const auto& mouth){
+            && KerrWormhole::InView(portalView,WormholePhysics::GargantuaPosition(simulationTime)-cameraPos,throat,fullHeight)){
+            // The planet renderer is idle in the Gargantua system. Reuse its
+            // shaders and meshes instead of compiling a second planet renderer
+            // on the first frame after a jump.
+            if(!starSystem.IsSolarSystem())starSystem.LoadSolarSystem();
+            solarPortalSky=starSystem.WormholeSky(simulationTime,[&](const auto& vp,const auto& mouth){
                 blackHole.RenderBackground(vp,mouth,false,simulationTime,glm::dvec3(0),false);
             });
         }
@@ -2471,9 +2493,8 @@ void WindowManager::Update(float& dT) {
         }
         if(starSystem.IsCore()){
             const auto core=GalacticCores::Get(activeSystemTarget);
-            const auto frame=core.hotFlow?GalacticCores::HotFlowFrame():InterstellarWorlds::Orientation();
             const bool physical=kerrObserverValid && observerSourceId==activeSystemTarget && (observerGravity || horizonReached);
-            const auto beta=physical?glm::vec3(frame*KerrSpacetime::ObserverBeta(kerrObserver,core.RadiusAu(),core.spin)):glm::vec3(0);
+            const auto beta=physical?glm::vec3(core.diskFrame*KerrSpacetime::ObserverBeta(kerrObserver,core.RadiusAu(),core.spin)):glm::vec3(0);
             blackHole.RenderCore(glm::perspective(glm::radians(fieldOfView),aspectRatio,.00001f,20000.f)*glm::lookAt(glm::vec3(0),cameraFront,cameraUp),starSystem.camera,activeSystemTarget,simulationTime,physical,beta);
         }
         else {
@@ -2736,6 +2757,7 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F5,L"Object editor (F5)");
     const HMENU visionMenu = CreatePopupMenu();
     AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::hubbleProfile, L"Hubble WFC3 / UVIS (default)");
+    AppendMenuW(visionMenu, MF_STRING, 1020, L"Hubble native field of view");
     AppendMenuW(visionMenu, MF_STRING, 1000, L"Free camera");
     AppendMenuW(visionMenu, MF_STRING, 1001, L"Human vision (approx.)");
     AppendMenuW(visionMenu, MF_STRING, 1002, L"Canon EF 50mm f/1.2L (Lensfun)");
@@ -2878,7 +2900,6 @@ void WindowManager::ReleaseGraphics() {
     pendingReflectionEnvironment.Release();
 #endif
     starSystem.Release();
-    solarPortalSystem.Release();
     optics.Release();
     ReleaseOverlay();
     blackHole.Release();
@@ -2913,7 +2934,7 @@ void WindowManager::SetMagnitudeLimit(float value){
     std::ostringstream message;message<<"Magnitude limit "<<std::fixed<<std::setprecision(2)<<EffectiveMagnitudeLimit();ShowStatusToast(message.str(),false);RefreshPanel();UpdateTitle();
 }
 double WindowManager::CameraMagnification() const {
-    return CameraZoom::Magnification(interiorVehicle?75:CameraOptics::FieldOfView(visionProfile,lensAspect),fieldOfView);
+    return CameraZoom::Magnification(interiorVehicle?75:LensCalibration::NavigationFieldOfView(visionProfile,lensAspect),fieldOfView);
 }
 void WindowManager::SetGalaxyMagnitudeLimit(float value){
     galaxyLimitingMagnitude=glm::clamp(value,-2.f,30.f);SyncCameraMagnitude();sceneCacheValid=false;RefreshPanel();UpdateTitle();
