@@ -148,6 +148,7 @@ uniform float cloudTime,orbitalCloudHeightKm;
 uniform mat3 cloudFrame;
 uniform bool oceanReflections;
 uniform bool reflectionOnly;
+uniform bool deferWaterAtmosphere;
 uniform float waveTime,waterSpecularScale;
 uniform vec3 waterOriginMetres;
 uniform vec2 marineHazeLight; // radius and radiance of the extended source
@@ -632,8 +633,15 @@ void main() {
     if(depthBelowWater>0.0){
         fragColor=underwaterScene(source,viewOrigin,direction,opaqueDepth);return;
     }
+    bool waterReceiver=source.a>=.049 && source.a<=.405 && opaqueDepth<.99999;
     if(reflectionOnly){
-        fragColor=vec4(oceanReflection(background,viewOrigin,direction,opaqueDepth),source.a);return;
+        if(!waterReceiver){fragColor=source;return;}
+        background=oceanReflection(background,viewOrigin,direction,opaqueDepth);
+        if(!deferWaterAtmosphere){fragColor=vec4(background,source.a);return;}
+    }else if(deferWaterAtmosphere && waterReceiver){
+        // Keep the surface signal available while we finish the sky it will
+        // reflect. The return path through the air is integrated afterwards.
+        fragColor=source;return;
     }
     if(auroraFlattening>1.0){
         // Trace the aurora in ellipsoid-scaled coordinates. The cloud deck
@@ -762,7 +770,6 @@ void main() {
         return;
     }
     float sourceEligibility=diskEmitter?source.a-2.0:source.a;
-    bool waterReceiver=source.a>=.049 && source.a<=.405 && opaqueDepth<.99999;
     float altitudeKm=(viewDistance-planetRadius)*auToKm;
     if(earthClouds){
         // A shell approximation and a bounded volume share weather and optical
@@ -1094,6 +1101,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glUniform1f(glGetUniformLocation(program,"orbitalCloudHeightKm"),static_cast<float>(orbitalCloudHeight));
     glUniform1i(glGetUniformLocation(program,"oceanReflections"),oceanReflections);
     glUniform1i(glGetUniformLocation(program,"reflectionOnly"),false);
+    glUniform1i(glGetUniformLocation(program,"deferWaterAtmosphere"),renderAir && reflectOcean);
     glUniform1f(glGetUniformLocation(program,"cloudTime"),static_cast<float>(std::remainder(seconds,86400.0*100)));
     glUniform1f(glGetUniformLocation(program,"waveTime"),static_cast<float>(std::remainder(seconds,6.283185307179586)));
     glUniform1f(glGetUniformLocation(program,"waterSpecularScale"),waterSpecularScale);
@@ -1154,8 +1162,8 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glActiveTexture(GL_TEXTURE1);
     }
     if(reflectOcean){
-        // Reflect the finished weather/atmosphere, not the uncomposited sky.
-        // This also includes the volume-cloud pass during a surface approach.
+        // Sample the finished sky, then apply the camera-to-water atmosphere
+        // to the reflected surface signal exactly once.
         glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,sceneTexture);
         if(renderAir)glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,viewport[0],viewport[1],textureWidth,textureHeight);
         glUniform1i(glGetUniformLocation(program,"reflectionOnly"),true);
