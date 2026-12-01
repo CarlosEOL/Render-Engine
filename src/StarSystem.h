@@ -93,6 +93,7 @@ class StarSystem
     size_t VisibleTrees() const {return vegetation.LastTrees();}
     size_t VisibleGrassSprites() const {return vegetation.LastGrass();}
     std::size_t VisibleOceanPlants() const {return oceanPlants.Drawn();}
+    unsigned VisibleOceanPlantKinds() const {return oceanPlants.DrawnKinds();}
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}

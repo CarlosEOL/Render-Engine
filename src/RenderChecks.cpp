@@ -3129,6 +3129,26 @@ void main(){
             if(movingSurface<1200 || shallowLight<50 || deepLight>shallowLight*.6 || starSystem.VisibleOceanPlants()!=0)fail();
             std::cout<<"Underwater optics: animated surface pixels="<<movingSurface<<"; shallow light="<<shallowLight
                 <<"; deep light="<<deepLight<<'\n';
+            glm::dvec3 kelpSite(0);
+            double shelfDepth=0;
+            for(double metres=distance+12;metres<=650;metres+=12){
+                const auto candidate=glm::normalize(diveCoast+seaward*(metres/radius));
+                const double depth=PlanetTerrain::WaterDepthMetres(glm::vec3(candidate),earth.seed,earth.seaLevel,radius,true);
+                if(depth>=6.0 && depth<=16.0){kelpSite=candidate;shelfDepth=depth;break;}
+            }
+            if(shelfDepth>0){
+                simulationTime=earthDay(kelpSite);
+                const auto localFrame=starSystem.WeatherFrame(2,simulationTime);
+                const auto radial=localFrame*kelpSite;
+                const auto alongShore=glm::normalize(glm::cross(radial,localFrame*seaward));
+                starSystem.camera=starSystem.Position(2,simulationTime)+radial*((earth.radiusEarth*radius-shelfDepth+1.45)/Astronomy::metresPerAu);
+                cameraFront=glm::vec3(glm::normalize(alongShore-localFrame*seaward*.12-radial*.08));
+                cameraUp=glm::vec3(radial);
+                sceneCacheValid=false;capture("earth-ocean-plant-bed");
+                const auto kinds=starSystem.VisibleOceanPlantKinds();
+                std::cout<<"Earth plant bed: depth="<<shelfDepth<<" m; instances="<<starSystem.VisibleOceanPlants()<<"; species mask="<<kinds<<'\n';
+                if(kinds!=7 || starSystem.VisibleOceanPlants()<=plants)fail();
+            }else{std::cerr<<"No shallow temperate shelf for the ocean plant bed check\n";fail();}
             std::cout<<"Earth coast: depth 1 m offshore="<<waterlineDepth<<" m; seabed change across 2 m="<<floorStep
                 <<" m; diver depth="<<dive<<" m; distance from shore="<<distance<<" m; moving surf pixels="<<surfPixels<<"\n";
 #ifdef _WIN32
