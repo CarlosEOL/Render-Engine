@@ -20,6 +20,7 @@
 #include "WormholePhysics.h"
 #include "TesseractSpace.h"
 #include "CameraZoom.h"
+#include "FlightUnits.h"
 #include "../tests/KerrCaptureReference.h"
 #include "ObjectLoader.h"
 #include "AssetManager.h"
@@ -274,7 +275,27 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
     navigationPanel.Toggle(NavigationPanel::Mode::Nearby,false);navigationPanel.SetQuery("20");navigationPanel.Refresh();captureUi("ui-nearby-systems",navigationPanel.NativeHandle());
     navigationPanel.Hide();navigationSelectionValid=false;mainMenu.Show(AppMenu::Page::Home);
     if(uiOnly){
+        OpenMainMenu();
+        RECT windowedBounds{};
+        GetWindowRect(inputWindow,&windowedBounds);
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        const bool haveMonitor=GetMonitorInfoW(MonitorFromWindow(inputWindow,MONITOR_DEFAULTTONEAREST),&monitor);
+        const auto sendFullscreenKey=[](HWND target){
+            const auto scan=static_cast<LPARAM>(MapVirtualKeyW(VK_F11,MAPVK_VK_TO_VSC))<<16;
+            SendMessageW(target,WM_KEYDOWN,VK_F11,scan|1);
+            SendMessageW(target,WM_KEYUP,VK_F11,scan|1|(3LL<<30));
+        };
+        sendFullscreenKey(GetDlgItem(inputWindow,3010));
+        RECT fullscreenBounds{};
+        GetWindowRect(inputWindow,&fullscreenBounds);
+        if(!haveMonitor || !EqualRect(&fullscreenBounds,&monitor.rcMonitor) || GetMenu(inputWindow))fail();
         StartSolarSystem();
+        if(GetMenu(inputWindow))fail();
+        sendFullscreenKey(inputWindow);
+        RECT restoredBounds{};
+        GetWindowRect(inputWindow,&restoredBounds);
+        if(!EqualRect(&restoredBounds,&windowedBounds) || GetMenu(inputWindow)!=static_cast<HMENU>(nativeMenu))fail();
+        std::cout<<"Fullscreen check: F11 from launcher control and viewport, monitor bounds, and restored menu and placement\n";
         const bool startsHidden=!scenePanel.IsBrowserVisible();
         KeyCallback(window,GLFW_KEY_F4,0,GLFW_PRESS,GLFW_MOD_CONTROL);
         const bool opens=scenePanel.IsBrowserVisible() && !scenePanel.IsCurrentSystemBrowser();
@@ -1669,13 +1690,13 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             const auto& planets=survey.Planets();
             for(size_t planet=0;planet<planets.size();++planet){
                 const auto& body=planets[planet];
-                if(body.HasSurfaceLiquid() && body.seaLevel<0 && !body.atmosphere && body.radiusEarth>.55 && body.temperature>235 && body.temperature<340){
+                if(body.HasSurfaceLiquid() && body.seaLevel<0 && body.life==StarSystem::Planet::Life::None && body.radiusEarth>.55){
                     systemId=id;planetIndex=static_cast<int>(planet);break;
                 }
             }
         }
         if(systemId<0){
-            std::cerr<<"No generated airless ocean with a negative sea level found\n";fail();
+            std::cerr<<"No generated lifeless ocean with a negative sea level found\n";fail();
         }else{
             simulationTime=0;SelectCatalogue(systemId);EnterSelectedSystem(true);
             scenePanel.SetVisible(false);ResizeInterface();starSystem.SelectPlanet(planetIndex);
@@ -1718,11 +1739,13 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
                     cameraFront=glm::vec3(glm::normalize(tangent-radial*(orbit?.37:.10)));cameraUp=glm::vec3(radial);
                     SyncCameraAngles();compare(orbit?"generated-liquid-orbit-ssr":"generated-liquid-surface-ssr",reflect,true);
                 }
+                starSystem.SetWeather(0,0);
                 starSystem.ToggleLanding(0,cameraFront,cameraUp);
                 starSystem.MoveOnSurface({},Astronomy::observerLengthMetres*.5+8,cameraFront,cameraUp);
                 sceneCacheValid=false;capture("generated-planet-underwater");
                 if(starSystem.DepthBelowWater()<7.9 || body.life!=StarSystem::Planet::Life::None || starSystem.VisibleFish()!=0)fail();
                 starSystem.ToggleLanding(0,cameraFront,cameraUp);
+                starSystem.SetWeather(1,1);
                 const auto across=glm::normalize(glm::cross(glm::dvec3(0,1,0),mountain));
                 const auto terrain=center+mountain*(radius*(1+body.seaLevel*.003)-depth(glm::transpose(frame)*mountain)/Astronomy::metresPerAu);
                 starSystem.camera=terrain+(mountain*7500.+across*12000.)/Astronomy::metresPerAu;
@@ -1756,6 +1779,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             const auto radial=starSystem.WeatherFrame(microbialPlanet,0)*microbialLanding;
             const double radius=starSystem.Planets()[microbialPlanet].radiusEarth*Astronomy::earthRadiusAu;
             starSystem.camera=center+radial*(radius*1.02);
+            starSystem.SetWeather(0,0);
             starSystem.ToggleLanding(0,cameraFront,cameraUp);
             starSystem.MoveOnSurface({},Astronomy::observerLengthMetres*.5+7,cameraFront,cameraUp);
             sceneCacheValid=false;capture("microbial-ocean-underwater");
@@ -1763,6 +1787,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             std::cout<<"Microbial ocean: depth="<<starSystem.DepthBelowWater()<<" m; fish="<<count<<"\n";
             if(starSystem.DepthBelowWater()<6.9 || count!=0 ||
                 starSystem.Information(0).find("Microbial life")==std::string::npos)fail();
+            starSystem.SetWeather(1,1);
         }
         StartGargantua();scenePanel.SetVisible(false);ResizeInterface();
         const auto miller=BlackHole::PlanetPosition(simulationTime);
@@ -2997,11 +3022,127 @@ void main(){
             starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
             starSystem.MoveOnSurface({},Astronomy::observerClearanceAu*Astronomy::metresPerAu+.9,cameraFront,cameraUp);
             cameraFront=glm::vec3(glm::normalize(shoreward+glm::cross(diveUp,shoreward)*.45-diveUp*.10));cameraUp=glm::vec3(diveUp);
-            sceneCacheValid=false;capture("earth-shore-submerged");
+            sceneCacheValid=false;const auto landedDive=capture("earth-shore-submerged");
             const double dive=starSystem.DepthBelowWater();
             if(dive<.6)fail();
+            const auto plants=starSystem.VisibleOceanPlants();
+            starSystem.SetVegetationEnabled(false);sceneCacheValid=false;
+            const auto bareBottom=capture("earth-shore-seabed-without-plants");
+            starSystem.SetVegetationEnabled(true);
+            const auto plantPixels=changed(landedDive,bareBottom);
+            std::cout<<"Earth seabed plants: draws="<<plants<<"; visible pixels changed="<<plantPixels<<'\n';
+            if(!plants || plantPixels<150)fail();
+#ifdef _WIN32
+            const auto sendMotionKey=[&](WPARAM key,UINT message) {
+                const auto scan=static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(key),MAPVK_VK_TO_VSC))<<16;
+                SendMessageW(glfwGetWin32Window(window),message,key,scan|1|(message==WM_KEYUP?3LL<<30:0));
+            };
+            const auto checkSwimControls=[&](const char* name,glm::dvec3& position,double& speedAu,auto move){
+                constexpr float interval=.12f;
+                const auto travel=[&](WPARAM key){
+                    const auto start=position;
+                    sendMotionKey(key,WM_KEYDOWN);
+                    move(interval);
+                    sendMotionKey(key,WM_KEYUP);
+                    return glm::length(position-start)*Astronomy::metresPerAu;
+                };
+                for(const double speed:{1.3,9.0}){
+                    speedAu=speed/Astronomy::metresPerAu;
+                    const double sideways=travel('D');
+                    travel('A');
+                    const double down=travel('F'),upward=travel('R');
+                    const double expected=interval*std::min(speed,FlightUnits::swimSpeedAu*Astronomy::metresPerAu);
+                    std::cout<<name<<" swim at "<<speed<<" m/s: lateral="<<sideways<<" m; dive="<<down<<" m; rise="<<upward<<" m\n";
+                    if(std::abs(sideways-expected)>.008 || std::abs(down-expected)>.008 || std::abs(upward-expected)>.008)fail();
+                }
+            };
+            checkSwimControls("Earth",starSystem.camera,starSystem.speedAu,
+                [&](float dt){starSystem.Move(window,dt,cameraFront,cameraUp);});
+            const auto diveCamera=starSystem.camera;
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+            starSystem.camera=diveCamera+diveUp*((dive+1.5)/Astronomy::metresPerAu);
+            starSystem.speedAu=(dive+1.5)/Astronomy::metresPerAu;
+            if(starSystem.DepthBelowWater()>0)fail();
+            sendMotionKey('F',WM_KEYDOWN);
+            starSystem.Move(window,1.f,cameraFront,cameraUp);
+            sendMotionKey('F',WM_KEYUP);
+            const double freeDepth=starSystem.DepthBelowWater();
+            if(starSystem.IsLanded() || std::abs(freeDepth-dive)>.05)fail();
+            sceneCacheValid=false;const auto freeDive=capture("earth-shore-free-dive");
+            const auto unmatched=changed(landedDive,freeDive);
+            if(unmatched>landedDive.size()/30 || starSystem.DrawnAsteroidMarkers()!=0)fail();
+#ifdef RENDER_ENGINE_DX12
+            if(NativeDX12::SetHardwareRays(true)){
+                sceneCacheValid=false;const auto tracedDive=capture("earth-shore-free-dive-dxr");
+                const auto rayDifference=changed(freeDive,tracedDive);
+                std::cout<<"DXR dive: pixels differing from raster dive="<<rayDifference<<'\n';
+                if(rayDifference>freeDive.size()/20)fail();
+                NativeDX12::SetHardwareRays(false);
+                NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+            }
+#endif
+            sendMotionKey('R',WM_KEYDOWN);
+            starSystem.Move(window,1.f,cameraFront,cameraUp);
+            sendMotionKey('R',WM_KEYUP);
+            const bool resurfaced=starSystem.DepthBelowWater()==0;
+            if(!resurfaced)fail();
+            starSystem.speedAu=200.0/Astronomy::metresPerAu;
+            sendMotionKey('F',WM_KEYDOWN);
+            starSystem.Move(window,1.f,cameraFront,cameraUp);
+            sendMotionKey('F',WM_KEYUP);
+            const double floorDepth=starSystem.DepthBelowWater();
+            const double column=PlanetTerrain::WaterDepthMetres(glm::vec3(diveDirection),earth.seed,earth.seaLevel,radius,true);
+            if(std::abs(floorDepth-(column-.35+dive-.9))>.05)fail();
+            std::cout<<"Free-camera dive: depth="<<freeDepth<<" m; pixels differing from landed dive="<<unmatched
+                <<"; resurfaced="<<resurfaced<<"; stopped at seabed depth="<<floorDepth<<" m\n";
+#endif
+            if(starSystem.IsLanded())starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+            starSystem.SetEarthClouds(true);
+            const auto diveView=[&](const char* name,const glm::dvec3& local,double time,double depth){
+                simulationTime=time;
+                const auto rotation=starSystem.WeatherFrame(2,time);
+                const auto radial=rotation*local;
+                const auto tangent=rotation*glm::normalize(glm::cross(glm::dvec3(0,1,0),local));
+                starSystem.camera=starSystem.Position(2,time)+radial*((earth.radiusEarth*radius-depth)/Astronomy::metresPerAu);
+                cameraFront=glm::vec3(glm::normalize(radial*.93+tangent*.36));
+                cameraUp=glm::vec3(radial);
+                sceneCacheValid=false;
+                auto pixels=capture(name,false,{},true);
+                const double actualDepth=starSystem.DepthBelowWater();
+                std::cout<<name<<": depth="<<actualDepth<<" m\n";
+                if(std::abs(actualDepth-depth)>1.4 || actualDepth<=0)fail();
+                return pixels;
+            };
+            const double shallowTime=simulationTime;
+            const auto surface=diveView("earth-underwater-surface-refraction",diveDirection,shallowTime,.9);
+            const auto moved=diveView("earth-underwater-surface-in-motion",diveDirection,shallowTime+1.67,.9);
+            const auto openOcean=normal(24.0,-67.0);
+            const auto deep=diveView("earth-underwater-deep-light",openOcean,earthDay(openOcean),78.0);
+            const auto meanLight=[](const auto& pixels){
+                double light=0;
+                for(std::size_t p=0;p<pixels.size();p+=3)
+                    light+=.2126*pixels[p]+.7152*pixels[p+1]+.0722*pixels[p+2];
+                return light/(pixels.size()/3);
+            };
+            const auto movingSurface=changed(surface,moved);
+            const double shallowLight=meanLight(surface),deepLight=meanLight(deep);
+            if(movingSurface<1200 || shallowLight<50 || deepLight>shallowLight*.6 || starSystem.VisibleOceanPlants()!=0)fail();
+            std::cout<<"Underwater optics: animated surface pixels="<<movingSurface<<"; shallow light="<<shallowLight
+                <<"; deep light="<<deepLight<<'\n';
             std::cout<<"Earth coast: depth 1 m offshore="<<waterlineDepth<<" m; seabed change across 2 m="<<floorStep
                 <<" m; diver depth="<<dive<<" m; distance from shore="<<distance<<" m; moving surf pixels="<<surfPixels<<"\n";
+#ifdef _WIN32
+            StartGargantua();
+            const auto miller=BlackHole::PlanetPosition(simulationTime);
+            cameraPos=miller+glm::dvec3(0,0,1.02*Astronomy::millerRadiusAu);
+            ToggleLanding();
+            MoveOnPlanetSurface({},Astronomy::observerLengthMetres*.5+2.0);
+            const auto oldFocus=isFocused;
+            isFocused=true;
+            checkSwimControls("Miller",cameraPos,cameraSpeed,[&](float dt){ProcessCamera(window,dt);});
+            isFocused=oldFocus;
+            if(!landed || landedPlanet!=0 || DepthBelowWater()<1.9)fail();
+#endif
             return;
         }
         starSystem.SetBirdsEnabled(true);

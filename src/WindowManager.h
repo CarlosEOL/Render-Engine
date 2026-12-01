@@ -1,4 +1,13 @@
 #pragma once
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "VehicleInterior.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
@@ -120,6 +129,13 @@ private:
     void RefreshPanel();
     void RefreshObjectEditor();
     void ResizeInterface();
+#ifdef _WIN32
+    void ToggleFullscreen();
+    void UpdateNativeMenu();
+    bool fullscreen = false;
+    WINDOWPLACEMENT windowedPlacement{};
+    LONG_PTR windowedStyle = 0;
+#endif
     void SyncCameraAngles();
     void PrepareCurrentBrowser();
     void UpdateNearbySystem();

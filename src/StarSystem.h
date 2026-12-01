@@ -10,6 +10,7 @@
 #include "PlanetVegetation.h"
 #include "PlanetBirds.h"
 #include "OceanFish.h"
+#include "OceanPlants.h"
 #include "CameraMotion.h"
 #include "WormholeSky.h"
 #include "OrbitalMechanics.h"
@@ -91,6 +92,7 @@ class StarSystem
     void SetVegetationEnabled(bool enabled){vegetationEnabled=enabled;}
     size_t VisibleTrees() const {return vegetation.LastTrees();}
     size_t VisibleGrassSprites() const {return vegetation.LastGrass();}
+    std::size_t VisibleOceanPlants() const {return oceanPlants.Drawn();}
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
@@ -109,7 +111,7 @@ class StarSystem
     void Update(double seconds, glm::vec3 &front, glm::vec3 &up);
     void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up);
     void MoveOnSurface(const glm::dvec3& displacementAu,double descentMetres,glm::vec3& front,glm::vec3& up);
-    double DepthBelowWater() const {return landed?landing.DepthBelowWater():0;}
+    double DepthBelowWater() const;
     unsigned VisibleEarthWonders() const {return earthWonders.VisibleSites();}
     unsigned VisibleEarthLandmarks() const {return earthWonders.VisibleLandmarks();}
     unsigned VisibleGreatWallTiles() const {return earthWonders.VisibleWallTiles();}
@@ -191,8 +193,13 @@ class StarSystem
   private:
     glm::mat4 Rotation(int planet, double seconds) const;
     glm::dmat3 RotationDouble(int planet, double seconds) const;
-    double SurfaceRadius(int planet, const glm::dvec3 &direction, double seconds) const;
+    double SurfaceRadius(int planet, const glm::dvec3 &direction, double seconds, bool waves=true) const;
     double WaterDepth(int planet,const glm::vec3& localDirection,double seconds) const;
+    struct Immersion {
+        int planet=-1;
+        double depthMetres=0;
+    };
+    Immersion WaterAtCamera(double seconds) const;
     void UpdateLandingRadius(double seconds,double descentMetres=0);
     void UpdatePatch(const glm::dvec3 &direction,double radiusMetres);
     void BindEarthMaps() const;
@@ -257,5 +264,6 @@ class StarSystem
     WormholeSkyCache wormholeSkyCache;
     PlanetVegetation vegetation;
     OceanFish fish;
+    OceanPlants oceanPlants;
     PlanetBirds birds;
 };

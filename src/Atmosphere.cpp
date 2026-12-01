@@ -150,7 +150,7 @@ uniform bool oceanReflections;
 uniform bool reflectionOnly;
 uniform bool deferWaterAtmosphere;
 uniform float waveTime,waterSpecularScale;
-uniform vec3 waterOriginMetres;
+uniform vec3 waterOriginMetres,waterParticleDrift;
 uniform vec2 marineHazeLight; // radius and radiance of the extended source
 uniform float depthBelowWater;
 uniform vec3 localPrecipitation; // rain, snow, lightning flash
@@ -483,49 +483,172 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
 }
 
 )" + R"(
+// Whole cycles across the water tile keep caustics attached to the scene as the camera moves.
+float underwaterCaustic(vec3 point,float blur){
+    const float tileFrequency=6.28318530718/4096.0;
+    vec3 phase=vec3(dot(point,vec3(658,201,477)),dot(point,vec3(-431,549,632)),
+        dot(point,vec3(347,653,-546)))*tileFrequency;
+    phase+=.78*sin(phase.yzx+vec3(waveTime,-waveTime,2.0*waveTime));
+    vec3 crest=pow(max(vec3(0),1.0-abs(sin(phase))),vec3(6));
+    float network=max(crest.x,max(crest.y,crest.z));
+    return mix(network,.23,smoothstep(.08,.9,blur));
+}
+
+float marineSnow(vec3 direction,float travel,float pixelCone){
+    // A ray visits only the nearby cells. Their centres drift in planet coordinates,
+    // so particles hold their position in the world and stay behind opaque surfaces.
+    const float cellSize=2.0;
+    vec3 origin=mod(waterOriginMetres-waterParticleDrift,4096.0)/cellSize;
+    vec3 cell=floor(origin);
+    vec3 stepDirection=2.0*step(vec3(0),direction)-1.0;
+    vec3 stride=cellSize/max(abs(direction),vec3(.00001));
+    vec3 next=mix(fract(origin),1.0-fract(origin),step(vec3(0),stepDirection))*stride;
+    float limit=min(travel,10.0),brightness=0.0;
+    for(int index=0;index<10;++index){
+        ivec3 key=ivec3(mod(cell,2048.0));
+        float seed=cloudCellHash(key);
+        if(seed>.49){
+            vec3 offset=.12+.76*vec3(cloudCellHash(key+ivec3(47,19,5)),
+                cloudCellHash(key+ivec3(11,53,17)),cloudCellHash(key+ivec3(7,31,59)));
+            vec3 relative=(cell-origin+offset)*cellSize;
+            float distance=dot(relative,direction);
+            if(distance>.20 && distance<limit){
+                float size=mix(.004,.022,seed*seed);
+                float footprint=max(size,pixelCone*distance*.66);
+                vec3 miss=relative-direction*distance;
+                float coverage=1.0-smoothstep(.12,1.0,dot(miss,miss)/(footprint*footprint));
+                brightness+=coverage*(size*size)/(footprint*footprint)*exp(-.14*distance)
+                    *smoothstep(.2,.65,distance)*(1.0-smoothstep(6.0,10.0,distance));
+            }
+        }
+        float boundary=min(next.x,min(next.y,next.z));
+        if(boundary>=limit)break;
+        vec3 advance=step(next,vec3(boundary));
+        cell+=stepDirection*advance;
+        next+=stride*advance;
+    }
+    return brightness;
+}
+
 vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
     const float metresPerAu=149597870700.0;
+    const float waterIor=1.333;
     vec3 radial=normalize(origin);
-    float up=dot(direction,radial);
+    vec3 localUp=normalize(cloudFrame*radial),localRay=cloudFrame*direction;
+    vec3 rayDx=cloudFrame*dFdx(direction),rayDy=cloudFrame*dFdy(direction);
+    float up=dot(direction,radial),pixelCone=max(length(rayDx),length(rayDy));
     float radius=length(origin)*metresPerAu;
     float offset=depthBelowWater*(2.0*radius+depthBelowWater);
     float b=radius*up,root=sqrt(b*b+offset);
     float exitDistance=b>0.0?offset/(root+b):root-b;
+    if(up>.38 && exitDistance<80.0){
+        vec3 surfaceOrigin=waterOriginMetres+localUp*depthBelowWater;
+        float wave=weatherWaveHeight(waterOriginMetres+localRay*exitDistance,localUp)
+            -weatherWaveHeight(surfaceOrigin,localUp);
+        float correction=min(3.0,.68*exitDistance);
+        exitDistance+=clamp(wave/up,-correction,correction);
+    }
     float sceneDistance=depthDistance(sceneZ)*metresPerAu;
     float travel=min(sceneDistance,exitDistance);
     vec3 light=normalize(lightPosition-cameraPosition);
-    float daylight=smoothstep(-.14,.23,dot(radial,light));
-    float surfaceLight=daylight*exp(-depthBelowWater*.012);
+    float elevation=dot(radial,light);
+    float daylight=smoothstep(-.16,.24,elevation);
+    float surfaceRoughness=smoothstep(.4,8.0,weatherWind(localUp));
+    vec3 sunlight=surfaceSunlight(surfaceSunModel,radius*.001,0.0,elevation)
+        *smoothstep(-.015,.16,elevation);
+    vec3 submergedSun=-refract(-light,radial,1.0/waterIor);
+    vec3 localSun=cloudFrame*submergedSun;
+    float sunVertical=max(.36,dot(submergedSun,radial));
+    vec3 extinction=vec3(.155,.057,.034);
+    vec3 transmission=exp(-travel*extinction);
+    float ambientLight=daylight*exp(-depthBelowWater*.026);
     vec3 radiance=source.rgb;
-    if(exitDistance<sceneDistance && exitDistance<160.0){
-        vec3 point=waterOriginMetres+cloudFrame*direction*exitDistance;
-        vec3 localUp=normalize(cloudFrame*radial);
-        vec3 normal=normalize(radial-transpose(cloudFrame)*weatherWaveGradient(point,localUp,true));
-        vec3 skyRay=refract(direction,-normal,1.333);
-        float window=smoothstep(.642,.683,dot(direction,normal));
-        float sun=pow(max(dot(skyRay,light),0.0),60.0);
-        vec3 sky=mix(vec3(.001,.004,.009),vec3(.34,.65,.90)+sun*vec3(3.2,2.6,1.8),daylight);
-        sky+=min(source.rgb,vec3(4.0))*(.65-.60*daylight);
-        radiance=mix(vec3(.011,.09,.125)*surfaceLight,sky,window);
-    }else if(sceneDistance<140.0){
-        vec3 p=waterOriginMetres+cloudFrame*direction*sceneDistance;
-        float a=sin(dot(p,vec3(.78,.09,.32))+waveTime*2.0+sin(dot(p,vec3(.21,.18,-.61))-waveTime));
-        float c=sin(dot(p,vec3(-.28,.12,.90))-waveTime+sin(dot(p,vec3(.56,-.12,.28))+waveTime*3.0));
-        float pattern=pow(max(0.0,1.0-abs(a+c)*.75),5.0);
-        radiance*=.83+.68*pattern*surfaceLight;
+    if(exitDistance<sceneDistance){
+        radiance=vec3(0);
+        if(exitDistance<145.0){
+            vec3 point=waterOriginMetres+localRay*exitDistance;
+            vec3 normal=normalize(radial-transpose(cloudFrame)*weatherFilteredWaveGradient(point,localUp,
+                rayDx*exitDistance+vec3(.035,0,0),rayDy*exitDistance+vec3(0,0,.035))*.73);
+            float incidence=max(dot(direction,normal),0.0);
+            float airCosSquared=1.0-waterIor*waterIor*(1.0-incidence*incidence);
+            // Fresnel reflection grows to unity at the critical angle. Beyond it
+            // the underside reflects the water, with no view of the sky.
+            float reflected=1.0;
+            vec3 sky=vec3(0);
+            float angularSpread=.009+.042*surfaceRoughness;
+            if(airCosSquared>-angularSpread){
+                // The pixel averages the angles of unresolved capillary waves.
+                float airCos=sqrt(max(.12*angularSpread,airCosSquared));
+                float rs=(waterIor*incidence-airCos)/(waterIor*incidence+airCos);
+                float rp=(incidence-waterIor*airCos)/(incidence+waterIor*airCos);
+                reflected=mix(1.0,.5*(rs*rs+rp*rp),smoothstep(-angularSpread,angularSpread,airCosSquared));
+                vec3 skyRay=normalize(waterIor*(direction-normal*incidence)+normal*airCos);
+                float height=clamp(dot(skyRay,radial),0.0,1.0);
+                vec3 skyDay=mix(vec3(.40,.61,.72),vec3(.10,.32,.66),sqrt(height));
+                float horizon=pow(1.0-height,5)*smoothstep(-.12,.06,elevation)*(1.0-smoothstep(.08,.32,elevation));
+                float sunAlignment=max(dot(skyRay,light),0.0);
+                float clouds=0.0;
+                if(earthClouds && daylight>.012){
+                    const float cloudHeight=2200.0;
+                    float cloudOffset=cloudHeight*(2.0*radius+cloudHeight);
+                    float along=radius*height;
+                    float cloudDistance=cloudOffset/(sqrt(along*along+cloudOffset)+along);
+                    vec3 cloudPoint=radial*planetRadius+skyRay*(cloudDistance/metresPerAu);
+                    float coverage=weather(cloudPoint);
+                    float shape=cloudNoise(cloudCoordinates(normalize(cloudFrame*cloudPoint))*(radius*.00049)
+                        +weatherParameters.z);
+                    clouds=smoothstep(.48,.79,.68*coverage+.46*shape);
+                    skyDay=mix(skyDay,mix(vec3(.27,.38,.46),vec3(.63,.71,.75),height),clouds);
+                }
+                sky=vec3(.0009,.0018,.0036)+skyDay*daylight+vec3(.30,.12,.045)*horizon
+                    +sunlight*(1.0-.91*clouds)*(1.4*pow(sunAlignment,82.0)+8.0*pow(sunAlignment,1800.0));
+            }
+            float reflectedUp=dot(reflect(direction,normal),radial);
+            float foam=weatherFilteredOceanFoam(point,localUp,rayDx*exitDistance,rayDy*exitDistance);
+            vec3 underside=vec3(.023,.105,.13)*daylight*mix(.36,1.0,smoothstep(-1.0,.26,reflectedUp));
+            float sheen=underwaterCaustic(point,pixelCone*exitDistance);
+            underside*=1.0+(sheen-.23)*.42*surfaceRoughness;
+            radiance=mix(mix(sky,underside,reflected),vec3(.24,.32,.33)*daylight,.48*foam);
+        }
+    }else if(sceneDistance<145.0){
+        float objectDepth=max(0.0,depthBelowWater-up*sceneDistance);
+        vec3 projected=waterOriginMetres+localRay*sceneDistance+localSun*(objectDepth/sunVertical);
+        float caustic=underwaterCaustic(projected,pixelCone*sceneDistance+objectDepth*.009);
+        float focus=smoothstep(.01,.22,elevation)*exp(-objectDepth*.062)*surfaceRoughness;
+        vec3 illumination=exp(-extinction*objectDepth*.65);
+        radiance*=illumination+sunlight*illumination*(caustic-.19)*(.90*focus);
     }
-    vec3 transmission=exp(-min(travel,180.0)*vec3(.15,.051,.027));
-    float skyLight=.72+.38*smoothstep(-.65,.58,up);
-    float forwardLight=pow(max(0.0,dot(direction,light)),8.0);
-    vec3 waterLight=mix(vec3(.0015,.007,.012),vec3(.016,.165,.24)*skyLight+
-        vec3(.035,.11,.13)*forwardLight,surfaceLight);
+    float diffuseDepth=max(0.0,depthBelowWater-up*min(travel*.45,22.0));
+    float diffuseLight=daylight*exp(-diffuseDepth*.027);
+    vec3 waterLight=vec3(.00026,.0011,.0026)+vec3(.020,.102,.145)*diffuseLight*(.63+.50*smoothstep(-.55,.62,up));
     vec3 color=radiance*transmission+waterLight*(1.0-transmission);
+    if(sunlight.g>.003 && depthBelowWater<105.0){
+        // Integrate forward scatter along the visible segment. Projecting
+        // each sample toward the refracted Sun carries wave patterns into shafts.
+        float phase=.3825/pow(max(.12,1.0+.64*.64-1.28*dot(direction,submergedSun)),1.5);
+        float stepSize=min(travel,82.0)*.25;
+        vec3 passed=exp(-extinction*stepSize*.5),stepTransmission=passed*passed;
+        vec3 beam=vec3(0);
+        for(int sampleIndex=0;sampleIndex<4;++sampleIndex){
+            float distance=stepSize*(float(sampleIndex)+.5);
+            float depth=max(0.0,depthBelowWater-up*distance);
+            vec3 projected=waterOriginMetres+localRay*distance+localSun*(depth/sunVertical);
+            float shaft=underwaterCaustic(projected,pixelCone*distance+depth*.012);
+            beam+=passed*exp(-extinction*depth/sunVertical)*(.85+.9*(shaft-.23)*surfaceRoughness);
+            passed*=stepTransmission;
+        }
+        color+=sunlight*beam*vec3(.0013,.0030,.0046)*(phase*stepSize);
+    }
+    if(ambientLight>.025 && travel>.3){
+        float particles=marineSnow(localRay,travel,pixelCone);
+        color+=vec3(.12,.24,.26)*particles*ambientLight;
+    }
     if(depthBelowWater>150.0 && sceneDistance<90.0 && sceneDistance<exitDistance){
         vec4 center=inverseViewProjection*vec4(0,0,1,1);
         vec3 forward=normalize(center.xyz-cameraPosition*center.w);
         float beam=smoothstep(.82,.997,dot(direction,forward))*(1.0-smoothstep(10.0,90.0,sceneDistance));
         // Model an inspection light below the sunlit ocean.
-        color+=radiance*vec3(.54,.83,1.0)*exp(-sceneDistance*.033)*beam*3.6;
+        color+=source.rgb*vec3(.54,.83,1.0)*exp(-sceneDistance*.033)*beam*3.6;
     }
     return vec4(color,0);
 }
@@ -1109,6 +1232,10 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     const glm::dvec3 cameraMetres=glm::transpose(rotation)*(camera-center)*Astronomy::metresPerAu;
     const auto waterOrigin=glm::vec3(glm::mod(cameraMetres,glm::dvec3(4096)));
     glUniform3fv(glGetUniformLocation(program,"waterOriginMetres"),1,glm::value_ptr(waterOrigin));
+    if(depthBelowWater>0){
+        const auto drift=glm::vec3(glm::mod(seconds*glm::dvec3(.11,-.019,.076),glm::dvec3(4096)));
+        glUniform3fv(glGetUniformLocation(program,"waterParticleDrift"),1,glm::value_ptr(drift));
+    }
     glUniformMatrix3fv(glGetUniformLocation(program,"cloudFrame"),1,GL_FALSE,glm::value_ptr(cloudFrame));
     const bool localWeather=std::abs(glm::length(camera-center)-radius)*Astronomy::metresPerAu<13500;
     PlanetWeather::LocalConditions conditions;

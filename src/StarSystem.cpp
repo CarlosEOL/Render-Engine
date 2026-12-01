@@ -21,6 +21,7 @@
 #include "InterstellarWorlds.h"
 #include "GiantAtmosphere.h"
 #include "LensCalibration.h"
+#include "FlightUnits.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -372,10 +373,10 @@ PlanetAudio::Environment StarSystem::LocalAudio(double seconds,const glm::vec3& 
     using PlanetAudio::Terrain;
     using Astronomy::metresPerAu;
     if(IsCore())return {};
-    const double waterDepth=DepthBelowWater();
+    const auto immersion=WaterAtCamera(seconds);
     for(int planet=0;planet<static_cast<int>(planets.size());++planet){
         const auto& body=planets[planet];
-        if(body.wormhole || (!body.atmosphere && (!landed || planet!=landedPlanet || waterDepth<=0)))continue;
+        if(body.wormhole || (!body.atmosphere && planet!=immersion.planet))continue;
         const auto offset=camera-Position(planet,seconds);
         const double distance=glm::length(offset);
         const double radius=body.radiusEarth*Astronomy::earthRadiusAu;
@@ -408,7 +409,7 @@ PlanetAudio::Environment StarSystem::LocalAudio(double seconds,const glm::vec3& 
         }
         const float daylight=glm::smoothstep(-.15f,.23f,
             static_cast<float>(glm::dot(radial,glm::normalize(-Position(planet,seconds)))));
-        const float depth=landed && planet==landedPlanet?static_cast<float>(waterDepth):0.f;
+        const float depth=planet==immersion.planet?static_cast<float>(immersion.depthMetres):0.f;
         auto sound=PlanetAudio::Sample(terrain,WeatherState(planet,seconds),rotation,radial,
             static_cast<float>(altitude),clearance,depth,nearWater,daylight,listenerRight,seconds,listenerVelocity);
         if(!body.atmosphere){
@@ -424,7 +425,7 @@ PlanetAudio::Environment StarSystem::LocalAudio(double seconds,const glm::vec3& 
     return {};
 }
 
-double StarSystem::SurfaceRadius(int planet, const glm::dvec3 &direction, double seconds) const
+double StarSystem::SurfaceRadius(int planet, const glm::dvec3 &direction, double seconds, bool waves) const
 {
     const auto &body = planets[planet];
     const auto local=glm::vec3(glm::normalize(glm::transpose(RotationDouble(planet,seconds))*direction));
@@ -435,11 +436,11 @@ double StarSystem::SurfaceRadius(int planet, const glm::dvec3 &direction, double
         return radius;
     if(solarSystem && planet==3)
         return radius+PlanetTerrain::MarsElevationMetres(glm::dvec3(local))/Astronomy::metresPerAu;
-    const auto weather=WeatherState(planet,seconds);
+    const auto weather=waves?WeatherState(planet,seconds):PlanetWeather::State{};
     return radius * (1.0+PlanetTerrain::SurfaceElevation(
                         local, body.seed, static_cast<float>(std::remainder(seconds, glm::two_pi<double>())),
-                        body.seaLevel, 0.003f, static_cast<float>(2.0 / (body.radiusEarth * 6371000.0)),
-                        false,&weather,body.earthPoles,body.earthPoles?PlanetTerrain::ArcticWinter(seconds):0,!solarSystem));
+                        body.seaLevel, 0.003f, waves?static_cast<float>(2.0 / (body.radiusEarth * 6371000.0)):0.f,
+                        false,waves?&weather:nullptr,body.earthPoles,body.earthPoles?PlanetTerrain::ArcticWinter(seconds):0,!solarSystem));
 }
 
 double StarSystem::WaterDepth(int planet,const glm::vec3& localDirection,double seconds) const
@@ -449,6 +450,38 @@ double StarSystem::WaterDepth(int planet,const glm::vec3& localDirection,double 
     return PlanetTerrain::WaterDepthMetres(localDirection,body.seed,body.seaLevel,
         body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu,
         body.earthPoles,body.earthPoles?PlanetTerrain::ArcticWinter(seconds):0,!solarSystem);
+}
+
+StarSystem::Immersion StarSystem::WaterAtCamera(double seconds) const
+{
+    if(!InDetailRange())return {};
+    const auto immersionAt=[&](int planet) -> Immersion {
+        const auto& body=planets[planet];
+        if(!body.HasSurfaceLiquid())return {};
+        const auto offset=camera-Position(planet,seconds);
+        const double distance=glm::length(offset);
+        const double radius=body.radiusEarth*Astronomy::earthRadiusAu;
+        // Mapped lakes may lie above mean sea level. For generated worlds,
+        // only wave crests extend above the planet's sea-level radius.
+        const double highWater=body.earthPoles?radius+9000.0/Astronomy::metresPerAu:
+            radius*(1.0+.003*body.seaLevel)+25.0/Astronomy::metresPerAu;
+        if(distance<=0 || distance>highWater)return {};
+        const auto radial=offset/distance;
+        const auto local=glm::vec3(glm::transpose(RotationDouble(planet,seconds))*radial);
+        if(WaterDepth(planet,local,seconds)<=.4)return {};
+        const double depth=(SurfaceRadius(planet,radial,seconds)-distance)*Astronomy::metresPerAu;
+        return depth>0?Immersion{planet,depth}:Immersion{};
+    };
+    if(landed)return immersionAt(landedPlanet);
+    for(int planet=0;planet<static_cast<int>(planets.size());++planet){
+        const auto water=immersionAt(planet);
+        if(water.planet>=0)return water;
+    }
+    return {};
+}
+
+double StarSystem::DepthBelowWater() const {
+    return WaterAtCamera(lastTime).depthMetres;
 }
 
 void StarSystem::UpdateLandingRadius(double seconds,double descentMetres)
@@ -470,7 +503,7 @@ void StarSystem::Update(double seconds, glm::vec3 &front, glm::vec3 &up)
     if (landed)
     {
         landing.CaptureLook(RotationDouble(landedPlanet,lastTime),front);
-        if(planets[landedPlanet].earthPoles && DepthBelowWater()>0 && seconds!=lastTime)
+        if(planets[landedPlanet].earthPoles && landing.DepthBelowWater()>0 && seconds!=lastTime)
             UpdateLandingRadius(seconds);
         landing.Place(RotationDouble(landedPlanet,seconds),Position(landedPlanet,seconds),camera,front,up);
     }
@@ -506,10 +539,14 @@ void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, g
     {
         const bool modifiers=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
             || glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS;
-        const double descent=!modifiers?2.5*realSeconds*
+        const double down=!modifiers?
             ((glfwGetKey(window,GLFW_KEY_F)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_R)==GLFW_PRESS)):0;
-        if(DepthBelowWater()>0)distance=std::min(distance,4.0*realSeconds/Astronomy::metresPerAu);
-        MoveOnSurface(distance*movement,descent,front,up);
+        const glm::dvec3 radial(up);
+        movement-=radial*glm::dot(radial,movement);
+        const double inputLength=std::hypot(glm::length(movement),down);
+        const double swimLimit=FlightUnits::swimSpeedAu*realSeconds;
+        if(distance*inputLength>swimLimit && DepthBelowWater()>0)distance=swimLimit/inputLength;
+        MoveOnSurface(distance*movement,distance*down*Astronomy::metresPerAu,front,up);
         return;
     }
     const bool shift=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
@@ -519,6 +556,9 @@ void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, g
     if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS && !shift)
         movement -= glm::dvec3(up);
     auto displacement=distance*movement;
+    const double freeDistance=glm::length(displacement);
+    const double swimLimit=FlightUnits::swimSpeedAu*realSeconds;
+    if(freeDistance>swimLimit && DepthBelowWater()>0)displacement*=swimLimit/freeDistance;
     if(displacement!=glm::dvec3(0)){
         for(int planet=0;planet<static_cast<int>(planets.size());++planet){
             if(const auto* giant=GiantProfile(planet))
@@ -543,9 +583,16 @@ void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, g
             if (distanceToCentre < radius * 1.01)
             {
                 const auto radial = distanceToCentre > 0 ? delta / distanceToCentre : glm::dvec3(0, 0, 1);
-                const double ground = SurfaceRadius(planet, radial, lastTime) + Astronomy::observerClearanceAu;
-                if (distanceToCentre < ground)
-                    camera = Position(planet, lastTime) + radial * ground;
+                const double surface = SurfaceRadius(planet,radial,lastTime);
+                double ground=surface+Astronomy::observerClearanceAu;
+                if(distanceToCentre>=ground)continue;
+                const auto local=glm::vec3(glm::transpose(RotationDouble(planet,lastTime))*radial);
+                const double waterDepth=WaterDepth(planet,local,lastTime);
+                if(waterDepth>.4){
+                    // The waves move the air–water interface, while the bed stays fixed.
+                    ground=SurfaceRadius(planet,radial,lastTime,false)+(.35-waterDepth)/Astronomy::metresPerAu;
+                }
+                if(distanceToCentre<ground)camera=Position(planet,lastTime)+radial*ground;
             }
         }
     }
@@ -1435,7 +1482,7 @@ void main() {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     if (!atmosphere.Initialize() || !stellarActivity.Initialize() || !saturnRings.Initialize() || !wormhole.Initialize()
-        || !vegetation.Initialize() || !birds.Initialize() || !fish.Initialize()) {
+        || !vegetation.Initialize() || !birds.Initialize() || !fish.Initialize() || !oceanPlants.Initialize()) {
         Release();
         return false;
     }
@@ -1477,6 +1524,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         vegetation.ClearCounts();
         birds.ClearCounts();
         fish.ClearCount();
+        oceanPlants.ClearCount();
         earthWonders.ResetVisibility();
         newYork.ResetVisibility();
     }
@@ -1496,8 +1544,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto weight=GiantAtmosphere::VolumeWeight(*giant,GiantAtmosphere::AltitudeKm(*giant,relative,pole));
         if(weight>0){descentPlanet=planet;giantVolume=weight;break;}
     }
-    const float waterDepth=captureReflectionSky?0.f:static_cast<float>(DepthBelowWater());
-    const int divePlanet=waterDepth>0?landedPlanet:-1;
+    const auto immersion=captureReflectionSky?Immersion{}:WaterAtCamera(seconds);
+    const float waterDepth=static_cast<float>(immersion.depthMetres);
+    const int divePlanet=immersion.planet;
     glDisable(GL_BLEND); // Opaque reflected light writes RGB and zero flare eligibility.
     double clearance = glm::length(camera) - star.radiusSolar * Astronomy::solarRadiusAu;
 #ifdef RENDER_ENGINE_DX12
@@ -1808,6 +1857,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto rotation=RotationDouble(livingPlanet,seconds);
         const auto weather=WeatherState(livingPlanet,seconds);
         const auto radiusMetres=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+        if(vegetationEnabled && body.earthPoles && divePlanet>=0 && waterDepth<44.0f && earthReliefTexture)
+            oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather);
         const bool urban=body.earthPoles && cityReliefTexture &&
             glm::length((camera-centre)*Astronomy::metresPerAu-rotation*NewYorkCity::Frame()[1]*radiusMetres)<14500;
         if(vegetationEnabled && divePlanet<0 && !urban){
@@ -1876,8 +1927,10 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto center=Position(divePlanet,seconds);
         const auto rotation=RotationDouble(divePlanet,seconds);
         const auto weather=WeatherState(divePlanet,seconds);
+        const bool clouds=body.atmosphere && weatherEnabled && earthCloudsEnabled;
         atmosphere.Render(vp,glm::dvec3(0),center-camera,body.radiusEarth*Astronomy::earthRadiusAu,true,
-            glm::vec3(-camera),false,seconds,rotation,false,1,&weather,glm::vec2(0),false,true,waterDepth);
+            glm::vec3(-camera),clouds,seconds,rotation,false,1,&weather,glm::vec2(0),false,true,waterDepth,false,
+            body.atmosphere?Atmosphere::Scattering::Stellar:Atmosphere::Scattering::Standard);
     }
     glBindVertexArray(0);
 }
@@ -1902,7 +1955,7 @@ bool StarSystem::HasLocalReflectionReceivers(double seconds) const {
 void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& front,const glm::vec3& up,
                                 double seconds,bool trajectories,bool showSelection,int lensProfile){
     drawnAsteroidMarkers=0;
-    if(!program || planets.empty() || !InDetailRange())return;
+    if(!program || planets.empty() || !InDetailRange() || WaterAtCamera(seconds).planet>=0)return;
     // UI guides must not erase a subpixel stellar emitter, enter exposure
     // metering, or appear as opaque geometry in screen-space reflections.
     const bool depth=glIsEnabled(GL_DEPTH_TEST),blend=glIsEnabled(GL_BLEND);
@@ -2000,6 +2053,7 @@ void StarSystem::Release()
     vegetation.Release();
     birds.Release();
     fish.Release();
+    oceanPlants.Release();
     wormhole.Release();
     saturnRings.Release();
     stellarActivity.Release();

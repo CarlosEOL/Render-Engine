@@ -1,5 +1,6 @@
-# Render-Engine 1.0 Beta
-3D Render Engine with GLFW, GLAD, GLEW & glm
+# Render-Engine Beta
+
+A 3D engine for exploring planetary surfaces, star systems, black holes, and interactive quantum simulations.
 
 ## Independent hobby project
 
@@ -7,7 +8,7 @@ Render-Engine is made for fun, learning, and experimentation. The Gargantua scen
 
 Please keep the complete fan build noncommercial. The MIT license permits commercial use of the software it covers under its terms. Film material and other third-party content are subject to their respective rights and licenses. [Project notice and legal references](NOTICE.txt) · [MIT license](LICENSE) · [Third-party notices](third_party/README.md)
 
-> Do not copy this project and claim it as your own, I mean damn it just make your own, don't you think it's more impressive that way?
+> Do not copy this project and claim it as your own, I mean damn it just make make your own, don't you think it's more impressive that way?
 
 ## Native DX12 and OpenGL builds
 
@@ -15,13 +16,13 @@ OpenGL and native DirectX 12 share the same Planetorium and Quantum simulations.
 
 Beta versions start at `1.0.0`. Each commit since the beta baseline adds one to the patch number. Each successful push that updates `build/dx12` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
 
-DX12 includes experimental **Performance > NVIDIA DLSS** Quality, Balanced, Performance and DLAA modes on supported hardware, with native rendering as the default/fallback. Stable views accumulate samples; scene changes conservatively reset history. Frame Generation and Ray Reconstruction are not integrated. See [migration changes and reasons](docs/DX12_MIGRATION.md) and [DLSS scope](docs/DLSS_2026-11-12.md).
+On supported hardware, DX12 offers optional hardware ray tracing for reflections, water refraction, and indirect lighting. Screen-space reflections are used with hardware ray tracing off. DX12 also supports NVIDIA DLSS Super Resolution. [DX12 migration notes](docs/DX12_MIGRATION.md) · [DLSS integration notes](docs/DLSS_2026-11-12.md)
 
 ![Application laboratory menu](assets/screenshots/ui-laboratory-menu.png)
 
 ![Full native DX12 Gargantua scene](assets/screenshots/dx12-full-gargantua.png)
 
-The latest rendering pass adds flowing solar-prominence particles, wave-driven ocean reflections of stars and volumetric clouds, more stable near-surface air, transmitting accretion-disk edges, a distinct turbulent TON 618 volume, and **F5** disk thickness/temperature controls. Valid water reflections replace the old white specular stripe. Automatic exposure prioritizes bright emitters while keeping local planets readable; HDR retains the faint sky. Nearby M31, M33 and the Magellanic Clouds use catalogue positions and angular scales. See [changes, reasons, sources and limits](docs/OPTICS_WATER_AND_QUASARS.md).
+The renderer includes solar prominences, ocean reflections of stars and clouds, and a turbulent accretion flow for TON 618. Auto Exposure adapts to bright objects in view, while HDR preserves faint sky detail. M31, M33 and the Magellanic Clouds use catalogue positions and angular scales. [Optics, water and quasars](docs/OPTICS_WATER_AND_QUASARS.md)
 
 ![Miller ocean reflecting Gargantua](assets/screenshots/miller-water-reflections.png)
 
@@ -39,7 +40,7 @@ Approaching Andromeda now uses bounded, cached star lookups instead of repeatedl
 
 Andromeda and the other external galaxies now blend from their distant images into cached spatial light volumes as you approach. Diffuse galactic light remains visible inside the disk, with independent caches for nearby companions and lighter previews during fast travel. [Transition and validation details](docs/GALAXY_INTERIOR_TRANSITION.md).
 
-Planet weather now includes circulation-driven cloud banks and fronts, seeded ocean cyclones, wind-driven waves and matching ocean reflections. Eligible magnetic planets have animated polar auroras. Gargantua's HDR disk response and cloud sampling are improved, and paused views refine to native resolution. Panurge is the outer neutron-star companion, beyond Miller's orbit. [Weather, auroras, exposure and model assumptions](docs/PLANET_WEATHER_AND_ACCRETION.md).
+Planet weather includes cloud fronts, rain, snow, thunderstorms, wind-driven waves, and environmental audio. Eligible magnetic planets have auroras at both poles. On Miller's Planet, low-angle atmospheric haze softens Gargantua's disk and its ocean reflection in both renderers. [Weather, auroras, exposure and model assumptions](docs/PLANET_WEATHER_AND_ACCRETION.md)
 
 Endurance now has twelve beveled equipment modules, radiator panels, open connecting braces, engine pods and a docking spine, modelled from the supplied Sketchfab preview. [Exterior model notes](docs/ENDURANCE_MODEL.md).
 
@@ -47,9 +48,9 @@ Distant Gargantua now uses consistent HDR disk/glow grading and native disk mete
 
 ## Planet surfaces and wildlife
 
-Explore Earth's mapped mountains and ocean trenches, sandy and rocky shores, and wind-driven surf. Generated worlds have layered mountains, ridges, and foothills. Close to the surface, finer terrain detail comes into view. [Earth map credits](assets/earth/CREDITS.md)
+Explore Earth's mapped mountains and ocean trenches, sandy and rocky shores, wind-driven surf, and landmarks lit at night. Generated worlds have layered mountains, ridges, and foothills. Living worlds feature wind-driven vegetation. [Earth map credits](assets/earth/CREDITS.md)
 
-Gulls, swallows, and geese flock over eligible worlds. Fish form schools, sharks hunt them, and dolphins sometimes leap above the water. Land with **L**, use **F** to dive and **R** to rise, and press **Space** to advance time.
+Gulls, swallows, and geese flock over eligible worlds. In oceans with multicellular life, fish form schools, sharks hunt them, and dolphins sometimes leap above the water. Seagrass, kelp, and seaweed grow in Earth's shallows. Land with **L** and press **Space** to advance time. **F** dives and **R** rises at the same speed as horizontal movement.
 
 ## Startup laboratories
 
@@ -57,7 +58,7 @@ The app opens at a main menu. Choose **Planetorium** for either **Solar System -
 
 **F10** returns to the main menu and pauses playback. **F2** toggles orbital trajectories, **F3** opens the object finder; **Shift+F3** searches nearby systems within a chosen radius; **F1** opens the parent/satellite overview and **Shift+F2** toggles object information, **F4** browses all star systems, and **Shift+F4** browses only the current system's planets and other bodies. **Home** shows the overview. A single browser click selects without moving or aiming the camera. Select a body in the right-hand list and press **G**, double-click it, or click **Go to selection**. In free flight, **Shift+F / T** follows its position; **Shift+R** follows position and rotation. **Shift+L** faces the selected planet, or the nearest planet when no planet is selected. Following changes show a small fading notification. Both astronomical scenes use physical AU distances, double-precision camera coordinates and camera-relative rendering. Gargantua uses 100 million solar masses; Miller has Earth's radius. Its wider 23.7 AU orbit is an illustrative Schwarzschild layout, not the film's near-horizon Kerr orbit.
 
-The solar preset includes the Sun, eight planets, Pluto, Ceres, Vesta, Eris, a representative Halley orbit, seven moons, and 4,096 representative main-belt/Kuiper-belt markers. Planet positions use fixed J2000 Keplerian elements; surfaces are procedural illustrations. This is not a current-date ephemeris or a complete survey catalogue. Solar-system time can advance by seconds, minutes, hours, days, 30-day months, or Julian years per real second. Quantum examples use separate dimensionless time rates of 0.1x to 4x; **Ctrl+R** restarts the selected state. Their 3D view occupies the upper 80% of the workspace, with a small graph below. **Home** frames the state. Hydrogen clouds sample the true 3D orbital probability; 1D states use illustrative transverse thickness.
+The Solar System preset includes the Sun, eight planets, selected moons and dwarf planets, Halley's Comet, and representative asteroid and Kuiper belt populations. Orbits use fixed J2000 Keplerian elements. Solar System time can advance by seconds, minutes, hours, days, 30-day months, or Julian years per real second. Quantum examples use separate time controls. **Ctrl+R** restarts the selected state, and **Home** frames it.
 
 See [the detailed changes and reasons](docs/SIMULATION_CHANGES.md) for every changed component, equations, sources, accuracy boundaries, and validation instructions.
 
@@ -67,7 +68,7 @@ Click a visible star while mouse capture is released to select it, including bac
 
 ## New navigation and sky features
 
-**Saturn Kerr Wormhole** is a selectable theoretical rotating throat orbiting Saturn. Press **F3**, search **wormhole**, select it, then **G** or **Go to**. **F1** on Saturn browses its satellites and this fictional addition. Light-ray transport runs on the GPU; **Space** advances/pauses the analytic Saturn-relative orbit. This is an exterior optical model, with an illustrative opposite sky and no camera traversal. [All changes, equations, reasons and limits](docs/SATURN_WORMHOLE_2026-11-12.md).
+The **Saturn Kerr Wormhole** is a fictional rotating throat orbiting Saturn. Find it with **F3** and fly through to the Gargantua system. [Original optical model](docs/SATURN_WORMHOLE_2026-11-12.md) · [Wormhole traversal](docs/PAIRED_WORMHOLES.md)
 
 ![Theoretical Saturn Kerr-like wormhole, native engine capture](assets/screenshots/saturn-kerr-wormhole.png)
 
@@ -86,6 +87,8 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 
 ## Controls
 
+**F11** toggles fullscreen. Press it again to restore the previous window size and position.
+
 **F5 / View > Object editor** opens a compact, modeless editor for the selected object. Select Gargantua to adjust signed spin with a live slider, a numeric value, ±0.01 buttons or Reset. Numeric edits apply with Enter/Apply; slider arrows change spin by 0.0001. The supported range is -0.98…+0.98. Horizon and disk-inner-orbit distances update alongside it. Other object types are read-only. Editing does not move the camera or restart the simulation.
 
 - **Mouse wheel** changes flight speed gradually by 15% per notch; fractional wheel input is preserved. Scroll down to slow down. Physical flight speeds display in m/s, km/s, c, AU/s and ly/s. **Ctrl+wheel** adjusts the stellar magnitude limit by 0.20; larger values admit fainter stars.
@@ -103,7 +106,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
 - **Left-click** with the cursor released selects a planet, star, spacecraft, or black hole. Its name appears in the title. **G / Go to selection** jumps close to its current position. Free-cam remains active after arrival.
-- **H / Gravity** toggles the observer's plunge, including while world playback is paused. The selected time rate accelerates observer time. Mouse-look remains available; gravity owns translation. The observer follows a timelike Kerr geodesic and receives light in its moving local frame. Outer-horizon crossing is continuous; the model stops before the deep interior/inner horizon. See [equations and limits](docs/KERR_OBSERVER_2026-11-12.md). **Home** resets the view.
+- **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
 - **F6 / Photon view** toggles illustrative photon packets. Gold packets originate in the accretion disk, cyan packets originate at the spacecraft, and a green point marks a detector fixed at the camera position when enabled. Fly sideways to inspect the streams. Toggle off and on to reposition the detector. Packet motion pauses with playback.
 
 The title distinguishes **World** playback time from **Local** observer time. The local clock applies approximate gravitational and velocity time-dilation factors. **Light age** reports how far into the spacecraft's simulated past the received image looks.
@@ -118,7 +121,7 @@ The scene contains a Gargantua-inspired black hole, an accretion disk, five comp
 
 The fictional worlds use physical AU distances and Earth-scaled radii, with explicitly assumed properties: Miller is 1 Earth radius at 23.7 AU; Mann is 0.9 Earth radii on a 50–650 AU eccentric orbit; Edmunds is 1.05 Earth radii with a 1,200 AU semimajor axis. These are model choices, not a recovered canonical film ephemeris. Miller is tidally oriented toward Gargantua and retains water over its entire surface. Its small ripples do not simulate the film's giant tidal waves.
 
-The GPU traces Kerr photon paths by default, with dimensionless spin 0.8, frame dragging, a spin-dependent horizon/ISCO and circular-emitter frequency shifts. **Performance** offers spin 0/0.5/0.8/0.98 and 96/160/256 maximum ray steps. Spin zero selects the Schwarzschild tracer. This is deterministic bounded ray integration, not Monte Carlo rendering; low ray budgets can miss fine secondary images, and upscaling cannot correct integration errors. [Cartesian Kerr-Schild geodesics](https://arxiv.org/abs/1706.07062), [Interstellar's renderer](https://authors.library.caltech.edu/records/njdcq-95891)
+The GPU traces photon paths for gravitational lensing and applies frequency shifts to light from the disk. Adjust Gargantua's spin in the object editor and its electric charge under **Performance**. The renderer uses the Kerr–Newman model when charge is applied. [Cartesian Kerr-Schild geodesics](https://arxiv.org/abs/1706.07062) · [Interstellar's renderer](https://authors.library.caltech.edu/records/njdcq-95891)
 
 ### Model assumptions
 
@@ -149,11 +152,11 @@ World seed **618** defines **2,000,000 generated stellar locations in four bound
 
 A spatial k-d tree handles nearest-star and nearby-radius queries without allocating a hash cell for every star. Approaching within 3 AU activates that star's seeded system without changing world camera coordinates. Revisiting regenerates the same planets. Resolved bodies render only inside the system's detail range (at least 20 AU, extended for outer planets). Distant stars remain static GPU points with temperature/luminosity metadata and high/low coordinates. Spatial batches and a GPU magnitude estimate reject faint points; picking uses the same limit. The display PSF is artistic, not calibrated passband photometry. Inactive systems have no per-frame orbital integration. The regression records zero planet-orbit evaluations outside the active system's detail range.
 
-## Landed surfaces, atmospheres and Saturn
+## Planet surfaces and atmospheres
 
-Solid planets use a camera-local terrain mesh with dense geometry within **100 m**, then progressively wider/coarser rings. An Earth-sized mesh contains **78,288 vertices**, about **0.90 MiB** of position data. It is reused as the camera moves. Double-precision origin subtraction and metre-scale tangent coordinates preserve detail at astronomical distances. GPU grain, pebbles, strata and filtered bump shading fade between 80 and 100 m. Miller receives water ripples instead of ground texture; black-hole world macro-relief uses separate analytic ice/desert equations. Surfaces remain procedural illustrations rather than scanned photorealistic terrain.
+Solar System planets use spacecraft imagery where available, including Mercury, Mars, and Saturn. Each giant planet has its own cloud appearance and layered clouds during descent. Generated systems vary in terrain, atmospheric density, and surface liquids. [Mercury imagery](assets/mercury/CREDITS.md) · [Mars imagery and elevation](assets/mars/CREDITS.md) · [Saturn imagery and rings](assets/saturn/CREDITS.md)
 
-Atmospheres now combine wavelength-dependent Rayleigh extinction, Mie forward scattering, sunlight-path attenuation, an ozone-like absorption profile and bounded approximate multiple scattering. This gives the Sun a circumsolar glow and warmer low-angle transmission from Earth. It is atmospheric scattering, rather than subsurface scattering in a solid. The existing depth/occlusion and optical-source mask are preserved. The multiple-scattering term and all planets' Earth-like density profiles are approximations.
+Atmospheric scattering varies with wavelength and light path. It colors low-angle sunlight and affects the sky, surface lighting, and ocean reflections.
 
 Saturn has physically scaled D/C/B/A rings, a faint F ring, the Cassini Division and narrower gaps. Bands have varying optical depth, filtered fine structure, ice/dust colors, planet shadow and ring shadow on Saturn. Its axial tilt is 26.73°. Within 650 m of the ring plane, a bounded GPU patch displays small ice fragments; no individual distant particle or ring N-body system runs on the CPU. Ring dimensions and predominantly icy composition follow [NASA's ring fact sheet](https://nssdc.gsfc.nasa.gov/planetary/factsheet/satringfact.html) and [Cassini observations](https://science.nasa.gov/mission/cassini/science/rings/). The nearby patch is a co-moving visual approximation.
 
@@ -171,7 +174,7 @@ The **Performance** menu offers 30/60/120 FPS and 50/75/100% black-hole resoluti
 
 **Reference glare on/off** in **Vision / Lens** adds the supplied reference's bright optical core, fine radial scatter, horizontal streak, broad rainbow side arcs, and soft reflection chain. It defaults on for camera-lens profiles; human vision retains its diffuse glare and Free camera retains no optical flare. This layer follows visible light sources and the lens center, with profile-dependent reflections. It does not replace the stellar plasma loops and eruptions.
 
-**Vision / Lens** opens with Hubble WFC3 / UVIS selected. **Free camera** and **Human vision** can use automatic exposure in Pure mode. Telescope and camera lenses use fixed exposure in both F7 modes. Change EV to change simulated exposure time. The window title shows the current instrument exposure in seconds.
+**View > Vision / Lens** offers **Hubble WFC3 / UVIS**, **James Webb / NIRCam**, **Free camera**, and other viewing profiles. Telescope profiles use fixed exposure. Adjust EV to change the simulated exposure time.
 
 Lens glare is composited after scene exposure and tone mapping. Changing flare strength, the reference-glare switch or lens profile cannot feed back into automatic exposure or darken the underlying scene. Glare still adds local light, and actual changes in visible scene brightness can still change automatic exposure. Trimmed stellar-surface samples keep exposure steady while the same star moves around the frame.
 
@@ -189,7 +192,7 @@ These are deterministic procedural plasma visuals with an enhanced emission-line
 
 ## Current engine captures
 
-Actual framebuffer captures from the OpenGL renderer. Planet surfaces, atmospheres and film-inspired orbital layouts are procedural approximations. The Miller view includes the corrected foreground atmosphere and wider orbit. These are engine screenshots, not reference artwork.
+Selected captures from the engine's OpenGL and DX12 renderers.
 
 | Earth — low Sun through the atmosphere | Miller — ocean and Gargantua |
 | --- | --- |

@@ -8,6 +8,7 @@
 
 namespace FlightUnits {
 inline constexpr double minimumAu=1e-15,maximumAu=1e12;
+inline constexpr double swimSpeedAu=4.0/Astronomy::metresPerAu;
 inline double Step(double speed,double notches){
     return std::clamp(speed*std::pow(1.15,std::clamp(notches,-8.0,8.0)),minimumAu,maximumAu);
 }

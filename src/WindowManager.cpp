@@ -84,6 +84,10 @@ namespace {
             || key==VK_HOME || key==VK_END;
 
         if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
+            if (key == VK_F11) {
+                SendMessageW(parent,message,key,detail);
+                return 0;
+            }
             if (key == VK_TAB) {
                 const HWND next = GetNextDlgTabItem(parent,control,GetKeyState(VK_SHIFT)<0);
                 if (next) SetFocus(next);
@@ -285,6 +289,9 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         return;
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
     manager.sceneCacheValid=false;
+#ifdef _WIN32
+    if (key == GLFW_KEY_F11) { manager.ToggleFullscreen(); return; }
+#endif
     if (key == GLFW_KEY_F10 || key == 3030) { manager.OpenMainMenu(); return; }
     if (manager.mainMenu.Visible()) return;
     if(key==EnvironmentalAudioMenuCommand){
@@ -969,6 +976,44 @@ void WindowManager::ResizeInterface() {
     }
 }
 
+#ifdef _WIN32
+void WindowManager::UpdateNativeMenu() {
+    const HWND handle = glfwGetWin32Window(window);
+    const HMENU menu = fullscreen || mainMenu.Visible() ? nullptr : static_cast<HMENU>(nativeMenu);
+    if (GetMenu(handle) != menu) {
+        SetMenu(handle,menu);
+        DrawMenuBar(handle);
+    }
+}
+
+void WindowManager::ToggleFullscreen() {
+    const HWND handle = glfwGetWin32Window(window);
+    if (!fullscreen) {
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        windowedPlacement.length = sizeof(windowedPlacement);
+        if (!GetMonitorInfoW(MonitorFromWindow(handle,MONITOR_DEFAULTTONEAREST),&monitor) ||
+            !GetWindowPlacement(handle,&windowedPlacement)) return;
+        windowedStyle = GetWindowLongPtrW(handle,GWL_STYLE);
+        if (!IsWindowVisible(handle)) windowedPlacement.showCmd = SW_HIDE;
+
+        fullscreen = true;
+        UpdateNativeMenu();
+        SetWindowLongPtrW(handle,GWL_STYLE,(windowedStyle & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE)) | WS_POPUP);
+        const RECT& bounds = monitor.rcMonitor;
+        if (SetWindowPos(handle,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)) return;
+    }
+
+    fullscreen = false;
+    SetWindowLongPtrW(handle,GWL_STYLE,windowedStyle);
+    UpdateNativeMenu();
+    SetWindowPlacement(handle,&windowedPlacement);
+    SetWindowPos(handle,nullptr,0,0,0,0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+#endif
+
 void WindowManager::OpenMainMenu() {
     objectEditor.Hide();
     controlsPanel.Hide();
@@ -977,11 +1022,10 @@ void WindowManager::OpenMainMenu() {
     simulationPlaying=false;
     SetMouseCaptured(false);
     scenePanel.SetVisible(false);
-#ifdef _WIN32
-    SetMenu(glfwGetWin32Window(window),nullptr);
-    DrawMenuBar(glfwGetWin32Window(window));
-#endif
     mainMenu.Show(AppMenu::Page::Home);
+#ifdef _WIN32
+    UpdateNativeMenu();
+#endif
     SetApplicationTitle(window,"Main menu");
 }
 
@@ -1014,8 +1058,7 @@ void WindowManager::StartSolarSystem() {
     starSystem.LoadSolarSystem(); previewSystem.LoadSolarSystem();
     mainMenu.Hide(); scenePanel.SetVisible(true);
 #ifdef _WIN32
-    SetMenu(glfwGetWin32Window(window),static_cast<HMENU>(nativeMenu));
-    DrawMenuBar(glfwGetWin32Window(window));
+    UpdateNativeMenu();
 #endif
     scenePanel.SetTitle("Star / object browser");
     std::vector<std::pair<int,std::string>> catalogue={{-2,"Sun / Solar System"},{0,"Gargantua / Black hole"}};
@@ -1047,8 +1090,7 @@ void WindowManager::StartGargantua() {
     trajectories=false;
     mainMenu.Hide(); scenePanel.SetVisible(true); scenePanel.SetTitle("Star / object browser");
 #ifdef _WIN32
-    SetMenu(glfwGetWin32Window(window),static_cast<HMENU>(nativeMenu));
-    DrawMenuBar(glfwGetWin32Window(window));
+    UpdateNativeMenu();
 #endif
     std::vector<std::pair<int,std::string>> catalogue={{-2,"Sun / Solar System"},{0,"Gargantua / Black hole"}};
     for (int id=4;id<10+Universe::LegacyStarCount;++id) if (id!=9) catalogue.push_back({id,blackHole.ResolveTarget(id,simulationTime).name});
@@ -1073,8 +1115,7 @@ void WindowManager::StartQuantum(int index) {
     cameraSpeed=4;fieldOfView=45;SyncCameraAngles();
     SetMouseCaptured(false); mainMenu.Hide(); scenePanel.SetVisible(true);
 #ifdef _WIN32
-    SetMenu(glfwGetWin32Window(window),static_cast<HMENU>(nativeMenu));
-    DrawMenuBar(glfwGetWin32Window(window));
+    UpdateNativeMenu();
 #endif
     scenePanel.SetTitle("Quantum state browser");
     std::vector<std::pair<int,std::string>> catalogue;
@@ -1788,12 +1829,17 @@ void WindowManager::ProcessCamera(GLFWwindow* window, const float& deltaTime) {
     if (manager.landed) {
         const bool modifiers=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
             || glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS;
-        const double descent=!modifiers && !manager.observerGravity?2.5*deltaTime*
+        double descentAu=!modifiers && !manager.observerGravity?speed*
             ((glfwGetKey(window,GLFW_KEY_F)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_R)==GLFW_PRESS)):0;
-        const double distance=glm::length(displacement);
-        const double swimLimit=4.0*deltaTime/Astronomy::metresPerAu;
-        if(manager.DepthBelowWater()>0 && distance>swimLimit)displacement*=swimLimit/distance;
-        manager.MoveOnPlanetSurface(displacement,descent);
+        const glm::dvec3 radial(cameraUp);
+        displacement-=radial*glm::dot(radial,displacement);
+        const double distance=std::hypot(glm::length(displacement),descentAu);
+        const double swimLimit=FlightUnits::swimSpeedAu*deltaTime;
+        if(distance>swimLimit && manager.DepthBelowWater()>0){
+            displacement*=swimLimit/distance;
+            descentAu*=swimLimit/distance;
+        }
+        manager.MoveOnPlanetSurface(displacement,descentAu*Astronomy::metresPerAu);
         return;
     }
     cameraPos+=displacement;
@@ -2747,6 +2793,7 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(viewMenu,MF_STRING,1361,L"Nearby systems (Shift+F3)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F1,L"System overview (F1)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F9,L"Controls (F9)");
+    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F11,L"Fullscreen (F11)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F4,L"Star systems (F4)");
     AppendMenuW(viewMenu,MF_STRING,706,L"Current system (Shift+F4)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F6,L"Photon view (F6)");
@@ -2857,7 +2904,7 @@ void WindowManager::MakeNewWindow() {
                 return reinterpret_cast<LRESULT>(id>=3000?manager->mainMenu.ControlColor(reinterpret_cast<void*>(wParam)):
                     manager->scenePanel.ControlColor(reinterpret_cast<void*>(wParam)));
             }
-            if (message==WM_GETMINMAXINFO) {
+            if (message==WM_GETMINMAXINFO && manager && !manager->fullscreen) {
                 auto* bounds=reinterpret_cast<MINMAXINFO*>(lParam);
                 bounds->ptMinTrackSize={900,640}; return 0;
             }
