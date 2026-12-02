@@ -29,6 +29,7 @@ cbuffer View : register(b0) {
     column_major float4x4 inverseProjection;
     float4 eyeScale;      // Camera position in projection units and metres per unit
     float4 lightRange;
+    float4 submergedSunDepth; // Refracted direction to the Sun and camera depth in metres
     uint4 region;        // Left, top, width, height
     uint4 options;       // Depth/sky flags, underwater, reflection, refraction
     float4 sky;          // Local zenith and atmospheric contribution
@@ -53,12 +54,12 @@ struct Hit {
     uint primitive;
 };
 
-Hit Trace(float3 origin, float3 direction, float limit, uint channel) {
+Hit Trace(float3 origin, float3 direction, float limit, uint channel, float minimum = .015) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
-    ray.TMin = .015;
-    ray.TMax = limit;
+    ray.TMin = minimum;
+    ray.TMax = max(minimum,limit);
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     const uint flags = channel == Primary ? RAY_FLAG_FORCE_OPAQUE :
         channel == Shadow ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : 0;
@@ -216,6 +217,63 @@ float3 ReceiverNormal(uint2 pixel, float3 location, float3 direction) {
     return crossNormal * (dot(crossNormal,direction)>0 ? -rsqrt(lengthSquared) : rsqrt(lengthSquared));
 }
 
+float3 WaterTransmission(float distance) {
+    return exp(-max(0,distance) * float3(.155,.057,.034));
+}
+
+float WetRayLength(float depth, float3 direction, float limit) {
+    const float elevation = dot(direction,sky.xyz);
+    return elevation > .001 ? min(limit,depth/elevation) : limit;
+}
+
+float SubmergedSunVisibility(float3 start, float depth, float3 sun) {
+    const float3 across = normalize(cross(abs(sun.y)<.95 ? float3(0,1,0) : float3(1,0,0),sun));
+    float visible = 0;
+    // Sample either side of the refracted light direction. A little angular
+    // spread from the water smooths thin frond shadows without frame noise.
+    [unroll] for (int side=-1; side<=1; side+=2) {
+        const float3 ray = normalize(sun + across*(side*.012));
+        const float distance = WetRayLength(depth,ray,75.0);
+        visible += Trace(start,ray,distance,Shadow,.004).distance < 0 ? .5 : 0;
+    }
+    return visible;
+}
+
+float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 normal) {
+    const float receiverDepth = submergedSunDepth.w - dot(location,sky.xyz);
+    const float day = smoothstep(-.035,.22,dot(sky.xyz,lightRange.xyz));
+    const float strength = day * smoothstep(0,.18,receiverDepth)
+        * (1-smoothstep(38.0,65.0,receiverDepth)) * (1-smoothstep(34.0,60.0,surface.distance));
+    if (strength < .001) return base;
+
+    const float3 sun = submergedSunDepth.xyz;
+    const float3 start = location + normal * .014;
+    const float startDepth = max(.004,receiverDepth - .014*dot(normal,sky.xyz));
+    const float incidence = saturate(dot(normal,sun));
+    if (incidence > .025) {
+        const float visibility = SubmergedSunVisibility(start,startDepth,sun);
+        base *= 1 - strength * (1-visibility) * (.72 * smoothstep(.025,.72,incidence));
+    }
+
+    const float3 tangent = normalize(cross(abs(normal.y)<.95 ? float3(0,1,0) : float3(1,0,0),normal));
+    const float3 bitangent = cross(normal,tangent);
+    const float3 first = normalize(normal + tangent*.89 + bitangent*.52);
+    const float3 second = normalize(normal - tangent*.61 - bitangent*.83);
+    float enclosed = 0;
+    float3 indirect = 0;
+    [unroll] for (int sampleIndex=0; sampleIndex<2; ++sampleIndex) {
+        const float3 ray = sampleIndex==0 ? first : second;
+        const Hit hit = Trace(start,ray,WetRayLength(startDepth,ray,12.0),Indirect,.004);
+        if (hit.distance < 0) continue;
+        enclosed += .5*(1-smoothstep(.05,2.0,hit.distance));
+        indirect += Radiance(hit,start,ray) * WaterTransmission(hit.distance)
+            * (.5*(1-smoothstep(8.0,12.0,hit.distance)));
+    }
+    const Material receiver = materials[surface.geometry];
+    const float3 albedo = receiver.kind==Surface ? float3(.40,.35,.25) : receiver.color;
+    return base * (1-.29*enclosed*strength) + albedo * indirect * (.16*strength);
+}
+
 float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 surfaceNormal, bool hasSurfaceNormal) {
     float3 incoming = 0;
     [loop] for (uint i=0;i<lighting.x+lighting.y;++i) {
@@ -307,7 +365,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 wave = waterTag ? waterNormal[pixel] : 0;
         const bool rasterWater = wave.a > 0;
         const float rasterRange = RasterDistance(rasterZ,direction);
-        const float primarySlack = max(.08,abs(rasterRange)*.00017);
+        // Underwater, a centimetre-scale mismatch can move a shadow from a
+        // foreground frond onto the seabed at its silhouette.
+        const float primarySlack = options.y != 0
+            ? max(.018,abs(rasterRange)*.00014) : max(.08,abs(rasterRange)*.00017);
         Hit surface;
         surface.distance = -1;
         surface.geometry = surface.primitive = 0;
@@ -316,7 +377,19 @@ void main(uint3 id : SV_DispatchThreadID) {
             // coverage. Avoid selecting a second surface at the shoreline.
             surface.distance = rasterRange;
         } else if (rasterRange > .015 && rasterRange < lightRange.w + primarySlack) {
-            surface = Trace(0, direction, min(lightRange.w,rasterRange+primarySlack), Primary);
+            surface = Trace(0, direction, min(lightRange.w,rasterRange+primarySlack), Primary,
+                options.y != 0 ? .004 : .015);
+        }
+        if (options.y != 0) {
+            if (surface.distance >= 0) {
+                const float match = 1-smoothstep(primarySlack*.25,primarySlack,abs(rasterRange-surface.distance));
+                if (match > 0) {
+                    const float3 location = direction * surface.distance;
+                    color = lerp(color,SubmergedLighting(color,surface,location,Normal(surface,direction)),match);
+                }
+            }
+            result[pixel] = float4(clamp(color,0,65000),original.a);
+            return;
         }
         if (surface.distance >= 0) {
             const float3 location = direction * surface.distance;

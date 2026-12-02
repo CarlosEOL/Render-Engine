@@ -25,7 +25,9 @@ struct RayView {
     glm::mat4 viewProjection{1.f};
     glm::vec3 eye{0.f}, light{0.f, 1.f, 0.f};
     float range = 10000.f;
-    bool logarithmic = true, underwater = false, reflection = true, refraction = true;
+    bool logarithmic = true;
+    float waterDepth = 0;
+    bool reflection = true, refraction = true;
     glm::vec4 sky{0.f};
     bool marineWater = false;
     bool isolatedPackIce = false;

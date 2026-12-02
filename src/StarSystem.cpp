@@ -484,6 +484,11 @@ double StarSystem::DepthBelowWater() const {
     return WaterAtCamera(lastTime).depthMetres;
 }
 
+glm::dvec3 StarSystem::WaterSurfaceNormal() const {
+    const auto immersion=WaterAtCamera(lastTime);
+    return immersion.planet>=0?glm::normalize(camera-Position(immersion.planet,lastTime)):glm::dvec3(0);
+}
+
 void StarSystem::UpdateLandingRadius(double seconds,double descentMetres)
 {
     const auto& body=planets[landedPlanet];
@@ -904,11 +909,11 @@ uniform bool rayCaptureLiquid;
 out float rayLiquid;
 #endif
 float mappedPatchLevel(vec2 tangent,vec3 radial,out vec4 geography){
-    bool precise=preciseEarthPatch();
-    vec2 offset=precise?earthPatchMapOffset(tangent):vec2(0);
-    geography=precise?earthPatchGeography(offset):earthGeography(radial);
-    float sampled=precise?earthPatchElevation(offset,geography):earthMappedElevation(radial,geography);
-    vec4 city=cityRelief(radial,offset,precise);
+    bool useLocalCoordinates=preciseEarthPatch();
+    vec2 offset=useLocalCoordinates?earthPatchMapOffset(tangent):vec2(0);
+    geography=useLocalCoordinates?earthPatchGeography(offset):earthGeography(radial);
+    float sampled=useLocalCoordinates?earthPatchElevation(offset,geography):earthMappedElevation(radial,geography);
+    vec4 city=cityRelief(radial,offset,useLocalCoordinates);
     sampled=cityElevation(sampled,city);
     geography=cityWaterMask(geography,city);
     float level=terrainRelief*mappedLandHeight(geography,sampled);
@@ -1212,11 +1217,11 @@ void main() {
         vec4 geography=vec4(0);
         float height,depth,sampled=0.0,terrainOcean,cityCoverage=0.0,fieldElevation;
         if(earthMapped){
-            bool precise=preciseEarthPatch();
-            vec2 uvOffset=precise?earthPatchMapOffset(patchTangentMetres):vec2(0);
-            geography=precise?earthPatchGeography(uvOffset):earthGeography(radial);
-            sampled=precise?earthPatchElevation(uvOffset,geography):earthMappedElevation(radial,geography);
-            vec4 city=cityRelief(radial,uvOffset,precise);
+            bool useLocalCoordinates=preciseEarthPatch();
+            vec2 uvOffset=useLocalCoordinates?earthPatchMapOffset(patchTangentMetres):vec2(0);
+            geography=useLocalCoordinates?earthPatchGeography(uvOffset):earthGeography(radial);
+            sampled=useLocalCoordinates?earthPatchElevation(uvOffset,geography):earthMappedElevation(radial,geography);
+            vec4 city=cityRelief(radial,uvOffset,useLocalCoordinates);
             sampled=cityElevation(sampled,city);
             geography=cityWaterMask(geography,city);
             cityCoverage=city.a;
@@ -1251,14 +1256,38 @@ void main() {
         if(seabedRendering){
             vec3 metres=patchDrawing?patchTextureOrigin+patchDeltaMetres:radial*bodyRadiusKm*1000.0;
             float footprint=max(length(dFdx(metres)),length(dFdy(metres)));
-            float sediment=mix(.5,groundNoise(metres*.39),1.0-smoothstep(.45,3.0,footprint));
             vec3 dry=earthMapped?pow(texture(earthColorMap,earthMapUv(radial)).rgb,vec3(2.2)):albedo;
-            vec3 shelf=mix(vec3(.29,.22,.13),vec3(.49,.39,.23),sediment);
-            vec3 deep=mix(vec3(.12,.20,.16),vec3(.51,.42,.29),sediment);
-            vec3 floorColor=mix(dry,mix(shelf,deep,smoothstep(3.0,25.0,depth)),smoothstep(0.0,1.4,depth));
+            float submerged=smoothstep(0.0,1.4,depth);
+            float deep=smoothstep(3.0,30.0,depth);
+            vec3 sand=mix(vec3(.45,.36,.24),vec3(.28,.24,.18),deep);
+            vec3 floorColor=mix(dry,mix(sand,vec3(.20,.21,.17),.25),submerged);
+            if(patchDrawing && footprint<3.0){
+                float banks=groundNoise(metres*.0625);
+                float bedDetail=groundNoise(metres*.375+vec3(31,5,57));
+                float gravel=smoothstep(.32,.77,.67*banks+.33*bedDetail+
+                    .54*(1.0-clamp(dot(normal,radial),0.0,1.0)));
+                vec3 sediment=mix(sand,vec3(.19,.21,.18),gravel);
+                float grit=groundNoise(metres*4.0+vec3(18,31,9));
+                sediment*=1.0+(grit-.5)*(.35+.37*gravel)*(1.0-smoothstep(.06,.22,footprint));
+
+                // The two ripple phases wrap with the 4096-metre patch coordinates.
+                const vec3 across=vec3(11.0,3.0,-7.0), secondary=vec3(-6.0,5.0,-11.0);
+                float wave=dot(metres,across)*.981747704+3.3*(bedDetail-.5);
+                float crossWave=dot(metres,secondary)*.981747704+2.9*(banks-.5);
+                float ripple=submerged*(1.0-gravel)*(1.0-.76*deep)*(1.0-smoothstep(.075,.23,footprint));
+                float ridge=sin(wave+.32*sin(crossWave));
+                sediment*=1.0+ripple*(.15*ridge+.071*sin(crossWave));
+                vec3 gradient=.014*cos(wave+.32*sin(crossWave))*
+                    (across+.32*cos(crossWave)*secondary)+.006*cos(crossWave)*secondary;
+                normal=normalize(normal-ripple*(gradient-normal*dot(gradient,normal)));
+                floorColor=mix(floorColor,mix(dry,sediment,submerged),1.0-smoothstep(.7,3.0,footprint));
+            }
             groundDetail(floorColor,normal,patchDeltaMetres,0.0,cameraDistance,phase);
             vec3 worldNormal=normalize(mat3(model)*normal);
-            float daylight=max(0.0,dot(worldNormal,light));
+            vec3 worldUp=normalize(mat3(model)*radial);
+            float elevation=dot(worldUp,light);
+            vec3 refractedLight=-refract(-light,worldUp,1.0/1.333);
+            float daylight=max(0.0,dot(worldNormal,refractedLight))*smoothstep(-.04,.18,elevation);
             color=vec4(floorColor*(.07+.62*daylight*sunlight),0);return;
         }
         if(mercuryMapped){
@@ -1581,8 +1610,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     const auto view = glm::lookAt(glm::vec3(0), front, up);
     const auto vp = projection * view;
 #ifdef RENDER_ENGINE_DX12
+    if(divePlanet>=0)raySky=glm::vec4(glm::vec3(glm::normalize(camera-Position(divePlanet,seconds))),raySky.w);
     const bool rayScene=!captureReflectionSky && closeRays && NativeDX12::BeginRayScene(
-        {vp,glm::vec3(0),glm::normalize(glm::vec3(-camera)),surfaceRayRangeMetres,true,divePlanet>=0,
+        {vp,glm::vec3(0),glm::normalize(glm::vec3(-camera)),surfaceRayRangeMetres,true,waterDepth,
             oceanReflectionsEnabled,waterRefractionEnabled,raySky,false,localPackIce});
 #endif
     int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
@@ -1857,8 +1887,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto rotation=RotationDouble(livingPlanet,seconds);
         const auto weather=WeatherState(livingPlanet,seconds);
         const auto radiusMetres=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
-        if(vegetationEnabled && body.earthPoles && divePlanet>=0 && waterDepth<44.0f && earthReliefTexture)
-            oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather);
+        if(body.earthPoles && divePlanet>=0 && waterDepth<80.0f && earthReliefTexture)
+            oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather,
+                vegetationEnabled && waterDepth<44.0f);
         const bool urban=body.earthPoles && cityReliefTexture &&
             glm::length((camera-centre)*Astronomy::metresPerAu-rotation*NewYorkCity::Frame()[1]*radiusMetres)<14500;
         if(vegetationEnabled && divePlanet<0 && !urban){

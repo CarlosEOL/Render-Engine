@@ -26,6 +26,8 @@ class CameraOptics
     void SetBlackHoleHint(const glm::vec3& value) { blackHoleHint=value; }
     void SetDiskForegroundTexture(unsigned int texture) { diskForegroundTexture=texture; }
     void SetBlackHoleVisibility(bool value) { blackHoleVisibility=value;exposureMeter.Reset(); }
+    void SetFlashlight(float outputScale, float nominalReach, const glm::mat4& projection,
+                       bool logarithmic, float depthBelowWater, const glm::vec3& waterUp, bool adaptive);
     void Release();
     unsigned int SceneTexture() const { return resolvedScene; }
     unsigned int SceneInputTexture() const { return sceneColor; }
@@ -37,6 +39,7 @@ class CameraOptics
   private:
     void PrepareHdrDisk() const;
     void PrepareBloom(unsigned source,bool hdrMode) const;
+    void IlluminateScene() const;
     unsigned int program = 0;
     unsigned int vao = 0;
     unsigned int reconstructionTexture = 0;
@@ -44,6 +47,12 @@ class CameraOptics
     unsigned int sceneColor = 0;
     unsigned int sceneDepth = 0;
     unsigned int depthTexture = 0;
+    unsigned int flashlightProgram=0, flashlightSource=0;
+    mutable glm::ivec2 flashlightExtent{0};
+    glm::mat4 flashlightProjection{1};
+    glm::vec4 flashlightWater{0};
+    float flashlightCandela=0;
+    bool flashlightLogarithmic=false, flashlightAdaptive=true;
     unsigned int hdrDiskProgram=0,hdrDiskFramebuffer=0,hdrDiskTexture=0;
     unsigned int bloomProgram=0,bloomFramebuffer=0,bloomTexture=0;
     unsigned int diskForegroundTexture=0;

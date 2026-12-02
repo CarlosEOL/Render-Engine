@@ -94,6 +94,7 @@ class StarSystem
     size_t VisibleGrassSprites() const {return vegetation.LastGrass();}
     std::size_t VisibleOceanPlants() const {return oceanPlants.Drawn();}
     unsigned VisibleOceanPlantKinds() const {return oceanPlants.DrawnKinds();}
+    std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
@@ -113,6 +114,7 @@ class StarSystem
     void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up);
     void MoveOnSurface(const glm::dvec3& displacementAu,double descentMetres,glm::vec3& front,glm::vec3& up);
     double DepthBelowWater() const;
+    glm::dvec3 WaterSurfaceNormal() const;
     unsigned VisibleEarthWonders() const {return earthWonders.VisibleSites();}
     unsigned VisibleEarthLandmarks() const {return earthWonders.VisibleLandmarks();}
     unsigned VisibleGreatWallTiles() const {return earthWonders.VisibleWallTiles();}

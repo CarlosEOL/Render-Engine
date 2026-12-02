@@ -201,6 +201,17 @@ private:
     static constexpr int WeatherMenuCommand = 1380;
     static constexpr int RayTracingMenuCommand = 1381;
     static constexpr int EnvironmentalAudioMenuCommand = 1382;
+    static constexpr int FlashlightMenuCommand = 1383;
+    static constexpr int FlashlightBrightnessCommand = 1384;
+    static constexpr int FlashlightReachCommand = 1388;
+    static constexpr int FlashlightAdaptiveCommand = 1392;
+    static constexpr int FlashlightStaticCommand = 1393;
+    void* nativeFlashlightMenu = nullptr;
+    void* nativeFlashlightBrightnessMenu = nullptr;
+    void* nativeFlashlightReachMenu = nullptr;
+    void* nativeFlashlightBehaviorMenu = nullptr;
+    bool flashlightEnabled=false, flashlightAdaptive=true;
+    int flashlightBrightness=1, flashlightReach=2;
     void UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu={});
     PlanetAudio::Player environmentAudio;
     bool environmentAudioEnabled=true;

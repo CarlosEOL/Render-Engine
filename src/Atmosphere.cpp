@@ -608,15 +608,20 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
             vec3 underside=vec3(.023,.105,.13)*daylight*mix(.36,1.0,smoothstep(-1.0,.26,reflectedUp));
             float sheen=underwaterCaustic(point,pixelCone*exitDistance);
             underside*=1.0+(sheen-.23)*.42*surfaceRoughness;
-            radiance=mix(mix(sky,underside,reflected),vec3(.24,.32,.33)*daylight,.48*foam);
+            radiance=mix(mix(sky,underside,reflected),vec3(.24,.32,.33)*daylight,.48*foam)
+                *(1.0-smoothstep(100.0,145.0,exitDistance));
         }
-    }else if(sceneDistance<145.0){
+    }else{
         float objectDepth=max(0.0,depthBelowWater-up*sceneDistance);
-        vec3 projected=waterOriginMetres+localRay*sceneDistance+localSun*(objectDepth/sunVertical);
-        float caustic=underwaterCaustic(projected,pixelCone*sceneDistance+objectDepth*.009);
-        float focus=smoothstep(.01,.22,elevation)*exp(-objectDepth*.062)*surfaceRoughness;
         vec3 illumination=exp(-extinction*objectDepth*.65);
-        radiance*=illumination+sunlight*illumination*(caustic-.19)*(.90*focus);
+        radiance*=illumination;
+        if(sceneDistance<145.0 && objectDepth<95.0){
+            vec3 projected=waterOriginMetres+localRay*sceneDistance+localSun*(objectDepth/sunVertical);
+            float caustic=underwaterCaustic(projected,pixelCone*sceneDistance+objectDepth*.009);
+            float focus=smoothstep(.01,.22,elevation)*exp(-objectDepth*.062)*surfaceRoughness
+                *(1.0-smoothstep(60.0,95.0,objectDepth))*(1.0-smoothstep(100.0,145.0,sceneDistance));
+            radiance*=1.0+sunlight*(caustic-.19)*(.90*focus);
+        }
     }
     float diffuseDepth=max(0.0,depthBelowWater-up*min(travel*.45,22.0));
     float diffuseLight=daylight*exp(-diffuseDepth*.027);
@@ -642,13 +647,6 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
     if(ambientLight>.025 && travel>.3){
         float particles=marineSnow(localRay,travel,pixelCone);
         color+=vec3(.12,.24,.26)*particles*ambientLight;
-    }
-    if(depthBelowWater>150.0 && sceneDistance<90.0 && sceneDistance<exitDistance){
-        vec4 center=inverseViewProjection*vec4(0,0,1,1);
-        vec3 forward=normalize(center.xyz-cameraPosition*center.w);
-        float beam=smoothstep(.82,.997,dot(direction,forward))*(1.0-smoothstep(10.0,90.0,sceneDistance));
-        // Model an inspection light below the sunlit ocean.
-        color+=source.rgb*vec3(.54,.83,1.0)*exp(-sceneDistance*.033)*beam*3.6;
     }
     return vec4(color,0);
 }

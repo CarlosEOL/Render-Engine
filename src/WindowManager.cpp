@@ -68,6 +68,8 @@ namespace {
     float timeSinceLastLog = 0.0f;
     constexpr double timeRates[] = {1.0, 60.0, 3600.0, 86400.0, 2592000.0, 31557600.0};
     constexpr double quantumRates[] = {.1, .25, 1, 2, 4};
+    constexpr std::array flashlightPowerPercent{25,100,200,400};
+    constexpr std::array flashlightMetres{20,40,80,160};
 #ifdef _WIN32
     WNDPROC originalWindowProcedure = nullptr;
 
@@ -294,6 +296,44 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
 #endif
     if (key == GLFW_KEY_F10 || key == 3030) { manager.OpenMainMenu(); return; }
     if (manager.mainMenu.Visible()) return;
+    if((key==GLFW_KEY_K && mods==0) || key==FlashlightMenuCommand){
+        manager.flashlightEnabled=!manager.flashlightEnabled;
+#ifdef _WIN32
+        CheckMenuItem(static_cast<HMENU>(manager.nativeFlashlightMenu),FlashlightMenuCommand,
+            MF_BYCOMMAND | (manager.flashlightEnabled?MF_CHECKED:MF_UNCHECKED));
+#endif
+        manager.ShowStatusToast(manager.flashlightEnabled?"Flashlight on":"Flashlight off");
+        return;
+    }
+    if(key>=FlashlightBrightnessCommand && key<FlashlightReachCommand){
+        manager.flashlightBrightness=key-FlashlightBrightnessCommand;
+#ifdef _WIN32
+        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightBrightnessMenu),
+            FlashlightBrightnessCommand,FlashlightReachCommand-1,key,MF_BYCOMMAND);
+#endif
+        manager.ShowStatusToast("Flashlight brightness "+std::to_string(flashlightPowerPercent[manager.flashlightBrightness])+"%");
+        return;
+    }
+    if(key>=FlashlightReachCommand && key<FlashlightReachCommand+static_cast<int>(flashlightMetres.size())){
+        manager.flashlightReach=key-FlashlightReachCommand;
+#ifdef _WIN32
+        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightReachMenu),FlashlightReachCommand,
+            FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,key,MF_BYCOMMAND);
+#endif
+        const auto reach=flashlightMetres[manager.flashlightReach]
+            *std::sqrt(flashlightPowerPercent[manager.flashlightBrightness]*.01f);
+        manager.ShowStatusToast("Flashlight reach "+std::to_string(static_cast<int>(std::lround(reach)))+" m at 0.25 lux in air");
+        return;
+    }
+    if(key==FlashlightAdaptiveCommand || key==FlashlightStaticCommand){
+        manager.flashlightAdaptive=key==FlashlightAdaptiveCommand;
+#ifdef _WIN32
+        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightBehaviorMenu),
+            FlashlightAdaptiveCommand,FlashlightStaticCommand,key,MF_BYCOMMAND);
+#endif
+        manager.ShowStatusToast(manager.flashlightAdaptive?"Adaptive flashlight beam":"Static flashlight beam");
+        return;
+    }
     if(key==EnvironmentalAudioMenuCommand){
         manager.environmentAudioEnabled=!manager.environmentAudioEnabled;
         manager.audioSampleElapsed=0;
@@ -2601,7 +2641,7 @@ void WindowManager::Update(float& dT) {
         GLsizei drawCount = currentModelVertices.empty() ? 36 : currentModelVertices.size() / 6;
 #ifdef RENDER_ENGINE_DX12
         const bool rayModel=!showWireframe && NativeDX12::BeginRayScene(
-            {projection*view,glm::vec3(cameraPos),{0,0,-1},2000.f,false,false,true,true});
+            {projection*view,glm::vec3(cameraPos),{0,0,-1},2000.f,false,0.f,true,true});
         if(rayModel)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::World,{.82f,.82f,.76f},.17f});
 #endif
         glDrawArrays(GL_TRIANGLES, 0, drawCount);
@@ -2619,6 +2659,20 @@ void WindowManager::Update(float& dT) {
             glm::vec3(inverse*glm::dvec3(cameraFront)),glm::vec3(inverse*glm::dvec3(cameraUp)),aspectRatio,fieldOfView,
             glfwGetTime(),static_cast<float>(blackHoleJourney.gridBlend),static_cast<float>(blackHoleJourney.gridApproach),
             static_cast<float>(blackHoleJourney.interiorBlend));
+    }
+    if(flashlightEnabled){
+        const float immersion=static_cast<float>(DepthBelowWater());
+        glm::vec3 waterUp(0);
+        if(immersion>0){
+            const glm::vec3 radial(inStarSystem?starSystem.WaterSurfaceNormal():
+                glm::normalize(cameraPos-BlackHole::PlanetPosition(simulationTime)));
+            waterUp=glm::mat3(glm::lookAt(glm::vec3(0),cameraFront,cameraUp))*radial;
+        }
+        const bool room=blackHoleJourney.tesseract;
+        const auto lampProjection=room?glm::perspective(glm::radians(fieldOfView),aspectRatio,.04f,120.f):projection;
+        optics.SetFlashlight(flashlightPowerPercent[flashlightBrightness]*.01f,
+            static_cast<float>(flashlightMetres[flashlightReach]),lampProjection,(showBlackHole || inStarSystem) && !room,
+            immersion,waterUp,flashlightAdaptive);
     }
     glViewport(0,0,sceneWidth,fullHeight);
 #ifdef RENDER_ENGINE_DX12
@@ -2788,6 +2842,33 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F2,L"Orbits (F2)");
     AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,WeatherMenuCommand,L"Weather");
     AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,EnvironmentalAudioMenuCommand,L"Environmental audio");
+    const HMENU flashlightMenu=CreatePopupMenu(), flashlightBrightnessMenu=CreatePopupMenu(), flashlightReachMenu=CreatePopupMenu();
+    const HMENU flashlightBehaviorMenu=CreatePopupMenu();
+    nativeFlashlightMenu=flashlightMenu;
+    nativeFlashlightBrightnessMenu=flashlightBrightnessMenu;
+    nativeFlashlightReachMenu=flashlightReachMenu;
+    nativeFlashlightBehaviorMenu=flashlightBehaviorMenu;
+    AppendMenuW(flashlightMenu,MF_STRING,FlashlightMenuCommand,L"Flashlight (K)");
+    for(int i=0;i<static_cast<int>(flashlightPowerPercent.size());++i){
+        const auto label=std::to_wstring(flashlightPowerPercent[i])+L"%";
+        AppendMenuW(flashlightBrightnessMenu,MF_STRING,FlashlightBrightnessCommand+i,label.c_str());
+    }
+    for(int i=0;i<static_cast<int>(flashlightMetres.size());++i){
+        const auto label=std::to_wstring(flashlightMetres[i])+L" m at 100%";
+        AppendMenuW(flashlightReachMenu,MF_STRING,FlashlightReachCommand+i,label.c_str());
+    }
+    CheckMenuRadioItem(flashlightBrightnessMenu,FlashlightBrightnessCommand,FlashlightReachCommand-1,
+        FlashlightBrightnessCommand+flashlightBrightness,MF_BYCOMMAND);
+    CheckMenuRadioItem(flashlightReachMenu,FlashlightReachCommand,FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,
+        FlashlightReachCommand+flashlightReach,MF_BYCOMMAND);
+    AppendMenuW(flashlightBehaviorMenu,MF_STRING,FlashlightAdaptiveCommand,L"Adaptive (HL2-inspired)");
+    AppendMenuW(flashlightBehaviorMenu,MF_STRING,FlashlightStaticCommand,L"Static");
+    CheckMenuRadioItem(flashlightBehaviorMenu,FlashlightAdaptiveCommand,FlashlightStaticCommand,
+        flashlightAdaptive?FlashlightAdaptiveCommand:FlashlightStaticCommand,MF_BYCOMMAND);
+    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightBehaviorMenu),L"Behavior");
+    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightBrightnessMenu),L"Brightness");
+    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightReachMenu),L"Reach");
+    AppendMenuW(viewMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightMenu),L"Flashlight");
     AppendMenuW(viewMenu,MF_STRING,1362,L"Object information (Shift+F2)");
     AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F3,L"Find object (F3)");
     AppendMenuW(viewMenu,MF_STRING,1361,L"Nearby systems (Shift+F3)");

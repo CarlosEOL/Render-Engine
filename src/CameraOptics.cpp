@@ -71,6 +71,172 @@ void main() {
     gl_Position = vec4(screenPosition, 0, 1);
 }
 )";
+    const char* flashlightFragment=R"(
+#version 330 core
+in vec2 screenPosition;
+uniform sampler2D scene, sceneDepth;
+uniform mat4 projection, inverseViewProjection;
+uniform bool logarithmicDepth, adaptiveBeam;
+uniform float candela;
+uniform vec4 water;
+out vec4 result;
+
+// Aim the offset mount slightly down and inward with the camera.
+const vec3 lampAxis=vec3(-.0613,-.1736,-.9829);
+const vec3 fixedMount=vec3(.48,.22,-.10);
+float beamIntensity(vec3 direction){
+    float angleCos=dot(direction,lampAxis);
+    if(!adaptiveBeam)
+        return candela*smoothstep(cos(radians(38.0)),cos(radians(16.0)),angleCos);
+    float hotspot=smoothstep(cos(radians(24.0)),cos(radians(5.0)),angleCos);
+    float spill=smoothstep(cos(radians(42.0)),cos(radians(13.0)),angleCos);
+    return candela*(.34*hotspot+.66*spill);
+}
+vec3 viewRay(vec2 ndc){
+    return normalize((inverseViewProjection*vec4(ndc,0.0,1.0)).xyz);
+}
+vec3 positionAt(ivec2 pixel,ivec2 extent,float z){
+    vec2 ndc=(vec2(pixel)+.5)*2.0/vec2(extent)-1.0;
+    if(logarithmicDepth)
+        return viewRay(ndc)*((exp2(z*log2(1.0+20000.0*1e12))-1.0)*.1495978707);
+    vec4 point=inverseViewProjection*vec4(ndc,z*2.0-1.0,1.0);
+    return point.xyz/point.w;
+}
+float flashlightClearance(vec2 uv,ivec2 extent){
+    ivec2 pixel=clamp(ivec2(uv*vec2(extent)),ivec2(0),extent-1);
+    float depth=texelFetch(sceneDepth,pixel,0).r;
+    return depth<.9999985?-positionAt(pixel,extent,depth).z:1e8;
+}
+vec3 flashlightMount(ivec2 extent){
+    // Close surfaces can fall outside an offset projector's cone. Bring the
+    // light toward the lens to keep the beam on the surface as we approach.
+    vec4 aim=projection*vec4(lampAxis,0);
+    vec2 aimUv=aim.xy/aim.w*.5+.5;
+    float clearance=flashlightClearance(vec2(.5),extent);
+    if(all(greaterThan(aimUv,vec2(0))) && all(lessThan(aimUv,vec2(1))))
+        clearance=min(clearance,flashlightClearance(aimUv,extent));
+    return mix(vec3(.042,.024,-.02),fixedMount,smoothstep(.25,1.15,clearance));
+}
+vec3 surfaceNormal(ivec2 pixel,ivec2 extent,vec3 position,vec3 ray){
+    ivec2 right=min(pixel+ivec2(1,0),extent-1),left=max(pixel-ivec2(1,0),ivec2(0));
+    ivec2 up=min(pixel+ivec2(0,1),extent-1),down=max(pixel-ivec2(0,1),ivec2(0));
+    vec3 dx=positionAt(right,extent,texelFetch(sceneDepth,right,0).r)-position;
+    vec3 lx=position-positionAt(left,extent,texelFetch(sceneDepth,left,0).r);
+    vec3 dy=positionAt(up,extent,texelFetch(sceneDepth,up,0).r)-position;
+    vec3 ly=position-positionAt(down,extent,texelFetch(sceneDepth,down,0).r);
+    // Prefer the neighboring depth on the same surface at a silhouette.
+    if(right.x==pixel.x || (left.x!=pixel.x && dot(lx,lx)<dot(dx,dx)))dx=lx;
+    if(up.y==pixel.y || (down.y!=pixel.y && dot(ly,ly)<dot(dy,dy)))dy=ly;
+    vec3 normal=cross(dx,dy);
+    float area=dot(normal,normal);
+    if(area<1e-20)return -ray;
+    return normal*(dot(normal,ray)>0.0?-inversesqrt(area):inversesqrt(area));
+}
+float flashlightVisibility(vec3 receiver,vec3 normal,vec3 lampPosition,float metres,ivec2 extent){
+    // Project the segment to the lamp, clip it to the viewport, and compare
+    // reciprocal depths along the projected line for perspective correctness.
+    const float maxTraceMetres=28.0;
+    float bias=clamp(metres*.003,.012,.045);
+    vec3 start=receiver+normal*bias;
+    vec3 finish=mix(start,lampPosition,min(1.0,maxTraceMetres/metres));
+    if(start.z>=-.12)return 1.0;
+    vec4 a=projection*vec4(start,1);
+    vec4 b=projection*vec4(finish,1);
+    vec2 uv=a.xy/a.w*.5+.5;
+    vec2 delta=b.xy/b.w*.5+.5-uv;
+    vec2 edge=mix(uv,1.0-uv,step(vec2(0),delta));
+    vec2 exitFraction=edge/max(abs(delta),vec2(.00001));
+    float finishFraction=clamp(min(exitFraction.x,exitFraction.y),0.0,1.0);
+    vec2 pixels=delta*vec2(extent);
+    float span=max(abs(pixels.x),abs(pixels.y));
+    float tracePixels=span*finishFraction;
+    if(tracePixels<1.5)return 1.0;
+
+    int count=int(clamp(ceil(tracePixels*.45),2.0,32.0));
+    float visibility=1.0;
+    for(int i=1;i<=count;++i){
+        // Thin blades close to a receiver merit the densest samples.
+        float fraction=float(i)/float(count);
+        float offset=mix(1.4,tracePixels,fraction*fraction);
+        float t=offset/span;
+        ivec2 samplePixel=clamp(ivec2((uv+delta*t)*vec2(extent)),ivec2(0),extent-1);
+        float depth=texelFetch(sceneDepth,samplePixel,0).r;
+        if(depth>=.9999985)continue;
+        float blocker=-positionAt(samplePixel,extent,depth).z;
+        float thickness=clamp(.06+.017*blocker,.08,.30);
+        float halfStep=min(1.15,(tracePixels-1.4)*fraction/float(count))/span;
+        vec2 interval=clamp(vec2(t-halfStep,t+halfStep),0.0,finishFraction);
+        vec2 gaps=1.0/mix(vec2(1.0/a.w),vec2(1.0/b.w),interval)-blocker;
+        float hit=smoothstep(.006,.022,gaps.x)*(1.0-smoothstep(thickness,thickness*1.70,gaps.y));
+        visibility=min(visibility,1.0-hit);
+        if(visibility<.01)break;
+    }
+    return visibility;
+}
+void main(){
+    ivec2 extent=textureSize(sceneDepth,0);
+    ivec2 pixel=clamp(ivec2(gl_FragCoord.xy),ivec2(0),extent-1);
+    vec4 source=texelFetch(scene,pixel,0);
+    result=source;
+    vec3 ray=viewRay(screenPosition);
+    float depth=texelFetch(sceneDepth,pixel,0).r;
+    bool hit=depth<.9999985;
+    vec3 position=hit?positionAt(pixel,extent,depth):vec3(0);
+    float distanceToHit=hit?length(position):1e8;
+    bool wet=water.w>0.0;
+    if(!hit && !wet)return;
+    float towardSurface=dot(water.xyz,ray);
+    float waterExit=wet && towardSurface>.001 ? water.w/towardSurface : 1e8;
+    const vec3 extinction=vec3(.155,.057,.034);
+    const vec3 lampColor=vec3(1.0,.967,.905);
+    // Convert lux to the engine's scene-linear scale, then apply Lambert's law.
+    const float scenePerLux=.005;
+    vec3 lampPosition=adaptiveBeam?flashlightMount(extent):fixedMount;
+    vec3 fromLamp=position-lampPosition;
+    float lampDistance=length(fromLamp);
+    vec3 lightDirection=fromLamp/max(.001,lampDistance);
+    float illuminance=beamIntensity(lightDirection)/max(.09,lampDistance*lampDistance);
+    vec3 light=vec3(0);
+    if(hit && illuminance>.002 && distanceToHit<waterExit){
+        vec3 normal=surfaceNormal(pixel,extent,position,ray);
+        float cosine=max(0.0,dot(normal,-lightDirection));
+        // The shared scene retains prelit RGB, so estimate the diffuse tint.
+        vec3 tint=clamp(source.rgb/(.15+dot(source.rgb,vec3(.2126,.7152,.0722))),vec3(0),vec3(1.6));
+        vec3 reflectance=vec3(.24)+.24*tint;
+        vec3 transmission=wet?exp(-extinction*(distanceToHit+lampDistance)):vec3(1);
+        if(cosine>.0){
+            float visibility=flashlightVisibility(position,normal,lampPosition,lampDistance,extent);
+            light=lampColor*reflectance*transmission*(scenePerLux*.318309886*illuminance*cosine*visibility);
+        }
+    }
+    if(wet){
+        float end=min(min(distanceToHit,waterExit),100.0);
+        const float start=.65;
+        if(end>start){
+            // Integrate water backscatter between the lens and the first hit
+            // or water surface. Reciprocal-distance samples account for 1/r^2.
+            float span=1.0/start-1.0/end;
+            vec3 integral=vec3(0);
+            for(int i=0;i<4;++i){
+                float metres=1.0/(1.0/start-(float(i)+.5)*span*.25);
+                vec3 delta=ray*metres-lampPosition;
+                float lightPath=length(delta);
+                float intensity=beamIntensity(delta/max(.001,lightPath));
+                if(intensity>.001)
+                    integral+=exp(-extinction*(metres+lightPath))*
+                        (intensity*metres*metres/max(.09,lightPath*lightPath));
+            }
+            light+=lampColor*vec3(.0014,.0022,.0028)*integral*(scenePerLux*span*.25);
+        }
+    }
+    result=vec4(min(source.rgb+light,vec3(65000.0)),source.a);
+}
+)";
+    flashlightProgram=compileShaderProgram(vertex,flashlightFragment);
+    GLint flashlightLinked=0;
+    glGetProgramiv(flashlightProgram,GL_LINK_STATUS,&flashlightLinked);
+    if(!flashlightLinked){Release();return false;}
+    glGenTextures(1,&flashlightSource);
     const char* sceneGrading=R"(
 uniform sampler2D scene;
 uniform sampler2D localDepth;
@@ -596,6 +762,7 @@ void main(){
 void CameraOptics::BeginFrame()
 {
     frameActive = false;
+    flashlightCandela=0;
     diskForegroundTexture=0;
     if (!program)
         return;
@@ -633,6 +800,48 @@ void CameraOptics::BeginFrame()
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
+}
+
+void CameraOptics::SetFlashlight(float outputScale,float nominalReach,const glm::mat4& projection,
+                               bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool adaptive) {
+    // Reach is rated at a quarter lux on axis, for the 100% power setting.
+    // Selecting more reach adds light across the beam without refocusing it.
+    flashlightCandela=.25f*nominalReach*nominalReach*outputScale;
+    flashlightProjection=projection;
+    flashlightLogarithmic=logarithmic;
+    flashlightAdaptive=adaptive;
+    flashlightWater=glm::vec4(waterUp,depthBelowWater);
+}
+
+void CameraOptics::IlluminateScene() const {
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,flashlightSource);
+    if(flashlightExtent!=glm::ivec2(width,height)){
+        flashlightExtent={width,height};
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    }
+    glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
+    glViewport(0,0,width,height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+    glBindVertexArray(vao);
+    glUseProgram(flashlightProgram);
+    glUniform1i(glGetUniformLocation(flashlightProgram,"scene"),0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,depthTexture);
+    glUniform1i(glGetUniformLocation(flashlightProgram,"sceneDepth"),1);
+    const auto inverseProjection=glm::inverse(flashlightProjection);
+    glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"projection"),1,GL_FALSE,glm::value_ptr(flashlightProjection));
+    glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverseProjection));
+    glUniform1i(glGetUniformLocation(flashlightProgram,"logarithmicDepth"),flashlightLogarithmic);
+    glUniform1i(glGetUniformLocation(flashlightProgram,"adaptiveBeam"),flashlightAdaptive);
+    glUniform1f(glGetUniformLocation(flashlightProgram,"candela"),flashlightCandela);
+    glUniform4fv(glGetUniformLocation(flashlightProgram,"water"),1,glm::value_ptr(flashlightWater));
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void CameraOptics::SetSystemSources(const std::array<glm::vec4,8>& sources,int count) {
@@ -725,6 +934,10 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
         glBindTexture(GL_TEXTURE_2D,depthTexture);
         glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
+        if(flashlightCandela>0){
+            IlluminateScene();
+            glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+        }
         resolvedScene=sceneColor;
         resolvedExtent={width,height};
         if(gradeDisk){
@@ -843,6 +1056,10 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
 
 void CameraOptics::Release()
 {
+    if(flashlightProgram)glDeleteProgram(flashlightProgram);
+    if(flashlightSource)glDeleteTextures(1,&flashlightSource);
+    flashlightProgram=flashlightSource=0;
+    flashlightExtent={0,0};
     if(bloomProgram)glDeleteProgram(bloomProgram);
     if(bloomFramebuffer)glDeleteFramebuffers(1,&bloomFramebuffer);
     if(bloomTexture)glDeleteTextures(1,&bloomTexture);

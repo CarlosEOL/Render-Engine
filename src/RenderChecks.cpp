@@ -1202,7 +1202,15 @@ void main(){
         }
         const auto n=starSystem.WeatherFrame(2,simulationTime)*shallows;
         const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),n));
-        starSystem.camera=starSystem.Position(2,simulationTime)+n*(Astronomy::earthRadiusAu+4./Astronomy::metresPerAu);
+        // The mapped ocean surface can sit above Earth's mean radius.
+        const auto& earth=starSystem.Planets()[2];
+        const auto weather=starSystem.WeatherState(2,simulationTime);
+        const double radius=earth.radiusEarth*Astronomy::earthRadiusAu;
+        const auto wavePhase=static_cast<float>(std::remainder(simulationTime,glm::two_pi<double>()));
+        const float elevation=PlanetTerrain::SurfaceElevation(glm::vec3(shallows),earth.seed,wavePhase,
+            earth.seaLevel,.003f,static_cast<float>(2/(radius*Astronomy::metresPerAu)),false,&weather,true,
+            PlanetTerrain::ArcticWinter(simulationTime));
+        starSystem.camera=starSystem.Position(2,simulationTime)+n*(radius*(1.0+elevation)+4./Astronomy::metresPerAu);
         cameraFront=glm::vec3(glm::normalize(east-n*.22));cameraUp=glm::vec3(n);
         SyncCameraAngles();sceneCacheValid=false;
         const auto before=capture("earth-water-screen-space");
@@ -1316,7 +1324,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             glViewport(0,0,128,128);optics.BeginFrame();
             glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-            if(!BeginRayScene({testProjection,glm::vec3(0),{0,0,-1},65,false,false,reflected,transmitted}))fail();
+            if(!BeginRayScene({testProjection,glm::vec3(0),{0,0,-1},65,false,0.f,reflected,transmitted}))fail();
             glUseProgram(probe);
             glUniformMatrix4fv(glGetUniformLocation(probe,"vp"),1,GL_FALSE,glm::value_ptr(testProjection));
             glBindVertexArray(probeVao);glBindBuffer(GL_ARRAY_BUFFER,probeData);
@@ -3077,6 +3085,10 @@ void main(){
                 const auto rayDifference=changed(freeDive,tracedDive);
                 std::cout<<"DXR dive: pixels differing from raster dive="<<rayDifference<<'\n';
                 if(rayDifference>freeDive.size()/20)fail();
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+                const auto litDive=capture("earth-dive-flashlight-dxr");
+                if(changed(tracedDive,litDive)<1000)fail();
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
                 NativeDX12::SetHardwareRays(false);
                 NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
             }
@@ -3144,10 +3156,62 @@ void main(){
                 starSystem.camera=starSystem.Position(2,simulationTime)+radial*((earth.radiusEarth*radius-shelfDepth+1.45)/Astronomy::metresPerAu);
                 cameraFront=glm::vec3(glm::normalize(alongShore-localFrame*seaward*.12-radial*.08));
                 cameraUp=glm::vec3(radial);
-                sceneCacheValid=false;capture("earth-ocean-plant-bed");
+                sceneCacheValid=false;const auto plantBed=capture("earth-ocean-plant-bed");
                 const auto kinds=starSystem.VisibleOceanPlantKinds();
-                std::cout<<"Earth plant bed: depth="<<shelfDepth<<" m; instances="<<starSystem.VisibleOceanPlants()<<"; species mask="<<kinds<<'\n';
-                if(kinds!=7 || starSystem.VisibleOceanPlants()<=plants)fail();
+                const auto rocks=starSystem.VisibleSeabedRocks();
+                std::cout<<"Earth plant bed: depth="<<shelfDepth<<" m; instances="<<starSystem.VisibleOceanPlants()
+                    <<"; species mask="<<kinds<<"; seabed rocks="<<rocks<<'\n';
+                if(kinds!=7 || starSystem.VisibleOceanPlants()<=plants || rocks==0)fail();
+                KeyCallback(window,FlashlightBrightnessCommand,0,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+                const auto dim=capture("earth-ocean-flashlight-low");
+                KeyCallback(window,FlashlightBrightnessCommand+2,0,GLFW_PRESS,0);
+                const auto bright=capture("earth-ocean-flashlight-high");
+                KeyCallback(window,FlashlightStaticCommand,0,GLFW_PRESS,0);
+                const auto staticBeam=capture("earth-ocean-flashlight-static");
+                KeyCallback(window,FlashlightAdaptiveCommand,0,GLFW_PRESS,0);
+                if(!flashlightAdaptive || changed(bright,staticBeam)<1000)fail();
+                KeyCallback(window,FlashlightReachCommand+3,0,GLFW_PRESS,0);
+                const auto longReach=capture("earth-ocean-flashlight-long-reach");
+                KeyCallback(window,FlashlightMenuCommand,0,GLFW_PRESS,0);
+                const auto restored=capture("earth-ocean-flashlight-off");
+                KeyCallback(window,FlashlightBrightnessCommand+1,0,GLFW_PRESS,0);
+                KeyCallback(window,FlashlightReachCommand+2,0,GLFW_PRESS,0);
+                const auto brightnessPixels=changed(dim,bright),reachPixels=changed(bright,longReach);
+                const auto litPixels=changed(plantBed,bright),offPixels=changed(plantBed,restored);
+                std::cout<<"Flashlight underwater: lit pixels="<<litPixels<<"; brightness changes="<<brightnessPixels
+                    <<"; reach changes="<<reachPixels<<"; switched-off changes="<<offPixels<<'\n';
+                if(litPixels<1000 || brightnessPixels<1000 || reachPixels<1000 || offPixels>300)fail();
+#ifdef RENDER_ENGINE_DX12
+                if(NativeDX12::SetHardwareRays(true)){
+                    // Compare at the same resolution, isolating the effect of ray-traced lighting.
+                    NativeDX12::SetDlssMode(NativeDX12::DlssMode::Off);
+                    const auto passes=NativeDX12::RayPassCount();
+                    sceneCacheValid=false;const auto tracedBed=capture("earth-ocean-plant-bed-dxr");
+                    std::size_t shadowed=0;
+                    for(std::size_t pixel=1;pixel<plantBed.size();pixel+=3)
+                        if(int(plantBed[pixel])-int(tracedBed[pixel])>4)++shadowed;
+                    const auto geometry=NativeDX12::RayGeometryCount(NativeDX12::RayKind::Submerged);
+                    std::cout<<"DXR plant bed: shadowed pixels="<<shadowed<<"; submerged draws="<<geometry<<'\n';
+                    if(NativeDX12::RayPassCount()<=passes || geometry<4 || shadowed<80 || shadowed>plantBed.size()/9)fail();
+                    NativeDX12::SetHardwareRays(false);
+                }
+#endif
+                const auto dayTime=simulationTime;
+                const auto dayCamera=starSystem.camera;
+                const auto dayFront=cameraFront,dayUp=cameraUp;
+                // At night the lamp is the only directional light on the bed.
+                simulationTime=dayTime+earth.daySeconds*.5;
+                const auto dayToNight=starSystem.WeatherFrame(2,simulationTime)*glm::transpose(localFrame);
+                starSystem.camera=starSystem.Position(2,simulationTime)+dayToNight*(dayCamera-starSystem.Position(2,dayTime));
+                cameraFront=glm::vec3(glm::normalize(dayToNight*(glm::dvec3(dayFront)-radial*.23)));
+                cameraUp=glm::vec3(dayToNight*radial);
+                KeyCallback(window,FlashlightBrightnessCommand+2,0,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+                capture("earth-ocean-tilted-flashlight-shadows");
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+                KeyCallback(window,FlashlightBrightnessCommand+1,0,GLFW_PRESS,0);
+                simulationTime=dayTime;starSystem.camera=dayCamera;cameraFront=dayFront;cameraUp=dayUp;
             }else{std::cerr<<"No shallow temperate shelf for the ocean plant bed check\n";fail();}
             std::cout<<"Earth coast: depth 1 m offshore="<<waterlineDepth<<" m; seabed change across 2 m="<<floorStep
                 <<" m; diver depth="<<dive<<" m; distance from shore="<<distance<<" m; moving surf pixels="<<surfPixels<<"\n";
@@ -3903,7 +3967,82 @@ void main(){
         return success;
     }
     if(galaxyOnly){checkGalaxy();checkSagittarius();checkGargantua();return success;}
-    if(shorelineOnly){checkCoastAndBirds();std::cout<<"Shoreline checks "<<(success?"PASSED":"FAILED")<<"\n";return success;}
+    if(shorelineOnly){
+        checkCoastAndBirds();
+        // Measure the same matte surface at two distances in the linear HDR
+        // buffer. Display exposure and tone mapping would obscure the ratio.
+        CameraOptics lamp;
+        if(lamp.Initialize()){
+            const unsigned target=compileShaderProgram(R"(#version 330 core
+void main(){
+    vec2 corner=vec2(float((gl_VertexID << 1) & 2),float(gl_VertexID & 2));
+    gl_Position=vec4(corner*2.0-1.0,0,1);
+}
+)",R"(#version 330 core
+uniform float planeDepth;
+uniform bool blocker;
+out vec4 result;
+void main(){
+    if(blocker && (gl_FragCoord.x<35.0 || gl_FragCoord.x>=42.0 ||
+                   gl_FragCoord.y<33.0 || gl_FragCoord.y>=39.0))discard;
+    gl_FragDepth=planeDepth;
+    result=vec4(.08,.08,.08,0);
+}
+)");
+            unsigned mesh=0;
+            glGenVertexArrays(1,&mesh);
+            constexpr int extent=64;
+            const auto lens=glm::perspective(glm::radians(70.f),1.f,.01f,2000.f);
+            const int edge=static_cast<int>(extent*.5f*(1.f+std::tan(glm::radians(24.f))/std::tan(glm::radians(35.f))));
+            const auto measure=[&](float distance,bool enable,bool surface,bool blocker=false,bool adaptive=true){
+                glViewport(0,0,extent,extent);
+                lamp.BeginFrame();
+                glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);
+                glClearColor(.08f,.08f,.08f,0);
+                glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                if(surface){
+                    const auto point=lens*glm::vec4(0,0,-distance,1);
+                    glUseProgram(target);
+                    glUniform1f(glGetUniformLocation(target,"planeDepth"),.5f+.5f*point.z/point.w);
+                    glUniform1i(glGetUniformLocation(target,"blocker"),false);
+                    glBindVertexArray(mesh);
+                    glDrawArrays(GL_TRIANGLES,0,3);
+                    if(blocker){
+                        const auto panel=lens*glm::vec4(0,0,-2,1);
+                        glUniform1f(glGetUniformLocation(target,"planeDepth"),.5f+.5f*panel.z/panel.w);
+                        glUniform1i(glGetUniformLocation(target,"blocker"),true);
+                        glDrawArrays(GL_TRIANGLES,0,3);
+                    }
+                }
+                if(enable)lamp.SetFlashlight(1,80,lens,false,0,{0,0,0},adaptive);
+                lamp.Render(0,70,0,true,0);
+                std::array<float,extent*extent*4> pixels{};
+                glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,lamp.SceneInputTexture());
+                glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,pixels.data());
+                return glm::vec2(pixels[(extent*extent/2+extent/2)*4+1],pixels[(extent*extent/2+edge)*4+1]);
+            };
+            const auto unlit=measure(2,false,true);
+            const auto atTwo=measure(2,true,true)-unlit;
+            const auto atFour=measure(4,true,true)-unlit;
+            const auto occluded=measure(4,true,true,true)-unlit;
+            const float closeWall=(measure(.25f,true,true)-unlit).x;
+            const float closeWallStatic=(measure(.25f,true,true,false,false)-unlit).x;
+            const float empty=(measure(2,true,false)-unlit).x;
+            const float ratio=atTwo.x/std::max(.00001f,atFour.x);
+            const float coverage=atFour.y/std::max(.00001f,atFour.x);
+            std::cout<<"Flashlight in air: 2 m / 4 m illuminance="<<ratio
+                <<"; off-axis/centre at 24 degrees="<<coverage<<"; at 25 cm adaptive/static="<<closeWall<<'/'<<closeWallStatic
+                <<"; empty-space light="<<empty
+                <<"; blocked/direct light="<<occluded.x/std::max(.00001f,atFour.x)<<'\n';
+            if(atFour.x<.01f || ratio<3.65f || ratio>4.15f || coverage<.42f || coverage>.70f ||
+                closeWall<=atTwo.x || closeWallStatic>closeWall*.05f ||
+                occluded.x>atFour.x*.30f || std::abs(empty)>.001f || glGetError()!=GL_NO_ERROR)fail();
+            glDeleteVertexArrays(1,&mesh);glDeleteProgram(target);
+        }else fail();
+        lamp.Release();
+        std::cout<<"Shoreline checks "<<(success?"PASSED":"FAILED")<<"\n";
+        return success;
+    }
     if(weatherOnly){checkOceanWeather();checkLiquidOptics();checkWeather();checkCoastAndBirds();checkNatureJourney();checkGargantua();return success;}
     // Check many seeds before GPU captures. A range error must become a
     // named failure, not an interactive CRT assertion hidden behind the app.

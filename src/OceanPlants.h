@@ -19,6 +19,7 @@ uniform mat4 viewProjection;
 uniform mat3 tangentFrame;
 uniform vec2 current;
 uniform float swayPhase;
+uniform bool rock;
 out vec3 relativeMetres,leafNormal,leafColor;
 out vec2 leafUv;
 void main(){
@@ -27,11 +28,16 @@ void main(){
     vec3 p=position,n=normal;
     p.xz=turn*p.xz;
     n.xz=turn*n.xz;
-    float pulse=swayPhase+variation.y;
-    vec2 bend=current*(.72+.38*sin(pulse))+vec2(sin(pulse+p.y*.69),cos(pulse+p.y*.58))*.15;
-    float flex=p.y/(.65+p.y);
-    p.xz+=bend*p.y*flex;
-    n.y-=dot(bend,n.xz)*flex*(2.0-flex);
+    if(rock){
+        p.y*=variation.y;
+        n.y/=variation.y;
+    }else{
+        float pulse=swayPhase+variation.y;
+        vec2 bend=current*(.72+.38*sin(pulse))+vec2(sin(pulse+p.y*.69),cos(pulse+p.y*.58))*.15;
+        float flex=p.y/(.65+p.y);
+        p.xz+=bend*p.y*flex;
+        n.y-=dot(bend,n.xz)*flex*(2.0-flex);
+    }
     relativeMetres=rootScale.xyz+tangentFrame*(p*rootScale.w);
     leafNormal=tangentFrame*n;
     leafColor=color*variation.z*mix(vec3(1.0),vec3(1.27,.86,.71),variation.w);
@@ -44,10 +50,21 @@ in vec3 relativeMetres,leafNormal,leafColor;
 in vec2 leafUv;
 uniform vec3 lightDirection;
 uniform float daylight;
+uniform bool rock;
 out vec4 result;
 void main(){
     vec3 normal=normalize(leafNormal)*(gl_FrontFacing?1.0:-1.0);
     float incidence=dot(normal,lightDirection);
+    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
+    if(rock){
+        float grain=sin(leafUv.x*51.0+cos(leafUv.y*29.0))*sin(leafUv.y*77.0-leafUv.x*34.0);
+        float detail=1.0-smoothstep(.014,.058,max(fwidth(leafUv.x),fwidth(leafUv.y)));
+        float contact=mix(.41,1.0,smoothstep(-.08,.53,leafUv.y));
+        vec3 stoneLight=vec3(.033,.048,.054)+daylight*
+            (vec3(.12,.19,.23)+max(0.0,incidence)*vec3(.67,.70,.66));
+        result=vec4(leafColor*stoneLight*contact*(1.0+.11*grain*detail),0);
+        return;
+    }
     vec3 light=vec3(.044,.060,.075)+daylight*(vec3(.21,.28,.33)+max(incidence,0.0)*vec3(.66,.70,.65));
     light+=daylight*max(-incidence,0.0)*vec3(.30,.42,.20);
     float edge=abs(leafUv.x);
@@ -58,7 +75,6 @@ void main(){
     vec3 pigment=mix(leafColor,leafColor*vec3(1.18,.67,.54)+vec3(.018,.007,0),wear);
     pigment*=.94+detail*(.12*vein+.085*mottling);
     result=vec4(pigment*light,0);
-    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
         program=compileShaderProgram(vertex,fragment);
@@ -67,9 +83,10 @@ void main(){
         if(!linked){Release();return false;}
 
         std::vector<Vertex> mesh;
-        for(int kind=0;kind<3;++kind){
+        for(unsigned kind=0;kind<first.size();++kind){
             first[kind]=static_cast<GLint>(mesh.size());
-            GrowMesh(mesh,kind);
+            if(kind==rockKind)RockMesh(mesh);
+            else GrowMesh(mesh,kind);
             count[kind]=static_cast<GLsizei>(mesh.size())-first[kind];
         }
         glGenVertexArrays(1,&vao);
@@ -96,7 +113,8 @@ void main(){
     }
 
     void Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm::dvec3& relativeCameraAu,
-        const glm::vec3& light,const glm::vec3& front,double radius,unsigned seed,double seconds,const PlanetWeather::State& weather) {
+        const glm::vec3& light,const glm::vec3& front,double radius,unsigned seed,double seconds,
+        const PlanetWeather::State& weather,bool vegetationEnabled) {
         const auto localCamera=glm::transpose(rotation)*relativeCameraAu*Astronomy::metresPerAu;
         const auto up=glm::normalize(localCamera);
         if(std::abs(up.y)>.88)return;
@@ -106,12 +124,13 @@ void main(){
             cacheCentre=surface;
         }
         for(auto& batch:batches)batch.clear();
-        for(const auto& plant:plants){
-            const auto relative=rotation*(plant.root-localCamera);
-            const auto limit=plant.kind==2?54.0:42.0;
+        for(const auto& object:bedObjects){
+            if(!vegetationEnabled && object.kind!=rockKind)continue;
+            const auto relative=rotation*(object.root-localCamera);
+            const double limit=object.kind==rockKind?34.0:object.kind==2?54.0:42.0;
             if(glm::dot(relative,relative)>limit*limit || glm::dot(relative,glm::dvec3(front)) < -5.0)continue;
-            auto& batch=batches[plant.kind];
-            if(batch.size()<320)batch.push_back({glm::vec4(glm::vec3(relative),plant.scale),plant.variation});
+            auto& batch=batches[object.kind];
+            if(batch.size()<320)batch.push_back({glm::vec4(glm::vec3(relative),object.scale),object.variation});
         }
         if(std::all_of(batches.begin(),batches.end(),[](const auto& batch){return batch.empty();}))return;
         const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),up));
@@ -126,24 +145,32 @@ void main(){
         glUseProgram(program);
         glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
         glUniformMatrix3fv(glGetUniformLocation(program,"tangentFrame"),1,GL_FALSE,glm::value_ptr(frame));
-        glUniform3fv(glGetUniformLocation(program,"lightDirection"),1,glm::value_ptr(light));
+        const glm::vec3 worldUp(rotation*up);
+        const float sunElevation=glm::dot(worldUp,light);
+        const auto submergedLight=-glm::refract(-light,worldUp,1.0f/1.333f);
+        glUniform3fv(glGetUniformLocation(program,"lightDirection"),1,glm::value_ptr(submergedLight));
         glUniform2f(glGetUniformLocation(program,"current"),current.x,current.y);
         glUniform1f(glGetUniformLocation(program,"swayPhase"),static_cast<float>(std::remainder(seconds*1.13,glm::two_pi<double>())));
-        glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.12f,.26f,glm::dot(glm::vec3(rotation*up),light)));
+        glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.12f,.26f,sunElevation));
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
+        const GLint rockUniform=glGetUniformLocation(program,"rock");
         for(unsigned kind=0;kind<batches.size();++kind){
             auto& batch=batches[kind];
             if(batch.empty())continue;
+            glUniform1i(rockUniform,kind==rockKind);
             glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
-            constexpr glm::vec3 pigments[]={{.083f,.171f,.062f},{.203f,.125f,.048f},{.217f,.147f,.054f}};
+            constexpr glm::vec3 pigments[]={{.083f,.171f,.062f},{.203f,.125f,.048f},{.217f,.147f,.054f},{.26f,.25f,.22f}};
             NativeDX12::SetRayMaterial({NativeDX12::RayKind::Submerged,NativeDX12::RaySpace::RelativeMetres,
                 pigments[kind],0.02f});
 #endif
             glDrawArraysInstanced(GL_TRIANGLES,first[kind],count[kind],static_cast<GLsizei>(batch.size()));
-            drawn+=batch.size();
-            drawnKinds|=1u<<kind;
+            if(kind==rockKind)drawnRocks+=batch.size();
+            else{
+                drawn+=batch.size();
+                drawnKinds|=1u<<kind;
+            }
         }
 #ifdef RENDER_ENGINE_DX12
         NativeDX12::SetRayMaterial({});
@@ -152,9 +179,10 @@ void main(){
         if(culling)glEnable(GL_CULL_FACE);
     }
 
-    void ClearCount(){drawn=0;drawnKinds=0;}
+    void ClearCount(){drawn=0;drawnKinds=0;drawnRocks=0;}
     std::size_t Drawn() const {return drawn;}
     unsigned DrawnKinds() const {return drawnKinds;}
+    std::size_t DrawnRocks() const {return drawnRocks;}
     void Release(){
         if(program)glDeleteProgram(program);
         if(vao)glDeleteVertexArrays(1,&vao);
@@ -162,17 +190,18 @@ void main(){
         if(instances)glDeleteBuffers(1,&instances);
         program=vao=vertices=instances=0;
         cacheCentre=glm::dvec3(0);
-        plants.clear();
+        bedObjects.clear();
         ClearCount();
     }
 
 private:
+    static constexpr unsigned rockKind=3;
     struct Vertex{glm::vec3 position,normal,color;glm::vec2 uv;};
     struct Instance{glm::vec4 rootScale,variation;};
-    struct Plant{glm::dvec3 root;glm::vec4 variation;float scale;unsigned kind;};
+    struct BedObject{glm::dvec3 root;glm::vec4 variation;float scale;unsigned kind;};
 
     void Populate(const glm::dvec3& up,double radius,unsigned seed){
-        plants.clear();
+        bedObjects.clear();
         constexpr double spacing=3.5;
         const double theta=std::atan2(up.z,up.x),latitude=std::asin(up.y);
         const int columns=static_cast<int>(std::round(glm::two_pi<double>()*radius/spacing));
@@ -192,11 +221,18 @@ private:
             const auto geography=PlanetTerrain::EarthGeography(n,false);
             if(geography.y<=.5f || geography.z>=.5f)continue;
             const float depth=PlanetTerrain::WaterDepthMetres(n,seed,0.f,radius,true);
-            if(depth<.75f || depth>32.f)continue;
+            if(depth<.50f || depth>56.f)continue;
 
             const auto metres=radial*radius;
             const float bed=static_cast<float>(.5+.5*std::sin(glm::dot(metres,glm::dvec3(.076,.049,-.107)))
                 *std::sin(glm::dot(metres,glm::dvec3(-.159,.087,.052))));
+            if(PlanetVegetation::Unit(key+67u)<.20f+.38f*glm::smoothstep(.52f,.84f,bed)){
+                const float size=.17f+1.50f*std::pow(PlanetVegetation::Unit(key+71u),3.2f);
+                bedObjects.push_back({radial*(radius-depth-.12*size),
+                    {glm::two_pi<float>()*PlanetVegetation::Unit(key+73u),.52f+.56f*PlanetVegetation::Unit(key+79u),
+                     .69f+.48f*PlanetVegetation::Unit(key+83u),.48f*PlanetVegetation::Unit(key+89u)},size,rockKind});
+            }
+            if(depth<.75f || depth>32.f)continue;
             const float latitudeWeight=std::abs(n.y);
             const float placement=PlanetVegetation::Unit(key+23);
             unsigned kind=0;
@@ -206,7 +242,7 @@ private:
             const auto plantAt=[&](const glm::dvec3& site,float atDepth,unsigned plantSeed){
                 const float naturalSize=.32f+(kind==2?1.72f:1.51f)*std::pow(PlanetVegetation::Unit(plantSeed+29),1.42f);
                 const float scale=std::min(naturalSize,atDepth/(kind==2?4.8f:1.16f));
-                plants.push_back({site*(radius-atDepth-.045),
+                bedObjects.push_back({site*(radius-atDepth-.045),
                     {PlanetVegetation::Unit(plantSeed+31)*glm::two_pi<float>(),PlanetVegetation::Unit(plantSeed+37)*glm::two_pi<float>(),
                      .72f+.46f*PlanetVegetation::Unit(plantSeed+41),PlanetVegetation::Unit(plantSeed+59)},scale,kind});
             };
@@ -228,10 +264,38 @@ private:
             }
         }
         const auto centre=up*radius;
-        std::sort(plants.begin(),plants.end(),[&](const Plant& a,const Plant& b){
+        std::sort(bedObjects.begin(),bedObjects.end(),[&](const BedObject& a,const BedObject& b){
             const auto da=a.root-centre,db=b.root-centre;
             return glm::dot(da,da)<glm::dot(db,db);
         });
+    }
+
+    static void RockMesh(std::vector<Vertex>& mesh){
+        constexpr int sides=8;
+        constexpr float height[]{-.22f,.16f,.55f};
+        constexpr float widths[]{.75f,1.f,.61f};
+        const auto point=[&](int ring,int index){
+            const float angle=(index+.33f*ring)*glm::two_pi<float>()/sides;
+            const auto key=917u+43u*ring+17u*(index%sides);
+            const float radius=widths[ring]*(.78f+.37f*PlanetVegetation::Unit(key));
+            return glm::vec3(radius*std::cos(angle)+.11f*ring,height[ring]+
+                .15f*(PlanetVegetation::Unit(key+3u)-.5f),.67f*radius*std::sin(angle));
+        };
+        const auto triangle=[&](const glm::vec3& a,const glm::vec3& b,const glm::vec3& c){
+            const auto normal=glm::normalize(glm::cross(b-a,c-a));
+            const glm::vec3 tint(.36f,.34f,.30f);
+            for(const auto& p:{a,b,c})
+                mesh.push_back({p,normal,tint,{p.x+.56f*p.z,p.y}});
+        };
+        for(int index=0;index<sides;++index){
+            for(int ring=0;ring<2;++ring){
+                const auto a=point(ring,index),b=point(ring,index+1);
+                const auto c=point(ring+1,index),d=point(ring+1,index+1);
+                triangle(a,c,b);
+                triangle(b,c,d);
+            }
+            triangle(point(2,index),glm::vec3(.14f,.76f,-.09f),point(2,index+1));
+        }
     }
 
     static void Ribbon(std::vector<Vertex>& mesh,const glm::vec3& start,const glm::vec3& end,
@@ -285,11 +349,12 @@ private:
     }
 
     GLuint program=0,vao=0,vertices=0,instances=0;
-    std::array<GLint,3> first{};
-    std::array<GLsizei,3> count{};
-    std::array<std::vector<Instance>,3> batches;
-    std::vector<Plant> plants;
+    std::array<GLint,rockKind+1> first{};
+    std::array<GLsizei,rockKind+1> count{};
+    std::array<std::vector<Instance>,rockKind+1> batches;
+    std::vector<BedObject> bedObjects;
     glm::dvec3 cacheCentre{0};
     std::size_t drawn=0;
+    std::size_t drawnRocks=0;
     unsigned drawnKinds=0;
 };

@@ -61,14 +61,14 @@ static_assert(sizeof(GpuMaterial) == 28);
 
 struct GpuView {
     glm::mat4 projection, inverseProjection;
-    glm::vec4 eyeScale, lightRange;
+    glm::vec4 eyeScale, lightRange, submergedSunDepth;
     glm::uvec4 viewport, options;
     glm::vec4 sky;
     glm::uvec4 lighting;
     std::array<RayAreaLight,SurfaceRayTracing::maxAreaLights> emitters;
     RayAreaLight weatherLight;
 };
-static_assert(sizeof(GpuView) == 224+48*(SurfaceRayTracing::maxAreaLights+1));
+static_assert(sizeof(GpuView) == 240+48*(SurfaceRayTracing::maxAreaLights+1));
 
 void UseAs(ID3D12GraphicsCommandList* commands, ID3D12Resource* resource,
            D3D12_RESOURCE_STATES& before, D3D12_RESOURCE_STATES after) {
@@ -305,15 +305,18 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     device->CreateUnorderedAccessView(guides, nullptr, &target, descriptors);
 
     const bool packIce=view.isolatedPackIce && !normals;
-    const bool reflections=view.reflection && (!packIce || std::any_of(geometries.begin(),geometries.end(),[](const auto& geometry){
+    const bool submerged=view.waterDepth>0;
+    const bool reflections=!submerged && view.reflection && (!packIce || std::any_of(geometries.begin(),geometries.end(),[](const auto& geometry){
         const auto& material=geometry.material;
         return material.kind==RayKind::Glass || material.reflectivity>.001f || material.capturesWaterNormal;
     }));
     const float scale = view.logarithmic ? static_cast<float>(Astronomy::metresPerAu) : 1.f;
+    const glm::vec3 submergedSun=submerged
+        ?-glm::refract(-view.light,glm::vec3(view.sky),1.0f/1.333f):glm::vec3(0);
     const GpuView config{view.viewProjection, glm::inverse(view.viewProjection), glm::vec4(view.eye, scale),
-        glm::vec4(view.light, view.range), viewport,
+        glm::vec4(view.light, submerged?std::min(view.range,60.f):view.range), glm::vec4(submergedSun,view.waterDepth), viewport,
         glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u) |
-            (sky && view.marineWater ? 4u : 0u), view.underwater, reflections, view.refraction),view.sky,
+            (sky && view.marineWater ? 4u : 0u), submerged, reflections, view.refraction),view.sky,
         glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,packIce?1:0,0),lights,weatherLight};
     const auto constants = allocateUpload(sizeof(config));
     std::memcpy(constants.data, &config, sizeof(config));

@@ -1408,9 +1408,11 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             closest=height;
             raySky=glm::vec4(glm::vec3(offset/distance),1.f-glm::smoothstep(10000.f,80000.f,height));
         }
-        const double millerAltitude=(glm::length(cameraPosition-PlanetPosition(seconds))-bodies[0].radius)*Astronomy::metresPerAu;
+        const auto millerOffset=cameraPosition-PlanetPosition(seconds);
+        const double millerAltitude=(glm::length(millerOffset)-bodies[0].radius)*Astronomy::metresPerAu;
+        if(depthBelowMiller>0)raySky=glm::vec4(glm::vec3(glm::normalize(millerOffset)),raySky.w);
         rayScene=NativeDX12::BeginRayScene({viewProjection,glm::vec3(0),glm::normalize(-cameraFloat),
-            125000.f,true,depthBelowMiller>0,true,true,raySky,atmospheresEnabled && millerAltitude<125000.0});
+            125000.f,true,depthBelowMiller,true,true,raySky,atmospheresEnabled && millerAltitude<125000.0});
     }
 #endif
     glUseProgram(program);

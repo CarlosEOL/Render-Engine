@@ -758,10 +758,10 @@ vec4 earthPatchGeography(vec2 uvOffset){
 }
 
 #ifdef RENDER_EARTH_CITY
-vec4 cityRelief(vec3 direction,vec2 offset,bool precise){
+vec4 cityRelief(vec3 direction,vec2 offset,bool useLocalCoordinates){
     if(!cityMapped || direction.y<.647 || direction.y>.658 || direction.x<.202 || direction.x>.219 || direction.z<0.0)return vec4(0);
     vec2 geographic=earthMapUv(direction)*vec2(360.0,180.0)-vec2(180.0,90.0);
-    vec2 uv=precise?cityPatchUv+offset*vec2(360.0/.65,180.0/.50):
+    vec2 uv=useLocalCoordinates?cityPatchUv+offset*vec2(360.0/.65,180.0/.50):
         (geographic-vec2(-74.30,40.455))/vec2(.65,.50);
     if(any(lessThanEqual(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))return vec4(0);
     ivec2 size=textureSize(cityReliefMap,0);
@@ -773,7 +773,7 @@ vec4 cityRelief(vec3 direction,vec2 offset,bool precise){
         mix(texelFetch(cityReliefMap,ivec2(a.x,b.y),0),texelFetch(cityReliefMap,b,0),f.x),f.y);
 }
 #else
-vec4 cityRelief(vec3 direction,vec2 offset,bool precise){return vec4(0);}
+vec4 cityRelief(vec3 direction,vec2 offset,bool useLocalCoordinates){return vec4(0);}
 #endif
 
 vec4 cityWaterMask(vec4 geography,vec4 city){
