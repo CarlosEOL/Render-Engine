@@ -127,7 +127,7 @@ void main(){
         glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
         glUniformMatrix3fv(glGetUniformLocation(program,"tangentFrame"),1,GL_FALSE,glm::value_ptr(frame));
         glUniform3fv(glGetUniformLocation(program,"lightDirection"),1,glm::value_ptr(light));
-        glUniform2fv(glGetUniformLocation(program,"current"),1,glm::value_ptr(current));
+        glUniform2f(glGetUniformLocation(program,"current"),current.x,current.y);
         glUniform1f(glGetUniformLocation(program,"swayPhase"),static_cast<float>(std::remainder(seconds*1.13,glm::two_pi<double>())));
         glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.12f,.26f,glm::dot(glm::vec3(rotation*up),light)));
         glBindVertexArray(vao);
