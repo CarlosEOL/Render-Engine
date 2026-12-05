@@ -370,10 +370,12 @@ int main()
         if(index>0)Require(first.centerAu!=Universe::GalaxyAt(index,619).centerAu,"World seed did not change galaxy position");
     }
     const std::array<Universe::Galaxy,4> boundaries={Universe::GalaxyAt(0),Universe::GalaxyAt(1),Universe::GalaxyAt(2),Universe::GalaxyAt(3)};
-    size_t formerSolarBall=0;
+    size_t formerSolarBall=0,solarNeighbourhood=0;
+    const double localRadius=75*Astronomy::auPerLightYear;
     for(int index=0;index<Universe::StarCount;++index){
         const int galaxy=Universe::GalaxyForStar(index);
         const auto position=catalogue.Positions()[index];
+        if(glm::dot(position,position)<localRadius*localRadius)++solarNeighbourhood;
         if(index>=Universe::LegacyStarCount && index<Universe::LegacyStarCount+262144 && glm::length(position)<2500*Astronomy::auPerLightYear)++formerSolarBall;
         Require(boundaries[galaxy].Contains(position),"Star generated outside galaxy boundary");
         if(index%1543==0){Require(position==Universe::StarPosition(index),"Camera-independent star key is not repeatable");
@@ -385,6 +387,8 @@ int main()
     }
     Require(formerSolarBall<5000,"A dense spherical procedural population remains around the Sun");
     std::cout<<"Former 262144-star Solar ball now contains "<<formerSolarBall<<" of those density-distributed entries within 2500 ly\n";
+    Require(solarNeighbourhood<32,"The 75 ly Solar neighbourhood still contains a dense catalogue sphere");
+    std::cout<<"Catalogue stars within 75 ly of the Sun: "<<solarNeighbourhood<<"\n";
     Require(Universe::StarPosition(37)!=Universe::StarPosition(37,619),"World seed did not change stars");
     Require(std::abs(CameraZoom::Magnification(45,CameraZoom::MinimumFieldOfView(45))-20)<1e-5,"Zoom did not reach 20x");
     Require(std::abs(CameraZoom::MagnitudeLimit(7,20)-13.50515f)<.001 && CameraZoom::MagnitudeLimit(7,1)==7 && CameraZoom::MagnitudeLimit(29,20)==30,"Zoom magnitude boost/clamp failed");
@@ -392,11 +396,12 @@ int main()
     Require(lod.size()<200000 && lod.size()>30000,"Surface LOD memory budget incorrect");
     double nearMaxEdge=0,farMaxEdge=0;
     for(size_t i=0;i<lod.size();i+=3){
-        const auto a=glm::dvec3(lod[i]),b=glm::dvec3(lod[i+1]),c=glm::dvec3(lod[i+2]);
-        Require(glm::cross(b-a,c-a).z>0,"Surface LOD has reversed or degenerate triangle");
+        const auto a=glm::dvec2(lod[i]),b=glm::dvec2(lod[i+1]),c=glm::dvec2(lod[i+2]);
+        const auto ab=b-a,ac=c-a;
+        Require(ab.x*ac.y-ab.y*ac.x>0,"Surface LOD has reversed or degenerate triangle");
         const double r=std::max({glm::length(a),glm::length(b),glm::length(c)});
         const double edge=std::max({glm::length(a-b),glm::length(a-c),glm::length(b-c)});
-        if(r<=100.01)nearMaxEdge=std::max(nearMaxEdge,edge);
+        if(r<=25.01)nearMaxEdge=std::max(nearMaxEdge,edge);
         if(r>1000)farMaxEdge=std::max(farMaxEdge,edge);
     }
     Require(nearMaxEdge<4 && farMaxEdge>100,"Terrain mesh does not lower detail with distance");

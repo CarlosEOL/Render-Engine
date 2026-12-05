@@ -2549,6 +2549,8 @@ void main(){
         if(blackHole.MilkyWayCacheBuilds()!=builds){std::cerr<<"Galaxy cache rebuilt on rotation\n";fail();}
         galaxyView({0,16,27},{0,0,0},"milky-way-inclined");
         galaxyView({0,0,34},{0,0,0},"milky-way-edge-on");
+        const glm::dvec3 sun(MilkyWayModel::solarRadiusKpc,0,0);
+        galaxyView(sun+glm::dvec3(.015,.048,0),sun,"solar-neighbourhood-from-165-ly");
         fieldOfView=100;
         const auto interior=galaxyView({MilkyWayModel::solarRadiusKpc,.000001,0},{0,0,0},"milky-way-solar-dust-lanes");
         int viewWidth,viewHeight;glfwGetFramebufferSize(window,&viewWidth,&viewHeight);
@@ -2556,6 +2558,36 @@ void main(){
         polar/=viewWidth*3;
         std::cout<<"Interior off-plane mean display value="<<polar<<"\n";
         if(polar>40){std::cerr<<"Interior galaxy became an all-sky fog\n";fail();}
+        if(galaxyOnly){
+            // A clear night over the South Pacific keeps the Galactic core
+            // above the horizon and tests the same sky through Earth's air.
+            const double latitude=glm::radians(-32.0),longitude=glm::radians(-110.0);
+            const glm::dvec3 site(std::cos(latitude)*std::cos(longitude),
+                std::sin(latitude),-std::cos(latitude)*std::sin(longitude));
+            const auto galacticCentre=glm::normalize(MilkyWayModel::CenterAu());
+            const double originalTime=simulationTime;
+            double best=2.0;
+            for(int hour=0;hour<365*24;hour+=3){
+                const double time=hour*3600.0;
+                const auto up=starSystem.WeatherFrame(2,time)*site;
+                const auto sunward=glm::normalize(-starSystem.Position(2,time));
+                if(glm::dot(up,sunward)>-.42)continue;
+                const double score=std::abs(glm::dot(up,galacticCentre)-.54);
+                if(score<best){best=score;simulationTime=time;}
+            }
+            if(best>.08){std::cerr<<"Galactic centre remained below the test sky\n";fail();}
+            const auto up=starSystem.WeatherFrame(2,simulationTime)*site;
+            const double ground=std::max(0.f,PlanetTerrain::EarthGeography(glm::vec3(site)).x);
+            starSystem.camera=starSystem.Position(2,simulationTime)+up*
+                (starSystem.Planets()[2].radiusEarth*Astronomy::earthRadiusAu+(ground+80.0)/Astronomy::metresPerAu);
+            cameraFront=glm::vec3(glm::normalize(galacticCentre-up*.14));cameraUp=glm::vec3(up);
+            fieldOfView=68;exposureEv=2.5f;starSystem.SetWeatherEnabled(false);
+            sceneCacheValid=false;capture("earth-milky-way-dark-nebulae");
+            std::cout<<"Earth galaxy view: altitude above sea level="<<ground+80.0
+                <<" m; water depth="<<DepthBelowWater()<<" m; exposure EV="<<exposureEv<<"\n";
+            starSystem.SetWeatherEnabled(weatherEnabled);simulationTime=originalTime;
+            fieldOfView=100;exposureEv=0;
+        }
         galaxyView({7,.42,0},{5,0,0},"milky-way-volume-transition-low");
         galaxyView({7,1.48,0},{5,0,0},"milky-way-volume-transition-high");
         // Isolate galactic light from stars/planets so a backwards projected

@@ -167,6 +167,7 @@ void main(){
 in vec2 screen;
 uniform vec3 localCamera;
 uniform int variant,marchSteps;
+uniform float cloudSeed;
 out vec4 color;
 void main(){
     vec2 angle=screen*vec2(3.14159265,1.57079633);
@@ -181,7 +182,8 @@ void main(){
     // Bound the march to the physical volume and sample its finite thickness;
     // never project a second disk behind the observer.
     float stepSize=(end-start)/float(marchSteps);
-    vec3 light=vec3(0);
+    vec3 light=vec3(0),transmission=vec3(1);
+    bool hasColdDisk=variant==0 || variant==1 || variant==3;
     for(int i=0;i<128;++i){
         if(i>=marchSteps)break;
         vec3 p=localCamera+ray*(start+(float(i)+.5)*stepSize);
@@ -194,7 +196,23 @@ void main(){
         // finite thickness rather than another camera-facing image.
         float core=exp(-r*r/.035);
         vec3 bulge=variant==4?vec3(0):vec3(.50,.38,.25)*exp(-length(p/vec3(.16,.10,.16)))/.20;
-        light+=(column*vertical*(1.0-.45*core)+bulge)*stepSize;
+        vec3 emission=column*vertical*(1.0-.45*core)+bulge;
+        if(hasColdDisk){
+            vec2 q=p.xz*vec2(45.0,62.0)+cloudSeed*vec2(.67,-.31);
+            float fold=sin(q.x*.4+sin(q.y*.49));
+            float clouds=.5+.5*sin(q.x+sin(q.y*.72)*1.5)*sin(q.y+fold*2.5);
+            float heightAboveLane=abs(p.y-.018*fold);
+            float lane=exp(-heightAboveLane/.024)*(1.0-smoothstep(.76,1.0,r));
+            float arms=clamp(dot(column,vec3(.2126,.7152,.0722))*2.5,0.0,1.0);
+            float dense=smoothstep(.46,.86,clouds);
+            float ionized=smoothstep(.52,.81,clouds)*(1.0-smoothstep(.80,.97,clouds));
+            emission+=vec3(1.0,.31,.50)*(arms*ionized*lane*.45);
+            vec3 halfStep=exp(-vec3(1.3,1.7,2.15)*(dense*lane*(.4+2.0*arms)*stepSize));
+            light+=transmission*halfStep*emission*stepSize;
+            transmission*=halfStep*halfStep;
+        }else{
+            light+=emission*stepSize;
+        }
     }
     color=vec4(light,0);
 }
@@ -306,6 +324,7 @@ void GalaxyBackground::BakeVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,
     glUseProgram(volumeBake);
     const auto p=glm::vec3(local);glUniform3fv(glGetUniformLocation(volumeBake,"localCamera"),1,glm::value_ptr(p));
     glUniform1i(glGetUniformLocation(volumeBake,"variant"),galaxy.morphology);
+    glUniform1f(glGetUniformLocation(volumeBake,"cloudSeed"),static_cast<float>(galaxy.id));
     glUniform1i(glGetUniformLocation(volumeBake,"marchSteps"),moving?40:96);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);glUniform1i(glGetUniformLocation(volumeBake,"galaxy"),0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,variants?variants:texture);glUniform1i(glGetUniformLocation(volumeBake,"galaxyVariants"),1);

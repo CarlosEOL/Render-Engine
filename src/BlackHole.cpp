@@ -189,6 +189,10 @@ uniform mat4 model;
 uniform bool patchEnabled;
 uniform bool physicalObserver;
 uniform sampler2D stellarCorona;
+uniform sampler2D galacticDust,previousGalacticDust;
+uniform mat3 worldToGalactic;
+uniform float galacticDustBlend;
+uniform bool galacticDustEnabled;
 uniform float limitingMagnitude;
 uniform bool telescopeStars,infraredStars;
 
@@ -260,7 +264,16 @@ void main() {
         // Flux decays continuously; no floor reveals distant cell boundaries
         // or artificially preserves a survey volume as a bright sphere.
         float pc=max(sqrt(distanceSquared)/206264.806247,1e-12);
-        float magnitude=4.74-2.5*log(max(sourceLuminosity,1e-12))/log(10.0)+5.0*log(pc/10.0)/log(10.0);
+        float luminosity=sourceLuminosity;
+        if(galacticDustEnabled && pc>110.0){
+            vec3 ray=normalize(worldToGalactic*relativePosition);
+            vec2 uv=vec2(atan(ray.z,ray.x)/6.283185307+.5,asin(clamp(ray.y,-1.0,1.0))/3.141592654+.5);
+            float depth=mix(texture(previousGalacticDust,uv).a,texture(galacticDust,uv).a,galacticDustBlend);
+            // The cache describes the foreground column. Apply its growing
+            // share with distance and keep foreground/infrared stars visible.
+            luminosity*=exp(-depth*smoothstep(110.0,2300.0,pc)*(infraredStars?.20:1.0));
+        }
+        float magnitude=4.74-2.5*log(max(luminosity,1e-12))/log(10.0)+5.0*log(pc/10.0)/log(10.0);
         float starVisibility=1.0-smoothstep(limitingMagnitude-.2,limitingMagnitude+.2,magnitude);
         // Limiting magnitude is also detector sensitivity. Raising the limit
         // must make newly detectable stars visible on a finite-range display,
@@ -1787,6 +1800,7 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     glUniform1f(glGetUniformLocation(program,"limitingMagnitude"),magnitudeLimit);
     glUniform1i(glGetUniformLocation(program,"telescopeStars"),telescopeStars);
     glUniform1i(glGetUniformLocation(program,"infraredStars"),infraredStars);
+    milkyWay.BindForegroundDust(program,!photons);
     stellarActivity.BindCorona(program,3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);

@@ -93,19 +93,59 @@ void main(){
  // The thin stellar/dust region is bounded before marching. A face-on view
  // therefore resolves its vertical scale instead of skipping a thin slab
  // while traversing the entire halo at kiloparsec intervals.
+ const vec3 bounds=vec3(18.0,6.0,18.0);
  vec3 inverse=1.0/(sign(direction)*max(abs(direction),vec3(1e-7))+vec3(1e-12));
- vec3 near=(-vec3(18,4,18)-cameraKpc)*inverse,far=(vec3(18,4,18)-cameraKpc)*inverse;
+ vec3 near=(-bounds-cameraKpc)*inverse,far=(bounds-cameraKpc)*inverse;
  vec3 low=min(near,far),high=max(near,far);
  float begin=max(0.0,max(low.x,max(low.y,low.z))),end=min(high.x,min(high.y,high.z));
  vec3 light=vec3(0),transmission=vec3(1);
+ float foregroundDust=0.0;
+ float grazing=1.0-smoothstep(.12,.46,abs(direction.y));
  if(end>begin){
   float step=(end-begin)/float(marchSteps);
   for(int i=0;i<192;++i){
    if(i>=marchSteps)break;
-   vec3 p=cameraKpc+direction*(begin+(float(i)+.5)*step);
+   float distance=begin+(float(i)+.5)*step;
+   vec3 p=cameraKpc+direction*distance;
+   // Fade the halo within the volume so no luminous layer ends at the
+   // horizontal faces of the integration box.
+   float haloFade=1.0-smoothstep(3.0,bounds.y,abs(p.y));
    vec4 density=mwDensities(p);
    float noise=clouds(p),clumping=mix(.12,4.0,smoothstep(.28,.76,noise));
-   vec3 opticalDepth=density.w*clumping*step*vec3(1.6,2.15,3.1);
+   float dust=density.w*clumping;
+   vec3 gasLight=vec3(0);
+   float radius=0.0,height=0.0,inner=0.0;
+   if(grazing>0.0 || exteriorWeight>0.0){
+    radius=length(p.xz);
+    height=p.y-mwWarp(p);
+    inner=1.0-smoothstep(.5,9.0,radius);
+   }
+   if(grazing>0.0){
+    // Follow a broken dust layer across the galactic plane. Its height and
+    // opacity vary in world space, so foreground clouds naturally cross
+    // the brighter stellar bulge during a flyby.
+    float folds=cloudNoise(vec3(p.x*2.7,9.4,p.z*2.7));
+    float laneHeight=height-(folds-.5)*.42;
+    float dustWidth=mix(.065,.20,noise);
+    float layer=exp(-abs(laneHeight)/dustWidth)*exp(-radius/5.2);
+    float filaments=smoothstep(.36,.66,.64*noise+.36*folds);
+    dust+=grazing*layer*filaments*(1.35+2.6*inner)*(1.0-smoothstep(13.0,16.0,radius));
+
+    // A ragged chain of cold molecular clouds on the near side of the disk
+    // breaks up the bright band, with gas glowing at the edges of some knots.
+    vec3 cloudPoint=vec3(p.x*9.0,height*25.0,p.z*9.0);
+    float knots=cloudNoise(cloudPoint+vec3(8.2,17.6,3.1));
+    float cloudShape=mix(noise,knots,.54);
+    float rift=exp(-abs(radius-6.8)/2.2)*exp(-abs(laneHeight)/.17);
+    float denseCloud=smoothstep(.40,.70,cloudShape);
+    dust+=grazing*rift*denseCloud*denseCloud*4.2;
+    float cloudEdges=smoothstep(.31,.51,cloudShape)*(1.0-smoothstep(.55,.73,cloudShape));
+    float ionized=smoothstep(.55,.84,folds);
+    gasLight=grazing*density.y*cloudEdges*mix(vec3(.27,.47,1.0)*.28,
+        vec3(1.0,.21,.36)*1.50,ionized);
+   }
+   vec3 opticalDepth=dust*haloFade*step*vec3(1.6,2.15,3.1);
+   foregroundDust+=opticalDepth.g*(1.0-smoothstep(1.8,3.0,distance));
    vec3 passing=exp(-opticalDepth);
    vec3 emission=(density.x*vec3(.96,.84,.69)+density.y*vec3(.53,.70,1.0)*(.45+noise)
         +density.z*vec3(1.0,.69,.43))*.055;
@@ -118,6 +158,11 @@ void main(){
     // Inside the disk, use local 3D emissivity, avoiding an all-sky blue fog.
     vec3 interior=(density.x*vec3(.96,.85,.72)*.10
         +density.y*vec3(.55,.73,1.0)*.40+density.z*vec3(1.0,.76,.46)*.003)*structure*detail;
+    if(grazing>0.0){
+     float cloudsOfStars=smoothstep(.29,.67,noise);
+     interior+=grazing*(density.x*vec3(1.0,.79,.69)*(.065+.36*inner)
+         +density.z*vec3(1.0,.72,.59)*.16)*mix(.18,1.85,cloudsOfStars);
+    }
     // The exterior is one continuous 3D light field, not parallel image
     // sheets. Footprint filtering suppresses repeated texture detail along
     // long grazing paths; a single midplane residual resolves distant arms.
@@ -126,13 +171,23 @@ void main(){
      float planarStep=step*length(direction.xz);
      float lod=max(3.5,log2(max(1.0,planarStep*float(textureSize(galacticIllustration,0).x)/36.0)));
      vec3 column=illustratedLight(p,lod);
-     float radius=length(p.xz),height=p.y-mwWarp(p);
      float scale=mix(.18,.63,exp(-radius*radius/8.0));
      vec3 exterior=column*exp(-abs(height)/scale)/(2.0*scale)*.8;
+     if(grazing>0.0){
+      // Keep the cool outer disk and bring out pearl and copper tones where
+      // warm stellar light crosses the dusty inner galaxy.
+      float stellarLight=dot(exterior,vec3(.2126,.7152,.0722));
+      vec3 pearl=stellarLight*mix(vec3(.95,.98,1.09),vec3(1.30,1.02,.80),inner);
+      float textureContrast=mix(.58,1.42,smoothstep(.24,.76,noise));
+      exterior=mix(exterior,mix(exterior,pearl,.67)*textureContrast,grazing);
+      float thickScale=scale*1.85;
+      vec3 thickDisk=column*vec3(1.12,.92,.70)*exp(-abs(height)/thickScale)/(2.0*thickScale)*.8;
+      exterior=mix(exterior,thickDisk,grazing*(.14+.18*inner));
+     }
      emission=mix(interior,exterior,exteriorWeight);
     }
    }
-   emission*=step;
+   emission=(emission+gasLight)*haloFade*step;
    vec3 integral=(vec3(1)-passing)/max(opticalDepth,vec3(.0001));
    // For vanishing extinction, lim((1-exp(-tau))/tau)=1.
    integral=mix(integral,vec3(1),lessThan(opticalDepth,vec3(.0001)));
@@ -143,7 +198,7 @@ void main(){
  }
  light+=nebulaLight(direction,nebula0,0)+nebulaLight(direction,nebula1,1)
      +nebulaLight(direction,nebula2,2)+nebulaLight(direction,nebula3,3);
- color=vec4(clamp(light,vec3(0),vec3(200)),0);
+ color=vec4(clamp(light,vec3(0),vec3(200)),min(foregroundDust,12.0));
 }
 )";
     const std::string display=std::string(R"(#version 330 core
@@ -321,6 +376,19 @@ void MilkyWaySky::Render(const glm::mat4& vp,const glm::dvec3& camera,float diff
     glBlendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);glDepthMask(depthMask);
     glActiveTexture(GL_TEXTURE0);
     if(!blend)glDisable(GL_BLEND);if(depth)glEnable(GL_DEPTH_TEST);
+}
+void MilkyWaySky::BindForegroundDust(unsigned starProgram,bool enabled) const {
+    const bool useDust=valid && enabled;
+    glUniform1i(glGetUniformLocation(starProgram,"galacticDustEnabled"),useDust);
+    glUniform1i(glGetUniformLocation(starProgram,"galacticDust"),4);
+    glUniform1i(glGetUniformLocation(starProgram,"previousGalacticDust"),5);
+    if(!useDust)return;
+    const auto orientation=glm::mat3(glm::transpose(MilkyWayModel::Orientation()));
+    glUniformMatrix3fv(glGetUniformLocation(starProgram,"worldToGalactic"),1,GL_FALSE,glm::value_ptr(orientation));
+    glUniform1f(glGetUniformLocation(starProgram,"galacticDustBlend"),lastDrawBlend);
+    glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,texture);
+    glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,blending?previousTexture:texture);
+    glActiveTexture(GL_TEXTURE0);
 }
 void MilkyWaySky::Release(){
     if(bakeProgram)glDeleteProgram(bakeProgram);if(displayProgram)glDeleteProgram(displayProgram);

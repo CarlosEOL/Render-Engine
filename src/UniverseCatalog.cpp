@@ -13,6 +13,8 @@
 #include <functional>
 
 namespace {
+constexpr int legacyLocalStarCount=1024;
+
 std::uint64_t Mix(std::uint64_t x) {
   x += 0x9e3779b97f4a7c15ULL;
   x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -96,13 +98,14 @@ int Universe::GalaxyForStar(int index){
 std::string Universe::StarName(int index){
   if(index>=StarCount)return "Seed star "+std::to_string(StarId(index));
   if(index>=LegacyStarCount)return "Procedural star "+std::to_string(index-LegacyStarCount+1);
-  if(index<1024)return "Local star "+std::to_string(index+1);
+  // Keep legacy names searchable after redistributing their positions.
+  if(index<legacyLocalStarCount)return "Local star "+std::to_string(index+1);
   if(GalaxyForStar(index)==0)return "Milky Way star "+std::to_string(index+1);
   return "Galaxy "+std::to_string(GalaxyForStar(index))+" star "+std::to_string((index-1600)%1800+1);
 }
 Universe::Population Universe::StarPopulation(int index) {
   if(index<0 || index>=StarCount+StreamCount)throw std::invalid_argument("Unknown star catalogue entry");
-  if(index<1024)return Population::LocalDisk;
+  if(index<legacyLocalStarCount)return Population::ThinDisk;
   const auto fraction=Mix(static_cast<std::uint64_t>(index)^0xbadc0ffeeULL)%100;
   const int galaxy=GalaxyForStar(index);
   if(galaxy==3)return fraction<80?Population::Bulge:Population::Halo;
@@ -149,23 +152,10 @@ glm::dvec3 Universe::StarPosition(int index, std::uint64_t seed) {
   }
   const auto group = GalaxyAt(galaxy, seed);
   std::mt19937_64 rng(SystemSeed(index + 10, seed) ^ group.key);
-  const double ly = Astronomy::auPerLightYear;
-  if (index < 1024) {
-    // A local survey volume inside the Milky Way, not a shell around the
-    // camera.
-    const double r = std::cbrt(Unit(rng)) * 75 * ly,
-                 a = Unit(rng) * glm::two_pi<double>();
-    const double vertical=Unit(rng)*2-1,horizontal=std::sqrt(1-vertical*vertical);
-    const auto p = glm::dvec3(r*horizontal*std::cos(a),r*vertical,r*horizontal*std::sin(a));
-    if (!group.Contains(p))
-      throw std::runtime_error("Local star outside its galaxy");
-    return p;
-  }
   glm::dvec3 q;
   const auto population=StarPopulation(index);
   if(galaxy==0){
-    // Density-weighted Galactic populations in kpc. Local survey stars above
-    // retain their own solar-neighbourhood sample; the rest trace structure.
+    // Density-weighted Galactic populations in kpc.
     glm::dvec3 p;
     do{
       const double angle=Unit(rng)*glm::two_pi<double>();
