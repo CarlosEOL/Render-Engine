@@ -8,7 +8,7 @@ Render-Engine is made for fun, learning, and experimentation. The Gargantua scen
 
 Please keep the complete fan build noncommercial. The MIT license permits commercial use of the software it covers under its terms. Film material and other third-party content are subject to their respective rights and licenses. [Project notice and legal references](NOTICE.txt) · [MIT license](LICENSE) · [Third-party notices](third_party/README.md)
 
-> Do not copy this project and claim it as your own, I mean damn it just make make your own, don't you think it's more impressive that way?
+> Do not copy this project and claim it as your own, I mean damn it just make your own, don't you think it's more impressive that way?
 
 ## Native DX12 and OpenGL builds
 
@@ -253,6 +253,8 @@ Actual engine captures (HDR):
 ![Milky Way exterior rendered by the engine](assets/screenshots/milky-way-face-on.png)
 
 ![Milky Way dust band from the Solar neighbourhood](assets/screenshots/milky-way-solar-dust-lanes.png)
+
+![Dark nebulae and glowing gas in the Milky Way over Earth's South Pacific](assets/screenshots/earth-milky-way-dark-nebulae.png)
 
 Appearance artwork: **Courtesy NASA/JPL-Caltech**, [PIA10748](https://www.jpl.nasa.gov/images/pia10748-our-milky-way-gets-a-makeover-artist-concept/). This is an artist's reconstruction. [Every change, reason, memory tradeoff and validation result](docs/MILKY_WAY_QUALITY_2026-11-12.md).
 
