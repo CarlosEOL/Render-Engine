@@ -7,8 +7,10 @@
 #include "glad/glad.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -16,6 +18,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include "GalacticCore.h"
 #include "WormholePhysics.h"
 #include "InterstellarWorlds.h"
@@ -153,7 +156,7 @@ void StarSystem::Generate(int id, const std::string &name)
     InvalidateCaches();
     solarSystem = false;
     asteroids.clear();
-    star = DescribeStar(id, name);
+    SetHost(DescribeStar(id, name));
     std::mt19937_64 random(star.systemSeed ^ 0x4f6cdd1dULL);
     // System architecture is chosen once, then composition depends on the
     // frost line and migration. There is no mandatory rock/giant ordering.
@@ -295,7 +298,7 @@ const GiantAtmosphere::Profile* StarSystem::GiantProfile(int planet) const {
 void StarSystem::LoadCore(int id){
     const auto core=GalacticCores::Get(id);InvalidateCaches();coreId=id;solarSystem=false;
     planets.clear();asteroids.clear();selected=landedPlanet=-1;landed=following=followingRotation=false;
-    star={id,core.name,core.classification,core.massSolar,core.RadiusAu()/Astronomy::solarRadiusAu,0,0,0};
+    SetHost({id,core.name,core.classification,core.massSolar,core.RadiusAu()/Astronomy::solarRadiusAu,0,0,0});
     camera=core.diskFrame*glm::dvec3(0,2.5,1.3)*core.DiskOuterRadiusAu();
     speedAu=core.RadiusAu()*.2;
 }
@@ -316,12 +319,22 @@ glm::dvec3 StarSystem::Position(int planet, double seconds) const
     return cachedPositions[planet];
 }
 
+void StarSystem::SetHost(Star updated) {
+    if(updated==star)return;
+    const bool massChanged=star.massSolar!=updated.massSolar;
+    star=std::move(updated);
+    ++hostRevision;
+    orbitPathRanges.clear();
+    if(massChanged)
+        cachedPositionTime=cachedAsteroidTime=std::numeric_limits<double>::quiet_NaN();
+}
+
 void StarSystem::InvalidateCaches() {
     birds.Reset();
     fish.Reset();
     wildlifePlanet=-1;
     cachedPositionTime=cachedAsteroidTime=std::numeric_limits<double>::quiet_NaN();
-    cachedPositions.clear();cachedOrbits.clear();cachedAsteroids.clear();
+    cachedPositions.clear();orbitPathRanges.clear();cachedAsteroids.clear();
 }
 
 double StarSystem::DetailRadiusAu() const {
@@ -886,8 +899,11 @@ float marsHeightMetres(vec3 n){
 #ifdef RENDER_ENGINE_DX12
         "#define WRITE_RAY_LIQUID_MASK\n"
 #endif
-    ) + PlanetTerrain::ShaderFunctions() + marsMaps + R"(
+    ) + "#define ORBIT_PARENTS_PER_DRAW " + std::to_string(orbitParentsPerDraw) + "\n" +
+        PlanetTerrain::ShaderFunctions() + marsMaps + R"(
 layout(location=0) in vec3 position;
+layout(location=1) in vec3 orbitPositionLow;
+layout(location=2) in float orbitParentSlot;
 uniform mat4 model;
 uniform mat4 viewProjection;
 uniform int bodyKind;
@@ -896,6 +912,8 @@ uniform vec3 surfPhase;
 uniform float bodyRadiusKm;
 uniform bool seabedRendering;
 uniform bool guideOverlay;
+uniform bool orbitPath;
+uniform vec3 orbitOriginHigh[ORBIT_PARENTS_PER_DRAW],orbitOriginLow[ORBIT_PARENTS_PER_DRAW];
 uniform int guideDistortionModel;
 uniform vec3 guideDistortion;
 uniform vec2 guideRadiusScale;
@@ -1007,7 +1025,10 @@ void main() {
             :seabedRendering?radial*(1.0+seabedElevation(radial,height,bodyRadiusKm*1000.0))
             :planetSurface(radial,height,phase);
     }
-    relativePosition = (model * vec4(displaced,1)).xyz;
+    if(orbitPath){
+        int parent=int(orbitParentSlot);
+        relativePosition=(position+orbitOriginHigh[parent])+(orbitPositionLow+orbitOriginLow[parent]);
+    }else relativePosition=(model*vec4(displaced,1)).xyz;
     gl_Position = guideProjection(viewProjection * vec4(relativePosition,1));
 }
 )";
@@ -1502,6 +1523,16 @@ void main() {
     sphereCount = static_cast<int>(sphere.size());
     upload(sphereVao, sphereBuffer, sphere);
     upload(lineVao, lineBuffer, {{0, 0, 0}});
+    glGenVertexArrays(1,&orbitPathVao);
+    glGenBuffers(1,&orbitPathBuffer);
+    glBindVertexArray(orbitPathVao);
+    glBindBuffer(GL_ARRAY_BUFFER,orbitPathBuffer);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),nullptr);
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),reinterpret_cast<void*>(offsetof(OrbitPathVertex,low)));
+    glVertexAttribPointer(2,1,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),reinterpret_cast<void*>(offsetof(OrbitPathVertex,parentSlot)));
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    glEnableVertexAttribArray(2);
     glGenVertexArrays(1,&patchVao);
     glGenBuffers(1,&patchBuffer);
     glBindVertexArray(patchVao);
@@ -1840,7 +1871,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             || std::abs(seconds-cachedAsteroidTime)>=300) {
             cachedAsteroids.clear();cachedAsteroids.reserve(asteroids.size());
             for(const auto& orbit:asteroids) {
-                const auto p=OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::solarGravityAu,seconds);
+                const auto p=OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::solarGravityAu*star.massSolar,seconds);
                 cachedAsteroids.push_back({p.x,p.z,-p.y});
             }
             cachedAsteroidTime=seconds;
@@ -1983,6 +2014,36 @@ bool StarSystem::HasLocalReflectionReceivers(double seconds) const {
 }
 #endif
 
+void StarSystem::BuildOrbitPaths(){
+    constexpr int segments=256;
+    std::vector<OrbitPathVertex> vertices;
+    vertices.reserve(planets.size()*segments*2);
+    const auto append=[&](const glm::dvec3& point,float parentSlot){
+        const glm::vec3 high(point);
+        vertices.push_back({high,glm::vec3(point-glm::dvec3(high)),parentSlot});
+    };
+    for(int parent=-1;parent<static_cast<int>(planets.size());++parent){
+        const int first=static_cast<int>(vertices.size());
+        const float slot=static_cast<float>(orbitPathRanges.size()%orbitParentsPerDraw);
+        for(int planet=0;planet<static_cast<int>(planets.size());++planet){
+            const auto& body=planets[planet];
+            if(body.parent!=parent)continue;
+            const double period=glm::two_pi<double>()/OrbitalMechanics::MeanMotion(GravityFor(planet),body.orbit.semiMajorAxis);
+            auto previous=RelativePosition(planet,0);
+            for(int step=1;step<=segments;++step){
+                const auto next=RelativePosition(planet,period*step/segments);
+                append(previous,slot);append(next,slot);
+                previous=next;
+            }
+        }
+        const int count=static_cast<int>(vertices.size())-first;
+        if(count)orbitPathRanges.push_back({parent,first,count});
+    }
+    glBindBuffer(GL_ARRAY_BUFFER,orbitPathBuffer);
+    glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(OrbitPathVertex),vertices.data(),GL_STATIC_DRAW);
+    ++orbitPathBuilds;
+}
+
 void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& front,const glm::vec3& up,
                                 double seconds,bool trajectories,bool showSelection,int lensProfile){
     drawnAsteroidMarkers=0;
@@ -2025,26 +2086,27 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
         drawnAsteroidMarkers=points.size();
     }
     if(trajectories){
-        if(cachedOrbits.size()!=planets.size()){
-            cachedOrbits.resize(planets.size());
-            for(int planet=0;planet<static_cast<int>(planets.size());++planet){
-                const double period=glm::two_pi<double>()/OrbitalMechanics::MeanMotion(GravityFor(planet),planets[planet].orbit.semiMajorAxis);
-                for(int point=0;point<=256;++point)cachedOrbits[planet].push_back(RelativePosition(planet,period*point/256.0));
+        if(orbitPathRanges.empty())BuildOrbitPaths();
+        glUniform1i(glGetUniformLocation(program,"orbitPath"),true);
+        glUniform3f(glGetUniformLocation(program,"albedo"),.035f,.12f,.18f);
+        const auto highLocation=glGetUniformLocation(program,"orbitOriginHigh");
+        const auto lowLocation=glGetUniformLocation(program,"orbitOriginLow");
+        glBindVertexArray(orbitPathVao);
+        std::array<glm::vec3,orbitParentsPerDraw> high,low;
+        for(size_t batch=0;batch<orbitPathRanges.size();batch+=orbitParentsPerDraw){
+            const int parents=static_cast<int>(std::min(orbitPathRanges.size()-batch,size_t(orbitParentsPerDraw)));
+            for(int i=0;i<parents;++i){
+                const auto offset=Position(orbitPathRanges[batch+i].parent,seconds)-camera;
+                high[i]=glm::vec3(offset);
+                low[i]=glm::vec3(offset-glm::dvec3(high[i]));
             }
+            glUniform3fv(highLocation,parents,glm::value_ptr(high[0]));
+            glUniform3fv(lowLocation,parents,glm::value_ptr(low[0]));
+            const int first=orbitPathRanges[batch].first;
+            const auto& last=orbitPathRanges[batch+parents-1];
+            glDrawArrays(GL_LINES,first,last.first+last.count-first);
         }
-        // Every orbit uses the same style. Submit the independent segments
-        // together so DX12 does not allocate a new upload target for each orbit.
-        std::vector<glm::vec3> segments;
-        segments.reserve(cachedOrbits.size()*512);
-        for(int planet=0;planet<static_cast<int>(planets.size());++planet){
-            const auto offset=Position(planets[planet].parent,seconds)-camera;
-            const auto& path=cachedOrbits[planet];
-            for(size_t point=1;point<path.size();++point){
-                segments.emplace_back(path[point-1]+offset);
-                segments.emplace_back(path[point]+offset);
-            }
-        }
-        if(!segments.empty())drawLines(segments,GL_LINES,glm::vec3(.035f,.12f,.18f),1);
+        glUniform1i(glGetUniformLocation(program,"orbitPath"),false);
     }
     const auto clip = vp * glm::vec4(glm::vec3(Position(selected, seconds) - camera), 1);
     if (showSelection && clip.w > 0)
@@ -2091,13 +2153,14 @@ void StarSystem::Release()
     atmosphere.Release();
     if (program)
         glDeleteProgram(program);
-    for (auto vao : {sphereVao, lineVao, patchVao})
+    for (auto vao : {sphereVao, lineVao, orbitPathVao, patchVao})
         if (vao)
             glDeleteVertexArrays(1, &vao);
-    for (auto buffer : {sphereBuffer, lineBuffer, patchBuffer})
+    for (auto buffer : {sphereBuffer, lineBuffer, orbitPathBuffer, patchBuffer})
         if (buffer)
             glDeleteBuffers(1, &buffer);
     program = sphereVao = sphereBuffer = lineVao = lineBuffer = patchVao = patchBuffer = 0;
+    orbitPathVao=orbitPathBuffer=0;orbitPathRanges.clear();
 }
 
 glm::dvec3 StarSystem::SaturnWormholePosition(double seconds) {

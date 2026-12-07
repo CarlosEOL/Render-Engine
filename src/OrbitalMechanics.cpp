@@ -9,6 +9,26 @@ namespace {
     constexpr double pi = 3.14159265358979323846;
 
     double EccentricAnomaly(double meanAnomaly, double eccentricity) {
+        if(eccentricity==0 || meanAnomaly==0)return meanAnomaly;
+        const double mean=std::abs(meanAnomaly);
+        if(eccentricity>.99 && mean<.0045){
+            // Near periapsis the derivative can be tiny. Keep a bracket
+            // and evaluate E - sin(E) without subtracting almost equal values.
+            const double gap=1-eccentricity;
+            double lower=0,upper=std::min(pi,mean/gap);
+            for(int iteration=0;iteration<64;++iteration){
+                const double mid=lower+(upper-lower)*.5;
+                if(mid==lower || mid==upper)break;
+                const double square=mid*mid;
+                const double difference=mid<.125
+                    ? mid*square*(1./6+square*(-1./120+square*(1./5040+square*(-1./362880+square/39916800))))
+                    : mid-std::sin(mid);
+                const double residual=gap*mid+eccentricity*difference-mean;
+                if(residual==0)return std::copysign(mid,meanAnomaly);
+                if(residual<0)lower=mid;else upper=mid;
+            }
+            return std::copysign(lower+(upper-lower)*.5,meanAnomaly);
+        }
         // Kepler's equation is monotonic for an elliptical orbit (0 <= e < 1).
         double lower = -pi;
         double upper = pi;

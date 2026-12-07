@@ -2497,12 +2497,13 @@ void WindowManager::Update(float& dT) {
         optics.SetStellarHint(projectEmitter(offset,member.radius,true));
     }
     optics.SetSystemSources(opticalMembers,visionProfile==LensCalibration::webbProfile?-1:opticalMemberCount);
-    const std::array<double,24> signature={preciseCamera.x,preciseCamera.y,preciseCamera.z,
+    const std::array<double,25> signature={preciseCamera.x,preciseCamera.y,preciseCamera.z,
         cameraFront.x,cameraFront.y,cameraFront.z,cameraUp.x,cameraUp.y,cameraUp.z,
         simulationTime,fieldOfView,static_cast<double>(sceneWidth),static_cast<double>(fullHeight),
         static_cast<double>(showBlackHole),static_cast<double>(inStarSystem),static_cast<double>(activeSystemTarget),
         static_cast<double>(selectedTarget),static_cast<double>(starSystem.Selected()),static_cast<double>(trajectories),
-        static_cast<double>(photonView),static_cast<double>(observerGravity),static_cast<double>(horizonReached),blackHoleResolution,static_cast<double>(interiorVehicle)};
+        static_cast<double>(photonView),static_cast<double>(observerGravity),static_cast<double>(horizonReached),blackHoleResolution,static_cast<double>(interiorVehicle),
+        static_cast<double>(inStarSystem?starSystem.HostRevision():0)};
     if(blackHoleReady)blackHole.ObserveSkyCamera(inStarSystem?systemOriginAu+starSystem.camera:cameraPos,dT,fieldOfView,fullHeight);
     const bool blackHoleView=blackHoleJourney.gridBlend<1 && ((showBlackHole && !inStarSystem) || (inStarSystem && starSystem.IsCore()));
     bool sameCamera=sceneCacheValid && signature[10]==lastSceneSignature[10];

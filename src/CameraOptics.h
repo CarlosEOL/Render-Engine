@@ -45,7 +45,6 @@ class CameraOptics
     unsigned int reconstructionTexture = 0;
     unsigned int framebuffer = 0;
     unsigned int sceneColor = 0;
-    unsigned int sceneDepth = 0;
     unsigned int depthTexture = 0;
     unsigned int flashlightProgram=0, flashlightSource=0;
     mutable glm::ivec2 flashlightExtent{0};

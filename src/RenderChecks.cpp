@@ -67,10 +67,33 @@ bool WindowManager::RunSolarPerformanceCheck(){
             <<blackHole.LastSubmittedStars()<<" stars submitted | "<<starSystem.DrawnAsteroidMarkers()<<" belt markers\n";
     };
     benchmark("Solar overview paused");
+    const auto cachedPaths=starSystem.OrbitPathBuilds();
     simulationPlaying=true;
     benchmark("Solar overview playing");
     trajectories=false;
     benchmark("Solar overview without orbits");
+    trajectories=true;
+    float dt=1.f/60;
+    sceneCacheValid=false;Update(dt);
+    if(cachedPaths==0 || starSystem.OrbitPathBuilds()!=cachedPaths){
+        std::cerr<<"Planetary paths rebuilt during playback or F2 toggle\n";
+        return false;
+    }
+    const auto originalHost=starSystem.Host();
+    auto host=originalHost;
+    host.luminositySolar*=.95;
+    simulationPlaying=false;
+    Update(dt);
+    starSystem.SetHost(host);
+    Update(dt);
+    if(starSystem.OrbitPathBuilds()!=cachedPaths+1){
+        std::cerr<<"Host star change failed to rebuild planetary paths\n";
+        return false;
+    }
+    starSystem.SetHost(originalHost);
+    simulationPlaying=true;
+    trajectories=false;
+    std::cout<<"Orbit path cache: reused through playback and F2, rebuilt after host edit\n";
     const auto earth=starSystem.Position(2,0);
     const auto sun=glm::normalize(-earth);
     const auto tangent=glm::normalize(glm::cross(glm::dvec3(0,1,0),sun));

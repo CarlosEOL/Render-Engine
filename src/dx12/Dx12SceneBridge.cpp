@@ -81,6 +81,7 @@ struct Attachment {
 struct Framebuffer {
   Attachment color;
   GLuint depth = 0;
+  bool depthIsTexture = false;
 };
 struct Shader {
   GLenum type = 0;
@@ -395,8 +396,8 @@ public:
   Texture *Depth() {
     if (!boundFbo)
       return &defaultDepth;
-    const auto id = framebuffers[boundFbo].depth;
-    return id ? &renderbuffers[id] : nullptr;
+    const auto& target = framebuffers[boundFbo];
+    return target.depth ? (target.depthIsTexture ? &textures.at(target.depth) : &renderbuffers.at(target.depth)) : nullptr;
   }
   Attachment Target() {
     return boundFbo ? framebuffers[boundFbo].color : Attachment{};
@@ -1568,7 +1569,7 @@ bool SceneBridge::ResolveReconstruction(unsigned color, unsigned depth, unsigned
   if(!dlssFrame)return false;
   dlssFrame=false; // Exposure, camera optics and UI never receive projection jitter.
   auto& input=textures.at(color);
-  auto& guide=renderbuffers.at(depth);
+  auto& guide=textures.at(depth);
   auto& result=textures.at(destination);
   if(result.width!=dlssExtent.x || result.height!=dlssExtent.y)
     Allocate(result,dlssExtent.x,dlssExtent.y,DXGI_FORMAT_R16G16B16A16_FLOAT,false);
@@ -1957,8 +1958,14 @@ void APIENTRY dglGenFramebuffers(GLsizei n, GLuint *ids) {
   }
 }
 void APIENTRY dglBindFramebuffer(GLenum, GLuint id) { C().boundFbo = id; }
-void APIENTRY dglFramebufferTexture2D(GLenum, GLenum, GLenum target, GLuint id,
+void APIENTRY dglFramebufferTexture2D(GLenum, GLenum attachment, GLenum target, GLuint id,
                                       GLint level) {
+  if (attachment == GL_DEPTH_ATTACHMENT) {
+    auto& framebuffer = C().framebuffers[C().boundFbo];
+    framebuffer.depth = id;
+    framebuffer.depthIsTexture = id != 0;
+    return;
+  }
   C().framebuffers[C().boundFbo].color = {
       id, static_cast<UINT>(level),
       target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X &&
@@ -1989,7 +1996,21 @@ void APIENTRY dglRenderbufferStorage(GLenum, GLenum, GLsizei w, GLsizei h) {
                DXGI_FORMAT_R32_TYPELESS, true);
 }
 void APIENTRY dglFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint id) {
-  C().framebuffers[C().boundFbo].depth = id;
+  auto& framebuffer = C().framebuffers[C().boundFbo];
+  framebuffer.depth = id;
+  framebuffer.depthIsTexture = false;
+}
+void APIENTRY dglGetFramebufferAttachmentParameteriv(GLenum, GLenum attachment,
+                                                     GLenum parameter, GLint* value) {
+  const auto& framebuffer = C().framebuffers.at(C().boundFbo);
+  if(attachment != GL_DEPTH_ATTACHMENT)
+    throw std::runtime_error("Unsupported framebuffer attachment query");
+  if(parameter == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
+    *value = !framebuffer.depth ? GL_NONE : framebuffer.depthIsTexture ? GL_TEXTURE : GL_RENDERBUFFER;
+  else if(parameter == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME)
+    *value = framebuffer.depth;
+  else
+    throw std::runtime_error("Unsupported framebuffer attachment parameter");
 }
 void APIENTRY dglDeleteRenderbuffers(GLsizei n, const GLuint *ids) {
   C().Flush();
@@ -2079,6 +2100,9 @@ void APIENTRY dglGetIntegerv(GLenum query, GLint *value) {
   switch (query) {
   case GL_VIEWPORT:
     std::copy(c.viewport.begin(), c.viewport.end(), value);
+    break;
+  case GL_SCISSOR_BOX:
+    std::copy(c.scissor.begin(), c.scissor.end(), value);
     break;
   case GL_ACTIVE_TEXTURE:
     *value = GL_TEXTURE0 + c.activeUnit;
@@ -2201,6 +2225,7 @@ void InitializeSceneBridge(void *window) {
   INSTALL(glGenFramebuffers);
   INSTALL(glBindFramebuffer);
   INSTALL(glFramebufferTexture2D);
+  INSTALL(glGetFramebufferAttachmentParameteriv);
   INSTALL(glCheckFramebufferStatus);
   INSTALL(glDeleteFramebuffers);
   INSTALL(glGenRenderbuffers);

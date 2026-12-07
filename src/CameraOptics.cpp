@@ -545,7 +545,6 @@ void main() {
 #endif
     glGenFramebuffers(1, &framebuffer);
     glGenTextures(1, &sceneColor);
-    glGenRenderbuffers(1, &sceneDepth);
     glGenTextures(1,&depthTexture);
     const char *extract = R"(#version 330 core
 out vec4 result;
@@ -781,8 +780,6 @@ void CameraOptics::BeginFrame()
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
         glBindTexture(GL_TEXTURE_2D,depthTexture);
         glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,width,height,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -794,7 +791,7 @@ void CameraOptics::BeginFrame()
     sceneMipsValid=false;
     bloomInput=flareInput=0;
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sceneColor, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture, 0);
     frameActive = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     if (!frameActive)
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -932,9 +929,9 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     if (!reuseScene || !resolvedScene)
     {
         glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
-        glBindTexture(GL_TEXTURE_2D,depthTexture);
-        glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
         if(flashlightCandela>0){
+            // The flashlight samples depth while writing the scene color.
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
             IlluminateScene();
             glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         }
@@ -955,7 +952,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
             glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         }
 #ifdef RENDER_ENGINE_DX12
-        if(NativeDX12::ResolveSceneReconstruction(gradeDisk?hdrDiskTexture:sceneColor,sceneDepth,reconstructionTexture,realSeconds)){
+        if(NativeDX12::ResolveSceneReconstruction(gradeDisk?hdrDiskTexture:sceneColor,depthTexture,reconstructionTexture,realSeconds)){
             resolvedScene=reconstructionTexture;
             glBindTexture(GL_TEXTURE_2D,resolvedScene);
             glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&resolvedExtent.x);
@@ -1085,12 +1082,10 @@ void CameraOptics::Release()
         glDeleteTextures(1, &reconstructionTexture);
     if (sceneColor)
         glDeleteTextures(1, &sceneColor);
-    if (sceneDepth)
-        glDeleteRenderbuffers(1, &sceneDepth);
     if(depthTexture)glDeleteTextures(1,&depthTexture);
     if (framebuffer)
         glDeleteFramebuffers(1, &framebuffer);
-    program = vao = reconstructionTexture = sceneColor = sceneDepth = depthTexture = framebuffer = 0;
+    program = vao = reconstructionTexture = sceneColor = depthTexture = framebuffer = 0;
     frameActive = false;
     width = height = 0;
 }

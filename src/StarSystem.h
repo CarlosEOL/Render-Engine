@@ -38,6 +38,7 @@ class StarSystem
         double luminositySolar = 1;
         double ageGyr = 4.6;
         std::uint64_t systemSeed = 0;
+        bool operator==(const Star&) const = default;
     };
     struct Planet
     {
@@ -78,6 +79,7 @@ class StarSystem
     void Generate(int id, const std::string &name);
     void LoadSolarSystem();
     void LoadCore(int id);
+    void SetHost(Star updated);
     bool IsCore() const {return coreId>=0;}
     bool Initialize();
     void SetStellarActivity(bool enabled) { stellarActivity.SetEnabled(enabled); }
@@ -149,6 +151,8 @@ class StarSystem
     double DetailRadiusAu() const;
     bool InDetailRange() const { return glm::length(camera)<DetailRadiusAu(); }
     size_t PositionEvaluations() const { return positionEvaluations; }
+    size_t OrbitPathBuilds() const { return orbitPathBuilds; }
+    unsigned HostRevision() const { return hostRevision; }
     void SetPhotonDetector() { photonDetector=camera; }
     glm::dvec3 Position(int planet, double seconds) const;
     const Star &Host() const
@@ -207,6 +211,7 @@ class StarSystem
     void UpdatePatch(const glm::dvec3 &direction,double radiusMetres);
     void BindEarthMaps() const;
     Star star;
+    unsigned hostRevision=0;
     std::vector<Planet> planets;
     std::vector<OrbitalMechanics::Orbit> asteroids;
     bool solarSystem = false;
@@ -230,10 +235,15 @@ class StarSystem
     double GravityFor(int planet) const;
     glm::dvec3 RelativePosition(int planet, double seconds) const;
     void InvalidateCaches();
+    void BuildOrbitPaths();
     mutable double cachedPositionTime = std::numeric_limits<double>::quiet_NaN();
     mutable size_t positionEvaluations=0;
     mutable std::vector<glm::dvec3> cachedPositions;
-    std::vector<std::vector<glm::dvec3>> cachedOrbits;
+    static constexpr int orbitParentsPerDraw=32;
+    struct OrbitPathVertex {glm::vec3 high, low;float parentSlot;};
+    struct OrbitPathRange {int parent, first, count;};
+    std::vector<OrbitPathRange> orbitPathRanges;
+    size_t orbitPathBuilds=0;
     std::vector<glm::dvec3> cachedAsteroids;
     size_t drawnAsteroidMarkers=0;
     double cachedAsteroidTime = std::numeric_limits<double>::quiet_NaN();
@@ -254,6 +264,7 @@ class StarSystem
     unsigned int program = 0;
     unsigned int sphereVao = 0, sphereBuffer = 0;
     unsigned int lineVao = 0, lineBuffer = 0;
+    unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
     unsigned int patchVao = 0, patchBuffer = 0;
     int sphereCount = 0, patchCount = 0;
     glm::dvec3 patchDirection = glm::dvec3(0);

@@ -1131,14 +1131,46 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glGetIntegerv(GL_VIEWPORT, viewport);
     if (viewport[2] <= 0 || viewport[3] <= 0)
         return;
+    glm::ivec4 region(0,0,viewport[2],viewport[3]);
     if(glm::length(center-camera)>radius*2) {
-        const auto clip=viewProjection*glm::vec4(glm::vec3(center),1);
-        if(clip.w<=0)return;
-        const float projectionScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
-        const float screenRadius=static_cast<float>(radius*1.10*projectionScale/clip.w);
-        if(screenRadius*viewport[3]*.5f<1.0f)return;
-        const auto ndc=glm::vec2(clip)/clip.w;
-        if(std::abs(ndc.x)>1+screenRadius || std::abs(ndc.y)>1+screenRadius)return;
+        const glm::dmat4 vp(viewProjection);
+        const auto clip=vp*glm::dvec4(center,1);
+        const double shellRadius=radius*1.15;
+        const glm::dvec3 rowW(vp[0][3],vp[1][3],vp[2][3]);
+        const double extentW=shellRadius*glm::length(rowW);
+        if(clip.w+extentW<=0)return;
+        if(clip.w>extentW){
+            const glm::dvec2 ndc=glm::dvec2(clip)/clip.w;
+            glm::dvec2 extent;
+            for(int axis=0;axis<2;++axis){
+                const glm::dvec3 row(vp[0][axis],vp[1][axis],vp[2][axis]);
+                extent[axis]=shellRadius*glm::length(row-ndc[axis]*rowW)/(clip.w-extentW);
+            }
+            if(glm::any(glm::greaterThan(glm::abs(ndc)-extent,glm::dvec2(1))))return;
+            const glm::dvec2 size(viewport[2],viewport[3]);
+            if(std::max(extent.x*size.x,extent.y*size.y)<2.0)return;
+            if(!reflectOcean && !captureDiskForeground && depthBelowWater<=0){
+                const auto lo=glm::floor((ndc-extent)*size*.5+size*.5)-2.0;
+                const auto hi=glm::ceil((ndc+extent)*size*.5+size*.5)+2.0;
+                const glm::ivec2 start(glm::clamp(lo,glm::dvec2(0),size)),end(glm::clamp(hi,glm::dvec2(0),size));
+                region=glm::ivec4(start,end-start);
+            }
+        }
+    }
+    GLint target=0,attachedDepth=0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING,&target);
+    if(target && viewport[0]==0 && viewport[1]==0){
+        GLint type=0;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+        if(type==GL_TEXTURE){
+            glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&attachedDepth);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D,attachedDepth);
+            GLint w=0,h=0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
+            if(w!=viewport[2] || h!=viewport[3])attachedDepth=0;
+        }
     }
     auto& [sceneTexture,depthTexture,textureWidth,textureHeight]=reflectionCapture?reflectionCopy:cameraCopy;
     if(!sceneTexture){glGenTextures(1,&sceneTexture);glGenTextures(1,&depthTexture);}
@@ -1161,10 +1193,19 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindTexture(GL_TEXTURE_2D, sceneTexture);
     }
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], textureWidth, textureHeight);
+    const auto copyRegion=[](const glm::ivec4& rect,const int* vp){
+        glCopyTexSubImage2D(GL_TEXTURE_2D,0,rect.x,rect.y,vp[0]+rect.x,vp[1]+rect.y,rect.z,rect.w);
+    };
+    copyRegion(region,viewport);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, depthTexture);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], textureWidth, textureHeight);
+    glBindTexture(GL_TEXTURE_2D,attachedDepth?attachedDepth:depthTexture);
+    if(!attachedDepth){
+#ifdef RENDER_ENGINE_DX12
+        copyRegion(glm::ivec4(0,0,textureWidth,textureHeight),viewport);
+#else
+        copyRegion(region,viewport);
+#endif
+    }
     const bool earth=scattering==Scattering::Earth || scattering==Scattering::DetailedEarth;
     GLint previousColumns=0;
     if(earth){
@@ -1256,8 +1297,26 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     const bool blending=glIsEnabled(GL_BLEND);glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
+    if(attachedDepth)glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glBindVertexArray(vao);
+    const bool bounded=region.z!=viewport[2] || region.w!=viewport[3];
+    const bool scissor=bounded && glIsEnabled(GL_SCISSOR_TEST);
+    int previousScissor[4];
+    if(bounded){
+        glm::ivec2 lo(viewport[0]+region.x,viewport[1]+region.y),hi=lo+glm::ivec2(region.z,region.w);
+        if(scissor){
+            glGetIntegerv(GL_SCISSOR_BOX,previousScissor);
+            lo=glm::max(lo,glm::ivec2(previousScissor[0],previousScissor[1]));
+            hi=glm::min(hi,glm::ivec2(previousScissor[0]+previousScissor[2],previousScissor[1]+previousScissor[3]));
+        }else glEnable(GL_SCISSOR_TEST);
+        const auto size=glm::max(glm::ivec2(0),hi-lo);
+        glScissor(lo.x,lo.y,size.x,size.y);
+    }
     if(renderAir)glDrawArrays(GL_TRIANGLES, 0, 3);
+    if(bounded){
+        if(scissor)glScissor(previousScissor[0],previousScissor[1],previousScissor[2],previousScissor[3]);
+        else glDisable(GL_SCISSOR_TEST);
+    }
     if(captureDiskForeground){
         const int nextIndex=diskForegroundIndex==0?1:0;
         auto& layer=diskForeground[nextIndex];
@@ -1273,8 +1332,6 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         }
         glBindTexture(GL_TEXTURE_2D,DiskForegroundTexture());
-        GLint target=0;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING,&target);
         glBindFramebuffer(GL_FRAMEBUFFER,diskForegroundFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,layer.texture,0);
         glUniform1i(glGetUniformLocation(program,"previousDiskForeground"),2);
@@ -1295,6 +1352,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glDrawArrays(GL_TRIANGLES,0,3);
     }
     glBindVertexArray(0);
+    if(attachedDepth)glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,attachedDepth,0);
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);

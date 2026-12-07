@@ -164,7 +164,7 @@ private:
     unsigned reflectionSkyTexture=0;
 #endif
     bool idleFrame = false;
-    std::array<double,24> lastSceneSignature = {};
+    std::array<double,25> lastSceneSignature = {};
     NavigationCatalog navigationCatalog;
     NavigationPanel navigationPanel;
     NavigationEntry navigationScope,navigationSelection;
