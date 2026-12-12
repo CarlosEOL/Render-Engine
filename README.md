@@ -32,6 +32,8 @@ On supported hardware, DX12 offers optional hardware ray tracing for reflections
 
 ![Application laboratory menu](assets/screenshots/ui-laboratory-menu.png)
 
+Open **Planetorium** to [choose the Solar System or Gargantua](assets/screenshots/ui-destinations-compact.png).
+
 ![Full native DX12 Gargantua scene](assets/screenshots/dx12-full-gargantua.png)
 
 The renderer includes solar prominences, ocean reflections of stars and clouds, and a turbulent accretion flow for TON 618. Auto Exposure adapts to bright objects in view, while HDR preserves faint sky detail. M31, M33 and the Magellanic Clouds use catalogue positions and angular scales. [Optics, water and quasars](docs/OPTICS_WATER_AND_QUASARS.md)
@@ -82,6 +84,8 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 
 Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
 
+![An astronaut running on Mars](assets/screenshots/astronaut-run.png)
+
 ## Explorer ships
 
 Each player can spawn and pilot **one ship at a time**. Other players can see you board and fly, but they cannot ride as passengers.
@@ -94,6 +98,10 @@ Each player can spawn and pilot **one ship at a time**. Other players can see yo
 6. Press **L** to land. Once grounded, press **U** to power down, leave the seat and open the rear hatch with **F**. You can also open it from the right cockpit display while powered down. Walk down the ramp and press **P** to dismiss the ship.
 
 **E** also operates the hatch and pilot seat by proximity. While flying in inertial mode, **E** rolls the ship.
+
+| Boarding ramp | Cockpit controls |
+| --- | --- |
+| ![Rear hatch open and boarding ramp deployed](assets/screenshots/player-ship-ramp.png) | ![Interactive cockpit displays](assets/screenshots/player-ship-console-controls.png) |
 
 ### Flight controls
 
@@ -168,6 +176,8 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 
 If the next player is in another system, **Ctrl+J** starts a flight there. Press **Ctrl+J** again on arrival to meet them. Use `/tp` for an immediate transfer. Both methods dismiss your ship and leave the other player in place. If they are flying, you arrive outside their ship.
 
+![Two explorers using multiplayer chat on Mars](assets/screenshots/astronaut-multiplayer-chat.png)
+
 ### Steam friends
 
 Steam invites require a Steamworks build and a configured Steam App ID. Set the MSBuild property `SteamworksRoot` to the SDK's `sdk` directory. Launch through Steam with the overlay enabled, choose **Multiplayer → Host Steam friends** or use `--steam-host`, then choose **Invite Steam friends**. Use **Ctrl+J** to meet. Steam-only sessions do not support text chat or slash commands. Standard builds work without Steam.
@@ -226,7 +236,8 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
 - **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns or dismisses your [explorer ship](#explorer-ships). While piloting, **L** starts a landing.
-- **Left-click** with the cursor released selects a planet, star, spacecraft, or black hole. Its name appears in the title. **G / Go to selection** flies to a star system or a planet in another system. The destination loads in the background as the camera accelerates, cruises and slows down. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. Local planet shortcuts and wormhole views retain direct positioning. Free camera control resumes on arrival.
+- **Left-click** with the cursor released to select an object. Click empty space to clear the selection pointer and stop following the object. The camera stays in place.
+- **G / Go to selection** flies to a star system or a planet in another system. The destination loads in the background as the camera accelerates, cruises and slows down. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. Local planet shortcuts and wormhole views retain direct positioning. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
 - **F6 / Photon view** toggles illustrative photon packets. Gold packets originate in the accretion disk, cyan packets originate at the spacecraft, and a green point marks a detector fixed at the camera position when enabled. Fly sideways to inspect the streams. Toggle off and on to reposition the detector. Packet motion pauses with playback.
 

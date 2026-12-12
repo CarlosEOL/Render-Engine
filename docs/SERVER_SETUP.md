@@ -42,3 +42,18 @@ Wait for `Planetorium dedicated server listening on UDP and TCP 27840`. Keep tha
 | Movement works, but chat fails | Chat uses TCP on the same port. Check the host's TCP firewall rule. |
 
 For private invitations through Steam, see [Steam friends](../README.md#steam-friends).
+
+## Check server performance
+
+Run `tests\RunServerPerformanceChecks.cmd` from the repository root on Windows with Visual Studio 2022. It tests idle activity, local TCP chat and a dedicated server with seven clients tracking 168 wildlife sites. The separate simulation check runs 3,000 fixed steps and prints a digest so you can compare wildlife updates across builds with the same compiler.
+
+These are the medians of three paired local runs on the same four CPU cores.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Idle server ticks in 4 seconds | 256 | 2 |
+| Median chat round trip | 16.28 ms | 0.33 ms |
+| 95th percentile chat round trip | 31.78 ms | 1.73 ms |
+| Active server work per second | 27.14 ms | 23.77 ms |
+
+The server now sleeps until a network event or simulation deadline. Idle wakeups dropped by a factor of 128 and active work fell by about 12%. Both builds produced the same digest for 25,200 wildlife updates. Internet latency and rendering performance are outside this test.

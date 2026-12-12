@@ -180,25 +180,26 @@ inline void PaintCanvas(HWND control,HDC dc){
     MapWindowPoints(nullptr,control,reinterpret_cast<POINT*>(&caption),2);
     const int span=std::min<int>(r.right-title.left-title.right,Px(control,360));
     if(span<Px(control,150))return;
-    // Rasterize once. Ellipses are evaluated in a tilted orbital plane,
-    // with their far halves hidden behind the illuminated limb.
-    constexpr int w=720,h=252;
+    // AlphaBlend uses nearest-neighbour stretching. Cache the artwork at
+    // display size so the narrow sides of the tilted orbits stay continuous.
+    const int height=MulDiv(span,252,720);
     struct OrbitArt {
         HBITMAP image=nullptr;
+        int width=0;
         ~OrbitArt(){if(image)DeleteObject(image);}
     };
-    static const OrbitArt art=[]{
+    static OrbitArt art;
+    if(art.width!=span){
         BITMAPINFO info{};
         auto& header=info.bmiHeader;
-        header.biSize=sizeof(header);header.biWidth=w;header.biHeight=-h;
+        header.biSize=sizeof(header);header.biWidth=span;header.biHeight=-height;
         header.biPlanes=1;header.biBitCount=32;header.biCompression=BI_RGB;
         DWORD* bitmap=nullptr;
         const auto image=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&bitmap),nullptr,0);
-        if(!image)return OrbitArt{};
+        if(!image)return;
         const auto unit=[](float x){return std::clamp(x,0.f,1.f);};
         const auto smooth=[&](float x){float t=unit(x);return t*t*(3-2*t);};
-        for(int j=0;j<h;++j)for(int i=0;i<w;++i){
-            const float x=i-w*.52f,y=j-h*.5f;
+        const auto intensity=[&](float x,float y){
             const float u=.986f*x-.167f*y,v=.167f*x+.986f*y;
             const float d=std::sqrt(x*x+y*y),ring=std::sqrt(u*u+12*v*v);
             const float limb=std::abs(d-79.f);
@@ -216,16 +217,29 @@ inline void PaintCanvas(HWND control,HDC dc){
                 const float s=a*a+b*b;
                 glow+=1.35f*unit((34.f-s)*.1f)+.65f*smooth(1.f-s/1849.f)/(1.f+.014f*s);
             }
+            return glow;
+        };
+        const float dx=720.f/span,dy=252.f/height;
+        const int samples=std::clamp(int(std::ceil(dx*1.5f)),2,6);
+        for(int j=0;j<height;++j)for(int i=0;i<span;++i){
+            float glow=0;
+            for(int sy=0;sy<samples;++sy)for(int sx=0;sx<samples;++sx){
+                glow+=intensity((i+(sx+.5f)/samples)*dx-720.f*.52f,
+                                (j+(sy+.5f)/samples)*dy-126.f);
+            }
+            glow/=samples*samples;
             // Premultiplied BGRA. Empty pixels contribute nothing to the canvas.
             const DWORD alpha=std::min(255,int(239*glow));
-            bitmap[j*w+i]=(alpha<<24)|RGB(alpha,std::min(255,int(223*glow)),std::min(255,int(126*glow)));
+            bitmap[j*span+i]=(alpha<<24)|RGB(alpha,std::min(255,int(223*glow)),std::min(255,int(126*glow)));
         }
-        return OrbitArt{image};
-    }();
-    if(!art.image)return;
+        if(art.image)DeleteObject(art.image);
+        art.image=image;
+        art.width=span;
+    }
     const auto source=CreateCompatibleDC(dc);
+    if(!source)return;
     const auto previous=SelectObject(source,art.image);
-    AlphaBlend(dc,r.right-title.left-span,caption.top,span,MulDiv(span,h,w),source,0,0,w,h,
+    AlphaBlend(dc,r.right-title.left-span,caption.top,span,height,source,0,0,span,height,
         BLENDFUNCTION{AC_SRC_OVER,0,255,AC_SRC_ALPHA});
     SelectObject(source,previous);
     DeleteDC(source);
