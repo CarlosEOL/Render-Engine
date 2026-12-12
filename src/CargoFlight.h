@@ -1,0 +1,130 @@
+#pragma once
+#include "CargoDeck.h"
+#include "CargoGravity.h"
+#include <algorithm>
+#include <array>
+
+namespace CargoFlight {
+using Ship=Multiplayer::ShipState;
+using V=glm::dvec3;
+using Axes=glm::dmat3;
+constexpr unsigned none=Multiplayer::MaxShips;
+constexpr double gear=2.25;
+
+// Local centre and half-extents of the landing footprint, including
+// Solenne's outboard engines and the projecting collector booms.
+struct Envelope {double z,width,length;};
+inline constexpr Envelope Dimensions(bool fighter,unsigned variant){
+    if(fighter)return {1.60,8.25,8.12};
+    if(variant==1 || variant==2)return {0.,9.25,6.8};
+    if(variant==4)return {2.1,7.85,8.90};
+    if(variant==3)return {1.25,6.95,6.90};
+    return {.28,6.95,6.80};
+}
+
+struct Mount {
+    unsigned parent=none;
+    unsigned generation=0;
+    V offset{};
+    Axes rotation{1};
+    bool released=false;
+    VehiclePhysics::DeckMotion motion{};
+};
+
+// Feed the same local transform to the parked ship simulator and a pilot
+// who boards that ship. Avoid reintegrating its motion while in transit.
+struct Bindings {
+    std::array<Mount,none> mounting{};
+    bool Linked(unsigned a,unsigned b) const {
+        return a<none && b<none && (mounting[a].parent==b || mounting[b].parent==a);
+    }
+    void Remove(unsigned id){
+        if(id>=none)return;
+        mounting[id]={};
+        for(auto& mount:mounting)if(mount.parent==id){
+            mount={};
+            mount.released=true;
+        }
+    }
+    bool Advance(Ship& ship,const Ship& carrier,double dt){
+        auto& mount=mounting[ship.owner];
+        if(carrier.gravity && !mount.motion.loose)return true;
+        VehiclePhysics::Condition condition;
+        condition.Restore(ship.health,ship.wear);
+        const auto shape=Dimensions(ship.fighter!=0,ship.variant);
+        const V half(shape.width,gear,shape.length);
+        const V centre(0,0,shape.z);
+        const bool inside=CargoGravity::Step(mount.offset,mount.rotation,mount.motion,
+            half,centre,condition,carrier,dt);
+        ship.health=float(condition.Health());ship.wear=float(condition.wear);
+        if(!inside){
+            Place(ship,carrier);
+            mount={};
+            ship.grounded=0;
+        }
+        return inside;
+    }
+    void Place(Ship& ship,const Ship& carrier) const {
+        const auto& mount=mounting[ship.owner];
+        const Axes axes(carrier.axes);
+        const V offset=axes*mount.offset;
+        ship.body=carrier.body;ship.system=carrier.system;
+        ship.position=carrier.position+offset;
+        ship.axes=glm::mat3(axes*mount.rotation);
+        ship.velocity=carrier.velocity+glm::cross(carrier.angularVelocity,offset)+axes*mount.motion.velocity;
+        ship.angularVelocity=carrier.angularVelocity+axes*mount.motion.spin;ship.grounded=1;
+        ship.throttle=0;ship.thrust={};
+        ship.rampFoot=float(CargoDeck::Level(mount.offset)-mount.offset.y);
+    }
+};
+
+// Project the planform of the small craft into the carrier frame. The bow
+// is longer than the tail on a Vesper, so offset the centre accordingly.
+struct Footprint {
+    V center,x,z;
+    double w,h;
+    Footprint(V origin,const Axes& axes,bool fighter,unsigned variant=0):x(axes[0]),z(axes[2]){
+        const auto shape=Dimensions(fighter,variant);
+        center=origin+z*shape.z;
+        w=shape.width;h=shape.length;
+    }
+    double Radius(V axis)const{return w*std::abs(glm::dot(axis,x))+h*std::abs(glm::dot(axis,z));}
+    bool Overlap(const Footprint& other)const{
+        const V delta=other.center-center;
+        if(std::abs(glm::dot(delta,glm::cross(z,x)))>4.9)return false;
+        for(auto axis:{x,z,other.x,other.z})
+            if(std::abs(glm::dot(delta,axis))>Radius(axis)+other.Radius(axis)+.16)return false;
+        return true;
+    }
+    bool Fits() const {
+        const double length=Radius({0,0,1});
+        return std::abs(center.x)+Radius({1,0,0})<=CargoDeck::halfWidth &&
+               center.z-length>=CargoDeck::rear && center.z+length<=CargoDeck::front;
+    }
+    bool Blocked(bool open)const{
+        const double fore=center.z+Radius({0,0,1}),aft=2*center.z-fore;
+        const double out=std::abs(center.x)+Radius({1,0,0}),in=2*std::abs(center.x)-out;
+        if(aft>7. || fore<CargoDeck::rear-CargoDeck::rampLength)return false;
+        if(aft>CargoDeck::front)return in<7.;
+        if(in>32.)return false;
+        if(fore>=CargoDeck::rear){
+            if(fore>CargoDeck::front || out>CargoDeck::halfWidth)return true;
+            if(!open && aft<CargoDeck::rear)return true;
+        }
+        return open && aft<CargoDeck::rear && out>CargoDeck::rampWidth*.5 && in<CargoDeck::rampWidth*.5;
+    }
+};
+
+inline bool Latch(const Ship& s,const Ship& carrier,Mount& mount,unsigned generation){
+    if(s.carrier || !s.grounded || !carrier.carrier || !carrier.health ||
+       s.body!=carrier.body || s.system!=carrier.system || s.owner==carrier.owner)return false;
+    const auto inverse=glm::transpose(Axes(carrier.axes));
+    auto p=inverse*(s.position-carrier.position);
+    auto attitude=inverse*Axes(s.axes);
+    if(std::abs(p.y-CargoDeck::floor-gear)>.24 || attitude[1].y<.98 ||
+       !Footprint(p,attitude,s.fighter!=0,s.variant).Fits())return false;
+    p.y=CargoDeck::floor+gear;
+    mount={carrier.owner,generation,p,attitude};
+    return true;
+}
+}

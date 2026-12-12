@@ -1,4 +1,5 @@
 #include "SaturnRings.h"
+#include "SurfaceMaterial.h"
 #include "AssetManager.h"
 #include "Astronomy.h"
 #include "glad/glad.h"
@@ -118,7 +119,7 @@ void main(){
 }
 )";
   const std::string fragment =
-      std::string("#version 330 core\n") + ShaderFunctions() + R"(
+      std::string("#version 330 core\n") + ShaderFunctions() + SurfaceMaterial::GLSL + R"(
 in vec3 localKm,relativePosition,rockNormal;
 in float variation;
 uniform mat3 orientation;
@@ -142,8 +143,11 @@ void main(){
     vec3 view=normalize(-relativePosition);
     if(particles){
         if(length(relativePosition)*149597870700.0>650.0 || variation>min(1.0,tau))discard;
-        float diffuse=max(0.0,dot(normalize(rockNormal),sunlight));
-        color=vec4(tint*(.7+.5*variation)*(diffuse*shadow+.015),1);
+        vec3 n=normalize(rockNormal);
+        vec3 ice=tint*(.7+.5*variation);
+        float rough=mix(.54,.87,variation);
+        color=vec4(pbrDirect(ice,rough,0.,.018,n,view,sunlight)*shadow
+            +.015*pbrAmbient(ice,rough,0.,.018,n,view),1);
     }else{
         float emissionAngle=dot(rockNormal,view);
         float mu=max(.008,abs(emissionAngle)),muSun=max(.001,abs(light.y));

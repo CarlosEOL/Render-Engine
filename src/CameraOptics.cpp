@@ -1,4 +1,5 @@
 #include "CameraOptics.h"
+#include "SurfaceMaterial.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -71,8 +72,7 @@ void main() {
     gl_Position = vec4(screenPosition, 0, 1);
 }
 )";
-    const char* flashlightFragment=R"(
-#version 330 core
+    const std::string flashlightFragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec2 screenPosition;
 uniform sampler2D scene, sceneDepth;
 uniform mat4 projection, inverseViewProjection;
@@ -255,7 +255,8 @@ void main(){
             vec3 transmission=wet?exp(-extinction*(distanceToHit+lampDistance)):vec3(1);
             if(cosine>.0){
                 float visibility=flashlightVisibility(position,normal,lampPosition,lampDistance,extent);
-                light+=lampColor*reflectance*transmission*(scenePerLux*.318309886*illuminance*cosine*visibility);
+                vec3 response=pbrDirect(reflectance,wet?.56:.78,0.,wet?.008:.035,normal,-ray,-lightDirection);
+                light+=lampColor*response*transmission*(scenePerLux*.318309886*illuminance*visibility);
             }
         }
         if(wet){
@@ -282,7 +283,7 @@ void main(){
     result=vec4(min(source.rgb+light,vec3(65000.0)),source.a);
 }
 )";
-    flashlightProgram=compileShaderProgram(vertex,flashlightFragment);
+    flashlightProgram=compileShaderProgram(vertex,flashlightFragment.c_str());
     GLint flashlightLinked=0;
     glGetProgramiv(flashlightProgram,GL_LINK_STATUS,&flashlightLinked);
     if(!flashlightLinked){Release();return false;}
@@ -367,12 +368,9 @@ uniform float marineMetering;
 uniform bool referenceGlare;
 uniform float flareStrength;
 uniform int profile;
-uniform int distortionModel;
-uniform vec3 distortion;
 uniform vec3 redTca;
 uniform vec3 blueTca;
 uniform vec3 vignetting;
-uniform vec2 sensorScale;
 uniform vec2 captureSlope;
 uniform float exposureGain;
 uniform float diffractionSigma;
@@ -418,24 +416,7 @@ float undoTca(float distorted, vec3 terms) {
     return radius;
 }
 
-float undoDistortion(float distorted) {
-    if(distortionModel==0)return distorted;
-    float radius = distorted;
-    for (int i = 0; i < 8; ++i) {
-        float value = radius;
-        float derivative = 1.0;
-        if (distortionModel == 1) {
-            value = radius * (1.0 - distortion.x + distortion.x * radius * radius);
-            derivative = 1.0 - distortion.x + 3.0 * distortion.x * radius * radius;
-        } else if (distortionModel == 2) {
-            float d = 1.0 - distortion.x - distortion.y - distortion.z;
-            value = radius * (((distortion.x * radius + distortion.y) * radius + distortion.z) * radius + d);
-            derivative = ((4.0 * distortion.x * radius + 3.0 * distortion.y) * radius + 2.0 * distortion.z) * radius + d;
-        }
-        radius -= (value - distorted) / derivative;
-    }
-    return radius;
-}
+)"+LensCalibration::inverseDistortionGLSL+R"(
 
 void main() {
     float radiusSquared = dot(screenPosition, screenPosition);

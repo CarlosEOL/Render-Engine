@@ -42,6 +42,8 @@ private:
     mutable unsigned earthSunColumns=0;
     mutable unsigned shaftTexture=0;
     unsigned shaftFramebuffer=0;
+    mutable unsigned weatherTexture=0;
+    unsigned weatherFramebuffer=0;
     unsigned int diskForegroundFramebuffer=0;
     struct ForegroundLayer {
         unsigned int texture=0;

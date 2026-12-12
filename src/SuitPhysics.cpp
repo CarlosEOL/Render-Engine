@@ -165,7 +165,8 @@ void SuitPhysics::Jump(){
     if(initialized && !airborne && (feet[0].planted || feet[1].planted))jumpRequested=true;
 }
 
-vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g,float immersion,const Floor& floor){
+vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g,float immersion,const Floor& floor,
+                          bool firstPerson,float elevation){
     if(!initialized || (!airborne && !feet[0].planted && !feet[1].planted && immersion<.99f)){
         if(!initialized)heading=forward;
         for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*(i?-.16f:.16f),heading,floor);
@@ -183,7 +184,7 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     const float gravityScale=glm::clamp(std::sqrt(g/9.81f),.53f,1.16f);
     for(int n=0;n<steps && dt>0;++n){
         const vec2 before=velocity;
-        Integrate(h,desired,run,g,immersion,local);
+        Integrate(h,desired,run,g,immersion,local,forward,firstPerson,elevation);
         const vec2 delta=velocity*h;
         travel+=delta;
         // The origin follows the player. Stance contacts stay fixed in the
@@ -220,19 +221,48 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     return travel;
 }
 
-void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,const Floor& floor){
+void SuitPhysics::FaceView(float dt,vec2 forward,float elevation,bool moving){
+    auto yaw=[&](){return std::atan2(glm::dot(Side(heading),forward),glm::dot(heading,forward));};
+    const float angle=std::abs(yaw());
+    // Hysteresis lets a committed turn finish without shuffling at the
+    // threshold. Keep a little independent head travel after the pivot.
+    if(angle>glm::radians(50.f))pivoting=true;
+    if(angle<glm::radians(9.f))pivoting=false;
+    if(pivoting || moving){
+        const float rate=std::min(glm::radians(280.f),angle*(moving?10.f:7.f));
+        heading=Turn(heading,forward,rate*dt);
+        if(!airborne && swing>=0)heading=Turn(feet[next].forward,heading,.95f);
+    }
+    // The first few degrees belong to the neck. The chest follows the
+    // remaining angle with damped yaw and a smaller forward/back lean.
+    const float residual=yaw();
+    const float twistTarget=glm::clamp(residual*.42f,-.40f,.40f)
+        *glm::smoothstep(glm::radians(12.f),glm::radians(42.f),std::abs(residual));
+    lookYaw.Drive(twistTarget,0,19,dt);
+    lookPitch.Drive(-.22f*elevation*glm::smoothstep(.32f,1.f,std::abs(elevation)),0,14,dt);
+}
+
+void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,const Floor& floor,
+                            vec2 forward,bool firstPerson,float elevation){
     const float scale=glm::clamp(std::sqrt(g/9.81f),.53f,1.16f);
     float speed=glm::mix((run?4.3f:1.55f)*scale,run?2.15f:1.15f,water);
     vec2 change=desired*speed-velocity;
     float traction=glm::mix((airborne?.14f:1.35f)*g,5.f,water);
     float response=1-std::exp(-dt*glm::mix(14.f,4.4f,water));
     velocity+=change*std::min(response,traction*dt/std::max(.0001f,glm::length(change)));
-    // Face the actual stride while braking. A reversal of the controls
-    // must not twist the hips through a planted leg, especially in low g.
-    if(glm::length(desired)>.001f){
-        vec2 aim=glm::length(velocity)>.18f?glm::normalize(velocity):desired;
-        heading=Turn(heading,aim,dt*8.f);
-        if(!airborne && swing>=0)heading=Turn(feet[next].forward,heading,.95f);
+    const bool moving=glm::length(desired)>.001f;
+    if(firstPerson){
+        FaceView(dt,forward,elevation,moving);
+    }else{
+        pivoting=false;
+        lookYaw.Drive(0,0,19,dt);
+        lookPitch.Drive(0,0,14,dt);
+        // In chase view the direction of travel controls the hips.
+        if(moving){
+            vec2 aim=glm::length(velocity)>.18f?glm::normalize(velocity):desired;
+            heading=Turn(heading,aim,dt*8.f);
+            if(!airborne && swing>=0)heading=Turn(feet[next].forward,heading,.95f);
+        }
     }
     if(glm::length(velocity)<.004f)velocity=vec2(0);
     else if(water<.95f){
@@ -324,7 +354,7 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
     // the stance leg is stretched across the path of the swinging foot.
     const float alignment=glm::dot(heading,velocity)/std::max(.01f,speed);
     const float turn=glm::smoothstep(.05f,.55f,speed)*(1-glm::smoothstep(.35f,.98f,alignment));
-    const float stepTime=glm::mix(std::min(period,stepLength/std::max(.1f,speed)),.145f,turn);
+    const float stepTime=glm::mix(std::min(pivoting?.20f:period,stepLength/std::max(.1f,speed)),.145f,turn);
     if(swing<0){
         auto misplaced=[&](int i){
             return !feet[i].planted || glm::length(feet[i].offset-home(i))>.065f ||
@@ -416,7 +446,7 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
 
 mat4 SuitPhysics::BodyAxes(float weight) const {
     mat4 axes(glm::mat3(Horizontal(Side(heading)),up,Horizontal(heading)));
-    axes=glm::rotate(axes,twist.angle*weight,up);
+    axes=glm::rotate(axes,twist.angle*weight+lookYaw.angle,up);
     return glm::rotate(axes,roll.angle*weight,{0,0,1});
 }
 
@@ -466,11 +496,22 @@ void SuitPhysics::Balance(float dt,float gravity,vec2 acceleration,float run,flo
     }
 }
 
+void SuitPhysics::AimHead(Pose& pose,vec3 look){
+    // Pose coordinates are Y-up in both the planet tangent and ship frame.
+    // Rotate about the animated neck so camera, helmet lamps and peers agree.
+    auto& head=pose[AstronautMesh::Head];
+    constexpr vec3 neck(0,1.59f,0);
+    const vec3 pivot(head*glm::vec4(neck,1));
+    const vec3 front=UnitOr(look,{0,0,1});
+    const vec3 side=UnitOr(glm::cross(up,front),{1,0,0});
+    head=Shift(pivot)*mat4(glm::mat3(side,glm::cross(front,side),front))*Shift(-neck);
+}
+
 SuitPhysics::Pose SuitPhysics::Bones(float swim,float phase,float effort,float divePitch) const {
     using namespace AstronautMesh;
     Pose pose;
     const vec3 x=Horizontal(Side(heading));
-    const float lean=glm::mix(pitch.angle,.86f+.26f*effort+divePitch,swim);
+    const float lean=glm::mix(pitch.angle+lookPitch.angle,.86f+.26f*effort+divePitch,swim);
     auto axes=BodyAxes(1-swim);
     const mat4 root=glm::rotate(axes,lean,{1,0,0})*Shift({0,-.91f,0});
     pose[Body]=root;

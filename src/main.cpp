@@ -20,6 +20,14 @@ int RunEngine(int argc,char** argv) {
         return 0;
     }
     if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
+    Multiplayer::Session::SetFtlBodyCheck([](int id,int body){
+        // The host validates generated destinations against the same deterministic catalogue.
+        auto model=std::make_unique<StarSystem>();
+        try{model->Generate(id,{});}
+        catch(const std::exception&){return false;}
+        const auto& planets=model->Planets();
+        return body>=0 && body<int(planets.size()) && !planets[body].gas && !planets[body].wormhole;
+    });
     if(option=="--server")return Multiplayer::Session::Server(argc,argv);
     if(option=="--multiplayer-check")return Multiplayer::Session::Check();
 
@@ -37,6 +45,7 @@ int RunEngine(int argc,char** argv) {
         {"--precipitation-check",Check::Precipitation},
         {"--shoreline-check",Check::Shoreline},
         {"--city-check",Check::City},
+        {"--explorer-check",Check::Explorer},
         {"--earth-atmosphere-check",Check::EarthAtmosphere},
         {"--exposure-check",Check::Exposure},
         {"--planet-check",Check::Planet},

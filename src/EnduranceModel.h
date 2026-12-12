@@ -8,7 +8,7 @@
 // Original procedural interpretation of the twelve-module Endurance silhouette.
 // The Sketchfab reference is viewed, not imported. Coordinates are physical metres.
 namespace EnduranceModel {
-struct Vertex { glm::vec3 position,color; glm::vec2 roughnessVisibility; };
+struct Vertex { glm::vec3 position,color,roughnessVisibilityMetallic; };
 inline constexpr float moduleRadiusMetres=25.f;
 inline constexpr int accessModule=11;
 inline constexpr glm::vec3 accessHatch(-4.58f,1.65f,4.255f);
@@ -21,11 +21,13 @@ inline std::vector<Vertex> Build(bool detailed=true){
     std::vector<Vertex> vertices;vertices.reserve(detailed?40000:5000);
     struct Finish {
         glm::vec3 tint;
-        float roughness;
-        Finish operator*(float scale) const {return {tint*scale,roughness};}
+        float roughness,metallic=0;
+        Finish operator*(float scale) const {return {tint*scale,roughness,metallic};}
     };
-    const Finish hull{{.77f,.79f,.78f},.62f},frame{{.25f,.28f,.29f},.48f},panel{{.045f,.061f,.069f},.82f};
-    const Finish foil{{.54f,.40f,.19f},.31f},trim{{.50f,.53f,.52f},.36f},black{{.017f,.022f,.025f},.91f};
+    // The hull and radiators are painted. Exposed alloy and foil use their
+    // linear tint as the colour of specular reflection.
+    const Finish hull{{.77f,.79f,.78f},.62f},frame{{.36f,.40f,.42f},.48f,1.f},panel{{.045f,.061f,.069f},.82f};
+    const Finish foil{{.90f,.64f,.23f},.31f,1.f},trim{{.65f,.68f,.68f},.36f,1.f},black{{.017f,.022f,.025f},.91f};
     const Finish glass{{.035f,.095f,.14f},.13f};
     glm::vec3 origin(0),x(1,0,0),y(0,1,0),z(0,0,1);
     const auto transform=[&](const glm::vec3& p){return origin+x*p.x+y*p.y+z*p.z;};
@@ -48,7 +50,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
         return 1.f-.61f*collar-.4f*gap;
     };
     const auto triangle=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,const Finish& color){
-        for(const auto& p:{a,b,c})vertices.push_back({transform(p),color.tint,{color.roughness,visibility(p)}});
+        for(const auto& p:{a,b,c})vertices.push_back({transform(p),color.tint,{color.roughness,visibility(p),color.metallic}});
     };
     const auto quad=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 d,const Finish& color){
         triangle(a,b,c,color);triangle(a,c,d,color);

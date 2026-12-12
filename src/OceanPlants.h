@@ -1,7 +1,9 @@
 #pragma once
 
 #include "PlanetVegetation.h"
+#include "SurfaceMaterial.h"
 #include "WildlifeContacts.h"
+#include <string>
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -46,7 +48,7 @@ void main(){
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
-        const char* fragment=R"(#version 330 core
+        const auto fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec3 relativeMetres,leafNormal,leafColor;
 in vec2 leafUv;
 uniform vec3 lightDirection;
@@ -55,19 +57,21 @@ uniform bool rock;
 out vec4 result;
 void main(){
     vec3 normal=normalize(leafNormal)*(gl_FrontFacing?1.0:-1.0);
+    vec3 view=normalize(-relativeMetres);
     float incidence=dot(normal,lightDirection);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
     if(rock){
         float grain=sin(leafUv.x*51.0+cos(leafUv.y*29.0))*sin(leafUv.y*77.0-leafUv.x*34.0);
         float detail=1.0-smoothstep(.014,.058,max(fwidth(leafUv.x),fwidth(leafUv.y)));
         float contact=mix(.41,1.0,smoothstep(-.08,.53,leafUv.y));
-        vec3 stoneLight=vec3(.033,.048,.054)+daylight*
-            (vec3(.12,.19,.23)+max(0.0,incidence)*vec3(.67,.70,.66));
-        result=vec4(leafColor*stoneLight*contact*(1.0+.11*grain*detail),0);
+        vec3 stone=leafColor*(1.0+.11*grain*detail);
+        float roughness=.79-.09*grain*detail;
+        vec3 indirect=pbrAmbient(stone,roughness,0.,.014,normal,view);
+        vec3 direct=pbrDirect(stone,roughness,0.,.014,normal,view,lightDirection);
+        vec3 fill=vec3(.033,.048,.054)+daylight*vec3(.12,.19,.23);
+        result=vec4(indirect*fill*contact+daylight*direct*vec3(.67,.70,.66),0);
         return;
     }
-    vec3 light=vec3(.044,.060,.075)+daylight*(vec3(.21,.28,.33)+max(incidence,0.0)*vec3(.66,.70,.65));
-    light+=daylight*max(-incidence,0.0)*vec3(.30,.42,.20);
     float edge=abs(leafUv.x);
     float detail=1.0-smoothstep(.18,.65,max(fwidth(leafUv.x),fwidth(leafUv.y)*16.0));
     float vein=(1.0-smoothstep(.04,.17,edge))*(1.0-.55*leafUv.y);
@@ -75,14 +79,20 @@ void main(){
     float wear=.27*smoothstep(.72,1.0,leafUv.y)+.14*smoothstep(.72,1.0,edge);
     vec3 pigment=mix(leafColor,leafColor*vec3(1.18,.67,.54)+vec3(.018,.007,0),wear);
     pigment*=.94+detail*(.12*vein+.085*mottling);
-    float rim=1.-abs(dot(normal,normalize(relativeMetres)));
+    float rim=1.-abs(dot(normal,view));
     float tip=smoothstep(.23,.98,leafUv.y);
     vec3 transmitted=daylight*(.18+.82*tip)*(.25+.75*max(-incidence,0.))*
         (vec3(.082,.17,.046)+vec3(.035,.13,.072)*rim*rim);
-    result=vec4(pigment*light*vec3(1.25,1.38,1.07)+transmitted,0);
+    pigment*=vec3(1.25,1.38,1.07);
+    float roughness=.43+.39*wear-.06*vein*detail;
+    vec3 ambient=vec3(.044,.060,.075)+daylight*vec3(.21,.28,.33);
+    vec3 light=ambient*pbrAmbient(pigment,roughness,0.,.015,normal,view);
+    light+=daylight*vec3(.66,.70,.65)*pbrDirect(pigment,roughness,0.,.015,normal,view,lightDirection);
+    light+=daylight*pigment*max(-incidence,0.0)*vec3(.30,.42,.20);
+    result=vec4(light+transmitted,0);
 }
 )";
-        program=compileShaderProgram(vertex,fragment);
+        program=compileShaderProgram(vertex,fragment.c_str());
         GLint linked=0;
         glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
@@ -170,8 +180,10 @@ void main(){
             glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
             constexpr glm::vec3 pigments[]={{.083f,.171f,.062f},{.203f,.125f,.048f},{.217f,.147f,.054f},{.26f,.25f,.22f}};
-            NativeDX12::SetRayMaterial({NativeDX12::RayKind::Submerged,NativeDX12::RaySpace::RelativeMetres,
-                pigments[kind],0.02f});
+            NativeDX12::RayMaterial finish{NativeDX12::RayKind::Submerged,NativeDX12::RaySpace::RelativeMetres,
+                pigments[kind],0.02f};
+            finish.roughness=kind==rockKind?.79f:.46f;
+            NativeDX12::SetRayMaterial(finish);
 #endif
             glDrawArraysInstanced(GL_TRIANGLES,first[kind],count[kind],static_cast<GLsizei>(batch.size()));
             if(kind==rockKind)drawnRocks+=batch.size();

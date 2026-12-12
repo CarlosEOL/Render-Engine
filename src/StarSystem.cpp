@@ -1,4 +1,5 @@
 #include "StarSystem.h"
+#include "SurfaceMaterial.h"
 #include "SurfaceCollision.h"
 #include "Astronaut.h"
 #include "CameraMotion.h"
@@ -443,7 +444,7 @@ PlanetAudio::Environment StarSystem::LocalAudio(double seconds,const glm::vec3& 
         const glm::vec3& listenerVelocity) const {
     using PlanetAudio::Terrain;
     using Astronomy::metresPerAu;
-    if(IsCore())return {};
+    if(IsCore() || !InDetailRange())return {};
     const auto immersion=WaterAtCamera(seconds);
     for(int planet=0;planet<static_cast<int>(planets.size());++planet){
         const auto& body=planets[planet];
@@ -826,7 +827,7 @@ void StarSystem::ToggleLanding(double seconds, glm::vec3 &front, glm::vec3 &up)
         return;
     landedPlanet = selected;
     landed = true;
-    following = false;
+    following = followingRotation = false;
     const auto centre=Position(landedPlanet,seconds);
     const auto rotation=RotationDouble(landedPlanet,seconds);
     landing.Set(rotation,camera-centre,front);
@@ -850,6 +851,15 @@ void StarSystem::ToggleFollow(double seconds)
     followingRotation=false;
     landed = false;
     lastFollowPosition = Position(selected, seconds);
+}
+
+bool StarSystem::FollowArrival(int planet,double seconds){
+    // An empty click or a different selection during flight cancels tracking.
+    // Underwater destinations already use the surface anchor.
+    if(landed || planet<0 || planet!=selected || planet>=int(planets.size()) ||
+       planets[planet].gas || planets[planet].wormhole)return false;
+    if(!following || !followingRotation)ToggleRotationFollow(seconds);
+    return true;
 }
 
 void StarSystem::ToggleRotationFollow(double seconds) {
@@ -917,7 +927,7 @@ double StarSystem::ObserverClockRate(double seconds) const {
 float StarSystem::AtmosphereMeteringWeight(double seconds) const
 {
     constexpr int earth = 2;
-    if (!solarSystem || planets.size() <= earth || DepthBelowWater() > 0) return 0;
+    if (!solarSystem || planets.size() <= earth || !InDetailRange() || DepthBelowWater() > 0) return 0;
     const double radius = planets[earth].radiusEarth * Astronomy::earthRadiusAu;
     const double altitude = (glm::length(camera - Position(earth, seconds)) - radius) * Astronomy::metresPerAu;
     return static_cast<float>(1.0 - glm::smoothstep(85000.0, .025 * radius * Astronomy::metresPerAu, altitude));
@@ -927,7 +937,7 @@ std::string StarSystem::LocalCalendar(double seconds) const
 {
     int planet = landed ? landedPlanet : selected;
     double nearest = std::numeric_limits<double>::infinity();
-    if (!landed) {
+    if (!landed && InDetailRange()) {
         // In orbit, use the world under the camera before consulting the
         // catalogue selection. Distant selections use the prime meridian.
         for (int i = 0; i < static_cast<int>(planets.size()); ++i) {
@@ -1088,23 +1098,14 @@ float surfEnvelope(float inland){
 #ifdef RENDER_ENGINE_DX12
         "#define WRITE_RAY_LIQUID_MASK\n"
 #endif
-    ) + "#define ORBIT_PARENTS_PER_DRAW " + std::to_string(orbitParentsPerDraw) + "\n" +
-        PlanetTerrain::ShaderFunctions() + marsMaps + surfWaves + R"(
+    ) + PlanetTerrain::ShaderFunctions() + marsMaps + surfWaves + R"(
 layout(location=0) in vec3 position;
-layout(location=1) in vec3 orbitPositionLow;
-layout(location=2) in float orbitParentSlot;
 uniform mat4 model;
 uniform mat4 viewProjection;
 uniform int bodyKind;
 uniform float phase;
 uniform float bodyRadiusKm;
 uniform bool seabedRendering;
-uniform bool guideOverlay;
-uniform bool orbitPath;
-uniform vec3 orbitOriginHigh[ORBIT_PARENTS_PER_DRAW],orbitOriginLow[ORBIT_PARENTS_PER_DRAW];
-uniform int guideDistortionModel;
-uniform vec3 guideDistortion;
-uniform vec2 guideRadiusScale;
 out vec3 localPosition;
 out vec3 relativePosition;
 out vec3 patchDeltaMetres;
@@ -1132,15 +1133,6 @@ vec4 mappedPatchPoint(vec2 tangent){
     float elevation=mappedPatchLevel(tangent,surfacePatchDirection(tangent),geography);
     return vec4(surfacePatchDelta(tangent,elevation),geography.b);
 }
-vec4 guideProjection(vec4 clip){
-    if(guideOverlay && clip.w>0.0){
-        float radius=length(clip.xy/clip.w*guideRadiusScale),factor=1.0;
-        if(guideDistortionModel==1)factor=1.0-guideDistortion.x+guideDistortion.x*radius*radius;
-        else if(guideDistortionModel==2)factor=((guideDistortion.x*radius+guideDistortion.y)*radius+guideDistortion.z)*radius+1.0-guideDistortion.x-guideDistortion.y-guideDistortion.z;
-        clip.xy*=factor;
-    }
-    return clip;
-}
 void main() {
 #ifdef WRITE_RAY_LIQUID_MASK
     rayLiquid=0.0;
@@ -1150,21 +1142,23 @@ void main() {
     patchSurfaceNormal=vec3(0);
     patchCoast=vec4(0);
     if(bodyKind==1 && patchDrawing){
-        patchTangentMetres=position.xy;
-        localPosition=surfacePatchDirection(position.xy);
+        vec2 tangent=position.xy+patchGrid.xy;
+        patchTangentMetres=tangent;
+        localPosition=surfacePatchDirection(tangent);
         float elevation;
         if(earthMapped){
             vec4 geography;
-            elevation=mappedPatchLevel(position.xy,localPosition,geography);
+            elevation=mappedPatchLevel(tangent,localPosition,geography);
+            float eyeDistance=length(tangent-patchGrid.zw);
             float water=temperateWater(localPosition,smoothstep(.35,.65,max(geography.b,geography.a)));
             patchSurfaceNormal=localPosition;
             // Sample a fixed physical neighborhood so the terrain's slope
             // is independent of screen pixels. Open water uses wave normals.
             if(seabedRendering || water<.98){
-                float spacing=clamp(length(position.xy)*.006,cliffShape.z>0.0?2.0:8.0,128.0);
+                float spacing=clamp(eyeDistance*.006,cliffShape.z>0.0?2.0:8.0,128.0);
                 vec2 dx=vec2(spacing,0),dy=vec2(0,spacing);
-                vec4 east=mappedPatchPoint(position.xy+dx)-mappedPatchPoint(position.xy-dx);
-                vec4 north=mappedPatchPoint(position.xy+dy)-mappedPatchPoint(position.xy-dy);
+                vec4 east=mappedPatchPoint(tangent+dx)-mappedPatchPoint(tangent-dx);
+                vec4 north=mappedPatchPoint(tangent+dy)-mappedPatchPoint(tangent-dy);
                 patchSurfaceNormal=normalize(cross(east.xyz,north.xyz));
                 patchCoast.xy=vec2(east.w,north.w)/(2.0*spacing);
             }
@@ -1173,12 +1167,12 @@ void main() {
             // short transect to extend surf across the neighbouring wet cells.
             // Measure from the site, so moving the camera offshore cannot
             // leave the survey's 1200 m material footprint without distances.
-            if(surveyedCoast() && length(cliffShape.xy+cliffBasis.xy*position.x+cliffBasis.zw*position.y)<1600.0){
+            if(surveyedCoast() && length(cliffShape.xy+cliffBasis.xy*tangent.x+cliffBasis.zw*tangent.y)<1600.0){
                 vec2 inland=vec2(cliffBasis.y,cliffBasis.w);
                 float side=geography.b>.5?-1.0:1.0;
                 float span=abs(patchCoast.z)*8.0;
                 for(int i=1;i<=5;++i){
-                    vec2 point=position.xy-inland*(side*float(i)*8.0);
+                    vec2 point=tangent-inland*(side*float(i)*8.0);
                     float mask=cityRelief(localPosition,earthPatchMapOffset(point),true).b;
                     span+=8.0*(side<0.0?mask:1.0-mask);
                 }
@@ -1192,9 +1186,9 @@ void main() {
             if(earthShoreDetail && !seabedRendering && geography.a<.08 && geography.b>.5 && geography.b<.61){
                 float distance=patchCoast.z/max(length(patchCoast.xy),1e-6);
                 float wind=smoothstep(0.0,20.0,weatherParameters.x);
-                float crest=surfAngle(distance,wind,patchTextureOrigin+surfacePatchDelta(position.xy,0.0));
+                float crest=surfAngle(distance,wind,patchTextureOrigin+surfacePatchDelta(tangent,0.0));
                 float heightMetres=mix(.11,.37,wind)*smoothstep(-.45,1.0,cos(crest))*surfEnvelope(distance)
-                    *(1.0-smoothstep(35.0,95.0,length(position.xy)));
+                    *(1.0-smoothstep(35.0,95.0,eyeDistance));
                 elevation+=heightMetres/patchRadiusMetres;
             }
         }else if(marsMapped || lunarMapped){
@@ -1207,16 +1201,11 @@ void main() {
             elevation=seabedRendering?seabedElevation(localPosition,height,bodyRadiusKm*1000.0)
                 :surfaceElevation(localPosition,height,phase,false);
         }
-        patchDeltaMetres=surfacePatchDelta(position.xy,elevation);
+        patchDeltaMetres=surfacePatchDelta(tangent,elevation);
         relativePosition=surfacePatchRelative(patchDeltaMetres);
         gl_Position=viewProjection*vec4(relativePosition,1);return;
     }
     localPosition = position;
-    if (bodyKind == 4) {
-        relativePosition = vec3(0);
-        gl_Position = guideProjection(vec4(position.xy,0,1));
-        return;
-    }
     vec3 displaced = position;
     if (bodyKind == 1){
         vec3 radial=normalize(position);
@@ -1233,11 +1222,8 @@ void main() {
             :seabedRendering?radial*(1.0+seabedElevation(radial,height,bodyRadiusKm*1000.0))
             :planetSurface(radial,height,phase);
     }
-    if(orbitPath){
-        int parent=int(orbitParentSlot);
-        relativePosition=(position+orbitOriginHigh[parent])+(orbitPositionLow+orbitOriginLow[parent]);
-    }else relativePosition=(model*vec4(displaced,1)).xyz;
-    gl_Position = guideProjection(viewProjection * vec4(relativePosition,1));
+    relativePosition=(model*vec4(displaced,1)).xyz;
+    gl_Position = viewProjection * vec4(relativePosition,1);
 }
 )";
     const std::string fragment =
@@ -1247,7 +1233,7 @@ void main() {
 #endif
             "const float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n") + PlanetVegetation::ShaderFunctions() +
         PlanetTerrain::ShaderFunctions() + marsMaps + PlanetTerrain::SurfaceDetailShaderFunctions() + OrbitalMechanics::RelativityShaderFunctions() + StellarActivity::ShaderFunctions() + SaturnRings::ShaderFunctions() + PlanetWeather::LightningShaderFunctions() +
-        Atmosphere::SunlightShaderFunctions() + surfWaves + R"(
+        Atmosphere::SunlightShaderFunctions() + surfWaves + SurfaceMaterial::GLSL + R"(
 in vec3 localPosition;
 in vec3 relativePosition;
 in vec3 patchDeltaMetres;
@@ -1405,9 +1391,6 @@ void main() {
 #ifdef WRITE_RAY_WATER_NORMAL
     rayWaterNormal=vec4(0);
 #endif
-    if (bodyKind == 4) {
-        color=vec4(albedo,0); gl_FragDepth=0; return;
-    }
     gl_FragDepth=log2(1.0+length(relativePosition)*1e12)/log2(1.0+20000.0*1e12);
     if (bodyKind == 3) { color=vec4(albedo,0); return; }
     vec3 radial=normalize(localPosition);
@@ -1444,6 +1427,7 @@ void main() {
     float coastalWater=0.0,shorePath=0.0;
     vec3 shoreGradient=vec3(0);
     float puddle=0.0,grassCover=0.0,damp=0.0;
+    float frost=0.0;
     vec3 heatGlow=vec3(0);
 #ifdef WRITE_RAY_WATER_NORMAL
     float rayBathymetry=0.0;
@@ -1557,8 +1541,11 @@ void main() {
             vec3 worldUp=normalize(mat3(model)*radial);
             float elevation=dot(worldUp,light);
             vec3 refractedLight=-refract(-light,worldUp,1.0/1.333);
-            float daylight=max(0.0,dot(worldNormal,refractedLight))*smoothstep(-.04,.18,elevation);
-            color=vec4(floorColor*(.07+.62*daylight*sunlight),0);return;
+            // Sediment under water has less index contrast than dry sand.
+            vec3 bedView=normalize(-relativePosition);
+            vec3 bed=pbrDirect(floorColor,.86,0.,.004,worldNormal,bedView,refractedLight);
+            color=vec4(.07*pbrAmbient(floorColor,.86,0.,.004,worldNormal,bedView)
+                +.62*bed*smoothstep(-.04,.18,elevation)*sunlight,0);return;
         }
 )"+R"(
         if(mercuryMapped){
@@ -1582,6 +1569,7 @@ void main() {
             if(surfacePalette==2)material=mix(vec3(.083,.065,.052),vec3(.26,.18,.105),provinces)*(.89+.16*seams);
             if(surfacePalette==3){
                 float ice=smoothstep(-.48,.42,terrainNoise(radial*13.0+terrainSeed*.017));
+                frost=ice;
                 material=mix(material*.54,vec3(.76,.84,.90),ice);
                 material*=.85+.15*smoothstep(.015,.075,abs(seams));
             }
@@ -1718,6 +1706,7 @@ void main() {
         if(earthPoles){
             float frozenSea=oceanCoverage-water;
             if(frozenSea>.001){
+                frost=frozenSea;
                 float plates=terrainNoise(radial*91.0)+.25*terrainNoise(radial*260.0);
                 float seams=1.0-smoothstep(.028,.10,abs(plates));
                 vec3 ice=mix(vec3(.49,.66,.76),vec3(.83,.91,.94),smoothstep(-.67,.58,plates));
@@ -1729,6 +1718,7 @@ void main() {
                 float glacier=.5+.5*terrainNoise(radial*77.0);
                 vec3 sheet=mix(vec3(.69,.81,.89),vec3(.94,.97,.99),glacier);
                 material=mix(material,sheet,snow);
+                frost=max(frost,.55*snow);
             }
         }
         }
@@ -1840,16 +1830,26 @@ void main() {
     }
     normal=normalize(mat3(transpose(inverse(model)))*normal);
     vec3 view=normalize(-relativePosition);
-    float diffuse=max(dot(normal,light),0.0);
-    float highlight=max(dot(normal,normalize(light+view)),0.0);
-    float specular=water*shoreOptics*(.82*pow(highlight,100.0)+.18*pow(highlight,27.0));
+    // Rough soil carries only a broad dielectric lobe. The water film and
+    // its reflection mask must have identical coverage, including at shores.
+    float wet=clamp(water*shoreOptics,0.,1.);
+    float soilRough=mix(marsMapped?.97:.89,.94,grassCover);
+    soilRough=mix(soilRough,mix(.64,.81,grassCover),damp);
+    soilRough=mix(soilRough,.44,clamp(frost,0.,1.));
+    float soilF0=mix(marsMapped?.016:.035,.021,clamp(frost,0.,1.));
+    float oceanRough=mix(.25,.40,smoothstep(.4,12.,weatherParameters.x)*waveEnergy);
+    float specular=0.;
+    if(wet>.0 || puddle>.0){
+        float filmRough=puddle>.0?.255:oceanRough;
+        float glint=pbrSpecular(filmRough,vec3(.0204),normal,view,light).x;
+        specular=(wet+.65*puddle)*min(1.,glint);
+    }
     if(earthMapped && water>.001 && patchDrawing){
         // Skylight scattered by the surface ripples, strongest at grazing angles.
         float grazing=1.0-clamp(dot(normal,view),0.0,1.0);
         float sheen=pow(grazing,4.0)*shoreOptics*water;
         material=mix(material,vec3(.30,.48,.66),.62*sheen);
     }
-    specular+=puddle*.45*pow(highlight,180.0)+grassCover*damp*.006*pow(highlight,8.0);
     float foam=max(shoreFoam,water*waveEnergy*weatherFilteredOceanFoam(wavePosition,radial,waveDx,waveDy));
     material=mix(material,mix(vec3(.72,.80,.82),vec3(.96,.985,1.0),shoreFoam),foam);
     specular*=1.0-.85*foam;
@@ -1859,7 +1859,13 @@ void main() {
     float waterTag=optics<.002?0.0:optics<.998?.05+.048*optics:.1+.3*specular;
     if(puddle>.001)waterTag=-puddle; // Negative coverage distinguishes rain film from deep water.
     vec3 flash=lightningIllumination(relativePosition*149597870700.0,normal);
-    color=vec4(material*(.012+diffuse*sunlight+flash)+specular*sunlight+heatGlow,waterTag);
+    vec3 ground=pbrDirect(material,soilRough,0.,soilF0,normal,view,light);
+    vec3 ambient=pbrAmbient(material,soilRough,0.,soilF0,normal,view);
+    float coverage=clamp(wet+puddle,0.,1.)*(1.-.85*foam);
+    // The reflection pass adds reflected sky/geometry and attenuates the
+    // transmitted colour. Keep solar glints separate for SSR replacement.
+    vec3 direct=mix(ground,material*max(0.,dot(normal,light)),coverage)+vec3(specular);
+    color=vec4(.012*ambient+direct*sunlight+material*flash+heatGlow,waterTag);
     color.rgb*=explorerShadow(relativePosition,normalize(-model[3].xyz),light);
 #ifdef WRITE_RAY_WATER_NORMAL
     // Keep coverage and the normalized direction. The normal's magnitude
@@ -1869,9 +1875,64 @@ void main() {
 #endif
 }
 )";
+    // Keep scene depth out of the terrain shader. It is a render target during
+    // opaque draws and becomes a read-only texture after the optics pass.
+    const std::string guideVertex = "#version 330 core\n#define ORBIT_PARENTS_PER_DRAW " +
+        std::to_string(orbitParentsPerDraw) + R"(
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 orbitPositionLow;
+layout(location=2) in float orbitParentSlot;
+uniform mat4 viewProjection;
+uniform bool orbitPath,reticle;
+uniform vec3 orbitOriginHigh[ORBIT_PARENTS_PER_DRAW],orbitOriginLow[ORBIT_PARENTS_PER_DRAW];
+uniform int distortionModel;
+uniform vec3 distortion;
+uniform vec2 sensorScale;
+out vec3 relativePosition;
+void main(){
+    relativePosition=position;
+    if(orbitPath){
+        int parent=int(orbitParentSlot);
+        relativePosition=(position+orbitOriginHigh[parent])+(orbitPositionLow+orbitOriginLow[parent]);
+    }
+    vec4 clip=reticle?vec4(position.xy,0,1):viewProjection*vec4(relativePosition,1);
+    if(clip.w>0.0 && distortionModel!=0){
+        float r=length(clip.xy/clip.w*sensorScale);
+        float factor=1.0-distortion.x+distortion.x*r*r;
+        if(distortionModel==2)
+            factor=((distortion.x*r+distortion.y)*r+distortion.z)*r+1.0-distortion.x-distortion.y-distortion.z;
+        clip.xy*=factor;
+    }
+    gl_Position=clip;
+}
+)";
+    const std::string guideFragment = std::string("#version 330 core\n")+LensCalibration::inverseDistortionGLSL+R"(
+in vec3 relativePosition;
+out vec4 color;
+uniform sampler2D sceneDepth;
+uniform vec2 inverseViewport;
+uniform vec3 albedo;
+uniform bool reticle;
+void main(){
+    if(!reticle){
+        // The back buffer has no scene depth. Undo the lens mapping before
+        // comparing to the same logarithmic AU depth used by opaque geometry.
+        vec2 screen=gl_FragCoord.xy*inverseViewport*2.0-1.0;
+        float radius=length(screen*sensorScale);
+        if(radius>0.00001)screen*=undoDistortion(radius)/radius;
+        if(any(greaterThan(abs(screen),vec2(1))))discard;
+        float depth=textureLod(sceneDepth,screen*.5+.5,0.0).r;
+        float guideDepth=log2(1.0+length(relativePosition)*1e12)/log2(1.0+20000.0*1e12);
+        if(guideDepth>=depth)discard;
+    }
+    color=vec4(albedo,0);
+}
+)";
     program = compileShaderProgram(vertex.c_str(), fragment.c_str());
+    guideProgram = compileShaderProgram(guideVertex.c_str(),guideFragment.c_str());
     int linked = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if(linked)glGetProgramiv(guideProgram, GL_LINK_STATUS, &linked);
     if (!linked)
     {
         Release();
@@ -1924,14 +1985,14 @@ void main() {
 
 void StarSystem::UpdatePatch(const glm::dvec3 &direction,double radiusMetres,bool cliffDetail)
 {
+    patchGrid.Track(direction,radiusMetres,!patchCount || radiusMetres!=patchRadiusMetres);
     if(!patchCount || radiusMetres!=patchRadiusMetres || patchCliffDetail!=cliffDetail){
         const auto vertices=PlanetTerrain::SurfaceLodVertices(radiusMetres,cliffDetail);
         patchCliffDetail=cliffDetail;
         patchCount=static_cast<int>(vertices.size());patchRadiusMetres=radiusMetres;
         glBindBuffer(GL_ARRAY_BUFFER,patchBuffer);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec2),vertices.data(),GL_STATIC_DRAW);
-        patchDirection=direction;
-    }else if(glm::length(direction-patchDirection)*radiusMetres>2.0)patchDirection=direction;
+    }
 }
 
 void StarSystem::BindEarthMaps() const {
@@ -2211,14 +2272,15 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if (patch)
         {
             const double metres=radius*Astronomy::metresPerAu;
-            UpdatePatch(localDirection,metres,body.earthPoles && CoastalRelief::Nearby(localDirection,3500));
+            UpdatePatch(localDirection,metres,body.earthPoles && CoastalRelief::Nearby(localDirection,patchCliffDetail?3700:3500));
+            const auto patchDirection=patchGrid.anchor;
             float elevation=mars?static_cast<float>(PlanetTerrain::MarsElevationMetres(patchDirection)/metres)
                 :lunar?static_cast<float>(PlanetTerrain::MoonElevationMetres(patchDirection)/metres)
                 :PlanetTerrain::SurfaceElevation(glm::vec3(patchDirection),body.seed,
                 static_cast<float>(std::remainder(seconds,glm::two_pi<double>())),body.seaLevel,.003f,static_cast<float>(2/metres),
                 false,seabed?nullptr:&weather,body.earthPoles,arcticWinter,!solarSystem);
             if(seabed)elevation-=static_cast<float>(WaterDepth(planet,glm::vec3(patchDirection),seconds)/metres);
-            PlanetTerrain::ConfigureSurfacePatch(program,patchDirection,RotationDouble(planet,seconds),center-camera,metres,elevation,
+            PlanetTerrain::ConfigureSurfacePatch(program,patchGrid,RotationDouble(planet,seconds),center-camera,metres,elevation,
                 body.earthPoles && earthReliefTexture!=0);
         }
         if(lunar){
@@ -2240,7 +2302,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const float transport=frozenRayArea || body.palette==Planet::Palette::Ice?.19f:
             body.earthPoles?.035f:body.palette==Planet::Palette::Climate && !mars?.024f:.008f;
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,NativeDX12::RaySpace::RelativeAu,
-            body.color,0.f,true,traceWater,transport};
+            body.color,0.f,true,traceWater,transport,frozenRayArea?.44f:mars?.97f:.89f};
         if(rayBody && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
         glDrawArrays(GL_TRIANGLES, 0, sphereCount);
@@ -2493,9 +2555,9 @@ void StarSystem::BuildOrbitPaths(){
 }
 
 void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& front,const glm::vec3& up,
-                                double seconds,bool trajectories,bool showSelection,int lensProfile){
+                                double seconds,bool trajectories,bool showSelection,int lensProfile,unsigned sceneDepth){
     drawnAsteroidMarkers=0;
-    if(!program || planets.empty() || !InDetailRange() || WaterAtCamera(seconds).planet>=0)return;
+    if(!guideProgram || !sceneDepth || planets.empty() || !InDetailRange() || WaterAtCamera(seconds).planet>=0)return;
     // UI guides must not erase a subpixel stellar emitter, enter exposure
     // metering, or appear as opaque geometry in screen-space reflections.
     const bool depth=glIsEnabled(GL_DEPTH_TEST),blend=glIsEnabled(GL_BLEND);
@@ -2504,23 +2566,24 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
     glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
     glDisable(GL_DEPTH_TEST);glEnable(GL_BLEND);glBlendFuncSeparate(GL_ONE,GL_ONE,GL_ZERO,GL_ONE);glDepthMask(GL_FALSE);
     const auto vp=glm::perspective(glm::radians(fieldOfView),aspect,.001f,20000.f)*glm::lookAt(glm::vec3(0),front,up);
-    const glm::mat4 identity(1);
-    glUseProgram(program);
-    BindEarthMaps();
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glUseProgram(guideProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,sceneDepth);
+    glUniform1i(glGetUniformLocation(guideProgram,"sceneDepth"),0);
+    glUniform2f(glGetUniformLocation(guideProgram,"inverseViewport"),1.f/viewport[2],1.f/viewport[3]);
     lensProfile=glm::clamp(lensProfile,0,LensCalibration::profileCount-1);const auto& lens=LensCalibration::profiles[lensProfile];
     const float zoom=std::tan(glm::radians(fieldOfView*.5f))/std::tan(glm::radians(LensCalibration::FieldOfView(lensProfile,aspect)*.5f));
-    glUniform1i(glGetUniformLocation(program,"guideOverlay"),true);
-    glUniform1i(glGetUniformLocation(program,"guideDistortionModel"),lens.distortionModel);
-    glUniform3fv(glGetUniformLocation(program,"guideDistortion"),1,glm::value_ptr(lens.distortion));
-    glUniform2f(glGetUniformLocation(program,"guideRadiusScale"),1.5f*zoom,1.5f/aspect*zoom);
-    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-    glUniformMatrix4fv(glGetUniformLocation(program,"model"),1,GL_FALSE,glm::value_ptr(identity));
-    glUniform1i(glGetUniformLocation(program,"bodyKind"),3);
-    glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
+    glUniform1i(glGetUniformLocation(guideProgram,"reticle"),false);
+    glUniform1i(glGetUniformLocation(guideProgram,"distortionModel"),lens.distortionModel);
+    glUniform3fv(glGetUniformLocation(guideProgram,"distortion"),1,glm::value_ptr(lens.distortion));
+    glUniform2f(glGetUniformLocation(guideProgram,"sensorScale"),1.5f*zoom,1.5f/aspect*zoom);
+    glUniformMatrix4fv(glGetUniformLocation(guideProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
     const auto drawLines=[&](const std::vector<glm::vec3>& vertices,GLenum mode,const glm::vec3& color,float size){
         glBindVertexArray(lineVao);glBindBuffer(GL_ARRAY_BUFFER,lineBuffer);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec3),vertices.data(),GL_DYNAMIC_DRAW);
-        glUniform3fv(glGetUniformLocation(program,"albedo"),1,glm::value_ptr(color));glPointSize(size);
+        glUniform3fv(glGetUniformLocation(guideProgram,"albedo"),1,glm::value_ptr(color));glPointSize(size);
         glDrawArrays(mode,0,static_cast<int>(vertices.size()));
     };
     std::vector<glm::vec3> markers;
@@ -2542,21 +2605,21 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
             beltDirty=false;
         }
         const glm::vec3 high(-camera),low(-camera-glm::dvec3(high));
-        glUniform3fv(glGetUniformLocation(program,"orbitOriginHigh"),1,glm::value_ptr(high));
-        glUniform3fv(glGetUniformLocation(program,"orbitOriginLow"),1,glm::value_ptr(low));
-        glUniform1i(glGetUniformLocation(program,"orbitPath"),true);
-        glUniform3f(glGetUniformLocation(program,"albedo"),.13f,.10f,.07f);
+        glUniform3fv(glGetUniformLocation(guideProgram,"orbitOriginHigh"),1,glm::value_ptr(high));
+        glUniform3fv(glGetUniformLocation(guideProgram,"orbitOriginLow"),1,glm::value_ptr(low));
+        glUniform1i(glGetUniformLocation(guideProgram,"orbitPath"),true);
+        glUniform3f(glGetUniformLocation(guideProgram,"albedo"),.13f,.10f,.07f);
         glPointSize(1);
         glDrawArrays(GL_POINTS,0,static_cast<int>(cachedAsteroids.size()));
-        glUniform1i(glGetUniformLocation(program,"orbitPath"),false);
+        glUniform1i(glGetUniformLocation(guideProgram,"orbitPath"),false);
         drawnAsteroidMarkers=cachedAsteroids.size();
     }
     if(trajectories){
         if(orbitPathRanges.empty() || !pendingOrbitVertices.empty())BuildOrbitPaths();
-        glUniform1i(glGetUniformLocation(program,"orbitPath"),true);
-        glUniform3f(glGetUniformLocation(program,"albedo"),.035f,.12f,.18f);
-        const auto highLocation=glGetUniformLocation(program,"orbitOriginHigh");
-        const auto lowLocation=glGetUniformLocation(program,"orbitOriginLow");
+        glUniform1i(glGetUniformLocation(guideProgram,"orbitPath"),true);
+        glUniform3f(glGetUniformLocation(guideProgram,"albedo"),.035f,.12f,.18f);
+        const auto highLocation=glGetUniformLocation(guideProgram,"orbitOriginHigh");
+        const auto lowLocation=glGetUniformLocation(guideProgram,"orbitOriginLow");
         glBindVertexArray(orbitPathVao);
         std::array<glm::vec3,orbitParentsPerDraw> high,low;
         for(size_t batch=0;batch<orbitPathRanges.size();batch+=orbitParentsPerDraw){
@@ -2572,7 +2635,7 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
             const auto& last=orbitPathRanges[batch+parents-1];
             glDrawArrays(GL_LINES,first,last.first+last.count-first);
         }
-        glUniform1i(glGetUniformLocation(program,"orbitPath"),false);
+        glUniform1i(glGetUniformLocation(guideProgram,"orbitPath"),false);
     }
     const auto clip = vp * glm::vec4(glm::vec3(Position(selected, seconds) - camera), 1);
     if (showSelection && HasSelection() && clip.w > 0)
@@ -2580,8 +2643,7 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
         const auto position = glm::vec2(clip) / clip.w;
         if (std::abs(position.x) < 1 && std::abs(position.y) < 1)
         {
-            glUseProgram(program);
-            glUniform1i(glGetUniformLocation(program, "bodyKind"), 4);
+            glUniform1i(glGetUniformLocation(guideProgram,"reticle"),true);
             std::vector<glm::vec3> crosshair;
             for (int sign : {-1, 1})
             {
@@ -2594,7 +2656,7 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
         }
     }
     glBindVertexArray(0);
-    glUniform1i(glGetUniformLocation(program,"guideOverlay"),false);
+    glBindTexture(GL_TEXTURE_2D,0);
     glDepthMask(depthMask);if(depth)glEnable(GL_DEPTH_TEST);
     glBlendFuncSeparate(src,dst,srcA,dstA);if(!blend)glDisable(GL_BLEND);
 }
@@ -2625,6 +2687,9 @@ void StarSystem::Release()
     atmosphere.Release();
     if (program)
         glDeleteProgram(program);
+    if (guideProgram)
+        glDeleteProgram(guideProgram);
+    guideProgram=0;
     for (auto vao : {sphereVao, lineVao, orbitPathVao, beltVao, patchVao})
         if (vao)
             glDeleteVertexArrays(1, &vao);

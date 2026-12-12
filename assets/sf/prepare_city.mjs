@@ -8,7 +8,9 @@ import { loadElevation } from './relief.mjs';
 
 const [, , source, destination] = process.argv;
 if (!source || !destination) throw new Error('Usage: node prepare_city.mjs <source folder> <asset folder>');
-const elevation = loadElevation(join(destination, 'relief.png'));
+const terrain = loadElevation(join(destination, 'relief.png'));
+// Piers and roads over water rest at the waterline, above the seabed.
+const elevation = (lon,lat) => Math.max(0,terrain(lon,lat));
 const tileSize = 256, tiles = new Map();
 const radius = 6371000, rad = Math.PI / 180, phi = 37.7749 * rad;
 const counts = { records: 0, shells: 0, replaced: 0, collapsed: 0, footprints: 0, alternateHeights: 0,

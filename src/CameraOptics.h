@@ -39,6 +39,7 @@ class CameraOptics
     void Release();
     unsigned int SceneTexture() const { return resolvedScene; }
     unsigned int SceneInputTexture() const { return sceneColor; }
+    unsigned int SceneDepthTexture() const { return frameActive ? depthTexture : 0; }
     bool UsesScreenOcclusion() const { return screenOcclusion; }
     unsigned int HdrDiskTexture() const { return hdrDiskTexture; }
     static const char *Name(int profile);

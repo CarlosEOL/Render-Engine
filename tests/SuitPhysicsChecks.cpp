@@ -165,6 +165,55 @@ void LimbClearance(float gravity,bool run,bool rapid=false){
     Check(travel<.19f,"Ankle skipped a swing during a reversal");
 }
 
+void FirstPerson(int hz){
+    using namespace AstronautMesh;
+    SuitPhysics suit;
+    suit.Advance(0,{},forward,false,9.81f,0,Flat);
+    bool stepped=false;
+    auto look=[&](float degrees,float elevation,float seconds,bool first=true){
+        const float yaw=glm::radians(degrees);
+        const vec2 gaze(std::sin(yaw),std::cos(yaw));
+        const vec3 aim(gaze.x*std::cos(elevation),std::sin(elevation),gaze.y*std::cos(elevation));
+        SuitPhysics::Pose pose;
+        for(int i=0;i<int(seconds*hz);++i){
+            const auto prior=suit.Boot(0);
+            const auto travel=suit.Advance(1.f/hz,{},gaze,false,9.81f,0,Flat,first,elevation);
+            Check(glm::length(travel)<1e-6f,"Looking moved the player");
+            if(prior.planted && suit.Boot(0).planted)
+                Check(prior.offset==suit.Boot(0).offset,"Pivot slid the planted boot");
+            stepped|=!suit.Boot(0).planted || !suit.Boot(1).planted;
+            pose=suit.Bones(0,0,0,0);
+            if(first){
+                glm::vec4 neck(0,1.59f,0,1);
+                const auto pivot=pose[Head]*neck;
+                SuitPhysics::AimHead(pose,aim);
+                Check(glm::distance(pivot,pose[Head]*neck)<1.e-5f,"Head detached from neck");
+                Check(glm::dot(aim,vec3(pose[Head][2]))>.99999f,"Helmet missed aim");
+            }
+        }
+        return vec3(pose[Body][2]);
+    };
+    Check(std::abs(look(10,0,.5f).x)<.01f,"Small glance turned torso");
+    auto shoulder=look(40,-.9f,.5f);
+    Check(shoulder.x>.15f && shoulder.x<.4f && shoulder.y<-.09f && !stepped,"Shoulders failed to follow look");
+    const auto facing=look(110,0,2);
+    Check(stepped && facing.x>.9f && facing.z<0 && suit.Boot(0).planted && suit.Boot(1).planted,
+          "Large yaw did not finish the pivot");
+    const auto chase=look(-80,0,1,false);
+    Check(glm::dot(chase,facing)>.99f,"Chase orbit turned the suit");
+    look(179,0,1);
+    Check(look(-179,0,1).z<-.95f,"Turn crossed the yaw seam the long way");
+    for(vec2 input:{vec2(1,0),vec2(-1,0),-forward}){
+        SuitPhysics walker;
+        vec2 travel{};
+        for(int i=0;i<2*hz;++i){
+            travel+=walker.Advance(1.f/hz,input,forward,false,9.81f,0,Flat,true);
+            Check(walker.Bones(0,0,1,0)[Body][2].z>.95f,"Strafing turned the astronaut away from the camera");
+        }
+        Check(glm::dot(travel,vec2(-input.x,input.y))>2.f,"First-person strafe or backpedal stalled");
+    }
+}
+
 void CornerSupport(){
     SuitPhysics suit;
     auto rock=[](vec2 p){return p.x>.22f && p.y>.18f?.075f:0.f;};
@@ -241,6 +290,7 @@ void CheckSuitPhysics(){
     for(float g:{1.62f,3.71f,9.81f,19.6f})Jump(g);
     Transitions();
     CornerSupport();
+    for(int hz:{30,60,120})FirstPerson(hz);
     for(float g:{9.81f,3.71f,1.62f})for(bool run:{false,true}){
         LimbClearance(g,run);
         LimbClearance(g,run,true);

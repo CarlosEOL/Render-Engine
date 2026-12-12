@@ -1,10 +1,12 @@
 #include "VehicleInterior.h"
+#include "SurfaceMaterial.h"
 #include "glad/glad.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
 #include <cstddef>
 #include <glm/gtc/type_ptr.hpp>
+#include <string>
 #include <vector>
 
 unsigned int compileShaderProgram(const char *, const char *);
@@ -18,18 +20,18 @@ bool VehicleInterior::Initialize() {
 layout(location=0)in vec3 position;
 layout(location=1)in vec3 normal;
 layout(location=2)in vec4 material;
-layout(location=3)in vec2 uv;
+layout(location=3)in vec4 uvFinish;
 uniform mat4 vp;uniform mat3 cabin;
 uniform vec3 eyeOffset;
-out vec3 cabinPosition,n,relativeMetres;out vec4 paint;out vec2 tex;
-void main(){cabinPosition=position;n=normal;paint=material;tex=uv;
+out vec3 cabinPosition,n,relativeMetres;out vec4 paint;out vec4 texFinish;
+void main(){cabinPosition=position;n=normal;paint=material;texFinish=uvFinish;
     relativeMetres=cabin*(position-eyeOffset);
     gl_Position=vp*vec4(relativeMetres/149597870700.0,1);}
 )";
-  const char *fs = R"(#version 330 core
-in vec3 cabinPosition,n,relativeMetres;in vec4 paint;in vec2 tex;
+  const std::string fs = std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
+in vec3 cabinPosition,n,relativeMetres;in vec4 paint;in vec4 texFinish;
 uniform float fuel,halfWidth;
-uniform vec3 cabinLight;
+uniform vec3 cabinLight,eyeOffset;
 out vec4 color;
 // Project a ray to the windshield and side windows in cabin metres.
 float windowLight(vec3 p,vec3 l){
@@ -51,25 +53,29 @@ float ambientVisibility(vec3 p,vec3 normal){
     return clamp(1.0-.36*dot(nearWall,vec3(1))-.40*contact,.32,1.0);
 }
 void main(){
-    vec3 value;
+    vec3 view=normalize(eyeOffset-cabinPosition);
+    vec3 normal=normalize(n);
+    if(dot(normal,view)<0.)normal=-normal;
+    float ao=ambientVisibility(cabinPosition,normal);
+    float direct=windowLight(cabinPosition,cabinLight);
+    float sky=.32+.10*normal.y+.12*max(-cabinLight.z,0.0);
+    float roughness=texFinish.z,metallic=texFinish.w;
+    float f0=paint.a>.5?.012:.04; // Anti-reflective cover on the instruments.
+    vec3 value=vec3(.89,.96,1.0)*sky*ao*pbrAmbient(paint.rgb,roughness,metallic,f0,normal,view)
+              +vec3(1.0,.91,.78)*direct*pbrDirect(paint.rgb,roughness,metallic,f0,normal,view,cabinLight);
     if(paint.a>.5){
+        vec2 tex=texFinish.xy;
         vec2 grid=fract(tex*vec2(14,7));
         float lines=step(.92,grid.x)+step(.93,grid.y);
         float bar=step(tex.x,fuel)*step(.72,tex.y)*step(tex.y,.84);
         float plot=exp(-abs(tex.y-(.40+.11*sin(tex.x*23.0)))*130.0)*step(tex.y,.7);
-        value=vec3(.006,.018,.022)+vec3(.012,.065,.07)*lines+vec3(.02,.35,.25)*bar+vec3(.04,.23,.30)*plot;
-    }else{
-        vec3 normal=normalize(n);
-        float ao=ambientVisibility(cabinPosition,normal);
-        float direct=windowLight(cabinPosition,cabinLight)*max(dot(normal,cabinLight),0.0);
-        float sky=.32+.10*normal.y+.12*max(-cabinLight.z,0.0);
-        value=paint.rgb*(vec3(.89,.96,1.0)*sky*ao+vec3(1.0,.91,.78)*direct);
+        value+=vec3(.006,.018,.022)+vec3(.012,.065,.07)*lines+vec3(.02,.35,.25)*bar+vec3(.04,.23,.30)*plot;
     }
     color=vec4(value,0); // Cabin surfaces and displays do not seed camera star flares.
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
-  program = compileShaderProgram(vs, fs);
+  program = compileShaderProgram(vs, fs.c_str());
   GLint linked = 0;
   glGetProgramiv(program, GL_LINK_STATUS, &linked);
   if (!linked) {
@@ -79,20 +85,24 @@ void main(){
   struct Vertex {
     glm::vec3 p, n;
     glm::vec4 material;
-    glm::vec2 uv;
+    glm::vec4 uvFinish;
+  };
+  struct Finish {
+    glm::vec3 color;
+    float roughness, metallic = 0;
   };
   for (int type = 0; type < 2; ++type) {
     std::vector<Vertex> vertices;
     const auto quad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d,
-                          glm::vec3 color, bool screen = false) {
+                          Finish finish, bool screen = false) {
       const glm::vec3 corners[] = {a, b, c, d};
       const glm::vec2 uvs[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
       const auto normal = glm::normalize(glm::cross(b - a, c - a));
       for (int i : {0, 1, 2, 0, 2, 3})
-        vertices.push_back({corners[i], normal, glm::vec4(color, screen ? 1 : 0),
-                            uvs[i]});
+        vertices.push_back({corners[i], normal, glm::vec4(finish.color, screen ? 1 : 0),
+                            glm::vec4(uvs[i], finish.roughness, finish.metallic)});
     };
-    const auto box = [&](glm::vec3 center, glm::vec3 size, glm::vec3 color) {
+    const auto box = [&](glm::vec3 center, glm::vec3 size, Finish finish) {
       const glm::vec3 corners[] = {
           {-.5, -.5, -.5}, {.5, -.5, -.5}, {.5, .5, -.5}, {-.5, .5, -.5},
           {-.5, -.5, .5},  {.5, -.5, .5},  {.5, .5, .5},  {-.5, .5, .5}};
@@ -100,14 +110,15 @@ void main(){
                               {1, 2, 6, 5}, {0, 1, 5, 4}, {3, 7, 6, 2}};
       const auto point = [&](int i) { return center + corners[i] * size; };
       for (const auto &f : faces)
-        quad(point(f[0]), point(f[1]), point(f[2]), point(f[3]), color);
+        quad(point(f[0]), point(f[1]), point(f[2]), point(f[3]), finish);
     };
     const bool ranger = type == 1;
     const float half = cabinHalfWidth(ranger);
-    const glm::vec3 wall(.12, .14, .16), trim(.26, .29, .30),
-        dark(.035, .045, .05), seal(.009, .014, .017),
-        panel = ranger ? glm::vec3(.085, .108, .13) : glm::vec3(.18, .175, .16),
-        accent = ranger ? glm::vec3(.72, .24, .055) : glm::vec3(.09, .38, .38);
+    const Finish wall{{.12,.14,.16},.72f}, trim{{.26,.29,.30},.40f,1.f},
+        dark{{.035,.045,.05},.61f}, seal{{.009,.014,.017},.89f},
+        cover{{.002,.004,.005},.31f}, upholstery{{.035,.045,.05},.88f},
+        panel{ranger ? glm::vec3(.085,.108,.13) : glm::vec3(.18,.175,.16),.53f},
+        accent{ranger ? glm::vec3(.72,.24,.055) : glm::vec3(.09,.38,.38),.38f};
     box({0, EnduranceCabin::floorY - .06f, .4f}, {half * 2, .12f, 4}, wall);
     box({0, 1.25f, .5f}, {half * 2, .15f, 3.8f}, wall);
     box({0, 0, 2.25f}, {half * 2, 2.6f, .15f}, wall);
@@ -128,7 +139,7 @@ void main(){
       const glm::vec3 up(0, .96f, -.28f), towardSeat(0, .28f, .96f);
       const auto plate = [&](float x, float y, float width, float height,
                              float depth, float rise, float bevel,
-                             glm::vec3 paint, bool display = false) {
+                             Finish paint, bool display = false) {
         const auto base = origin + glm::vec3(x, 0, 0) + up * y + towardSeat * depth;
         const auto corner = [&](int i, float inset, float offset) {
           const float dx = (width * .5f - inset) * (i == 0 || i == 3 ? -1 : 1);
@@ -148,7 +159,7 @@ void main(){
       };
       plate(0, 0, pitch - .018f, .39f, -.15f, .15f, .013f, panel);
       plate(0, .03f, pitch - .065f, .273f, 0, .018f, .009f, seal);
-      plate(0, .03f, pitch - .106f, .23f, .018f, .002f, 0, dark, true);
+      plate(0, .03f, pitch - .106f, .23f, .018f, .002f, 0, cover, true);
       plate(0, -.143f, pitch - .08f, .053f, 0, .006f, .004f, dark);
       for (int key = 0; key < 6; ++key) {
         const float spacing = (pitch - .11f) / 6;
@@ -175,8 +186,8 @@ void main(){
         mullion(side * .70f, .04f);
     box({0, 1.18f, -1.47f}, {half * 2, .07f, .18f}, dark);
     box({0, -.22f, -1.5f}, {half * 2, .055f, .12f}, dark);
-    box({0, -.25f, .85f}, {.65f, 1.1f, .3f}, dark);
-    box({0, -.75f, .45f}, {.65f, .16f, .65f}, dark);
+    box({0, -.25f, .85f}, {.65f, 1.1f, .3f}, upholstery);
+    box({0, -.75f, .45f}, {.65f, .16f, .65f}, upholstery);
     if (!ranger) {
       // Keep the headrest and pedestal inside the pilot seat footprint.
       box({0, -.89f, .51f}, {.44f, .21f, .49f}, trim);
@@ -224,9 +235,9 @@ void main(){
     glBindBuffer(GL_ARRAY_BUFFER, buffer[type]);
     glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(Vertex),
                  vertices.data(), GL_STATIC_DRAW);
-    const int sizes[] = {3, 3, 4, 2};
+    const int sizes[] = {3, 3, 4, 4};
     const size_t offsets[] = {offsetof(Vertex, p), offsetof(Vertex, n),
-                              offsetof(Vertex, material), offsetof(Vertex, uv)};
+                              offsetof(Vertex, material), offsetof(Vertex, uvFinish)};
     for (int i = 0; i < 4; ++i) {
       glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, sizeof(Vertex),
                             reinterpret_cast<void *>(offsets[i]));
@@ -266,7 +277,7 @@ void VehicleInterior::Render(const glm::mat4 &vp, const glm::mat3 &frame,
   glBindVertexArray(vao[ranger ? 1 : 0]);
 #ifdef RENDER_ENGINE_DX12
   NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid, NativeDX12::RaySpace::RelativeMetres,
-                              {.14f, .16f, .18f}, .055f});
+                              {.14f, .16f, .18f}, .055f, true, false, 0, .63f, .09f});
 #endif
   glDrawArrays(GL_TRIANGLES, 0, count[ranger ? 1 : 0]);
 #ifdef RENDER_ENGINE_DX12

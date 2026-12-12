@@ -3,6 +3,7 @@
 #include "Atmosphere.h"
 #include "PlanetTerrain.h"
 #include "PlanetWeather.h"
+#include "SurfaceMaterial.h"
 #include "TreeGeometry.h"
 #include "SurfaceCollision.h"
 #include "glad/glad.h"
@@ -116,7 +117,7 @@ void main(){
  worldNormal=localFrame*n;material=color*variation.z;spriteUv=uv;mode=card;fade=variation.w;
 })";
         const auto fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()
-            +Atmosphere::SunlightShaderFunctions()+ShaderFunctions()+R"(
+            +Atmosphere::SunlightShaderFunctions()+ShaderFunctions()+SurfaceMaterial::GLSL+R"(
 in vec3 material,relativeMetres,worldNormal;in vec2 spriteUv;in float mode,fade;
 in float plantHeight,ambientVisibility;
 uniform vec4 plantWeather;
@@ -247,48 +248,53 @@ void main(){
  if(distantTree)normal=normalize(normal*.32+up);
  vec3 sun=normalize(sunlight);
  float sunHeight=dot(up,sun);
- float diffuse=dot(normal,sun);
  // The ground blocks direct sunlight below the horizon. The sky still
  // contributes blue fill at twilight and a faint base level at night.
  float sky=smoothstep(-.17,.37,sunHeight);
  float storm=clamp(plantWeather.x+plantWeather.y,0.0,1.0);
- float exposure=visibility;
  // Snow can collect on either face of a leaf.
  float slope=dot(normalize(worldNormal),up);
  float catchment=wood?max(slope,0.0):abs(slope);
  if(mode>1.5 && mode<2.5 && !wood)catchment=.72;
  if(grass)catchment=mix(.58,.14,spriteUv.y);
  float snow=smoothstep(.04,.9,plantWeather.y)*smoothstep(.05,.74,catchment);
- float water=plantWeather.x*(.55+.45*catchment)*(1.0-snow);
+ float water=clamp(plantWeather.x*(.55+.45*catchment),0.,1.)*(1.0-snow);
  albedo*=1.0-water*(wood?.39:.24);
  albedo=mix(albedo,vec3(.76,.82,.86),snow);
- vec3 light=(vec3(.009,.011,.014)+sky*vec3(.074,.095,.123))*exposure;
+ // A water film smooths the wax cuticle, but cannot fully cover bark grooves.
+ float dry=wood?.87:grass?.71:species==1?.67:.56;
+ float roughness=mix(mix(dry,wood?.48:grass?.43:.34,water),.89,snow);
+ float f0=mix(mix(.035,.020,water),.018,snow);
+ float facing=dot(normal,view);
+ vec3 face=(!wood && facing<0.)?-normal:normal;
+ vec3 ambient=vec3(.009,.011,.014)+sky*vec3(.074,.095,.123);
+ vec3 light=ambient*visibility*pbrAmbient(albedo,roughness,0.,f0,face,view);
  vec3 transmittance=surfaceSunlight(1,plantAir.x,plantAir.y,sunHeight);
  vec3 direct=pow(max(transmittance,vec3(0)),vec3(max(.01,plantAir.z)))*(1.-.71*storm);
- float facing=dot(normal,view);
- float incidence=max(diffuse,0.);
+ vec3 reflected=pbrDirect(albedo,roughness,0.,f0,face,view,sun);
  if(!wood){
   // Blend reflection and transmission continuously as the viewer crosses
   // the leaf plane. A grass tuft represents several differently tilted blades.
-  float front=smoothstep(-.28,.28,facing);
-  incidence=mix(max(-diffuse,0.),max(diffuse,0.),front);
+  float diffuse=dot(normal,sun);
+  float incidence=mix(max(-diffuse,0.),max(diffuse,0.),smoothstep(-.28,.28,facing));
+  reflected=mix(albedo*incidence,reflected,smoothstep(0.,.28,abs(facing)));
   float scatter=pow(max(dot(-sun,view),0.0),4.0);
   float transmitted=max(0.,abs(diffuse)-incidence)*(.68+.32*scatter)*(1.-snow);
-  vec3 leaf=vec3(incidence)+transmitted*vec3(.65,.88,.40)*(species==1?.78:1.);
-  if(grass || distantTree)leaf=mix(leaf,vec3(max(sunHeight,0.)),grass?.57:.74);
+  vec3 leaf=reflected+albedo*transmitted*vec3(.65,.88,.40)*(species==1?.78:1.);
+  if(grass || distantTree)leaf=mix(leaf,albedo*max(sunHeight,0.),grass?.57:.74);
   light+=direct*leaf*mix(.67,1.,visibility);
  }else{
-  light+=direct*incidence*mix(.78,1.,visibility);
+  light+=direct*reflected*mix(.78,1.,visibility);
  }
  if(weatherLightning.w>.008){
-  vec3 flash=lightningIllumination(relativeMetres,normal);
-  if(!wood)flash+=.68*lightningIllumination(relativeMetres,-normal);
-  light+=flash;
+  vec3 delta=weatherLightning.xyz-relativeMetres;
+  vec3 flashDir=delta*inversesqrt(max(dot(delta,delta),1.e-8));
+  // Query the incident energy before applying the material cosine.
+  vec3 flash=lightningIllumination(relativeMetres,flashDir);
+  light+=flash*pbrDirect(albedo,roughness,0.,f0,face,view,flashDir);
+  if(!wood)light+=flash*albedo*(.68*max(0.,-dot(face,flashDir))*(1.-snow));
  }
- float glint=max(dot(reflect(-sun,normal),view),0.0);
- float specular=pow(glint,mix(wood?7.0:18.0,72.0,water))*incidence;
- specular*=mix(wood?.009:grass?.013:.026,.29,water)*(1.0-.85*snow)*visibility;
- result=vec4(albedo*light+direct*specular,0);
+ result=vec4(light,0);
  gl_FragDepth=clamp(log2(1.0+length(relativeMetres)/149597870700.0*1e12)/log2(1.0+20000.0*1e12),0.0,.999998);
 })";
         program=compileShaderProgram(vertex,fragment.c_str());int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);

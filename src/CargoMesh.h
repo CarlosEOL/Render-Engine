@@ -1,0 +1,376 @@
+#pragma once
+#include "CargoDeck.h"
+#include "ExplorerMesh.h"
+#include "VehicleBuilder.h"
+#include "WayfarerHull.h"
+#include "WayfarerSalon.h"
+#include "WayfarerLift.h"
+
+namespace CargoMesh {
+namespace detail {
+using V = glm::vec3;
+using Fleet::Builder;
+using ExplorerMesh::Enamel;
+using ExplorerMesh::Thermal;
+using AstronautMesh::Metal;
+using AstronautMesh::Lamp;
+inline constexpr V ceramic(.783f,.824f,.829f), ash(.435f,.519f,.568f);
+inline constexpr V steel(.257f,.321f,.368f), graphite(.061f,.085f,.111f), tile(.027f,.043f,.057f);
+inline constexpr V red(.973f,.163f,.049f), amber(1,.474f,.066f), cyan(.17f,.874f,1);
+inline constexpr V X(1,0,0), Y(0,1,0), Z(0,0,1);
+
+// One-sided paint marks, kept flush with the deck. All cargo fixtures are
+// either inset or outside the usable width, including the hinge hardware.
+inline void Paint(Builder& b, V center, float w, float d, V tint, int finish=Enamel)
+{
+    const V u=w*X, v=d*Z;
+    b.quad(center-u+v,center+u+v,center+u-v,center-u-v,tint,finish);
+}
+
+inline void Arrows(Builder& b,V center,float width)
+{
+    for (float s : {-1.f,1.f}) {
+        V a=center+.50f*Z, c=center+s*width*X-.35f*Z;
+        if(s<0) std::swap(a,c);
+        b.quad(a,c,c-.32f*Z,a-.32f*Z,amber,Enamel);
+    }
+}
+
+inline void Flatbed(Builder& b)
+{
+    constexpr float w=CargoDeck::halfWidth, f=CargoDeck::front, r=CargoDeck::rear;
+    constexpr float y=CargoDeck::floor, low=-ExplorerCabin::belly, end=f-3.f;
+    constexpr float stern=(end+r)*.5f, mid=(f+r)*.5f, half=(f-r)*.5f;
+    constexpr float guide=y+.022f;
+    b.box({0,(y+low)*.5f,stern},{w,(y-low)*.5f,(end-r)*.5f},graphite,Metal);
+    // Narrow bridge below the telescoping crew ramp and the matching cutout
+    // in the forward lip. The recess rises over exactly three metres.
+    const float sill=ExplorerCabin::sill;
+    Paint(b,{0,low+.003f,(f+sill)*.5f},2.f,(sill-f)*.5f,steel,Metal);
+    b.quad({-2,low,f},{2,low,f},{2,y,end},{-2,y,end},steel,Metal);
+    b.quad({-2,low,end},{2,low,end},{2,low,sill},{-2,low,sill},tile,Thermal);
+    for(float s : {-1.f,1.f}) {
+        b.box({s*(w+2)*.5f,(y+low)*.5f,(f+end)*.5f},{(w-2)*.5f,(y-low)*.5f,1.5f},graphite,Metal);
+        b.box({s*1.936f,low+.157f,(f+sill)*.5f},{.064f,.157f,(sill-f)*.5f},red,Enamel,.045f);
+        b.box({s*1.936f,low+.323f,(f+sill)*.5f},{.03f,.012f,(sill-f)*.47f},cyan,Lamp);
+        V p(s*1.72f,low+.012f,f), q(s*1.72f,y+.012f,end);
+        b.quad(p-.046f*X,p+.046f*X,q+.046f*X,q-.046f*X,amber,Enamel);
+        if(b.detail) for(int k=0;k<10;++k){
+            const float z=f-(k+.5f)*.30f;
+            V a(s*.86f,low+.009f+(f-z)*.2f,z);
+            const V t(.77f,0,0), v(0,-.014f,.07f);
+            b.quad(a-t+v,a+t+v,a+t-v,a-t-v,graphite,Thermal);
+        }
+    }
+
+    // Four cargo positions, each with a painted parking envelope and a
+    // centre reference. Large craft can straddle the markings.
+    if(b.detail) {
+        for(int ix=0;ix<10;++ix) for(int iz=0;iz<12;++iz){
+            float x=(ix+.5f)*w*.2f-w, z=r+(iz+.5f)*(f-r)/12;
+            if(iz==11 && (ix==4 || ix==5)) continue;
+            const V surface=steel*(.65f+.021f*((ix*37+iz*11)%5));
+            Paint(b,{x,y+.008f,z},w*.1f-.024f,(f-r)/24-.024f,surface,Metal);
+            for(float edge : {-1.f,1.f})
+                Paint(b,{x+edge*1.72f,y+.013f,z-1.68f},.086f,.124f,tile,Thermal);
+        }
+        for(float s : {-1.f,1.f})
+            Paint(b,{s*3.f,y+.008f,f-2.f},.974f,1.973f,steel*.69f,Metal);
+        Paint(b,{0,y+.008f,f-3.5f},1.986f,.477f,steel*.69f,Metal);
+    } else {
+        Paint(b,{0,y+.008f,stern},w,(end-r)*.5f,steel*.69f,Metal);
+        for(float s : {-1.f,1.f})
+            Paint(b,{s*(w+2)*.5f,y+.008f,(end+f)*.5f},(w-2)*.5f,1.5f,steel*.69f,Metal);
+    }
+    for(float s : {-1.f,1.f}) {
+        Paint(b,{s*(w-.67f),guide,mid},.089f,half-.12f,amber);
+        for(float region : {-1.f,1.f}) {
+            const V bay(s*w*.5f,guide,mid+half*.46f*region-.76f);
+            Paint(b,bay,.043f,5.88f,ash);
+            for(float x : {-1.f,1.f}) for(float z : {-1.f,1.f}) {
+                const V edge=bay+V(x*8.32f,0,z*9.84f);
+                Paint(b,edge-x*1.46f*X,1.54f,.081f,ceramic);
+                Paint(b,edge-z*1.54f*Z,.08f,1.46f,ceramic);
+                if(b.detail){
+                    Paint(b,edge-x*.43f*X-z*.43f*Z,.154f,.154f,amber,Lamp);
+                    for(int k=1;k<=5;++k)
+                        Paint(b,edge-z*(3.48f+k*.86f)*Z,k==3?.354f:.175f,.036f,ash);
+                }
+            }
+            for(float z : {-1.f,1.f}) Arrows(b,bay+z*6.9f*Z,1.17f);
+        }
+        if(b.detail) for(float x : {1.134f,18.9f}) {
+            Paint(b,{x*s,y+.028f,stern},.118f,(end-r)*.5f-.22f,tile,Thermal);
+            for(int i=0;i<22;++i) {
+                float z=r+1.48f+i*2.f;
+                Paint(b,{x*s,y+.035f,z},.069f,.215f,ash,Metal);
+                Paint(b,{x*s,y+.041f,z},.037f,.089f,graphite,Thermal);
+            }
+        }
+    }
+    for(int i=0;i<14;++i) Paint(b,{0,guide,r+1.67f+i*3.18f},.066f,.916f,amber);
+}
+
+// Hinge at the origin. The far edge is a shallow wedge so the ramp can be
+// rotated as a single piece without a thick block sticking out at ground level.
+inline void LoadingRamp(Builder& b)
+{
+    constexpr float w=CargoDeck::rampWidth*.5f, length=CargoDeck::rampLength;
+    const V a(-w,0,0), c(w,0,0), d(w,0,-length), e(-w,0,-length);
+    b.quad(a,c,d,e,steel,Metal);
+    const V bottom(0,-.31f,0), heel(0,-.31f,1.47f);
+    b.quad(a+bottom,e+heel,d+heel,c+bottom,graphite,Thermal);
+    b.quad(e+heel,e,d,d+heel,ash,Metal);
+    b.quad(a+bottom,c+bottom,c,a,graphite,Metal);
+    b.quad(a,e,e+heel,a+bottom,steel,Metal);
+    b.quad(c,c+bottom,d+heel,d,steel,Metal);
+    for(float s : {-1.f,1.f}) {
+        Paint(b,{s*(w-.38f),.017f,-length*.5f},.29f,length*.5f-.056f,red);
+        for(float lane : {1.14f,10.f}) {
+            Paint(b,{s*lane,.016f,-length*.5f},.089f,length*.5f-.136f,ceramic);
+        }
+        for(float z : {-3.f,-8.75f}) Arrows(b,{s*10,.027f,z},1.29f);
+        if(!b.detail)continue;
+        for(int i=0;i<8;++i) {
+            const float z=-(i+.50f)*length/8.f;
+            Paint(b,{s*(w-.38f),.021f,z},.077f,.296f,amber,Lamp);
+        }
+        for(int i=0;i<4;++i) {
+            const float x=s*(i+.5f)*w/4;
+            for(int k=0;k<23;++k){
+                const float z=-.27f-k*.512f;
+                V p(x,.008f,z);
+                Paint(b,p,w/8-.16f,.079f,graphite,Thermal);
+                Paint(b,p+.116f*Z,w/8-.16f,.034f,ash,Metal);
+            }
+            // Underside stiffeners read as armour when the gate is raised.
+            b.box({x,-.346f,-5.31f},{.131f,.087f,5.16f},ash,Metal,.044f);
+            b.box({x,-.331f,-5.28f},{w/8-.185f,.049f,4.98f},graphite,Thermal,.033f);
+        }
+    }
+}
+
+// Revolved, open-throat bells. Every exit plane also serves as the origin
+// for a matching plume in the propulsion pass.
+inline void Nozzle(Builder& b,V center,V direction,float r,bool main=false)
+{
+    const ExplorerNozzles::Jet jet{center,direction,r};
+    constexpr V copper(.54f,.301f,.14f), liner(.092f,.077f,.064f);
+    if(!b.detail || !main) {
+        ExplorerNozzles::detail::Shell(b.vertices,jet,b.detail?18:10,{
+            {1.26f*r,-.95f*r,steel},{1.12f*r,-.58f*r,graphite},
+            {1.24f*r,-.095f*r,ash},{1.19f*r,0,ceramic},{r,0,steel},
+            {.55f*r,-.384f*r,liner},{0,-.388f*r,cyan,Lamp}});
+        return;
+    }
+    ExplorerNozzles::detail::Shell(b.vertices,jet,32,{
+        {1.27f*r,-1.08f*r,tile},{1.25f*r,-.95f*r,steel},
+        {1.285f*r,-.93f*r,ash},{1.285f*r,-.84f*r,copper},
+        {1.146f*r,-.79f*r,graphite},{1.072f*r,-.58f*r,steel},
+        {1.127f*r,-.555f*r,ash},{1.128f*r,-.515f*r,copper},
+        {1.245f*r,-.112f*r,steel},{1.256f*r,-.077f*r,tile},
+        {1.222f*r,-.037f*r,ceramic},{1.081f*r,0,ash},{r,0,copper},
+        {.984f*r,-.045f*r,tile},{.791f*r,-.189f*r,liner},
+        {.688f*r,-.249f*r,copper},{.556f*r,-.389f*r,graphite},
+        {.493f*r,-.431f*r,cyan,Lamp},{.398f*r,-.452f*r,steel},
+        {0,-.462f*r,cyan,Lamp}},true);
+    for(int j=0;j<16;++j) {
+        const V v=Builder::circle(j,16);
+        b.beam(center+r*(1.097f*v+.592f*Z),center+r*(1.256f*v+.087f*Z),
+               .033f*r,.033f*r,j%4?ash:red,j%4?Metal:Enamel);
+    }
+}
+
+inline void Propulsion(Builder& b,float s)
+{
+    // Armoured sponson extends forward into a reverse thruster. The three
+    // lift outlets have an unobstructed downward path between the feet.
+    const float x=24.8f*s;
+    b.box({x,-.21f,-29.38f},{2.21f,1.305f,19.93f},graphite,Thermal,.45f);
+    b.box({s*22.35f,-.44f,-34.45f},{1.44f,1.22f,24.49f},steel,Metal,.41f);
+    b.cone({x,.34f,-12.f},{x,.34f,-7.18f},1.72f,1.09f,ceramic,Enamel,b.detail?18:9);
+    Nozzle(b,{x,.34f,-6.45f},Z,.85f);
+    for(float z : {-13.f,-29.f,-45.f}) {
+        Nozzle(b,{x,-2.05f,z},-Y,1.4f);
+        if(z<-40) continue;
+        b.box({x,.264f,z},{2.416f,1.641f,2.554f},ceramic,Enamel,.625f);
+        b.box({x,.276f,z},{2.452f,1.663f,.25f},red,Enamel,.162f);
+        Nozzle(b,{x,2.22f,z},Y,.64f);
+        Nozzle(b,{s*27.54f,0,z},s*X,.64f);
+    }
+    for(float z : {-21.f,-36.f}){
+        const float span=z>-30?5.06f:3.96f;
+        b.box({x,1.f,z},{2.05f,.514f,span},ash,Enamel,.286f);
+        b.box({x,1.51f,z},{1.555f,.083f,span-.52f},tile,Thermal,.056f);
+        b.box({s*27.026f,-.22f,z},{.104f,.653f,span-.34f},red,Enamel,.074f);
+        if(!b.detail)continue;
+        for(int k=0;k<11;++k){
+            const float t=z+(k-5)*(span-.94f)*.2f;
+            b.beam({x,1.565f,t-.14f},{x,1.788f,t+.17f},1.415f,.053f,steel,Metal,.031f);
+        }
+        for(float side : {-1.f,1.f}){
+            V pt(x+side*1.82f,1.46f,z);
+            b.tube(pt-(span-.35f)*Z,pt+(span-.35f)*Z,.091f,graphite,Metal,8);
+        }
+    }
+
+    // Two staggered main engines per flank. The inner drive has a lifted
+    // thrust line to clear the heavier outer bell and fixed landing skids.
+    b.box({s*27.594f,-.184f,-50.7f},{1.77f,1.22f,8.341f},steel,Metal,.48f);
+    for(bool outer : {false,true}) {
+        const V mouth=outer?V(s*30,.48f,-61):V(x,1.2f,-63);
+        const float r=outer?1.29f:2.1f;
+        const int count=b.detail?24:10;
+        auto stage=[&](float a,float ra,float c,float rc,V tint,int mat) {
+            b.cone(mouth+(a*r)*Z,mouth+(c*r)*Z,ra*r,rc*r,tint,mat,count);
+        };
+        stage(.904f,1.277f,1.88f,1.49f,graphite,Thermal);
+        stage(1.88f,1.49f,2.59f,1.513f,red,Enamel);
+        stage(2.59f,1.513f,6.5f,1.48f,ceramic,Enamel);
+        stage(6.5f,1.48f,7.45f,1.43f,graphite,Thermal);
+        stage(7.45f,1.43f,9.97f,.969f,ash,Enamel);
+        stage(9.97f,.969f,10.95f,.41f,red,Enamel);
+        stage(10.95f,.41f,11.02f,.35f,graphite,Thermal);
+        Nozzle(b,mouth,-Z,r,true);
+        if(!b.detail) continue;
+        for(float t:{3.32f,5.79f,7.04f}){
+            const float radial=t>7?1.504f:1.539f;
+            stage(t,radial,t+.099f,radial,steel,Metal);
+        }
+        for(int k=0;k<8;++k) {
+            const V v=Builder::circle(k,8);
+            b.beam(mouth+r*(1.467f*v+2.61f*Z),mouth+r*(1.47f*v+6.51f*Z),
+                   .063f*r,.067f*r,ash,Metal,.021f);
+            b.beam(mouth+r*(1.452f*v+7.42f*Z),mouth+r*(.936f*v+10.f*Z),
+                   .07f*r,.068f*r,graphite,Metal,.021f);
+        }
+        b.box(mouth+r*(1.498f*Y+4.537f*Z),r*V(.418f,.087f,1.266f),graphite,Thermal,.047f);
+        for(int k=-3;k<=3;++k)
+            b.box(mouth+r*(1.596f*Y+(4.537f+.316f*k)*Z),r*V(.361f,.033f,.09f),ash,Metal);
+    }
+    // Swept vertical stabilizer rooted in the engine bridge.
+    const V root(s*27.797f,.72f,-51.3f), tip(s*28.789f,6.177f,-55.54f);
+    auto foil=[&](float t,float side,float chord) {
+        return glm::mix(root,tip,t)+side*glm::mix(.394f,.134f,t)*X+
+               chord*glm::mix(5.18f,1.377f,t)*Z;
+    };
+    for(float side : {-1.f,1.f}) {
+        auto skin=[&](float t,float u,V tint){
+            b.quad(foil(t,side,side),foil(t,side,-side),foil(u,side,-side),foil(u,side,side),tint,Enamel);
+        };
+        skin(0,.43f,steel);skin(.43f,.74f,ceramic);skin(.74f,.91f,red);skin(.91f,1,graphite);
+        b.quad(foil(0,-side,side),foil(0,side,side),foil(1,side,side),foil(1,-side,side),graphite,Metal);
+    }
+    b.quad(foil(1,-1,1),foil(1,1,1),foil(1,1,-1),foil(1,-1,-1),ash,Metal);
+    b.box(tip+.049f*Y,{.094f,.053f,.456f},s<0?red:cyan,Lamp,.035f);
+}
+
+inline void Structure(Builder& b,float s)
+{
+    constexpr float w=CargoDeck::halfWidth, f=CargoDeck::front, r=CargoDeck::rear;
+    constexpr float mid=(f+r)*.5f, span=(f-r)*.5f;
+    // A broad delta shoulder ties the nose and outriggers together. The
+    // centre four metres stay open from the cockpit hatch to the deck.
+    auto section=[&](float x,float chord,float h){
+        const float leading=-1.045f-.347f*x;
+        return V(s*x,h,glm::mix(leading,f,chord));
+    };
+    auto patch=[&](V a,V c,V d,V e,V tint,int mat){
+        if(s>0)b.quad(a,c,d,e,tint,mat);
+        else b.quad(e,d,c,a,tint,mat);
+    };
+    auto shoulder=[&](float a,float c,V tint){
+        auto band=[&](float t,float h,float u,float k,V color,int mat){
+            patch(section(a,t,h),section(c,t,h),section(c,u,k),section(a,u,k),color,mat);
+        };
+        band(0,-1.21f,.17f,-.56f,graphite,Thermal);
+        band(.17f,-.56f,.25f,-.34f,ash,Metal);
+        band(.25f,-.34f,.68f,.155f,tint,Enamel);
+        band(.68f,.155f,.74f,.155f,steel,Metal);
+        band(.74f,.155f,1,-.07f,tint,Enamel);
+        band(1,-.07f,1,-2.124f,steel,Metal);
+        band(1,-2.124f,.22f,-2.124f,graphite,Thermal);
+        band(.22f,-2.124f,0,-1.21f,tile,Thermal);
+    };
+    shoulder(2,4.13f,ash);shoulder(4.13f,6.15f,red);shoulder(6.15f,12.28f,ceramic);
+    shoulder(12.28f,12.54f,graphite);shoulder(12.54f,18.72f,ceramic);
+    shoulder(18.72f,19.61f,red);shoulder(19.61f,23.32f,ash);
+    for(float x:{2.f,23.32f}) {
+        const V center=section(x,.49f,-1);
+        auto rim=[&](float t,float h,float u,float k){
+            V a=section(x,t,h), c=section(x,u,k);
+            if((x>2)==(s>0))std::swap(a,c);
+            b.tri(center,a,c,steel,Metal);
+        };
+        rim(0,-1.21f,.17f,-.56f);rim(.17f,-.56f,.25f,-.34f);
+        rim(.25f,-.34f,.68f,.155f);rim(.68f,.155f,.74f,.155f);
+        rim(.74f,.155f,1,-.07f);rim(1,-.07f,1,-2.124f);
+        rim(1,-2.124f,.22f,-2.124f);rim(.22f,-2.124f,0,-1.21f);
+    }
+    b.box({s*2.61f,-1.31f,-6.56f},{.61f,.861f,4.219f},graphite,Thermal,.121f);
+    for(float x : {8.4f,15.47f}){
+        const V pos=section(x,.69f,.121f);
+        b.box(pos,{1.579f,.21f,.853f},steel,Metal,.158f);
+        b.box(pos+.204f*Y,{1.336f,.062f,.662f},tile,Thermal,.05f);
+        b.box(pos+V(0,-.075f,.859f),{1.181f,.057f,.066f},cyan,Lamp,.039f);
+        if(b.detail)for(int i=-4;i<=4;++i)
+            b.box(pos+V(i*.28f,.292f,0),{.079f,.065f,.57f},ash,Metal,.021f);
+    }
+    // Continuous side box girder with replaceable eight-metre cap plates.
+    b.box({s*(w+.958f),-1.127f,mid},{.878f,1.093f,span},graphite,Metal,.184f);
+    b.box({s*(w+.89f),.021f,mid},{.89f,.154f,span},tile,Thermal,.072f);
+    for(int j=0;j<6;++j) {
+        float z=r+(j+.5f)*span/3;
+        V cap(s*(w+.913f),.128f,z);
+        b.box(cap,{.886f,.122f,span/6-.066f},(j==0||j==5)?red:ceramic,Enamel,.088f);
+        b.box({s*(w+.197f),-.85f,z},{.165f,.766f,3.755f},steel,Metal,.106f);
+        b.box({s*(w+.038f),-.274f,z},{.037f,.078f,3.67f},amber,Enamel,.023f);
+        b.box({s*(w+.045f),-.558f,z},{.045f,.055f,1.354f},j%2?amber:cyan,Lamp,.017f);
+        b.box({s*(w+1.78f),-.731f,z},{.526f,1.429f,.308f},ash,Metal,.151f);
+        if(!b.detail)continue;
+        for(float end : {-1.f,1.f}) {
+            V port=cap+V(0,.112f,end*2.948f);
+            b.box(port,{.621f,.076f,.436f},graphite,Thermal,.051f);
+            b.box(port+.089f*Y,{.417f,.023f,.126f},amber,Lamp,.015f);
+        }
+        for(int k=-4;k<=4;++k) {
+            V p=cap+V(k*.044f,.13f,.468f*k);
+            b.beam(p-V(.418f,0,.119f),p+V(.418f,0,.119f),.102f,.014f,graphite,Thermal);
+        }
+    }
+    // The skid soles and the bottom of the platform share the land datum.
+    for(float z : {-18.f,-36.f,-53.f}){
+        b.box({s*22.22f,-1.817f,z},{1.071f,.332f,2.137f},steel,Metal,.208f);
+        b.box({s*22.22f,-2.103f,z},{1.232f,.147f,2.376f},tile,Thermal,.102f);
+        if(b.detail) for(int j=-4;j<=4;++j)
+            b.box({s*22.22f,-1.97f,z+j*.47f},{1.249f,.063f,.054f},ash,Metal);
+    }
+    // Fixed hinge bearings sit outside the swept rectangle of the cargo gate.
+    const float x=CargoDeck::rampWidth*.5f;
+    b.box({s*(x+.578f),-1.661f,r+.152f},{.489f,.454f,.724f},red,Enamel,.144f);
+    b.tube({s*(x+.045f),CargoDeck::floor,r},{s*(x+1.33f),CargoDeck::floor,r},.328f,steel,Metal);
+    b.box({s*(w+.726f),-.659f,r},{.46f,.099f,.114f},red,Lamp,.069f);
+}
+
+} // namespace detail
+
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,
+                   int& cargoRamp,bool detailed=true)
+{
+    Fleet::Builder b{batch,detailed};
+    detail::Flatbed(b);
+    for(float s : {-1.f,1.f}) {
+        detail::Structure(b,s);
+        detail::Propulsion(b,s);
+    }
+    Wayfarer::Hangar(b);
+    Wayfarer::Salon(b);
+    Wayfarer::Shaft(b);
+    const int cockpit=int(batch.size());
+    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false);
+    Wayfarer::OpenShaft(batch,cockpit,doors,ramp);
+    cargoRamp=int(batch.size());
+    detail::LoadingRamp(b);
+}
+
+} // namespace CargoMesh

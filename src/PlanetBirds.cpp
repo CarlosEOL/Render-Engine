@@ -3,6 +3,7 @@
 #include "FlockSteering.h"
 #include "PlanetTerrain.h"
 #include "PlanetWeather.h"
+#include "SurfaceMaterial.h"
 #include "glad/glad.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
@@ -11,6 +12,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 unsigned int compileShaderProgram(const char*, const char*);
 
@@ -25,14 +27,14 @@ bool PlanetBirds::Initialize() {
 layout(location=0) in vec3 point;
 layout(location=1) in vec3 pointNormal;
 layout(location=2) in vec3 plumage;
-layout(location=3) in float wing;
+layout(location=3) in vec2 wingFinish;
 layout(location=4) in vec4 positionScale;
 layout(location=5) in vec4 headingBank;
 layout(location=6) in vec4 wingPose;
 uniform mat4 viewProjection;
 uniform vec3 localUp;
 out vec3 normal, material, relativeMetres;
-out float ambientVisibility;
+out float ambientVisibility,roughness;
 void main(){
     // Model-space recesses follow the shoulders and throat through each bank.
     vec3 shoulder=(vec3(point.xy,abs(point.z))-vec3(-.035,.010,.058))*vec3(6.,19.,13.);
@@ -40,6 +42,7 @@ void main(){
     ambientVisibility=1.-.44*max(1.-dot(shoulder,shoulder),0.)
                         -.28*max(1.-dot(throat,throat),0.);
     vec3 p=point,n=pointNormal;
+    float wing=wingFinish.x;
     if(abs(wing)>.001){
         float side=sign(wing), root=side*.065;
         float angle=side*(wingPose.x+wingPose.y*abs(wing));
@@ -53,12 +56,13 @@ void main(){
     mat3 frame=mat3(forward,up*c+across*s,across*c-up*s);
     relativeMetres=positionScale.xyz+frame*p*positionScale.w;
     normal=frame*n;material=plumage*wingPose.z;
+    roughness=mix(wingFinish.y,.62,abs(wing));
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
-    const char* fragment = R"(#version 330 core
+    const auto fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec3 normal,material,relativeMetres;
-in float ambientVisibility;
+in float ambientVisibility,roughness;
 uniform vec3 light,localUp;
 out vec4 color;
 void main(){
@@ -69,12 +73,15 @@ void main(){
     float sky=.5+.5*dot(n,localUp);
     vec3 indirect=mix(vec3(.18,.155,.127),vec3(.26,.31,.38),sky);
     vec3 sun=mix(vec3(1.,.59,.34),vec3(1.,.98,.93),smoothstep(.0,.39,elevation));
-    vec3 direct=sun*(.73*max(0.,dot(n,light))*smoothstep(-.025,.095,elevation));
-    color=vec4(material*(direct+ambientVisibility*(.019+day*indirect)),0);
+    vec3 view=normalize(-relativeMetres);
+    vec3 direct=sun*(.73*smoothstep(-.025,.095,elevation));
+    vec3 reflected=direct*pbrDirect(material,roughness,0.,.04,n,view,light);
+    reflected+=ambientVisibility*(.019+day*indirect)*pbrAmbient(material,roughness,0.,.04,n,view);
+    color=vec4(reflected,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
-    program = compileShaderProgram(vertex, fragment);
+    program = compileShaderProgram(vertex, fragment.c_str());
     GLint linked = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
     if (!linked) { Release(); return false; }
@@ -93,8 +100,9 @@ void main(){
     glBufferData(GL_ARRAY_BUFFER, mesh.size() * sizeof(Vertex), mesh.data(), GL_STATIC_DRAW);
     static constexpr std::array offsets{offsetof(Vertex, position), offsetof(Vertex, normal),
         offsetof(Vertex, color), offsetof(Vertex, wing)};
+    static_assert(offsetof(Vertex,roughness)==offsetof(Vertex,wing)+sizeof(float));
     for (unsigned i = 0; i < offsets.size(); ++i) {
-        glVertexAttribPointer(i, i == 3 ? 1 : 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
+        glVertexAttribPointer(i, i == 3 ? 2 : 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
             reinterpret_cast<void*>(offsets[i]));
         glEnableVertexAttribArray(i);
     }
@@ -120,7 +128,7 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
     std::vector<Vertex> mesh;
     mesh.reserve(close ? (goose ? 2200 : 1700) : 400);
     const auto ellipsoid = [&](glm::vec3 centre, glm::vec3 size, glm::vec3 upper, glm::vec3 lower,
-        int rings, int sides) {
+        int rings, int sides, float roughness=.78f) {
         if (!close) {
             rings=std::max(2,rings/2);
             sides=std::max(4,sides/2);
@@ -128,7 +136,7 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
         const auto point = [&](int ring, int side) {
             const float theta = glm::pi<float>() * ring / rings, phi = glm::two_pi<float>() * side / sides;
             const glm::vec3 v(-std::cos(theta), std::sin(theta)*std::cos(phi), std::sin(theta)*std::sin(phi));
-            return Vertex{centre+size*v, glm::normalize(v/size), glm::mix(lower,upper,glm::smoothstep(-.45f,.65f,v.y)), 0};
+            return Vertex{centre+size*v, glm::normalize(v/size), glm::mix(lower,upper,glm::smoothstep(-.45f,.65f,v.y)), 0, roughness};
         };
         for (int ring = 0; ring < rings; ++ring) for (int side = 0; side < sides; ++side) {
             const auto a=point(ring,side), b=point(ring+1,side), c=point(ring+1,side+1), d=point(ring,side+1);
@@ -145,11 +153,11 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
     ellipsoid({head,headY,0},{.054f,.043f,.040f},headUpper,throat,6,10);
     const float billLength = gull ? .057f : goose ? .040f : .020f;
     ellipsoid({head+.040f+billLength*.35f,headY-.012f,0},{billLength,.013f,.015f},
-        gull?glm::vec3(.82f,.54f,.089f):dark,gull?glm::vec3(.60f,.32f,.049f):dark,4,8);
+        gull?glm::vec3(.82f,.54f,.089f):dark,gull?glm::vec3(.60f,.32f,.049f):dark,4,8,.41f);
     if (close) for (float side : {-1.f,1.f}) {
         if (goose) ellipsoid({head-.010f,headY-.013f,side*.033f},{.029f,.019f,.008f},
             glm::vec3(.80f,.81f,.73f),glm::vec3(.64f,.67f,.61f),4,8);
-        ellipsoid({head+.019f,headY+.013f,side*.034f},{.009f,.008f,.007f},dark,dark,3,7);
+        ellipsoid({head+.019f,headY+.013f,side*.034f},{.009f,.008f,.007f},dark,dark,3,7,.21f);
     }
 
     // Bury the stationary shoulder in the breast. The moving span pivots

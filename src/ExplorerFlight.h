@@ -1,7 +1,9 @@
 #pragma once
 #include "Astronomy.h"
 #include "BodyPhysics.h"
+#include "KeplerCoast.h"
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
@@ -11,23 +13,60 @@ struct ExplorerFlight {
     enum class Assist { Manual, Orbit, Escape, Landing };
     static constexpr double dryKg=22000, capacityKg=16000;
     static constexpr double thrustN=2800000, exhaustMps=100000;
-    static constexpr double clearance=2.25;
+    static constexpr double clearance=2.25,terrainBand=30000.,atmosphereTop=240000.;
     int body=-1;
     double radius=0,mu=0,density=0,fuel=capacityKg;
+    double impactSpeed=0; // Largest change of velocity from a surface impulse in this step, m/s.
     glm::dvec3 position{},velocity{},orbitNormal{},angularVelocity{};
     Assist assist=Assist::Manual;
     float throttle=0;
+    glm::dvec3 thrustDirection{}; // Actual burn in the planet frame, excluding gravity and drag.
     bool grounded=false;
     bool stabilizing=false,boost=false,braking=false,inertial=false;
-    double cruise=0,lift=0;
-    glm::dvec3 aim{0,0,1};
+    double speedLimit=1100;
+    glm::dvec3 requestedVelocity{};
+    glm::dvec2 steering{};
+    double rollRate=0;
+    bool launching=false,landingMode=false;
 
     bool Active()const{return body>=0;}
     double Altitude()const{return glm::length(position)-radius;}
+    static double DensityFraction(double altitude){
+        return altitude<atmosphereTop ? std::exp(-std::max(0.,altitude)/8500.) : 0.;
+    }
+    void CutThrust(){throttle=0;thrustDirection={};}
     double Speed()const{return glm::length(velocity);}
-    double EscapeSpeed()const{return std::sqrt(2*mu/glm::length(position));}
-    double OrbitHeight()const{return std::max(radius*.03,density>0?160000.:25000.);}
-    bool Escaping()const{return Speed()>=EscapeSpeed() && glm::dot(velocity,position)>0;}
+    double EscapeSpeed()const{return mu>0?std::sqrt(2*mu/glm::length(position)):0.;}
+    // Aim above the drag and terrain bands so insertion ends in free coast.
+    double OrbitHeight()const{return std::max(radius*.03,density>0?atmosphereTop+60000.:terrainBand+10000.);}
+    bool Escaping()const{return mu>0 && Speed()>=EscapeSpeed() && glm::dot(velocity,position)>0;}
+    KeplerCoast::Elements Orbit()const{return KeplerCoast::Measure(position,velocity,mu,radius);}
+    bool CanWarp(glm::dvec3 thrust)const{
+        return Active() && mu>0 && !grounded && assist==Assist::Manual && !stabilizing &&
+               glm::dot(thrust,thrust)==0 && Altitude()>terrainBand;
+    }
+
+    double AvailableAcceleration(double dt)const{
+        if(!(dt>0 && fuel>0))return 0.;
+        return std::min(thrustN*(boost?2.25:1.),fuel*exhaustMps/dt)/(dryKg+fuel);
+    }
+    struct Impulse {glm::dvec3 first{},second{};};
+    Impulse Burn(glm::dvec3 drive,double dt){
+        const double acceleration=glm::length(drive),limit=AvailableAcceleration(dt);
+        if(!(acceleration>0 && limit>0)){CutThrust();return {};}
+        const double mass=dryKg+fuel;
+        const double force=std::min(acceleration,limit)*mass;
+        thrustDirection=drive/acceleration;
+        throttle=float(std::min(1.,force/thrustN));
+        const double burned=std::min(fuel,force*dt/exhaustMps);
+        fuel-=burned;
+        // Tsiolkovsky's rocket equation, split at the midpoint of a finite
+        // burn. log1p retains precision on the last fraction of propellant.
+        auto impulse=[&](double startMass){
+            return thrustDirection*(-exhaustMps*std::log1p(-.5*burned/startMass));
+        };
+        return {impulse(mass),impulse(mass-.5*burned)};
+    }
 
     BodyPhysics::Body RigidBody()const{
         auto result=BodyPhysics::Ship(position,velocity,dryKg+fuel);
@@ -56,9 +95,11 @@ struct ExplorerFlight {
 
     void ToggleInertial(){
         inertial=!inertial;
+        landingMode=false;
         assist=Assist::Manual;
-        stabilizing=boost=braking=false;
-        lift=cruise=0;
+        stabilizing=!inertial && !grounded;
+        boost=braking=launching=false;
+        requestedVelocity={};
     }
 
     bool Spawn(int parent,double earthRadii,double earthMasses,double pressureBars,
@@ -76,6 +117,7 @@ struct ExplorerFlight {
 
     void Toggle(Assist mode,glm::dvec3 nose){
         assist=assist==mode?Assist::Manual:mode;
+        landingMode=false;
         stabilizing=boost=braking=false;
         if(assist!=Assist::Orbit)return;
         auto up=glm::normalize(position);
@@ -86,27 +128,66 @@ struct ExplorerFlight {
         orbitNormal=glm::normalize(orbitNormal);
     }
 
-    // Pilot inputs request a velocity. The drive still has to supply every
-    // change in momentum, including hover, braking and thrust through a turn.
-    void Controls(double seconds,glm::dvec3 nose,bool forward,bool brake,bool turbo,double vertical){
-        aim=nose;
-        if(forward || brake || turbo || vertical!=0){
-            if(!stabilizing)cruise=std::max(0.,glm::dot(velocity,nose));
-            assist=Assist::Manual;
-            stabilizing=true;
+    // Mouse deltas are angular displacement. Consume them over real time
+    // with bounded slew and damp roll independently of translation.
+    void Steer(double dt,double roll,glm::dvec3& nose,glm::dvec3& up){
+        if(grounded){steering={};rollRate=0;return;}
+        const double response=1-std::exp(-12.*dt);
+        auto turn=steering*response;
+        turn*=std::min(1.,dt*1.85/std::max(1e-12,glm::length(turn)));
+        steering-=turn;
+        const auto right=glm::normalize(glm::cross(nose,up));
+        const auto axis=up*turn.x+right*turn.y;
+        const double angle=glm::length(axis);
+        if(angle>1e-10){
+            auto rotation=glm::dmat3(glm::rotate(glm::dmat4(1),angle,axis/angle));
+            nose=glm::normalize(rotation*nose);
+            up=rotation*up;
         }
-        boost=stabilizing && turbo && !brake;
-        braking=stabilizing && brake;
-        lift=vertical;
-        if(!stabilizing)return;
-        if(braking)cruise=0;
-        else if(boost)cruise=std::min(18000.,cruise+seconds*180.);
-        else if(forward && cruise<1100)cruise=std::min(1100.,cruise+seconds*63.);
+        const double target=roll*1.75;
+        const double bank=target*dt+(rollRate-target)*response/12.;
+        rollRate+=(target-rollRate)*response;
+        const auto side=glm::normalize(glm::cross(nose,up));
+        up=glm::cross(side,nose)*std::cos(bank)+side*std::sin(bank);
+    }
+
+    // Input axes are right, up and forward in the ship frame. In drift,
+    // return direct thrust. Assisted flight tracks a velocity using the
+    // same finite thrust and propellant budget as manual flight.
+    glm::dvec3 Controls(glm::dvec3 nose,glm::dvec3 up,glm::dvec3 input,bool brake,bool turbo){
+        if(brake)input={};
+        const double length=glm::length(input);
+        input/=std::max(1.,length);
+        if(length>0 || brake)assist=Assist::Manual;
+        boost=turbo && length>0 && !landingMode;
+        if(landingMode){
+            // In approach mode lift follows local gravity, even if the
+            // cockpit is pitched down for a better view of the pad.
+            const auto radial=glm::normalize(position);
+            auto side=glm::cross(nose,radial);
+            if(glm::length(side)<.001)side=glm::cross(nose,up);
+            nose=glm::normalize(glm::cross(radial,side));
+            up=radial;
+        }
+        const auto right=glm::normalize(glm::cross(nose,up));
+        const auto direction=right*input.x+up*input.y+nose*input.z;
+        if(inertial && !brake){
+            stabilizing=braking=launching=false;
+            return direction;
+        }
+        if(length>0 || brake)stabilizing=true;
+        braking=stabilizing && (brake || (length==0 && Speed()>.5));
+        launching=input.z>0 && input.y>=0;
+        const double limit=landingMode?std::min(30.,speedLimit):boost?18000.:speedLimit;
+        const double manoeuvre=std::min(limit,boost?240.:65.);
+        requestedVelocity=(right*input.x+up*input.y)*manoeuvre+
+            nose*(input.z*(input.z>=0?limit:manoeuvre));
+        return {};
     }
 
     glm::dvec3 Guidance(glm::dvec3 input,glm::dvec3 up,double r,double limit,double height){
         if(assist==Assist::Landing || stabilizing){
-            auto target=aim*cruise+up*(lift*65.);
+            auto target=requestedVelocity;
             const double radial=glm::dot(velocity,up);
             auto lateral=velocity-up*radial;
             if(assist==Assist::Landing){
@@ -114,11 +195,26 @@ struct ExplorerFlight {
                 // Brake horizontally before making the final approach.
                 if(height<120 && glm::length(lateral)>8)descent=0;
                 target=-up*std::min(descent,.65*height+.32);
-            }else if(height<24 && lift>=0 && cruise>0){
+            }else if(landingMode){
+                const double descent=glm::min(std::sqrt(16.*std::max(0.,height)),.55*height+.32);
+                target+=up*std::max(0.,-descent-glm::dot(target,up));
+            }else if(height<24 && launching){
                 double blend=glm::smoothstep(3.,24.,height);
                 target=glm::mix(up*14.,target,blend);
-                double minimum=glm::min(9.,cruise)*glm::smoothstep(24.,36.,36.-height);
+                double minimum=9.*glm::smoothstep(24.,36.,36.-height);
                 target+=up*std::max(0.,minimum-glm::dot(target,up));
+            }
+            if(assist==Assist::Manual){
+                // Share acceleration across axes on diagonal burns, while
+                // reserving enough thrust to cancel gravity during a stop.
+                const auto hold=up*glm::clamp(mu/(r*r)-glm::dot(lateral,lateral)/r,-limit,limit);
+                auto correction=(target-velocity)*1.65;
+                const double speed=glm::length(correction);
+                if(speed<1e-9)return hold;
+                const auto axis=correction/speed;
+                const double along=glm::dot(axis,hold);
+                const double spare=std::sqrt(std::max(0.,limit*limit-glm::dot(hold,hold)+along*along))-along;
+                return hold+axis*std::min(speed,spare);
             }
             // Reserve vertical thrust before braking or accelerating along
             // the horizon. Scaling the whole vector can drop the ship during
@@ -133,7 +229,13 @@ struct ExplorerFlight {
         if(assist==Assist::Escape){
             if(Escaping() && (density==0 || Altitude()>120000) && Speed()>EscapeSpeed()*1.001)
                 assist=Assist::Manual;
-            else return up*limit;
+            else{
+                // Prograde thrust gains the most energy per unit propellant.
+                // Lift out of dense air and arrest a descent before turning.
+                if(Speed()<1. || (density>0 && Altitude()<30000.) || glm::dot(velocity,up)<-1.)
+                    return up*limit;
+                return glm::normalize(velocity)*limit;
+            }
         }
         if(assist!=Assist::Orbit)return input*limit;
         // Track radial speed with braking distance and add tangential
@@ -147,8 +249,8 @@ struct ExplorerFlight {
             assist=Assist::Manual;
             return {};
         }
-        double braking=std::min(1750.,std::sqrt(24*std::abs(error)));
-        double goal=glm::clamp(error*.12,-braking,braking);
+        double brakingSpeed=std::min(1750.,std::sqrt(24*std::abs(error)));
+        double goal=glm::clamp(error*.12,-brakingSpeed,brakingSpeed);
         double radial=mu/(r*r)-glm::dot(lateral,lateral)/r+(goal-vr)*.45;
         double blend=density>0?glm::smoothstep(30000.,95000.,r-radius):1.;
         auto tangential=(cruise*blend-lateral)*.25;
@@ -158,37 +260,42 @@ struct ExplorerFlight {
 
     template<class Surface>
     void Advance(double seconds,glm::dvec3 input,Surface surface){
-        if(!Active() || seconds<=0)return;
+        impactSpeed=0;
+        if(!Active() || !(seconds>0) || !std::isfinite(seconds))return;
         if(glm::length(input)>.001){assist=Assist::Manual;stabilizing=false;}
-        if(grounded && assist==Assist::Manual && !stabilizing && glm::length(input)<.001){throttle=0;return;}
+        if(grounded && assist==Assist::Manual && !stabilizing && glm::length(input)<.001){CutThrust();return;}
+        if(CanWarp(input) && KeplerCoast::Advance(position,velocity,mu,seconds,radius+(density>0?atmosphereTop:terrainBand))){
+            CutThrust();
+            return;
+        }
         int count=std::max(1,int(std::ceil(seconds*30)));
         const double dt=seconds/count;
         for(int i=0;i<count;++i){
             const double r=glm::length(position);
             const auto up=position/r;
-            const double available=std::min(thrustN*(boost?2.25:1.),fuel*exhaustMps/dt);
-            if(!available){assist=Assist::Manual;stabilizing=boost=braking=false;}
-            const double limit=available/(dryKg+fuel);
+            const double limit=AvailableAcceleration(dt);
+            if(!limit){assist=Assist::Manual;stabilizing=boost=braking=false;}
             double height=r-radius;
-            if(height<30000 && (stabilizing || assist==Assist::Landing))
+            if(height<terrainBand && (stabilizing || assist==Assist::Landing))
                 height=std::max(0.,r-surface(up)-clearance);
-            auto drive=Guidance(input,up,r,limit,height);
-            drive*=std::min(1.,limit/std::max(1e-12,glm::length(drive)));
-            double force=glm::length(drive)*(dryKg+fuel);
-            throttle=float(std::min(1.,force/thrustN));
-            fuel=std::max(0.,fuel-force*dt/exhaustMps);
-            // Kick-drift-kick for gravity. Integrate quadratic drag analytically
-            // at constant density over the substep to avoid reversing velocity.
-            velocity+=(drive-up*(.5*mu/(r*r)))*dt;
-            if(density>0 && r-radius<240000){
-                double rho=density*std::exp(-std::max(0.,r-radius)/8500.);
-                velocity/=1.+.5*rho*3.0*Speed()*dt/(dryKg+fuel);
-            }
+            const double mass=dryKg+fuel;
+            const auto burn=Burn(Guidance(input,up,r,limit,height),dt);
+            // Split gravity and quadratic drag around the drift so a long
+            // burn does not lead the actual trajectory by half a tick.
+            auto drag=[&](double distance,double kg){
+                if(density>0 && distance-radius<atmosphereTop){
+                    const double rho=density*DensityFraction(distance-radius);
+                    velocity/=1.+.25*rho*3.0*Speed()*dt/kg;
+                }
+            };
+            velocity+=burn.first-up*(.5*dt*mu/(r*r));
+            drag(r,mass);
             position+=velocity*dt;
             double next=glm::length(position);
-            velocity-=position*(.5*dt*mu/(next*next*next));
+            drag(next,dryKg+fuel);
+            velocity+=burn.second-position*(.5*dt*mu/(next*next*next));
             grounded=false;
-            if(next-radius<30000){
+            if(next-radius<terrainBand){
                 double floor=surface(position/next)+clearance;
                 if(next<=floor){
                     // The four suspended feet support a level deck. Resolve
@@ -198,13 +305,16 @@ struct ExplorerFlight {
                     auto hull=RigidBody();
                     BodyPhysics::Body terrain;
                     BodyPhysics::Resolve(hull,terrain,position,normal,floor-next,0.,.72);
+                    impactSpeed=std::max(impactSpeed,glm::distance(hull.velocity,velocity));
                     ApplyContact(hull);
                     if(Speed()<.12){
                         velocity=angularVelocity={};
                         grounded=true;
+                        landingMode=false;
                         if(assist==Assist::Landing)assist=Assist::Manual;
                         stabilizing=boost=braking=false;
-                        cruise=throttle=0;
+                        requestedVelocity={};
+                        CutThrust();
                         break;
                     }
                 }

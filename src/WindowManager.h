@@ -7,13 +7,21 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "SessionConsole.h"
 #endif
 #include "VehicleInterior.h"
 #include "EnduranceEva.h"
 #include "ModelPhysics.h"
 #include "Astronaut.h"
+#include "SurfaceCollision.h"
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
+#include "ExplorerDrop.h"
+#include "VehiclePhysics.h"
+#include "SpawnCatalog.h"
+#include "VehicleSlots.h"
+#include "CargoFlight.h"
+#include "MineField.h"
 #include "ExplorerInteraction.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
@@ -69,7 +77,7 @@ public:
     bool RunAstronautPerformanceCheck();
     enum class RenderCheck {
         Disabled, All, UI, Galaxy, Lensing, Wormhole, Weather, RayTracing, Wonders, Precipitation,
-        Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, LocationPerformance, AstronautPerformance
+        Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, LocationPerformance, AstronautPerformance, Explorer
     };
     bool RunRenderChecks(const std::string& directory, RenderCheck check=RenderCheck::All);
 
@@ -105,7 +113,7 @@ private:
     EngineMenu engineMenu;
     EngineMenu::Page *playerMenu=nullptr,*serverMenu=nullptr;
 #ifdef _WIN32
-    short consoleRow=-1;
+    Multiplayer::SessionConsole console;
     unsigned short consolePort=0;
     std::string consoleLan,consoleInternet;
     void SetInternetAddress(const std::string& value);
@@ -130,10 +138,75 @@ private:
     void ResetWorldClock();
     void LeaveAstronaut();
     void MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius=0);
+    double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion);
     glm::mat3 LandingFrame() const;
     double LandingWater() const;
     Astronaut astronaut;
+    struct ParkedVehicle : VehiclePhysics::State {
+        int model=-1,system=0,body=-1;
+        unsigned seed=0,driver=Multiplayer::MaxPlayers;
+        Multiplayer::VehiclePose Snapshot() const;
+    };
+    // Cargo has its own slot and does not consume the vehicle allowance.
+    static constexpr unsigned cargoSlot=Multiplayer::VehiclesPerPlayer;
+    static constexpr unsigned surfaceStride=cargoSlot+1;
+    std::array<ParkedVehicle,surfaceStride> surfaceVehicles;
+    std::vector<ParkedVehicle> remoteVehicles=std::vector<ParkedVehicle>(surfaceStride*Multiplayer::MaxPlayers);
+    SpawnCatalog spawnMenu;
+    bool driving=false,drivingRemote=false;
+    std::array<double,Multiplayer::MaxPlayers> pushedAt{};
+    Multiplayer::VehicleControl vehicleControls;
+    int nextSurfaceModel=0;
+    double vehicleActionUntil=0;
+    double nextVehicleStatus=0;
+    void CycleVehicle(bool pack,int requested=-1);
+    void DismissVehicle(unsigned slot);
+    void PublishSurfaceFleet();
+    bool InteractVehicle();
+    void UpdateVehicles(float dt);
+    void UpdateCargoTransforms(float dt=0);
+    void CollectVehicles(SurfaceCollision& contacts,int body) const;
+    bool VehicleHere(const ParkedVehicle& object,int body) const;
+    void ExitVehicle();
+    bool VehiclePresent(int body) const;
+    void ShowParkedVehicle(glm::dvec3 eye);
     ExplorerFlight pilot;
+    ExplorerDrop fallingSuit;
+    VehiclePhysics::Condition hullCondition;
+    VehicleSlots fleetSlots;
+    std::array<Multiplayer::ShipState,Multiplayer::VehiclesPerPlayer> unattended{};
+    unsigned activeShipSlot=0,riding=Multiplayer::MaxShips,boardedGeneration=0;
+    unsigned LocalShipId(unsigned slot) const;
+    bool HasUnattended()const;
+    std::vector<Multiplayer::ShipState> WorldShips() const;
+    void DismissOldest();
+    void ForgetShip(unsigned slot);
+    void StoreShip();
+    void DeployShip(bool fighter,bool carrier=false,unsigned variant=0);
+    void AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float dt,
+                        const std::vector<Multiplayer::ShipState>& ships);
+    bool pilotPending=false,replica=false;
+    double seatDeadline=0;
+    unsigned ShipOwner()const;
+    bool ValidShipBody(int body)const;
+    glm::dvec3 ShipCenter(int body,double time)const;
+    glm::dmat3 ShipFrame(int body,double time)const;
+    void SelectShipSystem(int system);
+    bool SpawnAtMouth();
+    void TransitShip(glm::dvec3 before,double previousTime,float realSeconds);
+    Multiplayer::ShipState ShipSnapshot()const;
+    ExplorerFlight ShipMotion(const Multiplayer::ShipState& s)const;
+    void RestoreShip(const Multiplayer::ShipState& s);
+    std::vector<Multiplayer::Visitor> WorldVisitors()const;
+    void SyncShip();
+    void AdvanceUnattended(float seconds);
+    bool BoardNearby(bool interact);
+    void SetRamp(bool open);
+    void TakeSeat();
+    void LeaveHull(bool destroy=false);
+    void AdvanceDrop(float dt);
+    void LandSuit(int body,glm::dvec3 position,bool firstPerson);
+    void PublishShip();
     ExplorerCabin cabin;
     glm::dmat3 heading{1};
     void InteractShip();
@@ -141,27 +214,108 @@ private:
     glm::mat3 shipAxes{1};
     glm::dmat3 shipFrame{1};
     double nextFlightStatus=0;
-    float chaseRange=21,shipBank=0;
+    float chaseRange=21;
     bool cockpitView=false;
+    glm::vec2 pilotLook{}; // Camera-only yaw and pitch, in radians.
+    bool pilotLooking=false,pilotLookGrabbed=false;
+    void EndPilotLook();
+    glm::vec3 PilotView(glm::vec3 front,glm::vec3 up) const;
     using ShipAction=ExplorerInteraction::Action;
     struct ShipPrompt {
         unsigned texture=0;
         int width=0,height=0,dpi=0;
         std::string label;
     };
-    std::array<ShipPrompt,4> shipPrompts{};
+    std::array<ShipPrompt,ExplorerInteraction::maxTargets> shipPrompts{};
+    static constexpr int ShipMarkersCommand=1395;
+    bool showShipMarkers=true;
+    void ToggleShipMarkers();
+    struct ShipContact {
+        unsigned slot;
+        const char* name;
+        glm::dvec3 fromEye; // World axes, metres
+        float radius;
+    };
+    struct ShipTag : ShipPrompt {
+        double nextUpdate=0;
+        const char* model=nullptr;
+    };
+    std::vector<ShipContact> shipContacts;
+    std::array<glm::dvec3,3> missionOffsets{}; // Endurance and detached Rangers, AU
+    std::array<ShipTag,Multiplayer::MaxShips+3> shipTags{};
+    unsigned markerDiamond=0,markerStem=0;
+    bool InChaseView() const;
+    void DrawShipMarkers(int width,int height);
+    glm::vec4 flightSticks{};
+    bool holographicSticks=false;
     bool shipFocus=false,shipPowered=false;
-    double shipFocusStart=0;
-    glm::vec2 shipCursor{};
+    double shipFocusStart=0,leaveSeatStart=-1;
+    glm::vec2 shipCursor{},gripStart{},gripInput{};
+    ShipAction heldGrip=ShipAction::None;
     unsigned shipPointer=0;
+    void BeginShipFocus();
     void EndShipFocus();
     void UseShipControl(ShipAction action);
     ShipAction ShipControls(bool draw,bool quick=false);
-    void ToggleShip();
+    struct Rescue {
+        unsigned target=Multiplayer::MaxPlayers, hinted=Multiplayer::MaxPlayers;
+        unsigned passenger=Multiplayer::MaxPlayers, carrier=Multiplayer::MaxPlayers;
+        Multiplayer::Carry style=Multiplayer::Carry::None;
+        glm::dvec3 position{};
+        glm::vec3 velocity{},outward{};
+    } rescue;
+    bool RescueSurface() const;
+    bool RescueBusy() const;
+    unsigned RescueTarget();
+    bool RescueInput(int key,int mods);
+    void RescueMenu(ExplorerInteraction& view,glm::vec2 size) const;
+    void UseRescueControl(ShipAction action);
+    void SyncRescue(float seconds);
+    void MoveRescueAnchor(glm::dvec3 delta);
+    void PlacePassenger();
+    void ResetRescue();
+    bool RescuePartner(unsigned id) const;
+    void ToggleShip(bool fighter=false,bool carrier=false,unsigned variant=0);
+    unsigned shipVariant=0;
+    std::array<unsigned,3> minerals{};
+    MineField::Field deposits;
+    int miningAim=-1;
+    double miningDepth=MineField::range;
+    bool mining=false;
+    void SurveyRocks();
+    void Mine(float dt);
+    void ShowRocks(glm::dvec3 eye);
+    bool carrierHull=false,cargoOpen=false;
+    float cargoRamp=0;
+    CargoFlight::Bindings freight;
+    bool TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,float right,float ahead,int vertical,bool controls);
+    bool CarryShip(Multiplayer::ShipState& s,float dt=0);
+    void FollowCargo();
+    void ToggleCargoRamp();
+    int NearbyChair()const;
+    void UpdatePassenger();
+    void MoveToChair(int seat);
+    bool UseChair();
+    bool fighterHull=false;
+    struct FighterView {
+        Multiplayer::ShipState practice;
+        Multiplayer::Pulse shot;
+        double firedAt=-1,nextFire=0,confirmedUntil=0;
+        bool queued=false,visible=false;
+        float targetHealth=-1;
+        glm::vec2 aim{};
+        unsigned reticle[3]{};
+    } fighterView;
+    bool CanFire()const;
+    void PracticeShip();
+    void UpdateFighter();
+    void ShowPulses(glm::dvec3 eye);
+    void DrawFighterSight(int width,int height);
     void FlyShip(float dt);
     bool ResolvePlayerContacts(int body,BodyPhysics::Body& actor,const glm::dmat3& axes,
                                bool ship,glm::dvec3 start) const;
     double FlightSurface(int body,glm::dvec3 up)const;
+    double FlightPressure(int body)const;
     Multiplayer::Session session;
     void SessionChanged();
 #ifdef _WIN32
@@ -175,6 +329,7 @@ private:
     static INT_PTR CALLBACK AddressProcedure(HWND dialog,UINT message,WPARAM w,LPARAM l);
 #endif
     bool typingChat=false;
+    bool EditingText()const{return typingChat || spawnMenu.open;}
     std::string chatDraft,chatPanel;
     unsigned chatTexture=0,chatRevision=0;
     int chatWidth=0,chatHeight=0,chatDpi=0;
@@ -184,12 +339,14 @@ private:
     Multiplayer::Pose localPlayer{};
     std::vector<CameraOptics::Flashlight> flashlights;
     unsigned lastVisitor=0;
-    void ShareView(const glm::dvec3& eye,bool showCrew);
+    void ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset);
     bool ResolveVisitor(Multiplayer::Pose& pose) const;
     void MeetPlayer(unsigned playerNumber=0);
     int priorLens=0;
     float priorField=0;
     double DepthBelowWater() const;
+    glm::dmat3 FollowRotation(int target)const;
+    bool FollowArrival(int body);
     void UpdateObserver(double previousTime, float realSeconds);
     void UpdateBlackHoleJourney(const glm::dvec3& previousCamera,float realSeconds);
     bool InTesseractRoom() const;
@@ -222,7 +379,10 @@ private:
     void ToggleGeneratedObjects();
     void SelectCatalogue(int id);
     void EnterSelectedSystem(bool overview,bool continuousFlight=false);
-    bool BeginSystemFlight(const NavigationEntry* destination=nullptr);
+    bool BeginSystemFlight(const NavigationEntry* destination=nullptr,bool piloted=false,bool engage=false);
+    void PlanDeparture(double standOff);
+    void EngageFTL();
+    bool FlightReady();
     void AdvanceSystemFlight(double seconds);
     void CancelSystemFlight();
     void RefreshPanel();
@@ -304,6 +464,10 @@ private:
     enum class StationMode { Off, Walking, Helm, Chase };
     bool AtStationHelm() const {return stationMode==StationMode::Helm || stationMode==StationMode::Chase;}
     StationMode stationMode=StationMode::Off;
+    bool AtStationConsole() const {
+        return stationMode==StationMode::Helm ||
+               (stationMode==StationMode::Walking && stationCabin.AtControls());
+    }
     glm::mat3 evaFrame{1};
     ModelPhysics modelPhysics;
     unsigned floorVao=0,floorVbo=0;

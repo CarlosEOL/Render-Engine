@@ -144,6 +144,9 @@ uniform bool detailedScattering;
 uniform sampler2D earthSunColumns;
 uniform sampler2D shaftGrid;
 uniform float shaftGridWeight;
+uniform sampler2D weatherMap;
+uniform mat3 weatherMapFrame;
+uniform int weatherMapMode;
 uniform bool earthClouds;
 uniform bool thinPolarClouds;
 uniform float orbitalCloudHeightKm;
@@ -164,24 +167,29 @@ uniform vec3 lightningOffset;
 const float auToKm=149597870.7;
 const float cloudBottom=.70;
 const float cloudTop=13.8;
+const float weatherMapKm=512.0;
 
-float cloudCellHash(ivec3 cell){
-    // Neighboring noise cells must agree on the hash of a shared corner.
+const uint cellX=73856093u,cellY=19349663u,cellZ=83492791u;
+uint cloudKey(ivec3 cell){
     uvec3 key=uvec3(cell);
-    uint value=key.x*73856093u+key.y*19349663u+key.z*83492791u;
+    return key.x*cellX+key.y*cellY+key.z*cellZ;
+}
+float cloudHash(uint value){
     value^=value>>16u;value*=0x7feb352du;
     value^=value>>15u;value*=0x846ca68bu;
     value^=value>>16u;
     return float(value & 0xffffffu)/16777215.0;
 }
+float cloudCellHash(ivec3 cell){return cloudHash(cloudKey(cell));}
 float gaussian(float offset){return exp(-offset*offset);}
 float cloudNoise(vec3 p){
  vec3 base=floor(p),f=p-base;f=f*f*(3.0-2.0*f);
- ivec3 cell=ivec3(base);
- return mix(mix(mix(cloudCellHash(cell),cloudCellHash(cell+ivec3(1,0,0)),f.x),
-                mix(cloudCellHash(cell+ivec3(0,1,0)),cloudCellHash(cell+ivec3(1,1,0)),f.x),f.y),
-            mix(mix(cloudCellHash(cell+ivec3(0,0,1)),cloudCellHash(cell+ivec3(1,0,1)),f.x),
-                mix(cloudCellHash(cell+ivec3(0,1,1)),cloudCellHash(cell+ivec3(1,1,1)),f.x),f.y),f.z);
+ // The key is linear modulo 2^32. Share the base across all eight corners.
+ uint k=cloudKey(ivec3(base));
+ return mix(mix(mix(cloudHash(k),cloudHash(k+cellX),f.x),
+                mix(cloudHash(k+cellY),cloudHash(k+(cellX+cellY)),f.x),f.y),
+            mix(mix(cloudHash(k+cellZ),cloudHash(k+(cellX+cellZ)),f.x),
+                mix(cloudHash(k+(cellY+cellZ)),cloudHash(k+(cellX+cellY+cellZ)),f.x),f.y),f.z);
 }
 vec3 cloudCoordinates(vec3 n){
  float latitude=abs(n.y);
@@ -207,7 +215,7 @@ float weather(vec3 p){
  // Long, broken fronts in the westerlies; small scattered cumulus in trades.
  float front=.5+.5*sin(n.y*34.0+macro*11.0+banks*3.0);
  coverage=max(coverage,fronts*smoothstep(.55,.85,front)*smoothstep(.35,.65,banks)*.78);
- if(thinPolarClouds){
+ if(thinPolarClouds && latitude>.67){
   // Break up the high-latitude sheets so the ocean remains visible from orbit.
   float polar=smoothstep(.67,.93,latitude);
   float stream=cloudNoise(vec3(n.x*12.0,n.y*110.0,n.z*12.0)+seed+57.0);
@@ -217,6 +225,9 @@ float weather(vec3 p){
  for(int i=0;i<3;++i){
   if(weatherStorms[i].w<=0.0)continue;
   vec3 centre=weatherStorms[i].xyz;float cosine=clamp(dot(radial,centre),-1.0,1.0);
+  // A chord longer than the storm's outer arc cannot intersect its bands.
+  float arc=1.5*weatherShapes[i].x;
+  if(2.0*(1.0-cosine)>arc*arc+.00001)continue;
   float radius=acos(cosine)/weatherShapes[i].x;if(radius>1.5)continue;
   vec3 east=normalize(cross(vec3(0,1,0),centre)),north=cross(centre,east);
   float angle=atan(dot(radial,north),dot(radial,east));
@@ -240,6 +251,8 @@ float weather(vec3 p){
 vec3 cloudLayers(vec3 p,float coverage){
     vec3 n=cloudCoordinates(normalize(cloudFrame*p));
     float seed=weatherParameters.z;
+    float ice=cloudNoise(n*vec3(22.0,66.0,22.0)+seed+51.0);
+    if(coverage<=0.)return vec3(0.,0.,.17*smoothstep(.49,.83,ice));
     float front=cloudNoise(n*vec3(11.0,44.0,11.0)+seed+27.0);
     // Match the precipitation model's seasonal surface temperature. Cold
     // fronts favor shallow stratus, warm wet convergence feeds tall towers.
@@ -251,10 +264,29 @@ vec3 cloudLayers(vec3 p,float coverage){
     float deck=coverage*mix(smoothstep(.37,.77,front),.63+.35*front,cold)*(1.0-.32*tropical);
     float convective=coverage*(1.0-.60*smoothstep(.42,.81,front))*(1.0-.90*cold);
     convective=mix(convective,coverage*(.82+.18*front),tropical);
-    float ice=cloudNoise(n*vec3(22.0,66.0,22.0)+seed+51.0);
     float cirrus=smoothstep(.49,.83,ice)*(.17+.28*coverage)
         +.52*tropical*smoothstep(.48,.90,convective);
     return vec3(deck,convective,cirrus);
+}
+// Coverage and layer fractions depend on direction from the planet centre
+// alone. Project them onto the same tangent plane for view and light paths.
+// Keep the three-dimensional density, shadows and erosion per sample.
+vec3 layersAt(vec3 p){
+    float blend=0.;
+    vec3 layers=vec3(0.);
+    if(weatherMapMode>0){
+        vec3 local=transpose(weatherMapFrame)*p;
+        if(local.z>0.0){
+            vec2 offset=local.xy*((planetRadius*auToKm/weatherMapKm)/local.z);
+            float edge=max(abs(offset.x),abs(offset.y));
+            if(edge<.498){
+                layers=textureLod(weatherMap,.5+offset,0.).rgb;
+                if(edge<.48)return layers;
+                blend=1.-smoothstep(.48,.498,edge);
+            }
+        }
+    }
+    return mix(cloudLayers(p,weather(p)),layers,blend);
 }
 float cloudDensity(vec3 p,vec3 layers){
     float radius=length(p);
@@ -334,10 +366,16 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float dept
     if(end<=begin)return vec4(0,0,0,1);
     // Keep the weather sampling separate from the fine density samples.
     vec3 layers[5];
+    vec3 peak=vec3(0);
     for(int k=0;k<5;++k){
         vec3 p=origin+direction*mix(begin,end,float(k)/4.0);
-        layers[k]=cloudLayers(p,weather(p));
+        layers[k]=layersAt(p);
+        peak=max(peak,layers[k]);
     }
+    // Interpolation cannot introduce clouds absent from every knot.
+    // Local precipitation and humid banks can still fill an otherwise clear ray.
+    if(peak.x<.08 && peak.y==0. && peak.z==0. &&
+       precipitationCloud.x<=.012 && precipitationCloud.z<=0.)return vec4(0,0,0,1);
     float travel=end-begin;
     // Keep each sample in place when the path grows by a fraction of a step.
     float step=clamp(.42/auToKm,travel/128.0,travel/24.0);
@@ -384,7 +422,7 @@ float cloudSunlight(vec3 p,vec3 sun){
     vec3 entry=p+sun*shell.y;
     float slope=max(.18,dot(normalize(entry),sun));
     // Project actual gaps in the low cloud bank down the incident light path.
-    vec3 layers=cloudLayers(entry,weather(entry));
+    vec3 layers=layersAt(entry);
     float dense=1.6*cloudDensity(entry,layers)
         +2.4*cloudDensity(entry+sun*(1.65/(slope*auToKm)),layers)
         +3.8*cloudDensity(entry+sun*(5.1/(slope*auToKm)),layers);
@@ -851,6 +889,11 @@ vec4 giantCloudVolume(vec3 origin,vec3 ray,float geometryEnd,vec3 background){
 )"+R"(
 void main() {
     vec2 uv=screenPosition*.5+.5;
+    if(weatherMapMode<0){
+        vec3 p=weatherMapFrame*vec3(screenPosition*(.5*weatherMapKm/auToKm),planetRadius);
+        fragColor=vec4(cloudLayers(p,weather(p)),1.);
+        return;
+    }
     if(shaftGridWeight<0.0){
         vec2 tile=floor(uv*8.0);
         float t=(tile.x+tile.y*8.0)/63.0;
@@ -1025,25 +1068,43 @@ void main() {
         // A shell approximation and a bounded volume share weather and optical
         // depth. Fade by altitude; never replace the weather map on descent.
         float volumeWeight=1.0-smoothstep(60.0,200.0,altitudeKm);
-        vec2 cloudShell=sphereInterval(origin,direction,planetRadius+cloudTop/auToKm);
-        vec2 cloudBase=sphereInterval(origin,direction,planetRadius+cloudBottom/auToKm);
-        float cloudBegin=max(0.0,cloudShell.x),cloudEnd=min(finish,cloudShell.y);
         vec2 sheet=sphereInterval(origin,direction,planetRadius+orbitalCloudHeightKm/auToKm);
         float sheetDistance=sheet.x>0.0?sheet.x:sheet.y;
+        // Only distant rays and the altitude crossfade need the orbital sheet.
+        // Find both traced cloud intervals before sampling its weather field.
+        float cloudBegin=0.,nearEnd=0.,farBegin=0.,farEnd=0.,distantWeight=0.;
+        bool sheetInBack=false;
+        if(volumeWeight>0.0){
+            vec2 cloudShell=sphereInterval(origin,direction,planetRadius+cloudTop/auToKm);
+            cloudBegin=max(0.0,cloudShell.x);
+            float cloudEnd=min(finish,cloudShell.y);
+            if(cloudEnd>cloudBegin){
+                vec2 cloudBase=sphereInterval(origin,direction,planetRadius+cloudBottom/auToKm);
+                const float marchLimit=200.0/auToKm;
+                bool intersectsBase=cloudBase.y>cloudBase.x;
+                nearEnd=min(intersectsBase?min(cloudEnd,cloudBase.x):cloudEnd,cloudBegin+marchLimit);
+                farBegin=intersectsBase?max(cloudBegin,cloudBase.y):cloudEnd;
+                farEnd=min(cloudEnd,farBegin+marchLimit);
+                sheetInBack=farEnd>farBegin && sheetDistance>=farBegin;
+                float tracedEnd=sheetInBack?farEnd:nearEnd;
+                distantWeight=smoothstep(0.0,40.0,(sheetDistance-tracedEnd)*auToKm);
+            }
+        }
         float sheetOpticalDepth=0.0;vec3 sheetSource=vec3(0);
-        if(sheetDistance>=start && sheetDistance<finish){
+        if((volumeWeight<1.0 || distantWeight>0.0) && sheetDistance>=start && sheetDistance<finish){
             vec3 p=origin+direction*sheetDistance;
             float grazing=max(.10,abs(dot(normalize(p),direction)));
             float coverage=weather(p);
-            vec3 layers=cloudLayers(p,coverage);
             if(thinPolarClouds){
                 // Keep the orbital cloud layer translucent across the ocean.
                 vec3 n=cloudCoordinates(normalize(cloudFrame*p));
                 float windBands=cloudNoise(vec3(n.x*12.0,n.y*85.0,n.z*12.0)+weatherParameters.z+83.0);
                 coverage*=mix(.14,.40,smoothstep(.40,.77,windBands));
+                sheetOpticalDepth=coverage*2.8/grazing;
+            }else{
+                vec3 layers=cloudLayers(p,coverage);
+                sheetOpticalDepth=(1.35*layers.x+2.35*layers.y+.45*layers.z)/grazing;
             }
-            float layersDepth=1.35*layers.x+2.35*layers.y+.45*layers.z;
-            sheetOpticalDepth=(thinPolarClouds?coverage*2.8:layersDepth)/grazing;
             vec3 sun=normalize(lightPosition-planetCenter-p);
             float illumination=smoothstep(-.12,.12,dot(normalize(p),sun));
             sheetSource=vec3(.83,.87,.94)*(.025+.975*illumination);
@@ -1052,21 +1113,7 @@ void main() {
         vec3 sheetLight=sheetSource*(1.0-sheetT);
         vec4 volume=vec4(0,0,0,1);
         float volumeMoment=0.0;
-        if(volumeWeight>0.0 && cloudEnd>cloudBegin){
-            // Subtract the clear cavity from the outer cloud shell. A grazing
-            // ray can leave the first bank and meet another before the disk.
-            const float marchLimit=200000.0/149597870700.0;
-            bool intersectsBase=cloudBase.y>cloudBase.x;
-            float nearEnd=intersectsBase?min(cloudEnd,cloudBase.x):cloudEnd;
-            nearEnd=min(nearEnd,cloudBegin+marchLimit);
-            float farBegin=intersectsBase?max(cloudBegin,cloudBase.y):cloudEnd;
-            float farEnd=min(cloudEnd,farBegin+marchLimit);
-            bool hasBack=farEnd>farBegin;
-            bool sheetInBack=hasBack && sheetDistance>=farBegin;
-            // Keep the distant approximation on the correct side of the
-            // back interval, and fade it in beyond the traced distance.
-            float tracedEnd=sheetInBack?farEnd:nearEnd;
-            float distantWeight=smoothstep(0.0,40.0,(sheetDistance-tracedEnd)*149597870.7);
+        if(nearEnd>cloudBegin || farEnd>farBegin || distantWeight>0.0){
             float distantT=exp(-sheetOpticalDepth*distantWeight);
             vec3 distantLight=sheetSource*(1.0-distantT);
             volume=marchClouds(origin,direction,cloudBegin,nearEnd,volumeMoment);
@@ -1075,7 +1122,7 @@ void main() {
                 volume.rgb+=volume.a*distantLight;
                 volume.a*=distantT;
             }
-            if(hasBack){
+            if(farEnd>farBegin && volume.a>0.0){
                 float backMoment;
                 vec4 back=marchClouds(origin,direction,farBegin,farEnd,backMoment);
                 if(sheetInBack){
@@ -1131,7 +1178,11 @@ void main() {
     float localWeight=max(shaftViewWeight,smoothstep(0.0,.08,lowerAir.x+lowerAir.y));
     float logSpan=log(1.0+(finish-start)*auToKm);
     float end=start;
+    // No light behind an opaque low bank reaches the eye. Keep the full
+    // path when the aurora or water mask still depends on air transmission.
+    bool opaqueBank=cloudT==0.0 && altitudeKm<=50.0 && !waterReceiver;
     for (int sampleIndex = 0; sampleIndex < samples; ++sampleIndex) {
+        if(opaqueBank && end>=cloudDistance)break;
         float u1=float(sampleIndex+1)/float(samples);
         float begin=end;
         end=mix(mix(start,finish,u1*u1),start+(exp(logSpan*u1)-1.0)/auToKm,localWeight);
@@ -1276,6 +1327,7 @@ void main() {
     glGenVertexArrays(1, &vao);
     glGenFramebuffers(1,&diskForegroundFramebuffer);
     glGenFramebuffers(1,&shaftFramebuffer);
+    glGenFramebuffers(1,&weatherFramebuffer);
     if(precipitation.Initialize())return true;
     Release();
     return false;
@@ -1477,42 +1529,59 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_FALSE);
     if(attachedDepth)glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glBindVertexArray(vao);
-    // Rebuild once for this view. The ocean and foreground passes can reuse
-    // it, but reflection probes and small targets are cheaper to trace directly.
-    float gridWeight=0;
-    if(earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
-       viewport[2]*viewport[3]>=400000 && !glIsEnabled(GL_SCISSOR_TEST) &&
-       (glm::length(camera-center)-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
-        // Low-angle light paths sweep across much more of the weather field
-        // between slices. Fade back to per-sample shadows near the horizon.
-        const auto up=glm::normalize(camera-center);
-        const auto sun=glm::normalize(glm::dvec3(lightPosition)-camera);
-        gridWeight=float(glm::smoothstep(.12,.25,glm::dot(up,sun)));
-    }
-    const int gridUniform=glGetUniformLocation(program,"shaftGridWeight");
-    glUniform1i(glGetUniformLocation(program,"shaftGrid"),gridWeight>0?4:0);
-    GLint previousGrid=0;
-    if(gridWeight>0){
-        constexpr int width=128*8,height=72*8;
-        glActiveTexture(GL_TEXTURE4);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousGrid);
-        glBindFramebuffer(GL_FRAMEBUFFER,shaftFramebuffer);
-        if(!shaftTexture){
-            glGenTextures(1,&shaftTexture);
-            glBindTexture(GL_TEXTURE_2D,shaftTexture);
+    // Rebuild these maps once per view so the ocean and foreground passes
+    // can reuse them. Reflection probes and small views use direct sampling.
+    const auto drawMap=[&](GLenum unit,GLint& previous,GLuint fbo,GLuint& texture,int width,int height){
+        glActiveTexture(unit);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+        if(!texture){
+            glGenTextures(1,&texture);
+            glBindTexture(GL_TEXTURE_2D,texture);
             glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shaftTexture,0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
         }
         glBindTexture(GL_TEXTURE_2D,0);
         glViewport(0,0,width,height);
-        glUniform1f(gridUniform,-1.f);
         glDrawArrays(GL_TRIANGLES,0,3);
         glBindFramebuffer(GL_FRAMEBUFFER,target);
         glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
-        glBindTexture(GL_TEXTURE_2D,shaftTexture);
+        glBindTexture(GL_TEXTURE_2D,texture);
         glActiveTexture(GL_TEXTURE1);
+    };
+    const bool localMaps=earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
+        viewport[2]*viewport[3]>=400000 && !glIsEnabled(GL_SCISSOR_TEST);
+    const bool mapLayers=localMaps && radius*Astronomy::metresPerAu>=3000000;
+    const int mapMode=glGetUniformLocation(program,"weatherMapMode");
+    glUniform1i(glGetUniformLocation(program,"weatherMap"),mapLayers?5:0);
+    GLint previousWeather=0,previousGrid=0;
+    float gridWeight=0;
+    if(localMaps){
+        const auto up=glm::normalize(camera-center);
+        if(mapLayers){
+            // Planet-fixed axes keep the interpolation stable under rotation.
+            const auto pole=std::abs(glm::dot(up,rotation[1]))<.95?rotation[1]:rotation[0];
+            const auto east=glm::normalize(glm::cross(pole,up));
+            const glm::mat3 frame(glm::dmat3(east,glm::cross(up,east),up));
+            glUniformMatrix3fv(glGetUniformLocation(program,"weatherMapFrame"),1,GL_FALSE,glm::value_ptr(frame));
+            glUniform1i(mapMode,-1);
+            drawMap(GL_TEXTURE5,previousWeather,weatherFramebuffer,weatherTexture,768,768);
+        }
+        if((glm::length(camera-center)-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
+            // Low-angle light paths sweep across more of the field between
+            // slices. Fade back to per-sample shadows near the horizon.
+            const auto sun=glm::normalize(glm::dvec3(lightPosition)-camera);
+            gridWeight=float(glm::smoothstep(.12,.25,glm::dot(up,sun)));
+        }
+    }
+    glUniform1i(mapMode,mapLayers?1:0);
+    const int gridUniform=glGetUniformLocation(program,"shaftGridWeight");
+    glUniform1i(glGetUniformLocation(program,"shaftGrid"),gridWeight>0?4:0);
+    if(gridWeight>0){
+        glUniform1f(gridUniform,-1.f);
+        drawMap(GL_TEXTURE4,previousGrid,shaftFramebuffer,shaftTexture,128*8,72*8);
     }
     glUniform1f(gridUniform,gridWeight);
     const bool bounded=region.z!=viewport[2] || region.w!=viewport[3];
@@ -1572,6 +1641,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(mapLayers){glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,previousWeather);}
     if(gridWeight>0){glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,previousGrid);}
     if(earth){glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,previousColumns);}
     glActiveTexture(GL_TEXTURE0);
@@ -1593,6 +1663,9 @@ void Atmosphere::Release() {
     if(shaftTexture)glDeleteTextures(1,&shaftTexture);
     if(shaftFramebuffer)glDeleteFramebuffers(1,&shaftFramebuffer);
     shaftTexture=shaftFramebuffer=0;
+    if(weatherTexture)glDeleteTextures(1,&weatherTexture);
+    if(weatherFramebuffer)glDeleteFramebuffers(1,&weatherFramebuffer);
+    weatherTexture=weatherFramebuffer=0;
     for(auto* copy:{&cameraCopy,&reflectionCopy}){
         if(copy->color)glDeleteTextures(1,&copy->color);
         if(copy->depth)glDeleteTextures(1,&copy->depth);

@@ -4,6 +4,7 @@
 #include "Astronaut.h"
 #include "PlanetTerrain.h"
 #include "Atmosphere.h"
+#include "SurfaceMaterial.h"
 #include <string>
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -65,7 +66,7 @@ void main(){
     relativeMetres=origin.xyz+frame*(p*origin.w);
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 })";
-    program=compileShaderProgram(vertex.c_str(),R"(#version 330 core
+    const auto fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec3 relativeMetres,local,worldNormal,sunlight;
 in float tint;
 uniform vec3 albedo,light;
@@ -91,10 +92,25 @@ void main(){
     float flecks=stone(local*32.0+grain);
     float veins=smoothstep(.40,.49,abs(flecks-.5));
     vec3 color=mix(albedo,vec3(.46,.216,.098),dust*.42)*tint*(.55+grain*.47+fine*.37-veins*.32);
-    vec3 irradiance=vec3(.012)+sunlight*(vec3(.22,.16,.13)+max(0.0,dot(n,light)));
-    result=vec4(color*irradiance*smoothstep(-.48,.29,local.y),0);
+    // Reconstruct a bounded tangent gradient from the same mineral pattern.
+    // All input positions are camera-relative metres, including at planetary scale.
+    float relief=(.0015*grain+.00033*fine-.00066*veins)*(1.-.67*dust);
+    vec3 dx=dFdx(relativeMetres),dy=dFdy(relativeMetres);
+    vec3 a=cross(dy,n),b=cross(n,dx);
+    float det=dot(dx,a);
+    vec3 gradient=(dFdx(relief)*a+dFdy(relief)*b)*sign(det)/max(abs(det),1.e-10);
+    float fade=1.-smoothstep(.012,.058,length(fwidth(local)));
+    n=normalize(n-gradient*fade*min(1.,.30/max(.001,length(gradient))));
+    vec3 view=normalize(-relativeMetres);
+    float roughness=mix(.81+.10*grain,.98,dust);
+    float f0=mix(.038,.021,dust);
+    vec3 ambient=vec3(.012)+sunlight*vec3(.22,.16,.13);
+    vec3 reflected=ambient*pbrAmbient(color,roughness,0.,f0,n,view)*smoothstep(-.48,.29,local.y);
+    reflected+=sunlight*pbrDirect(color,roughness,0.,f0,n,view,light);
+    result=vec4(reflected,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
-})");
+})";
+    program=compileShaderProgram(vertex.c_str(),fragment.c_str());
     int linked=0;
     glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if(!linked)return false;
@@ -285,7 +301,9 @@ void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm:
         glUniform3fv(glGetUniformLocation(program,"albedo"),1,glm::value_ptr(pigment[i]));
         glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
-        NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,pigment[i],0.f});
+        NativeDX12::RayMaterial finish{NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,pigment[i],0.f};
+        finish.roughness=.91f;
+        NativeDX12::SetRayMaterial(finish);
 #endif
         glDrawArraysInstanced(GL_TRIANGLES,i*count,count,static_cast<GLsizei>(batch.size()));
     }

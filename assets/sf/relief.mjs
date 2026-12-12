@@ -77,6 +77,32 @@ function interpolate(sum, weight, width) {
     return field;
 }
 
+// Approximate distance to the final shoreline, including Marin and islands
+// outside the municipal survey. A texel spans roughly eight metres here.
+function bathymetry(raw, distance) {
+    const step=8, diagonal=Math.SQRT2*step;
+    distance.fill(Infinity);
+    for (let y=1; y<size-1; ++y) for (let x=1; x<size-1; ++x)
+        distance[y*size+x]=raw[y*stride+4*x+3]>=128 ? Infinity : 0;
+    for (let i=size+1; i<count-size-1; ++i) if (distance[i] && i%size && i%size!==size-1)
+        distance[i]=Math.min(step+Math.min(distance[i-size],distance[i-1]),
+            diagonal+Math.min(distance[i-size-1],distance[i-size+1]));
+    for (let i=count-size-2; i>size; --i) if (distance[i] && i%size && i%size!==size-1)
+        distance[i]=Math.min(distance[i],step+Math.min(distance[i+size],distance[i+1]),
+            diagonal+Math.min(distance[i+size-1],distance[i+size+1]));
+    for (let y=1; y<size-1; ++y) for (let x=1; x<size-1; ++x) {
+        const i=y*size+x, p=1+y*stride+4*x;
+        if (!distance[i]) continue;
+        // Shore is halfway between land and water texel centres. Taper the
+        // coarse regional samples at the beach and fill shallow/flat gaps
+        // with an estimated shelf where the coastline is undersampled.
+        const offshore=distance[i]-.5*step;
+        const shelf=Math.min(.10*offshore,1.75+.013*offshore,5);
+        const depth=Math.min(.25*offshore,Math.max(shelf,(12000-raw.readUInt16BE(p))*.25));
+        raw.writeUInt16BE(12000-Math.round(depth*4),p);
+    }
+}
+
 async function generate(source, destination) {
     const region = gunzipSync(readFileSync(join(source,'N37W123.hgt.gz')));
     if (region.length !== 3601*3601*2) throw new Error('Invalid regional elevation grid');
@@ -164,12 +190,13 @@ async function generate(source, destination) {
         const alpha=clamp(Math.min(x,y,size-1-x,size-1-y)/130,1);
         const city=clamp((90-distance[i])/55,1)*clamp((lat-37.707)/.0011,1);
         const local = (4*terrain[i]+terrain[i+1]+terrain[i-1]+terrain[i-size]+terrain[i+size])*.125;
-        const h = local*city+regionHeight*(1-city);
         const sea=water[i]*city+255*clamp(.5-regionHeight,1)*(1-city);
+        const h = sea>=127.5 ? regionHeight : local*city+regionHeight*(1-city);
         raw.writeUInt16BE(12000+Math.round(Math.max(-1000,Math.min(h,1200))*4),p);
         raw[p+2]=Math.round(sea); raw[p+3]=Math.round(255*alpha);
         if (!water[i]) { ++land; peak=Math.max(peak,h); }
     }
+    bathymetry(raw,sum);
     console.log('Land pixels',land,'peak (m)',peak);
     if (land<1700000 || land>2100000 || peak<260 || peak>320) throw new Error('Invalid SF terrain range');
     function chunk(name,data) {

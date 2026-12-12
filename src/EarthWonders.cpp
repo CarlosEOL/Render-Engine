@@ -3,6 +3,7 @@
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
 #include "PlanetWeather.h"
+#include "SurfaceMaterial.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -36,17 +37,27 @@ double Site::Elevation() const {
 
 namespace {
 using V=glm::vec3;
-using Paint=glm::vec4;
-struct Vertex { V position,normal; Paint paint; };
+struct Paint {
+    glm::vec4 tint; // Alpha encodes glazing and emission for both raster and DX12 area lights.
+    glm::vec2 finish;
+    Paint(float r,float g,float b,float emission,float roughness=.82f,float metallic=0.f)
+        : tint(r,g,b,emission),finish(roughness,metallic) {}
+};
+Paint BlendPaint(Paint a,Paint b,float t){
+    a.tint=glm::mix(a.tint,b.tint,t);
+    a.finish=glm::mix(a.finish,b.finish,t);
+    return a;
+}
+struct Vertex { V position,normal; glm::vec4 paint; glm::vec2 finish; };
 #ifdef RENDER_ENGINE_DX12
 const std::array<V,4> facadeDirections{{{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}}};
 #endif
 
 const Paint limestone(.67f,.48f,.29f,0), paleStone(.79f,.69f,.51f,0);
-const Paint sandstone(.53f,.37f,.23f,0), mortar(.35f,.29f,.22f,0);
-const Paint marble(.92f,.91f,.83f,0), darkStone(.14f,.15f,.13f,0);
-const Paint bronze(.62f,.42f,.15f,0), oldStone(.49f,.53f,.47f,0);
-const Paint bathStone(.32f,.46f,.43f,0), inlay(.10f,.70f,.60f,.72f);
+const Paint sandstone(.53f,.37f,.23f,0,.89f), mortar(.35f,.29f,.22f,0,.93f);
+const Paint marble(.92f,.91f,.83f,0,.39f), darkStone(.14f,.15f,.13f,0);
+const Paint bronze(.62f,.42f,.15f,0,.42f,.93f), oldStone(.49f,.53f,.47f,0,.88f);
+const Paint bathStone(.32f,.46f,.43f,0,.73f), inlay(.10f,.70f,.60f,.72f,.31f);
 
 struct Builder {
     const Site& site;
@@ -65,7 +76,8 @@ struct Builder {
         if(area<.00001f)return;
         normal/=area;
         if(glm::dot(normal,outward)<0){std::swap(b,c);normal=-normal;}
-        vertices.insert(vertices.end(),{{a,normal,paint},{b,normal,paint},{c,normal,paint}});
+        vertices.insert(vertices.end(),{{a,normal,paint.tint,paint.finish},
+            {b,normal,paint.tint,paint.finish},{c,normal,paint.tint,paint.finish}});
     }
 
     void Quad(V a,V b,V c,V d,Paint paint,V outward) {
@@ -115,7 +127,8 @@ struct Builder {
             const float a=glm::pi<float>()*i/10,b=glm::pi<float>()*(i+1)/10;
             const V innerA=point(a,radius),innerB=point(b,radius);
             const V outerA=point(a,radius+thickness),outerB=point(b,radius+thickness);
-            const Paint stone=glm::mix(paint,Paint(.9f,.83f,.67f,paint.a),.06f*(i%3));
+            Paint stone=paint;
+            stone.tint=glm::mix(paint.tint,glm::vec4(.9f,.83f,.67f,paint.tint.a),.06f*(i%3));
             for(int side:{-1,1}){
                 const V edge=depthAxis*float(side);
                 Quad(innerA+edge,innerB+edge,outerB+edge,outerA+edge,stone,edge);
@@ -137,8 +150,8 @@ void Giza(Builder& mesh) {
         for(int i=0;i<p.courses;++i){
             const float progress=float(i)/p.courses;
             const float width=glm::mix(p.width,4.f,progress);
-            Paint stone=glm::mix(limestone,paleStone,.13f*float((i*7)%5));
-            if(p.x==0 && progress>.70f)stone=glm::mix(paleStone,marble,.30f);
+            Paint stone=BlendPaint(limestone,paleStone,.13f*float((i*7)%5));
+            if(p.x==0 && progress>.70f)stone=BlendPaint(paleStone,marble,.30f);
             if(p.x==-246 && i<6)stone=Paint(.53f,.32f,.26f,0);
             mesh.SquareStage({p.x,y+i*step,p.z},width,std::max(2.f,width-(p.width-4)/p.courses*.82f),step,stone);
         }
@@ -434,20 +447,24 @@ const char* vertex=R"(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 paint;
+layout(location=3) in vec2 finish;
 uniform mat4 viewProjection;
 uniform mat3 siteFrame;
 uniform vec3 originMetres;
 out vec3 relativeMetres,localPoint,worldNormal;
 out vec4 masonry;
+out vec2 surfaceFinish;
 void main(){
     relativeMetres=originMetres+siteFrame*position;
     localPoint=position;worldNormal=siteFrame*normal;masonry=paint;
+    surfaceFinish=finish;
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
-const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()+R"(
+const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+PlanetWeather::LightningShaderFunctions()+R"(
 in vec3 relativeMetres,localPoint,worldNormal;
 in vec4 masonry;
+in vec2 surfaceFinish;
 uniform vec3 sun;
 uniform mat3 siteFrame;
 uniform float exteriorLightRange;
@@ -461,17 +478,29 @@ void main(){
     blocks.x+=.5*mod(floor(blocks.y),2.0);
     vec2 edge=abs(fract(blocks)-.5);
     float joints=1.0-smoothstep(.465,.495,max(edge.x,edge.y))*.20*metreDetail;
-    float stone=mix(.94,.82+.25*grain(floor(blocks.xyy)),metreDetail)*joints;
+    // Limit block joints and grain to rough stone, leaving smooth metals and glazing intact.
+    float stoneWeight=smoothstep(.69,.80,surfaceFinish.x);
+    float stone=mix(1.0,mix(.94,.82+.25*grain(floor(blocks.xyy)),metreDetail)*joints,stoneWeight);
     vec3 normal=normalize(worldNormal);
+    vec3 viewDir=normalize(-relativeMetres);
+    vec3 base=masonry.rgb*stone;
+    float roughness=clamp(surfaceFinish.x+stoneWeight*(1.0-joints)*.38,0.0,1.0);
+    float metallic=surfaceFinish.y;
+    float f0=underwater?.006:masonry.a<0.0?.043:.04;
     float elevation=dot(siteFrame[1],sun);
     float daylight=smoothstep(-.16,.22,elevation);
     float sunlight=smoothstep(-.010,.025,elevation);
     float night=1.0-smoothstep(-.10,.015,elevation);
-    float lit=max(0.0,dot(normal,sun))*sunlight;
-    vec3 shading=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24)+lit*vec3(.84,.78,.68);
+    vec3 sky=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24);
+    vec3 direct=vec3(.84,.78,.68)*sunlight;
+    if(underwater){
+        sky=vec3(.25,.47,.52)*(.035+.085*daylight);
+        direct=vec3(.25,.47,.52)*(.48*sunlight);
+    }
+    vec3 ambient=pbrAmbient(base,roughness,metallic,f0,normal,viewDir);
+    vec3 shading=ambient*sky+direct*pbrDirect(base,roughness,metallic,f0,normal,viewDir,sun);
     vec3 light=vec3(0);
     if(underwater){
-        shading=vec3(.25,.47,.52)*(.035+.085*daylight+.48*lit);
         light=masonry.rgb*max(0.0,masonry.a);
     }else if(masonry.a<0.0){
         vec3 localNormal=transpose(siteFrame)*normal;
@@ -484,7 +513,6 @@ void main(){
             float occupied=step(.48,grain(vec3(floor(grid),sign(localNormal.x+localNormal.z))));
             pane*=mix(opening*occupied,.23,smoothstep(.15,.80,length(fwidth(grid))));
         }
-        stone=1.0;
         light=vec3(.89,.55,.27)*night*pane;
     }else if(exteriorLightRange>0.0){
         // Approximate pools cast by low exterior fixtures onto the masonry.
@@ -494,27 +522,29 @@ void main(){
         float lane=fract(axis/exteriorLightRange)-.5;
         float height=max(0.0,localPoint.y)/exteriorLightRange;
         float flood=wall*exp(-5.0*lane*lane-2.8*height);
-        shading+=vec3(.46,.30,.14)*(night*flood);
+        shading+=ambient*vec3(.46,.30,.14)*(night*flood);
     }
     if(libertyLightHeight>0.0){
         // Four pedestal fixtures aim up and inwards at the copper figure.
         const vec2 axes[4]=vec2[4](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
-        vec3 localNormal=transpose(siteFrame)*normal;
-        float lamps=0.0;
+        vec3 lamps=vec3(0);
         for(int i=0;i<4;++i){
             vec3 fixture=vec3(axes[i].x*.145,.477,axes[i].y*.145)*libertyLightHeight;
             vec3 ray=(localPoint-fixture)/libertyLightHeight;
             float squared=max(dot(ray,ray),.002);
-            vec3 toward=ray*inversesqrt(squared);
+            vec3 toward=ray*inversesqrt(max(dot(ray,ray),1e-8));
             vec3 aim=normalize(vec3(-axes[i].x*.39,1,-axes[i].y*.39));
             float cone=smoothstep(.55,.96,dot(toward,aim));
-            lamps+=cone*max(0.0,dot(localNormal,-toward))*.88/(squared+.09);
+            lamps+=pbrDirect(base,roughness,metallic,f0,normal,viewDir,siteFrame*(-toward))*(cone*.88/(squared+.09));
         }
-        shading+=vec3(.90,.83,.71)*night*min(lamps,1.7);
+        shading+=vec3(.90,.83,.71)*night*min(lamps,vec3(1.7));
         light+=masonry.rgb*max(0.0,masonry.a)*night;
     }
-    shading+=lightningIllumination(relativeMetres,normal);
-    color=vec4(masonry.rgb*stone*shading+light,0);
+    if(weatherLightning.w>.008){
+        vec3 flash=normalize(weatherLightning.xyz-relativeMetres);
+        shading+=lightningIllumination(relativeMetres,flash)*pbrDirect(base,roughness,metallic,f0,normal,viewDir,flash);
+    }
+    color=vec4(shading+light,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -783,7 +813,8 @@ void Renderer::Upload(Mesh& mesh,const void* vertices,unsigned count,double elev
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,position)));
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,normal)));
     glVertexAttribPointer(2,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,paint)));
-    for(unsigned attribute=0;attribute<3;++attribute)glEnableVertexAttribArray(attribute);
+    glVertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,finish)));
+    for(unsigned attribute=0;attribute<4;++attribute)glEnableVertexAttribArray(attribute);
 }
 
 void Renderer::Free(Mesh& mesh) {

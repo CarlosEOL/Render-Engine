@@ -9,13 +9,22 @@
 class SurfaceCollision {
     using V=glm::dvec3;
 public:
-    enum class Shape {Horizontal,Standing,Swimming};
+    enum class Shape {Horizontal,Standing,Swimming,Camera,Ragdoll};
+    static constexpr double cameraRadius=.19;
     SurfaceCollision(glm::dvec3 waist,glm::dvec3 motion,double radius=.39)
         : centre(waist),up(glm::normalize(waist)),step(motion),reach(glm::length(step)+radius),bodyRadius(radius) {}
     // Reserve room for both feet, the next stride and the suit's vertical sweep.
     SurfaceCollision(V waist,V motion,Shape shape,V forward={},double lookUp=0)
         : centre(waist),up(glm::normalize(waist)),step(motion),
-          reach(std::max(2.4,glm::length(step)+1.1)),bodyRadius(.39),lookUp(lookUp),shape(shape){
+          reach(shape==Shape::Camera?glm::length(step)+cameraRadius:std::max(2.4,glm::length(step)+1.1)),
+          bodyRadius(shape==Shape::Camera?cameraRadius:shape==Shape::Ragdoll?.23:.39),
+          lookUp(shape==Shape::Ragdoll?.42:lookUp),shape(shape){
+        if(shape==Shape::Camera)return; // A sphere with no step-up or sliding.
+        if(shape==Shape::Ragdoll){
+            // Joint probes support the suit on horizontal faces. Keep its
+            // pelvis clear of railings and walls after it falls to the deck.
+            return;
+        }
         if(shape==Shape::Swimming){
             forward-=up*glm::dot(forward,up);
             if(glm::length(forward)>.001)forward=glm::normalize(forward);
@@ -76,7 +85,10 @@ public:
             for(const auto& f:faces){
                 // The gait handles shallow steps and planted soles. Keep
                 // overhead faces, tall walls and all submerged solids.
-                if(shape==Shape::Standing){
+                if(shape==Shape::Ragdoll){
+                    const double slope=glm::dot(f.n,up);
+                    if(std::abs(slope)>=.67 && glm::dot(f.a,f.n)/slope<=0)continue;
+                }else if(shape==Shape::Standing){
                     const double slope=glm::dot(f.n,up);
                     if(std::abs(slope)>=.67 && glm::dot(f.a,f.n)/slope<=-.42)continue;
                     if(glm::dot(f.a,up)<=-.42 && glm::dot(f.b,up)<=-.42 && glm::dot(f.c,up)<=-.42)continue;
@@ -94,7 +106,7 @@ public:
                 });
             }
             pos+=first*motion;
-            if(first>=1)break;
+            if(first>=1 || shape==Shape::Camera)break;
             // Gravity and diving control height. Sliding around a rounded
             // branch must not turn walking into a climb or force a crouch.
             // If the plane would add vertical motion, slide along the line
@@ -110,6 +122,34 @@ public:
             motion=(1-first)*constrained;
         }
         return pos;
+    }
+
+    // The ground at the player's feet says nothing about an intervening
+    // ridge. Probe the visible part of the boom, then refine the first hit.
+    template<class Ground>
+    double CameraFraction(Ground ground)const{
+        const double length=glm::length(step);
+        if(length<1e-8)return 1.;
+        const double end=std::min(1.,glm::length(Sweep(step))/length);
+        const int samples=int(std::ceil(end*length/.35));
+        const auto clear=[&](double t){
+            const auto p=centre+step*t;
+            const double radius=glm::length(p);
+            return radius-ground(p/radius)>=bodyRadius;
+        };
+        double low=0;
+        for(int i=1;i<=samples;++i){
+            double high=end*i/samples;
+            if(!clear(high)){
+                for(int j=0;j<7;++j){
+                    const double mid=(low+high)*.5;
+                    if(clear(mid))low=mid;else high=mid;
+                }
+                return low;
+            }
+            low=high;
+        }
+        return end;
     }
 
     // A point with thickness represents a trunk. Walls use a finite edge.

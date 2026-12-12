@@ -46,6 +46,7 @@ private:
         unsigned buildings=0,roads=0,offset=0,bytes=0;
         bool skyline=false;
         unsigned firstBox=0;
+        unsigned drawnFrame=0;
     };
     struct TileMeshes {
         Mesh block,detail,roads;
@@ -69,6 +70,9 @@ private:
     struct Box {glm::vec4 placement,orientation;};
     struct Candidate {std::size_t index;float distance;};
     std::vector<Candidate> candidates;
+    std::vector<std::size_t> rangeTiles;
+    glm::vec2 rangeCentre{};
+    float cachedRadius=0,highestBoxRoof=0;
     std::vector<std::size_t> distant,uploadedTiles;
     std::vector<Box> boxes,visibleBoxes;
     std::vector<char> compressed,bytes;

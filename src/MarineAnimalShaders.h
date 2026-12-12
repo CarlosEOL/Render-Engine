@@ -1,4 +1,6 @@
 #pragma once
+#include "SurfaceMaterial.h"
+#include <string>
 
 namespace MarineAnimalShaders {
 inline constexpr char Vertex[]=R"(#version 330 core
@@ -93,7 +95,8 @@ void main(){
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
-inline constexpr char Fragment[]=R"(#version 330 core
+inline std::string Fragment(){
+    return std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec3 fishPosition,relativeMetres,surfaceNormal,modelNormal,skinColor;
 in float tint;
 flat in int bodyPart;
@@ -320,25 +323,25 @@ void main(){
     vec3 light=normalize(lightDirection);
     float incidence=dot(n,light);
     float sky=.5+.5*dot(n,localUp);
-    float cosine=max(0.,dot(n,view));
-    float grazing=pow(1.-min(1.,cosine),4.);
-    vec3 halfVec=view+light;
-    float nh=clamp(dot(n,halfVec)*inversesqrt(max(1e-6,dot(halfVec,halfVec))),0.,1.);
-    float gloss=eye?2.55*pow(nh,108.)+.18*pow(nh,22.):
-        bodyPart==1?.30*pow(nh,68.):.18*pow(nh,swimmer?57.:34.);
-    gloss*=smoothstep(0.,.18,incidence);
-    float membrane=fishScales && (bodyPart==5 || bodyPart==6 || bodyPart==9)?1.:0.;
-    float diffuse=max(0.,incidence*.85+.15)+membrane*.36*max(0.,-incidence);
+    bool membrane=fishScales && (bodyPart==5 || bodyPart==6 || bodyPart==9);
+    bool shell=animalKind==3 && bodyPart==1;
+    // The scute valleys and gill folds scatter more than the smooth plates.
+    // Broaden unresolved highlights when scales shrink below one pixel.
+    float roughness=eye?.20:shell?.40:swimmer?(animalKind==2?.32:.43):fishScales?.36:.62;
+    roughness+=.16*smoothstep(.0002,.002,-relief)+.12*smoothstep(.005,.030,footprint);
+    float f0=eye?.024:fishScales?.028:.018;
+    if(fishScales && !eye){
+        float grazing=1.-clamp(dot(n,view),0.,1.);
+        albedo=mix(albedo,vec3(.14,.30,.39),.39*grazing*grazing*sky);
+    }
     vec3 ambient=mix(vec3(.084,.12,.126),vec3(.34,.46,.53),sky);
-    float skyReflection=.5+.5*dot(reflect(-view,n),localUp);
-    vec3 reflected=mix(vec3(.019,.076,.093),vec3(.43,.71,.92),skyReflection);
-    float rim=eye?.56:swimmer?.19:.125;
-    vec3 indirect=albedo*ambient+reflected*(rim*grazing+(eye?.073:.0)*sky);
-    if(fishScales)indirect+=vec3(.070,.133,.163)*pow(1.-min(1.,cosine),1.8)*sky;
-    vec3 direct=albedo*diffuse*vec3(.94,.83,.73)+gloss*vec3(.91,.97,1.);
+    vec3 indirect=pbrAmbient(albedo,roughness,0.,f0,n,view)*(.036+daylight*ambient);
+    vec3 direct=pbrDirect(albedo,roughness,0.,f0,n,view,light);
+    if(membrane)direct+=albedo*.36*max(0.,-incidence);
     float visibility=ambientVisibility(p,relief);
-    color=vec4(visibility*(albedo*.036+daylight*indirect)+daylight*direct,0);
+    color=vec4(visibility*indirect+daylight*direct*vec3(.94,.83,.73),0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
+}
 }

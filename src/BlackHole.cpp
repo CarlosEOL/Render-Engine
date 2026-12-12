@@ -12,6 +12,7 @@
 #include "StarSystem.h"
 #include "InterstellarWorlds.h"
 #include "EnduranceModel.h"
+#include "SurfaceMaterial.h"
 #include "KerrSpacetime.h"
 #include "WormholePhysics.h"
 
@@ -85,7 +86,7 @@ layout (location = 2) in float stellarTemperature;
 layout (location = 3) in float stellarLuminosity;
 layout (location = 4) in vec3 positionLow;
 layout (location = 5) in float residencyRadius;
-layout (location = 6) in vec2 roughnessVisibility;
+layout (location = 6) in vec3 roughnessVisibilityMetallic;
 uniform bool streamed;
 uniform vec3 cameraLow;
 uniform bool stellarPackets;
@@ -109,18 +110,18 @@ uniform vec3 cameraPosition;
 out vec3 photonColor;
 out float sourceTemperature;
 out float sourceLuminosity;
-out vec2 craftFinish;
+out vec3 craftFinish;
 
 void main() {
-    craftFinish=roughnessVisibility;
+    craftFinish=roughnessVisibilityMetallic;
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
     if(surface==2 && patchDrawing){
-        patchTangentMetres=position.xy;
-        localPosition=surfacePatchDirection(position.xy);
+        patchTangentMetres=position.xy+patchGrid.xy;
+        localPosition=surfacePatchDirection(patchTangentMetres);
         float elevation=oceanWorld && millerSeabedElevation<0.0
             ?millerSeabedElevation:interstellarElevation(localPosition,wavePhase);
-        patchDeltaMetres=surfacePatchDelta(position.xy,elevation);
+        patchDeltaMetres=surfacePatchDelta(patchTangentMetres,elevation);
         relativePosition=surfacePatchRelative(patchDeltaMetres);
         worldPosition=relativePosition+cameraPosition;
         photonColor=vec3(0);sourceTemperature=0;sourceLuminosity=0;
@@ -178,7 +179,7 @@ in vec2 patchTangentMetres;
 in vec3 photonColor;
 in float sourceTemperature;
 in float sourceLuminosity;
-in vec2 craftFinish;
+in vec3 craftFinish;
 uniform vec2 craftDisk;
 uniform float rangerRoughness;
 layout(location=0) out vec4 fragColor;
@@ -213,20 +214,33 @@ void main() {
     if (surface == 2) {
         vec3 radial = normalize(localPosition);
         if(patchEnabled && ((dot(radial,patchCenter)>cos(.020))!=patchDrawing))discard;
+        vec3 lightDirection = normalize(-worldPosition);
+        vec3 viewDirection = normalize(-relativePosition);
+        mat3 normalFrame=mat3(transpose(inverse(model)));
         if(oceanWorld && millerSeabedElevation<0.0){
             vec3 p=patchDrawing?patchTextureOrigin+patchDeltaMetres:radial*weatherParameters.w;
             float variation=mix(.5,groundNoise(p*.12),1.0-smoothstep(.7,5.0,length(fwidth(p))));
-            fragColor=vec4(mix(vec3(.09,.11,.13),vec3(.22,.19,.15),variation),0);return;
+            vec3 sediment=mix(vec3(.09,.11,.13),vec3(.22,.19,.15),variation);
+            vec3 n=normalize(normalFrame*radial);
+            // Sand grains have much less index contrast under water than in air.
+            vec3 indirect=pbrAmbient(sediment,.84,0.,.004,n,viewDirection);
+            vec3 direct=pbrDirect(sediment,.84,0.,.004,n,viewDirection,lightDirection);
+            fragColor=vec4(.12*indirect+.88*direct,0);return;
         }
         vec3 material=bodyColor;
         vec3 localNormal=radial;
+        float roughness=.88,f0=.04;
         if(!oceanWorld){
             float elevation=interstellarElevation(radial,wavePhase);
             vec3 field=patchDrawing?surfacePatchDelta(patchTangentMetres,elevation):radial*(1.0+elevation);
             localNormal=terrainNormal(field,radial);
-            float fractures=abs(sin(dot(radial,vec3(31,19,43)))+sin(dot(radial,vec3(73,-41,17))));
-            if(interstellarPlanet==1)material=mix(vec3(.18,.32,.42),vec3(.82,.88,.91),smoothstep(.06,.5,fractures));
-            else material*=.7+.3*sin(radial.x*36.0+sin(radial.z*17.0));
+            if(interstellarPlanet==1){
+                float fractures=abs(sin(dot(radial,vec3(31,19,43)))+sin(dot(radial,vec3(73,-41,17))));
+                float frost=smoothstep(.06,.5,fractures);
+                material=mix(vec3(.18,.32,.42),vec3(.82,.88,.91),frost);
+                roughness=mix(.26,.78,frost);
+                f0=.018; // Ice, index of refraction about 1.31.
+            }else material*=.7+.3*sin(radial.x*36.0+sin(radial.z*17.0));
         }
         if(oceanWorld) {
             localNormal=radial;
@@ -234,18 +248,17 @@ void main() {
             localNormal=normalize(radial-weatherWaveGradient(wavePosition,radial,true));
         }
         if(!oceanWorld)groundDetail(material,localNormal,patchDeltaMetres,0.0,length(relativePosition)*149597870700.0,wavePhase);
-        vec3 normal = normalize(mat3(transpose(inverse(model))) * localNormal);
-        vec3 lightDirection = normalize(-worldPosition);
-        vec3 viewDirection = normalize(-relativePosition);
-        float light = max(dot(normal, lightDirection), 0.0);
-        float specular = pow(max(dot(normal, normalize(lightDirection + viewDirection)), 0.0), 100.0)*(oceanWorld?1.0:interstellarPlanet==1?.3:.03);
+        vec3 normal = normalize(normalFrame * localNormal);
         if(oceanWorld) {
             vec3 wavePosition=patchDrawing?patchTextureOrigin+patchDeltaMetres:radial*weatherParameters.w;
             float foam=weatherOceanFoam(wavePosition,radial);
+            float wind=smoothstep(.4,8.,weatherWind(radial));
+            float waterRoughness=mix(mix(.19,.34,wind),.65,foam);
+            float specular=clamp(pbrSpecular(waterRoughness,vec3(.0204),normal,viewDirection,lightDirection).r,0.,1.);
             specular*=1.0-.85*foam;
-            float fresnel=.02+.98*pow(1.0-max(dot(normal,viewDirection),0.0),5.0);
-            vec3 ocean=mix(vec3(.006,.025,.065),vec3(.045,.10,.15),fresnel);
-            ocean=mix(ocean,vec3(.72,.80,.82),foam);
+            // The reflection pass supplies the view-dependent Fresnel mix.
+            vec3 ocean=mix(vec3(.006,.025,.065),vec3(.72,.80,.82),foam);
+            float light=max(dot(normal,lightDirection),0.);
             // Water carries its analytic-specular contribution below the
             // optical-emitter threshold, so SSR can replace rather than add it.
             fragColor=vec4(ocean*(.03+.97*light)+specular*.65,.1+.3*specular);
@@ -254,8 +267,10 @@ void main() {
 #endif
             return;
         }
-        fragColor=vec4(material*(.035+.965*light)+specular,0);
-        fragColor.rgb*=explorerShadow(relativePosition,normalize(-model[3].xyz),lightDirection);
+        vec3 indirect=pbrAmbient(material,roughness,0.,f0,normal,viewDirection);
+        vec3 direct=pbrDirect(material,roughness,0.,f0,normal,viewDirection,lightDirection);
+        float shadow=explorerShadow(relativePosition,normalize(-model[3].xyz),lightDirection);
+        fragColor=vec4(.035*indirect+.965*direct*shadow,0);
     } else if (surface == 3) {
         float shift = physicalObserver?1.0:frequencyRatio(length(worldPosition), length(cameraPosition),
             velocityBeta, normalize(-relativePosition));
@@ -328,16 +343,12 @@ void main() {
         vec3 irradiance=mix(vec3(1),tint,.55)*sqrt(craftDisk.y/6.4);
         float roughness=surface==9?craftFinish.x:rangerRoughness;
         float visibility=surface==9?craftFinish.y:1.0;
-        float diffuse = max(dot(normal, lightDirection), 0.0);
-        vec3 halfVector=lightDirection+viewDirection;
-        float gloss=1.0-roughness;
-        float specular=dot(halfVector,halfVector)>1e-12?
-            pow(max(dot(normal,normalize(halfVector)),0.0),8.0+200.0*gloss*gloss):0.0;
+        float metallic=surface==9?craftFinish.z:0.0;
         vec3 material=surface==9?photonColor:bodyColor;
-        float fresnel=pow(1.0-clamp(dot(normal,viewDirection),0.0,1.0),5.0);
-        vec3 ambient=vec3(.15,.175,.21)*visibility*(material+.35*gloss*fresnel);
-        float highlight=specular*(.035+.65*gloss*gloss)*smoothstep(0.0,.12,diffuse);
-        fragColor=vec4(ambient+irradiance*(material*diffuse+highlight),1.0);
+        vec3 ambient=pbrAmbient(material,roughness,metallic,.04,normal,viewDirection);
+        vec3 direct=pbrDirect(material,roughness,metallic,.04,normal,viewDirection,lightDirection);
+        // Opaque hulls must clear the stellar flare mask, even on bright highlights.
+        fragColor=vec4(vec3(.15,.175,.21)*visibility*ambient+irradiance*direct,0.0);
     } else if (surface == 6) {
         vec3 normal = normalize(mat3(transpose(inverse(model))) * localPosition);
         float facing = max(dot(normal, normalize(-relativePosition)), 0.0);
@@ -889,7 +900,8 @@ bool BlackHole::Initialize() {
         "#define WRITE_RAY_WATER_NORMAL\n"
 #endif
         "uniform float horizonRadius;\nuniform vec3 observerBeta;\n")
-        + OrbitalMechanics::RelativityShaderFunctions() + PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + InterstellarWorlds::ShaderFunctions() + StellarActivity::ShaderFunctions() + fragmentBody;
+        + OrbitalMechanics::RelativityShaderFunctions() + PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + InterstellarWorlds::ShaderFunctions() + StellarActivity::ShaderFunctions()
+        + SurfaceMaterial::GLSL + fragmentBody;
     program = compileShaderProgram(vertexSource.c_str(), fragmentSource.c_str());
     const std::string lensSource = std::string("#version 330 core\nuniform float horizonRadius;\nuniform vec3 observerBeta;\n")
         + OrbitalMechanics::RelativityShaderFunctions() + KerrSpacetime::ShaderFunctions() + lensFragmentBody;
@@ -923,7 +935,7 @@ bool BlackHole::Initialize() {
         glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),nullptr);glEnableVertexAttribArray(0);
         glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,color)));
         glEnableVertexAttribArray(1);
-        glVertexAttribPointer(6,2,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,roughnessVisibility)));
+        glVertexAttribPointer(6,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,roughnessVisibilityMetallic)));
         glEnableVertexAttribArray(6);
     };
     uploadRing(craftRing,true);
@@ -1428,7 +1440,9 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                       const glm::vec3& observerVelocity, bool trajectories, int selected,int interiorVehicle,
                       const glm::vec3& physicalObserverBeta,bool physicalObserver,bool captureDiskForeground,
                       float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky,const Astronaut* player,
-                      const std::function<void()>& drawCabin) const {
+                      const std::function<void()>& drawCabin,std::array<glm::dvec3,3>* craftOffsets) const {
+    // Keep HUD contacts aligned with the actual light-delayed models.
+    if(craftOffsets)*craftOffsets={};
     atmosphere.ResetDiskForeground();
     if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin)>1))BuildSkyCube();
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -1526,18 +1540,20 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             const auto rotation=PlanetRotationDouble(seconds,planet);
             const auto direction=glm::normalize(glm::transpose(rotation)*(cameraPosition-center));
             const double metres=radius*Astronomy::metresPerAu;
-            if(!waterPatch.vertexCount || waterPatchRadiusMetres!=metres) {
-                waterPatchDirection=direction;
+            const bool rebuild=!waterPatch.vertexCount || waterPatchRadiusMetres!=metres;
+            waterGrid.Track(direction,metres,rebuild);
+            if(rebuild) {
                 waterPatchRadiusMetres=metres;
                 const auto vertices=PlanetTerrain::SurfaceLodVertices(metres);
                 waterPatch.vertexCount=static_cast<int>(vertices.size());
                 glBindBuffer(GL_ARRAY_BUFFER,waterPatch.buffer);
                 glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec2),vertices.data(),GL_STATIC_DRAW);
-            }else if(glm::length(direction-waterPatchDirection)*metres>2.0)waterPatchDirection=direction;
+            }
+            const auto waterPatchDirection=waterGrid.anchor;
             const float elevation=planet==0?(depthBelowMiller>0?seabedElevation:
                 static_cast<float>(PlanetWeather::WaveHeight(weather,waterPatchDirection*metres,glm::vec3(waterPatchDirection))/metres)):
                 InterstellarWorlds::Elevation(glm::vec3(waterPatchDirection),planet,static_cast<float>(std::remainder(seconds,glm::two_pi<double>())));
-            PlanetTerrain::ConfigureSurfacePatch(program,waterPatchDirection,rotation,center-cameraPosition,metres,elevation);
+            PlanetTerrain::ConfigureSurfacePatch(program,waterGrid,rotation,center-cameraPosition,metres,elevation);
         }
         glBindVertexArray(sphere.vao);
 #ifdef RENDER_ENGINE_DX12
@@ -1546,7 +1562,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         // supply opaque mirror hits on neighboring wave facets.
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,
             NativeDX12::RaySpace::RelativeAu,color,0.f,planet!=0,planet==0 && depthBelowMiller<=0,
-            planet==1?.19f:planet==0?0.f:.012f};
+            planet==1?.19f:planet==0?0.f:.012f,
+            planet==0?(depthBelowMiller>0?.84f:.27f):planet==1?.68f:.88f,0.f};
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
         glDrawArrays(GL_TRIANGLES, 0, sphere.vertexCount);
@@ -1563,7 +1580,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             if(rayScene && planet==0 && depthBelowMiller<=0){
                 glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),
                     static_cast<float>(-MillerOceanDepthMetres/(radius*Astronomy::metresPerAu)));
-                NativeDX12::SetRayMaterial({NativeDX12::RayKind::Bottom,NativeDX12::RaySpace::RelativeAu,{.15f,.24f,.23f},0},true);
+                NativeDX12::SetRayMaterial({NativeDX12::RayKind::Bottom,NativeDX12::RaySpace::RelativeAu,
+                    {.15f,.24f,.23f},0,true,false,0.f,.84f,0.f},true);
                 glDrawArrays(GL_TRIANGLES,0,waterPatch.vertexCount);
                 glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),seabedElevation);
             }
@@ -1616,6 +1634,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
 
         if(interiorVehicle!=1){
         // Attitude guidance keeps the ring axis radial while the engine thrusts prograde.
+        if(craftOffsets)(*craftOffsets)[0]=observed.state.position-cameraPosition;
         auto craftModel = glm::translate(identity, glm::vec3(observed.state.position-cameraPosition))
             * AttitudeAlong(glm::vec3(observed.state.position));
         craftModel = glm::rotate(craftModel, static_cast<float>(std::remainder(observed.properTime * 0.4, glm::two_pi<double>())),
@@ -1631,9 +1650,14 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glBindVertexArray(ring.vao);
 #ifdef RENDER_ENGINE_DX12
         const bool rayCraft=rayScene && rangeMetres<125000;
-        if(rayCraft)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,{.68f,.74f,.80f},.32f});
+        // The ray proxy covers the entire ring. Keep area-weighted values from
+        // the detailed station for both LODs so reflected finishes stay stable.
+        if(rayCraft)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,
+            {.52f,.54f,.53f},.32f,true,false,0.f,.58f,.36f});
 #endif
+        glDisable(GL_BLEND);
         glDrawArrays(GL_TRIANGLES, 0, ring.vertexCount);
+        glEnable(GL_BLEND);
 #ifdef RENDER_ENGINE_DX12
         if(rayCraft)NativeDX12::SetRayMaterial({});
 #endif
@@ -1651,9 +1675,12 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     }
     }
     const int rangerRoughness=glGetUniformLocation(program,"rangerRoughness");
+    glDisable(GL_BLEND);
     for(int ranger=0;ranger<2;++ranger){
         if(interiorVehicle==ranger+2)continue;
         const auto state=ObservedRanger(cameraPosition,seconds,ranger);
+        if(craftOffsets && rangersDetached && observed.time>=rangerSeparationTime)
+            (*craftOffsets)[ranger+1]=state.position-cameraPosition;
         auto model=glm::translate(identity,glm::vec3(state.position-cameraPosition));
         model*=(!rangersDetached || observed.time<rangerSeparationTime)?glm::mat4(TargetRotation(9,observed.time))
             :AttitudeAlong(glm::vec3(state.velocity));
@@ -1663,20 +1690,23 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(model));
 #ifdef RENDER_ENGINE_DX12
         const bool rayRanger=rayScene && glm::length(state.position-cameraPosition)*Astronomy::metresPerAu<125000;
-        if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,{.79f,.81f,.84f},.25f});
+        if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,
+            {.82f,.85f,.86f},.25f,true,false,0.f,.55f,0.f});
 #endif
         glBindVertexArray(rangerMesh.vao);glDrawArrays(GL_TRIANGLES,0,rangerMesh.vertexCount);
         auto cockpit=glm::translate(model,glm::vec3(0,1.2,-1));cockpit=glm::scale(cockpit,glm::vec3(1.2,.5,1.6));
         glUniform3f(colorLocation,.04f,.16f,.22f);glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(cockpit));
         glUniform1f(rangerRoughness,.14f);
 #ifdef RENDER_ENGINE_DX12
-        if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Glass,NativeDX12::RaySpace::RelativeAu,{.04f,.16f,.22f},.04f});
+        if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Glass,NativeDX12::RaySpace::RelativeAu,
+            {.04f,.16f,.22f},.04f,true,false,0.f,.14f,0.f});
 #endif
         glBindVertexArray(sphere.vao);glDrawArrays(GL_TRIANGLES,0,sphere.vertexCount);
 #ifdef RENDER_ENGINE_DX12
         if(rayRanger)NativeDX12::SetRayMaterial({});
 #endif
     }
+    glEnable(GL_BLEND);
     }
     glBindVertexArray(0);
     if (trajectories && guides.vao) {

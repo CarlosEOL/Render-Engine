@@ -6,7 +6,11 @@ struct EnduranceCabin {
   static constexpr float halfWidth = 1.6f, floorY = -.99f;
   glm::vec2 feet{0, 1.63f};
 
-  glm::vec3 Eye() const { return {feet.x, floorY + 1.66f, feet.y}; }
+  bool gravity = true;
+  float lift = 0;
+  glm::vec3 velocity{};
+
+  glm::vec3 Eye() const { return {feet.x, floorY + 1.66f + lift, feet.y}; }
   static glm::vec3 HatchPad() { return {.29f, .43f, 1.99f}; }
   static glm::vec3 Controls() { return {0, -.28f, -1.42f}; }
   bool AtHatch() const {
@@ -14,7 +18,39 @@ struct EnduranceCabin {
     return feet.y >= 1.25f && glm::distance(feet, glm::vec2(pad.x, pad.z)) <= 1.1f;
   }
   bool AtControls() const { return feet.y < .62f && glm::abs(feet.x) <= 1.05f; }
-  void LeaveSeat() { feet = {.82f, .25f}; }
+  void Place(glm::vec2 point) {
+    feet = point;
+    lift = 0;
+    velocity = {};
+  }
+  void LeaveSeat() { Place({.82f, .25f}); }
+
+  void Advance(glm::vec2 motion, float vertical, float seconds, bool run) {
+    const float dt = glm::clamp(seconds, 0.f, .1f);
+    if (dt <= 0) return;
+    const float limit = run ? 2.4f : 1.35f;
+    if (gravity) {
+      velocity.x = velocity.z = 0;
+      Move(motion * (limit * dt / glm::max(1.f, glm::length(motion))));
+    } else {
+      const glm::vec3 thrust(motion.x, vertical, motion.y);
+      const float maxSpeed = glm::max(limit, glm::length(velocity));
+      velocity += thrust * (dt * (run ? 5.f : 2.5f) / glm::max(1.f, glm::length(thrust)));
+      velocity *= maxSpeed / glm::max(maxSpeed, glm::length(velocity));
+      const auto before = feet;
+      const glm::vec2 step = glm::vec2(velocity.x, velocity.z) * dt;
+      Move(step);
+      if (glm::abs(feet.x - before.x - step.x) > 1e-6f) velocity.x = 0;
+      if (glm::abs(feet.y - before.y - step.y) > 1e-6f) velocity.z = 0;
+    }
+    // Roof underside is 1.175 m above the seated eye. Allow helmet clearance.
+    constexpr float headroom = 1.175f - .15f - (floorY + 1.66f);
+    const float acceleration = gravity ? -9.81f : 0.f;
+    lift += dt * (velocity.y + .5f * acceleration * dt);
+    velocity.y += acceleration * dt;
+    if (lift <= 0 || lift >= headroom) velocity.y = 0;
+    lift = glm::clamp(lift, 0.f, headroom);
+  }
 
   void Move(glm::vec2 deltaMetres) {
     // Sweep each axis up to the first obstacle. The expanded seat spans

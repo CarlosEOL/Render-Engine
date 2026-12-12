@@ -102,7 +102,7 @@ void StarSystem::LoadSolarSystem(bool includeBelt)
          92.59887831,
          113.66242448,
          58232,
-         95.16,
+         WormholePhysics::SaturnMassEarth,
          .44401,
          134,
          true,

@@ -8,6 +8,8 @@ struct Material {
     float unitScale;
     uint kind;
     float diffusionMetres;
+    float roughness;
+    float metallic;
 };
 StructuredBuffer<Material> materials : register(t2);
 Texture2D<float4> rasterColor : register(t3);
@@ -170,12 +172,32 @@ float3 WaterEnvironment(float3 direction) {
     return Environment(direction);
 }
 
+// Match SurfaceMaterial.h when a ray cannot reuse a shaded raster pixel.
+// The acceleration structure stores one representative finish per draw.
+float3 DirectResponse(float3 base, float roughness, float metallic, float f0,
+                      float3 n, float3 v, float3 l) {
+    const float nl = saturate(dot(n,l));
+    const float nv = saturate(dot(n,v));
+    if (nl<=0 || nv<=0) return 0;
+    const float3 h = (v+l)*rsqrt(max(1e-8,dot(v+l,v+l)));
+    const float nh = saturate(dot(n,h));
+    const float r = clamp(roughness,.115,1);
+    const float a2 = r*r*r*r;
+    const float d = (1-nh*nh)+nh*nh*a2;
+    const float mask = nl*sqrt(nv*nv*(1-a2)+a2)+nv*sqrt(nl*nl*(1-a2)+a2);
+    const float3 albedo = saturate(base);
+    const float3 normalF = lerp(f0.xxx,albedo,metallic);
+    const float3 F = normalF+(1-normalF)*pow(1-saturate(dot(v,h)),5);
+    return nl*((1-F)*(1-metallic)*albedo+F*(.5*a2/(d*d*max(mask,1e-6))));
+}
+
 float3 Radiance(Hit hit, float3 origin, float3 direction) {
     const Material material = materials[hit.geometry];
     const float3 location = origin + direction * hit.distance;
     const float4 clip = Project(location);
     const float3 n = Normal(hit, direction);
-    const float3 approximate = material.color * (.14 + .80 * saturate(dot(n, lightRange.xyz)));
+    const float3 approximate = .14*material.color + .80*DirectResponse(material.color,
+        material.roughness,material.metallic,material.kind==Bottom?.004:.04,n,-direction,lightRange.xyz);
     uint2 pixel;
     // The bottom is absent from the above-water raster. Its projected depth
     // can round to the same value as a different surface at long distances.
@@ -253,6 +275,33 @@ float3 DiffuseTerrain(Hit surface, float3 location, float3 n, float3 alit, float
 
 float Occlusion(Hit hit,float radius){
     return hit.distance<0?0:1-smoothstep(0,radius,hit.distance);
+}
+
+// A diffuse hit represents a solid angle, not a mirror sample. Use the
+// diffuse part of the hit material rather than reprojecting a camera pixel
+// (including its visor highlights, suit markings and view-dependent light).
+float3 DiffuseRadiance(Hit hit, float3 ray, float3 sun) {
+    const Material m = materials[hit.geometry];
+    const float incidence = saturate(dot(Normal(hit,ray),sun));
+    return saturate(m.color)*(1-m.metallic)*(.14+.80*incidence);
+}
+
+// Rotate the hemisphere quadrature across pixels. Fixed world-space rays
+// project a complete duplicate of each occluder along every sample axis.
+// The pattern is deterministic, including when the simulation is paused.
+void DiffuseBasis(uint2 pixel,float3 n,out float3 first,out float3 second,out float3 across){
+    const float3 t=normalize(cross(abs(n.y)<.96?float3(0,1,0):float3(1,0,0),n));
+    const float3 b=cross(n,t);
+    const float phase=frac(52.9829189*frac(dot(float2(pixel),float2(.06711056,.00583715))));
+    float sine,cosine;
+    sincos(6.2831853*phase,sine,cosine);
+    const float3 axis=t*cosine+b*sine;
+    across=b*cosine-t*sine;
+    const float u=frac(dot(float2(pixel),float2(.75487767,.56984029)));
+    // Opposing strata of the cosine-weighted hemisphere (sin^2 theta).
+    const float r=.04+.46*u;
+    first=n*sqrt(1-r)+axis*sqrt(r);
+    second=n*sqrt(r)-axis*sqrt(1-r);
 }
 
 // Local contact shading for opaque objects. The diffuse bounce originates
@@ -336,7 +385,7 @@ float SubmergedSunVisibility(float3 start, float depth, float3 sun) {
     return visible;
 }
 
-float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 normal) {
+float3 SubmergedLighting(uint2 pixel,float3 base, Hit surface, float3 location, float3 normal) {
     const bool animal=materials[surface.geometry].kind==Submerged;
     if(animal)base=ShadeAmbient(base,ObjectOcclusion(location,normal,surface.distance,true),
                                 dot(normal,submergedSunDepth.xyz));
@@ -355,10 +404,8 @@ float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 norma
         base *= 1 - strength * (1-visibility) * (.72 * smoothstep(.025,.72,incidence));
     }
 
-    const float3 tangent = normalize(cross(abs(normal.y)<.95 ? float3(0,1,0) : float3(1,0,0),normal));
-    const float3 bitangent = cross(normal,tangent);
-    const float3 first = normalize(normal + tangent*.89 + bitangent*.52);
-    const float3 second = normalize(normal - tangent*.61 - bitangent*.83);
+    float3 first,second,across;
+    DiffuseBasis(pixel,normal,first,second,across);
     float enclosed = 0;
     float3 indirect = 0;
     [unroll] for (int sampleIndex=0; sampleIndex<2; ++sampleIndex) {
@@ -366,7 +413,7 @@ float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 norma
         const Hit hit = Trace(start,ray,WetRayLength(startDepth,ray,12.0),Indirect,.004);
         if (hit.distance < 0) continue;
         enclosed += .5*(1-smoothstep(.05,2.0,hit.distance));
-        indirect += Radiance(hit,start,ray) * WaterTransmission(hit.distance)
+        indirect += DiffuseRadiance(hit,ray,sun) * WaterTransmission(hit.distance)
             * (.5*(1-smoothstep(8.0,12.0,hit.distance)));
     }
     const Material receiver = materials[surface.geometry];
@@ -374,7 +421,8 @@ float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 norma
     return base * (animal?1:1-.29*enclosed*strength) + albedo * indirect * (.16*strength);
 }
 
-float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 surfaceNormal, bool hasSurfaceNormal) {
+float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 surfaceNormal, bool hasSurfaceNormal,
+                      float3 albedo, float roughness, float metallic, float f0) {
     float3 incoming = 0;
     [loop] for (uint i=0;i<lighting.x+lighting.y;++i) {
         AreaLight light = weatherLight;
@@ -402,9 +450,35 @@ float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 sur
         }
         const float fade = 1-smoothstep(.65*range,range,distance);
         const float sourceSize = light.positionRadius.w;
-        incoming += light.radianceArea.rgb * light.radianceArea.w * (fade*weight/(squaredDistance+sourceSize*sourceSize));
+        float3 response=DirectResponse(albedo,roughness,metallic,f0,surfaceNormal,-direction,towardLight);
+        incoming += light.radianceArea.rgb * light.radianceArea.w * response *
+            (fade*emitterCosine/(squaredDistance+sourceSize*sourceSize));
     }
     return incoming * .318309886;
+}
+
+// Terrain has no sharp reflection, so its existing scratch texels can hold
+// diffuse light and occlusion. Keep the direct shadow and albedo unfiltered.
+static const float diffuseGuide = 2.0;
+float3 ResolveGround(uint2 pixel,float3 normal,float3 base) {
+    const float depth=rasterDepth[pixel];
+    float4 sum=reflectionSamples[pixel]*2;
+    float weights=2;
+    [unroll] for(int y=-1;y<=1;++y){
+        [unroll] for(int x=-1;x<=1;++x){
+            if(x==0 && y==0)continue;
+            const int2 p=int2(pixel)+int2(x,y);
+            if(any(p<int2(region.xy)) || any(p>=int2(region.xy+region.zw)))continue;
+            const float4 guide=reflectionGuide[p];
+            if(guide.w!=diffuseGuide)continue;
+            const float align=saturate(dot(normal,guide.xyz));
+            const float weight=align*align*align*align*(1-smoothstep(.00015,.0016,abs(rasterDepth[p]-depth)));
+            sum+=weight*reflectionSamples[p];
+            weights+=weight;
+        }
+    }
+    const float4 diffuse=sum/weights;
+    return base*(1-diffuse.a)+diffuse.rgb;
 }
 
 float3 ReconstructReflection(uint2 pixel, float3 normal, bool water) {
@@ -425,7 +499,7 @@ float3 ReconstructReflection(uint2 pixel, float3 normal, bool water) {
             const float4 candidate = reflectionSamples[neighbor];
             const float4 guide = reflectionGuide[neighbor];
             const float wetDifference = water ? abs(wet-waterNormal[neighbor].a) : 0;
-            if (candidate.a < -1 || (water ? guide.a >= 0 : guide.a <= 0) ||
+            if (candidate.a < -1 || guide.a==diffuseGuide || (water ? guide.a >= 0 : guide.a <= 0) ||
                 wetDifference > .3 || abs(rasterDepth[neighbor]-depth) > .0016 || dot(guide.xyz,normal) < .88) continue;
             if (!water) {
                 if (referenceHit < -1) referenceHit = candidate.a;
@@ -450,7 +524,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 guide = reflectionGuide[pixel];
         if (guide.a != 0) {
             const float4 base = result[pixel];
-            result[pixel] = float4(lerp(base.rgb, ReconstructReflection(pixel,guide.xyz,guide.a<0),abs(guide.a)),base.a);
+            if(guide.a==diffuseGuide)result[pixel]=float4(ResolveGround(pixel,guide.xyz,base.rgb),base.a);
+            else result[pixel] = float4(lerp(base.rgb, ReconstructReflection(pixel,guide.xyz,guide.a<0),abs(guide.a)),base.a);
         }
         return;
     }
@@ -486,7 +561,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float match = 1-smoothstep(primarySlack*.25,primarySlack,abs(rasterRange-surface.distance));
                 if (match > 0) {
                     const float3 location = direction * surface.distance;
-                    color = lerp(color,SubmergedLighting(color,surface,location,Normal(surface,direction)),match);
+                    color = lerp(color,SubmergedLighting(pixel,color,surface,location,Normal(surface,direction)),match);
                 }
             }
             result[pixel] = float4(clamp(color,0,65000),original.a);
@@ -539,23 +614,21 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const bool openIce=lighting.z!=0 && material.kind==Surface;
                 const float aoWeight=1-smoothstep(12.0,32.0,surface.distance);
                 if (!water && !glass && (!openIce || aoWeight>0)) {
-                    const float3 tangent = normalize(cross(abs(normal.y) < .96 ? float3(0,1,0) : float3(1,0,0), normal));
-                    const float3 bitangent = cross(normal, tangent);
-                    const float3 first = normalize(normal + tangent * .58 + bitangent * .67);
-                    const float3 second = normalize(normal - tangent * .77 - bitangent * .35);
+                    float3 first,second,across;
+                    DiffuseBasis(pixel,normal,first,second,across);
                     const float aoRadius=2.4;
                     const float bounceRange = openIce ? aoRadius : (options.x & 1) != 0 ? min(lightRange.w, 160.0) : lightRange.w;
                     const Hit a = Trace(exterior, first, bounceRange, Indirect);
                     const Hit b = Trace(exterior, second, bounceRange, Indirect);
                     // Reuse the nearest diffuse hits and fill in the two
                     // grazing quadrants. No screen-space depth sampling.
+                    float attenuation=0;
                     if(material.kind==Solid || material.kind==Submerged){
                         color=ShadeAmbient(color,ObjectOcclusion(location,geometryNormal,surface.distance,true),
                                            dot(normal,lightRange.xyz));
                     }else if (aoWeight>0) {
                         float ao=.5*(Occlusion(a,aoRadius)+Occlusion(b,aoRadius));
                         if(!openIce){
-                            const float3 across=tangent*.76-bitangent*.65;
                             const Hit c=Trace(exterior,normalize(normal*.48+across),aoRadius,Indirect,.003);
                             const Hit d=Trace(exterior,normalize(normal*.48-across),aoRadius,Indirect,.003);
                             ao=.5*ao+.25*(Occlusion(c,aoRadius)+Occlusion(d,aoRadius));
@@ -563,12 +636,16 @@ void main(uint3 id : SV_DispatchThreadID) {
                         // The raster buffer is prelit. Protect direct sun and
                         // add explicit indirect radiance after the occlusion.
                         const float direct=saturate(dot(normal,lightRange.xyz));
-                        color*=1-ao*aoWeight*lerp(.52,.19,direct);
+                        attenuation=ao*aoWeight*lerp(.52,.19,direct);
                     }
                     float3 bounced = 0;
-                    if (!openIce && a.distance >= 0) bounced += Radiance(a, exterior, first);
-                    if (!openIce && b.distance >= 0) bounced += Radiance(b, exterior, second);
-                    color += bounced * .11 * material.color;
+                    if (!openIce && a.distance >= 0) bounced += DiffuseRadiance(a,first,lightRange.xyz);
+                    if (!openIce && b.distance >= 0) bounced += DiffuseRadiance(b,second,lightRange.xyz);
+                    bounced *= .11 * material.color * (1-material.metallic);
+                    if(material.kind==Surface){
+                        reflectionSamples[pixel]=float4(bounced,attenuation)*influence;
+                        reflectionGuide[pixel]=float4(normal,diffuseGuide);
+                    }else color=color*(1-attenuation)+bounced;
                 }
                 // Dry terrain is diffuse. Even a small F0 creates a mirror at grazing angles.
                 const float f0 = water ? .0204 : glass ? .04 : material.kind == Surface ? 0 : material.reflectivity;
@@ -595,8 +672,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                             (1 - fresnel) * geometryInfluence * (water ? .86 * waterCoverage : .96)*trust);
                     }
                 }
-                if (options.z != 0 && (water || glass || f0 > .001)) {
-                    const float weight = influence * fresnel * (water ? (puddle ? .78 : .94) * waterCoverage : glass ? .94 : .50);
+                // A single reflected ray only represents the coherent lobe.
+                // Matte surfaces retain diffuse transport without a sharp image.
+                const float coherent = 1-smoothstep(.18,.77,material.roughness);
+                if (options.z != 0 && (water || glass || (f0 > .001 && coherent > .001))) {
+                    const float weight = influence * fresnel * (water ? (puddle ? .78 : .94) * waterCoverage : glass ? .94 : .50*coherent);
                     reflectionGuide[pixel] = float4(normal,water ? -weight : weight);
                     if (((id.x + id.y) & 1) == 0) {
                         const float3 reflected = reflect(direction, normal);
@@ -643,12 +723,15 @@ void main(uint3 id : SV_DispatchThreadID) {
             float3 normal = 0;
             if(rasterWater)normal=normalize(wave.xyz);
             else if(matched)normal=Normal(surface,direction);
-            const float3 light=EmissiveBounce(id.xy,direction*distance,direction,normal,matched || rasterWater);
             // The raster color is prelit. Blend its night tint with the local
             // material as an inexpensive estimate of diffuse reflectance.
             const float3 base=matched?materials[surface.geometry].color:float3(.27,.31,.21);
             const float3 albedo=lerp(base,clamp(original.rgb*8,.07,.8),.6);
-            color+=albedo*light*(rasterWater?.24:1);
+            const float roughness=rasterWater?.31:matched?materials[surface.geometry].roughness:.78;
+            const float metallic=matched?materials[surface.geometry].metallic:0;
+            const float3 light=EmissiveBounce(id.xy,direction*distance,direction,normal,matched || rasterWater,
+                albedo,roughness,metallic,rasterWater?.0204:.04);
+            color+=light*(rasterWater?.24:1);
         }
     }
     result[pixel] = float4(clamp(color, 0, 65000), original.a);

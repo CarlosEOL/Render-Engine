@@ -10,6 +10,31 @@
 #include <cmath>
 
 namespace LensCalibration {
+    // The scene and post-process guides must sample the same pre-lens pixel.
+    inline constexpr char inverseDistortionGLSL[]=R"(
+uniform int distortionModel;
+uniform vec3 distortion;
+uniform vec2 sensorScale;
+float undoDistortion(float distorted) {
+    if(distortionModel==0)return distorted;
+    float radius = distorted;
+    for (int i = 0; i < 8; ++i) {
+        float value = radius;
+        float derivative = 1.0;
+        if (distortionModel == 1) {
+            value = radius * (1.0 - distortion.x + distortion.x * radius * radius);
+            derivative = 1.0 - distortion.x + 3.0 * distortion.x * radius * radius;
+        } else if (distortionModel == 2) {
+            float d = 1.0 - distortion.x - distortion.y - distortion.z;
+            value = radius * (((distortion.x * radius + distortion.y) * radius + distortion.z) * radius + d);
+            derivative = ((4.0 * distortion.x * radius + 3.0 * distortion.y) * radius + 2.0 * distortion.z) * radius + d;
+        }
+        radius -= (value - distorted) / derivative;
+    }
+    return radius;
+}
+)";
+
     inline constexpr int hubbleProfile=7;
     inline constexpr int webbProfile=8;
     inline constexpr int defaultProfile=hubbleProfile;

@@ -1,8 +1,8 @@
 // Procedural landmark geometry. Lengths are metres in the site's east/up/south frame.
 const Paint ivory(.79f,.76f,.65f,0), charcoal(.23f,.26f,.27f,0);
-const Paint roofTile(.45f,.16f,.09f,0), glazedTile(.10f,.26f,.28f,0);
-const Paint copperPatina(.28f,.56f,.43f,0), windowGlass(.11f,.24f,.31f,-1.f);
-const Paint curtainWall(.11f,.24f,.31f,-2.f);
+const Paint roofTile(.45f,.16f,.09f,0,.66f), glazedTile(.10f,.26f,.28f,0,.26f);
+const Paint copperPatina(.28f,.56f,.43f,0,.68f,.08f), windowGlass(.11f,.24f,.31f,-1.f,.15f);
+const Paint curtainWall(.11f,.24f,.31f,-2.f,.21f);
 
 void LandmarkBeam(Builder& mesh,V start,V end,float width,Paint paint) {
     const V along=glm::normalize(end-start);
@@ -60,7 +60,8 @@ void LandmarkSpire(Builder& mesh,V top,float radius,float height,Paint body,Pain
 }
 
 void LandmarkEiffel(Builder& mesh,float width,float height,float depth) {
-    const Paint iron(.44f,.31f,.21f,0),ironShade(.31f,.23f,.18f,0);
+    // Protective paint covers the iron lattice.
+    const Paint iron(.44f,.31f,.21f,0,.53f),ironShade(.31f,.23f,.18f,0,.56f);
     constexpr float level[]={0,.10f,.20f,.29f,.39f,.51f,.63f,.75f,.86f,.94f};
     const auto spread=[](float y){return .475f*std::pow(1.f-y,2.45f)+.010f*y;};
     const auto leg=[&](int x,int z,float y){return V(width*x*spread(y),height*y,depth*z*spread(y));};
@@ -110,7 +111,7 @@ void LandmarkLiberty(Builder& mesh,float width,float height,float depth) {
         const float theta=glm::two_pi<float>()*i/16;
         const V direction(std::cos(theta),0,std::sin(theta));
         LandmarkBeam(mesh,{0,height*.675f,0},direction*(baseWidth*.24f)+V(0,height*.498f,0),
-            baseWidth*.035f,glm::mix(copperPatina,bathStone,.43f));
+            baseWidth*.035f,BlendPaint(copperPatina,bathStone,.43f));
     }
     LandmarkEllipsoid(mesh,point(0,.708f,0),point(.145f,.075f,.13f),copperPatina);
     LandmarkEllipsoid(mesh,point(.005f,.802f,.035f),point(.063f,.050f,.065f),copperPatina);
@@ -174,7 +175,7 @@ void LandmarkAtomium(Builder& mesh,float width,float height,float depth) {
             height*(.50f+glm::dot(origin,vertical)*.209f),glm::dot(origin,transverse)*depth*.26f};
     }
     vertices[8]={0,height*.5f,0};
-    const Paint metal(.70f,.75f,.77f,0);
+    const Paint metal(.70f,.75f,.77f,0,.27f,1.f);
     const float unit=std::min({width,height,depth});
     for(unsigned i=0;i<vertices.size();++i){
         LandmarkEllipsoid(mesh,vertices[i],V(unit*.12f),metal);
@@ -409,7 +410,7 @@ void BuildLandmark(Builder& mesh,LandmarkForm form,float width,float height,floa
     }
     case LandmarkForm::Kaaba: {
         mesh.Box({0,-footing,0},{width*1.08f,height*.047f+footing,depth*1.08f},marble);
-        const Paint cloth(.034f,.031f,.027f,0);
+        const Paint cloth(.034f,.031f,.027f,0,.95f);
         mesh.Box(p(0,.047f,0),p(1,.953f,1),cloth);
         mesh.Box(p(0,.70f,0),p(1.01f,.062f,1.01f),bronze);
         mesh.Box(p(.26f,.145f,.503f),p(.14f,.30f,.012f),bronze);

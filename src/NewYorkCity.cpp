@@ -4,6 +4,7 @@
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
 #include "PlanetWeather.h"
+#include "SurfaceMaterial.h"
 #include "stb_image.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <memory>
 #include <numeric>
+#include <span>
 #include <string_view>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -49,7 +51,7 @@ struct Vertex {
 
 float Cross(Point a,Point b) { return a.x*b.y-a.y*b.x; }
 
-std::vector<unsigned> Roof(const std::vector<Point>& outline) {
+std::vector<unsigned> Roof(std::span<const Point> outline) {
     std::vector<unsigned> ring(outline.size()),roof;
     std::iota(ring.begin(),ring.end(),0u);
     while(ring.size()>3){
@@ -90,7 +92,7 @@ struct MeshBuilder {
         vertices.insert(vertices.end(),{{a,normal,building,material},{b,normal,building,material},{c,normal,building,material}});
     }
 
-    void Extrude(const std::vector<Point>& outline,float ground,float height,glm::vec4 building,float shade,bool detailed,
+    void Extrude(std::span<const Point> outline,float ground,float height,glm::vec4 building,float shade,bool detailed,
                  float skirt=1.4f,bool plain=false) {
         const float roof=ground+height;
         for(std::size_t i=0;i<outline.size();++i){
@@ -104,7 +106,14 @@ struct MeshBuilder {
             Triangle(bottomA,topA,topB,normal,building,paint);
             Triangle(bottomA,topB,bottomB,normal,building,paint);
         }
-        const auto triangles=detailed?Roof(outline):std::vector<unsigned>{0,2,1,0,3,2};
+        if(!detailed){
+            const auto a=Position(outline[0],roof),b=Position(outline[1],roof);
+            const auto c=Position(outline[2],roof),d=Position(outline[3],roof);
+            Triangle(a,c,b,{0,1,0},building,{1,shade});
+            Triangle(a,d,c,{0,1,0},building,{1,shade});
+            return;
+        }
+        const auto triangles=Roof(outline);
         for(std::size_t i=0;i+2<triangles.size();i+=3)
             Triangle(Position(outline[triangles[i]],roof),Position(outline[triangles[i+1]],roof),
                 Position(outline[triangles[i+2]],roof),{0,1,0},building,{1,shade});
@@ -116,14 +125,15 @@ struct MeshBuilder {
         const auto side=glm::normalize(Point(-edge.y,edge.x))*4.0f;
         const auto first=Position(a+side,start),second=Position(b+side,end);
         const auto third=Position(b-side,end),fourth=Position(a-side,start);
-        const glm::vec3 normal(0,1,0);
+        // Follow the surveyed road grade so highlights track San Francisco's hills.
+        const glm::vec3 normal=glm::normalize(glm::cross(second-first,fourth-first));
         const glm::vec4 line(a,glm::normalize(edge));
         Triangle(first,second,third,normal,line,{2,.40f});
         Triangle(first,third,fourth,normal,line,{2,.40f});
     }
 };
 
-std::vector<Point> Envelope(const std::vector<Point>& outline){
+std::array<Point,4> Envelope(const std::vector<Point>& outline){
     Point tangent(1,0);
     float longest=0;
     for(std::size_t i=0;i<outline.size();++i){
@@ -157,15 +167,22 @@ out vec2 surfaceCoords;
 out vec2 paint;
 void main(){
     surfaceCoords=vec2(0);
-    if(lod==4){
+    if(lod>=4){
         // One oriented box per distant footprint, with the same roof
         // height and longest-edge orientation as the streamed block.
         vec2 axis=normalize(material.xy);
         vec2 across=vec2(-axis.y,axis.x);
-        vec2 p=building.xy+material.xy*position.x+across*(material.z*position.z);
+        vec2 corner=position.xz;
+        vec2 side=axis*normal.x+across*normal.z;
+        // From above every roof, only the near wall of each parallel
+        // pair can be visible. Rotate the pair's representative if needed.
+        if(lod==5 && dot(cameraMetres.xz-building.xy,side)<0.0){
+            corner=-corner;
+            side=-side;
+        }
+        vec2 p=building.xy+material.xy*corner.x+across*(material.z*corner.y);
         facadePoint=vec3(p.x,building.z-5.0+position.y*(building.w+5.0),p.y);
         surfaceCoords=vec2(dot(p,axis),facadePoint.y-building.z);
-        vec2 side=axis*normal.x+across*normal.z;
         worldNormal=cityFrame*vec3(side.x,normal.y,side.y);
         paint=vec2(normal.y,material.w);
         relativeMetres=originMetres+cityFrame*facadePoint;
@@ -187,7 +204,7 @@ void main(){
 }
 )";
 
-const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()+R"(
+const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+PlanetWeather::LightningShaderFunctions()+R"(
 in vec3 relativeMetres,worldNormal,facadePoint;
 in vec2 surfaceCoords;
 in vec2 paint;
@@ -197,6 +214,7 @@ uniform int lod;
 out vec4 color;
 void main(){
     vec3 n=normalize(worldNormal);
+    vec3 viewDir=normalize(-relativeMetres);
     float elevation=dot(up,sun);
     float daylight=smoothstep(-.16,.22,elevation);
     float sunlight=smoothstep(-.010,.025,elevation);
@@ -204,19 +222,30 @@ void main(){
     vec3 stone=mix(vec3(.27,.22,.17),vec3(.64,.64,.60),paint.y);
     stone=mix(stone,vec3(.18,.25,.30),smoothstep(.72,1.0,paint.y)*.56);
     vec3 material=paint.x>.5?stone*.77:stone;
-    if(paint.x>1.5)material=vec3(.094,.088,.082);
+    float roughness=paint.x>.5?.86:.77;
+    float metallic=0.0;
+    float f0=.04;
+    if(paint.x>1.5){
+        material=vec3(.094,.088,.082);
+        roughness=.93;
+    }
     if(westCoast && paint.x>1.5 && paint.x<2.5){
         float edge=abs(surfaceCoords.x);
         float aa=clamp(fwidth(surfaceCoords.x),.01,1.0);
         float lane=1.0-smoothstep(.055,.055+aa,edge);
         float shoulder=1.0-smoothstep(.05,.05+aa,abs(edge-3.62));
-        float markings=max(shoulder,lane*step(.65,fract(surfaceCoords.y/8.0)));
-        material=mix(vec3(.054,.057,.061),vec3(.64,.61,.49),markings*(1.0-smoothstep(.08,.34,aa)));
+        float markings=max(shoulder,lane*step(.65,fract(surfaceCoords.y/8.0)))*(1.0-smoothstep(.08,.34,aa));
+        material=mix(vec3(.054,.057,.061),vec3(.64,.61,.49),markings);
+        roughness=mix(.93,.57,markings);
     }
     if(paint.x>2.5){
+        // BuildBridges order: orange enamel, steel, asphalt, concrete, cable, white paint.
         material=paint.y<.5?vec3(.62,.071,.026):paint.y<1.5?vec3(.41,.46,.49):
             paint.y<2.5?vec3(.085,.089,.094):paint.y<3.5?vec3(.42,.385,.33):
             paint.y<4.5?vec3(.15,.17,.18):vec3(.79,.79,.76);
+        roughness=paint.y<.5?.47:paint.y<1.5?.49:paint.y<2.5?.93:paint.y<3.5?.85:paint.y<4.5?.61:.51;
+        if(paint.y>.5 && paint.y<1.5)metallic=.91;
+        if(paint.y>3.5 && paint.y<4.5)metallic=.62;
     }
     float emission=0.0;
     if(paint.x<.5){
@@ -224,15 +253,18 @@ void main(){
         if(westCoast)grid=surfaceCoords*vec2(.45,.31);
         vec2 panel=abs(fract(grid)-.5);
         float windows=(1.0-smoothstep(.34,.41,panel.x))*(1.0-smoothstep(.22,.32,panel.y));
-        float occupied=step(.57,fract(sin(dot(floor(grid),vec2(27.2,21.4))+paint.y*87.0)*14752.13));
         float footprint=smoothstep(.25,.95,length(fwidth(grid)));
-        material=mix(material,vec3(.068,.102,.133),mix(windows,.28,footprint)*.77);
-        if(westCoast && paint.y>.81){
-            float rim=pow(1.0-clamp(dot(n,normalize(-relativeMetres)),0.0,1.0),3.0);
-            vec3 glass=mix(vec3(.077,.155,.212),vec3(.41,.55,.66),rim);
-            material=mix(material,glass,.69+.20*windows);
+        // Filter glazing and finish together when panes shrink below a pixel.
+        float glass=mix(windows,.28,footprint);
+        bool curtain=westCoast && paint.y>.81;
+        if(curtain)glass=.72+.28*glass;
+        material=mix(material,curtain?vec3(.077,.155,.212):vec3(.068,.102,.133),glass);
+        roughness=mix(roughness,mix(.17,.43,footprint),glass);
+        f0=mix(.04,.043,glass);
+        if(night>0.0){
+            float occupied=step(.57,fract(sin(dot(floor(grid),vec2(27.2,21.4))+paint.y*87.0)*14752.13));
+            emission=mix(windows*occupied,.11,footprint)*night*.66;
         }
-        emission=mix(windows*occupied,.11,footprint)*night*.66;
         if(westCoast){
             float sill=smoothstep(.23,.27,panel.y)*(1.0-smoothstep(.27,.31,panel.y));
             material*=1.0-.21*sill*(1.0-footprint);
@@ -240,10 +272,15 @@ void main(){
             emission*=.32+.96*fract(paint.y*71.3);
         }
     }
-    float direct=max(0.0,dot(n,sun))*sunlight;
-    vec3 illumination=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24)+direct*vec3(.84,.78,.68);
-    illumination+=lightningIllumination(relativeMetres,n);
-    color=vec4(material*illumination+vec3(1.0,.65,.31)*emission,0);
+    vec3 sky=vec3(.018,.021,.028)+daylight*vec3(.15,.18,.24);
+    vec3 illumination=sky*pbrAmbient(material,roughness,metallic,f0,n,viewDir);
+    if(sunlight>0.0)
+        illumination+=sunlight*vec3(.84,.78,.68)*pbrDirect(material,roughness,metallic,f0,n,viewDir,sun);
+    if(weatherLightning.w>.008){
+        vec3 flash=normalize(weatherLightning.xyz-relativeMetres);
+        illumination+=lightningIllumination(relativeMetres,flash)*pbrDirect(material,roughness,metallic,f0,n,viewDir,flash);
+    }
+    color=vec4(illumination+vec3(1.0,.65,.31)*emission,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -308,6 +345,7 @@ bool Renderer::ReadArchive() {
         boxes.resize(boxCount);
         const int expected=int(boxCount*sizeof(Box));
         if(stbi_zlib_decode_buffer(reinterpret_cast<char*>(boxes.data()),expected,packed.data(),int(packed.size()))!=expected)return false;
+        for(const auto& box:boxes)highestBoxRoof=std::max(highestBoxRoof,box.placement.z+box.placement.w);
     }
     tiles=std::move(entries);
     return true;
@@ -323,7 +361,10 @@ bool Renderer::Open() {
     if(city==City::SanFrancisco){
         BuildBridges(true);
         MeshBuilder cube{Point(0)};
-        cube.Extrude({{-1,-1},{1,-1},{1,1},{-1,1}},0,1,{},0,false,0);
+        const Point square[]={{-1,-1},{1,-1},{1,1},{-1,1}};
+        cube.Extrude(square,0,1,{},0,false,0);
+        // Put two adjacent walls and the roof first for the overhead draw.
+        std::rotate(cube.vertices.begin()+12,cube.vertices.end()-6,cube.vertices.end());
         Upload(unit,cube.vertices.data(),cube.vertices.size());
         glGenBuffers(1,&instanceBuffer);
         glBindBuffer(GL_ARRAY_BUFFER,instanceBuffer);
@@ -352,6 +393,11 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contac
     const auto* finish=cursor+length;
     const Point origin(tile.column*tileMetres,tile.row*tileMetres);
     MeshBuilder block{origin},fine{origin},roads{origin};
+    if(!onlyDetail){
+        block.vertices.reserve(tile.buildings*30u);
+        roads.vertices.reserve(tile.roads*6u);
+    }
+    if(detail)fine.vertices.reserve(tile.buildings*30u+(contactsOnly?tile.roads*6u:0u));
     std::vector<Point> polygon;
     for(unsigned i=0;i<tile.buildings;++i){
         if(finish-cursor<10)return;
@@ -399,7 +445,10 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contac
 #endif
         const float shade=landmark?float(key&255)/255.f:float(((key+tile.row*733u)*1664525u+1013904223u)>>24)/255.f;
         const float skirt=landmark?.04f:city==City::SanFrancisco?5.f:1.4f;
-        if(!onlyDetail)block.Extrude(landmark?polygon:Envelope(polygon),ground,height,building,shade,landmark,skirt,plain);
+        if(!onlyDetail){
+            if(landmark)block.Extrude(polygon,ground,height,building,shade,true,skirt,plain);
+            else block.Extrude(Envelope(polygon),ground,height,building,shade,false,skirt,plain);
+        }
         if(detail)fine.Extrude(polygon,ground,height,building,shade,true,skirt,plain);
     }
     if(!onlyDetail || contactsOnly)for(unsigned i=0;i<tile.roads;++i){
@@ -526,17 +575,35 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
     const auto frameMatrix=glm::mat3(basis);
     const auto worldOrigin=glm::vec3(origin);
 #ifdef RENDER_ENGINE_DX12
-    const float night=NativeDX12::CapturingRayScene()?1.f-glm::smoothstep(-.10f,.015f,glm::dot(frameMatrix[1],light)):0.f;
+    const bool trace=NativeDX12::CapturingRayScene();
+    const float night=trace?1.f-glm::smoothstep(-.10f,.015f,glm::dot(frameMatrix[1],light)):0.f;
 #endif
     const auto clipScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
-    for(std::size_t i=0;i<tiles.size();++i){
+    const float margin=clipScale*((sf?720.f:490.f)/float(Astronomy::metresPerAu));
+    const Point eye(camera.x,camera.z);
+    const float tileRange=sf?19000.f:range;
+    // Keep the full view radius inside an archive-order shortlist. Turning,
+    // walking and changing LOD still use the exact per-frame tests below.
+    // SF's 19 km radius covers almost the whole archive on a typical visit.
+    if(!sf && (glm::distance(eye,rangeCentre)+tileRange+1.f>cachedRadius || cachedRadius>tileRange+4*tileMetres)){
+        rangeCentre=eye;
+        cachedRadius=tileRange+tileMetres;
+        rangeTiles.clear();
+        for(std::size_t i=0;i<tiles.size();++i){
+            const auto& tile=tiles[i];
+            const auto delta=Point(tile.column+.5f,tile.row+.5f)*tileMetres-eye;
+            if(glm::dot(delta,delta)<=cachedRadius*cachedRadius)rangeTiles.push_back(i);
+        }
+    }
+    const auto count=sf?tiles.size():rangeTiles.size();
+    for(std::size_t k=0;k<count;++k){
+        const auto i=sf?k:rangeTiles[k];
         const auto& tile=tiles[i];
         const auto offset=Point(tile.column+.5f,tile.row+.5f)*tileMetres;
-        const float distance=glm::length(offset-Point(camera.x,camera.z));
-        if(distance>(sf?19000.f:range))continue;
+        const float distance=glm::length(offset-eye);
+        if(distance>tileRange)continue;
         const auto position=worldOrigin+frameMatrix*glm::vec3(offset.x,60,offset.y);
         const auto projected=viewProjection*glm::vec4(position/float(Astronomy::metresPerAu),1);
-        const float margin=clipScale*((sf?720.f:490.f)/float(Astronomy::metresPerAu));
         if(projected.w< -margin || std::abs(projected.x)>projected.w+margin || std::abs(projected.y)>projected.w+margin)continue;
         if(sf && !tile.skyline){
             distant.push_back(i);
@@ -568,7 +635,7 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         glUniform3fv(position,1,glm::value_ptr(worldOrigin));
         glBindVertexArray(bridges.vao);
 #ifdef RENDER_ENGINE_DX12
-        const bool rayBridge=NativeDX12::CapturingRayScene() && camera.y<1200;
+        const bool rayBridge=trace && camera.y<1200;
         if(rayBridge)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,{.36f,.24f,.19f},.02f});
 #endif
         glDrawArrays(GL_TRIANGLES,0,bridges.vertices);
@@ -578,11 +645,10 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
     }
     int loads=0;
     for(const auto& entry:candidates){
-        const auto& tile=tiles[entry.index];
+        auto& tile=tiles[entry.index];
         auto& meshes=resident[entry.index];
         meshes.seen=frame;
         const Point offset(tile.column*tileMetres,tile.row*tileMetres);
-        const Point eye(camera.x,camera.z);
         const float distance=glm::length(eye-glm::clamp(eye,offset,offset+Point(tileMetres)));
         const bool wantDetail=distance<detailMetres+45.f && camera.y<(meshes.ready?meshes.highest:640.f)+detailMetres;
         if(!meshes.ready || (wantDetail && !meshes.nearReady)){
@@ -607,7 +673,8 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
                     glm::vec4(frameMatrix*facade.normal,65.f),glm::vec4(glm::vec3(1.f,.65f,.31f)*night*.66f,facade.area)});
             }
         }
-        if(distance<220 && NativeDX12::HardwareRaysEnabled())
+        const bool traceTile=distance<220 && trace;
+        if(traceTile)
             NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,{.31f,.30f,.28f},.025f});
 #endif
         if(distance<1800)draw(meshes.roads,2);
@@ -615,16 +682,14 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         draw(meshes.block,drawDetail?0:3);
         if(drawDetail){draw(meshes.detail,1);++detailedTiles;}
 #ifdef RENDER_ENGINE_DX12
-        if(distance<220 && NativeDX12::HardwareRaysEnabled())NativeDX12::SetRayMaterial({});
+        if(traceTile)NativeDX12::SetRayMaterial({});
 #endif
+        tile.drawnFrame=frame;
         ++drawnTiles;
     }
     // Resolve LOD after streaming. A newly resident tile can replace its boxes
     // even if the camera has not moved. The archive order is stable.
-    std::erase_if(distant,[&](std::size_t index){
-        const auto found=resident.find(index);
-        return found!=resident.end() && found->second.seen==frame && found->second.ready;
-    });
+    std::erase_if(distant,[&](std::size_t index){return tiles[index].drawnFrame==frame;});
     if(distant!=uploadedTiles){
         visibleBoxes.clear();
         for(const auto index:distant){
@@ -640,10 +705,11 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         uploadedTiles.swap(distant);
     }
     if(!visibleBoxes.empty()){
-        glUniform1i(lod,4);
+        const bool overhead=camera.y>highestBoxRoof+1.f;
+        glUniform1i(lod,overhead?5:4);
         glUniform3fv(position,1,glm::value_ptr(worldOrigin));
         glBindVertexArray(unit.vao);
-        glDrawArraysInstanced(GL_TRIANGLES,0,unit.vertices,static_cast<int>(visibleBoxes.size()));
+        glDrawArraysInstanced(GL_TRIANGLES,0,overhead?18:unit.vertices,static_cast<int>(visibleBoxes.size()));
     }
     glBindVertexArray(0);
     for(auto it=resident.begin();it!=resident.end();){
@@ -665,6 +731,8 @@ void Renderer::Release() {
     if(instanceBuffer)glDeleteBuffers(1,&instanceBuffer);
     instanceBuffer=instanceUploads=0;
     uploadedTiles.clear();
+    rangeTiles.clear();
+    cachedRadius=highestBoxRoof=0;
     distant.clear();
     candidates.clear();
     std::vector<char>().swap(compressed);

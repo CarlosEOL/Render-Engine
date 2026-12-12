@@ -20,6 +20,9 @@ private:
 };
 
 struct SystemFlight {
+    enum class Drive { Camera, Assisted, FTL };
+    Drive drive=Drive::Camera;
+    bool Piloted() const {return active && drive!=Drive::Camera;}
     struct Sample {
         glm::dvec3 local;
         glm::vec3 front,up;

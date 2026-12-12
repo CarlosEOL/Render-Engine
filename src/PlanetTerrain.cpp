@@ -380,7 +380,12 @@ glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed
     const bool sf=direction.x>-.43f && direction.x<-.415f && direction.y>.609f && direction.y<.616f && direction.z>0;
     if(sf || (direction.y>.647f && direction.y<.658f && direction.x>.202f && direction.x<.219f && direction.z>0)){
         const auto city=CityGeography(sf).Sample(direction);
-        const float sampled=glm::mix(city.x,std::min(-.25f,geography.x),glm::smoothstep(.35f,.65f,city.y));
+        // NYC's global elevation can resolve a river as land. SF's coastal
+        // shelf can also span a whole narrow inlet. Keep deeper soundings,
+        // but give fully wet cells room to dive and taper to zero at shore.
+        // Match cityElevation below so the rendered bed and suit agree.
+        float sampled=sf?city.x:glm::mix(city.x,std::min(-.25f,geography.x),glm::smoothstep(.35f,.65f,city.y));
+        if(city.y>.5f)sampled=std::min(sampled,-3.5f*glm::smoothstep(.5f,.95f,city.y));
         geography=glm::mix(geography,glm::vec3(sampled,city.y,0),city.z);
     }
     if(const auto* coast=CoastalRelief::Nearby(direction,3300)){
@@ -569,14 +574,45 @@ std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,boo
                     triangle(corners[diagonal],corners[diagonal+2],corners[(diagonal+3)%4]);
                 }
             }
+    // The cliff spacing (25/48 m) is not exactly representable. Quantize the
+    // shared vertices once so coincident cells still agree after translation.
+    if(cliffDetail)for(auto& p:vertices)p=glm::round(p*4096.f)/4096.f;
     return vertices;
 }
 
-void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const glm::dvec3& direction,
+void PlanetTerrain::SurfaceGrid::Track(glm::dvec3 direction,double radiusMetres,bool reset){
+    direction=glm::normalize(direction);
+    // A 12.5 m shift is 8, 4 and 2 cells on the first three rings
+    // (24, 12 and 6 on cliffs). Even counts preserve checkerboard diagonals.
+    constexpr double stride=12.5;
+    const double facing=glm::dot(direction,anchor);
+    if(reset || facing<.99995){
+        anchor=direction;
+        const auto reference=std::abs(anchor.y)<.9?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
+        right=glm::normalize(glm::cross(reference,anchor));
+        eye=offset=glm::dvec2(0);
+        return;
+    }
+    const auto up=glm::cross(anchor,right);
+    eye=glm::dvec2(glm::dot(direction,right),glm::dot(direction,up))*(radiusMetres/facing);
+    for(int i=0;i<2;++i)
+        if(std::abs(eye[i]-offset[i])>stride*.60)
+            offset[i]=std::round(eye[i]/stride)*stride;
+    // Keep the original spherical cutout inside the mesh's 3% apron.
+    // Transport the axes at rebase so crossing a pole cannot flip the grid.
+    if(glm::length(offset)>std::min(800.,radiusMetres*.0004)){
+        anchor=glm::normalize(anchor+(right*offset.x+up*offset.y)/radiusMetres);
+        right=glm::normalize(right-anchor*glm::dot(right,anchor));
+        eye-=offset;
+        offset={};
+    }
+}
+
+void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const SurfaceGrid& grid,
     const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth) {
-    const auto anchor=glm::normalize(direction);
-    const auto reference=std::abs(anchor.y)<.9?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
-    const auto right=glm::normalize(glm::cross(reference,anchor)),up=glm::cross(anchor,right);
+    const auto anchor=grid.anchor,right=grid.right,up=glm::cross(anchor,right);
+    glUniform4f(glGetUniformLocation(program,"patchGrid"),float(grid.offset.x),float(grid.offset.y),
+        float(grid.eye.x),float(grid.eye.y));
     const auto frame=glm::mat3(rotation*glm::dmat3(right,up,anchor));
     const auto origin=glm::vec3(centerRelativeAu+rotation*anchor*(radiusMetres*(1.0+elevation)/Astronomy::metresPerAu));
     const auto textureOrigin=glm::vec3(glm::mod(anchor*(radiusMetres*(1.0+elevation)),glm::dvec3(4096)));
@@ -662,6 +698,7 @@ uniform float terrainRelief;
 uniform float waterWaveHeight;
 uniform bool patchDrawing;
 uniform vec3 patchCenter,patchRight,patchUp,patchRelativeOrigin,patchTextureOrigin;
+uniform vec4 patchGrid;
 uniform mat3 patchWorldFrame;
 uniform float patchRadiusMetres,patchAnchorElevation;
 
@@ -813,7 +850,12 @@ vec4 cityWaterMask(vec4 geography,vec4 city){
 
 float cityElevation(float sampled,vec4 city){
     float cityHeight=(dot(city.rg,vec2(65280.0,255.0))-12000.0)*.25;
-    return mix(sampled,mix(cityHeight,min(-.25,sampled),smoothstep(.35,.65,city.b)),city.a);
+#ifdef RENDER_EARTH_CITY
+    if(cityExtent.x>=-120.0)
+        cityHeight=mix(cityHeight,min(-.25,sampled),smoothstep(.35,.65,city.b));
+#endif
+    if(city.b>.5)cityHeight=min(cityHeight,-3.5*smoothstep(.5,.95,city.b));
+    return mix(sampled,cityHeight,city.a);
 }
 
 float earthElevationMetres(vec4 geography){

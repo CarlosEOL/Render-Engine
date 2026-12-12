@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetAudio.h"
+#include "PlanetTerrain.h"
 #include "VertexRange.h"
 
 #include <glm/mat4x4.hpp>
@@ -147,7 +148,7 @@ public:
                 const glm::vec3& physicalObserverBeta=glm::vec3(0),bool physicalObserver=false,
                 bool captureDiskForeground=false,float depthBelowMiller=0,
                 unsigned reflectionSky=0,bool captureReflectionSky=false,const Astronaut* player=nullptr,
-                const std::function<void()>& drawCabin={}) const;
+                const std::function<void()>& drawCabin={},std::array<glm::dvec3,3>* craftOffsets=nullptr) const;
 #ifdef RENDER_ENGINE_DX12
     bool HasLocalReflectionReceivers(const glm::dvec3& camera,double seconds) const;
 #endif
@@ -216,7 +217,7 @@ private:
     Mesh photonPackets;
     Mesh guides;
     mutable Mesh waterPatch;
-    mutable glm::dvec3 waterPatchDirection = glm::dvec3(0);
+    mutable PlanetTerrain::SurfaceGrid waterGrid;
     mutable double waterPatchRadiusMetres=0;
     mutable std::vector<std::vector<glm::dvec3>> orbitGuides;
     bool photonView = false;

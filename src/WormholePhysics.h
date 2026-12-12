@@ -8,6 +8,7 @@ namespace WormholePhysics {
 glm::dvec3 GargantuaPosition(double seconds);
 glm::dmat3 SaturnToGargantuaRotation();
 inline constexpr int SaturnIndex = 5;
+inline constexpr double SaturnMassEarth = 95.16;
 inline constexpr double ThroatRadiusKm = 1000;
 inline constexpr double OrbitRadiusKm = 3000000;
 inline constexpr double Spin = .8;

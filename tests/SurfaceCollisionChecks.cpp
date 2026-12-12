@@ -1,4 +1,8 @@
+#include "Astronaut.h"
+#include "Astronomy.h"
 #include "SurfaceCollision.h"
+#include "SurfaceFleet.h"
+#include "BodyPhysics.h"
 #include <iterator>
 
 void Require(bool,const char*);
@@ -31,6 +35,68 @@ void CheckSurfaceCollision(){
 
     using Shape=SurfaceCollision::Shape;
     const auto right=frame[0],up=frame[1],forward=frame[2];
+    for(const auto& vehicle:Fleet::models){
+        if(vehicle.kind!=Fleet::Kind::Vehicle)continue;
+        std::vector<AstronautMesh::Vertex> mesh;
+        Fleet::Builder builder{mesh,true};
+        size_t full=0;
+        for(bool detail:{true,false}){
+            mesh.clear();
+            builder.detail=detail;
+            vehicle.generate(builder);
+            Require(!mesh.empty() && mesh.size()%3==0,"Vehicle must be a triangle list");
+            glm::vec3 lo(1e6f),hi(-1e6f);
+            for(auto& v:mesh){
+                Require(std::abs(glm::length(v.normal)-1.f)<.001f,"Vehicle normal");
+                Require(glm::length(v.position)<8.f,"Non-finite or oversized vehicle");
+                lo=glm::min(lo,v.position);hi=glm::max(hi,v.position);
+            }
+            Require(std::abs(lo.y)<.025f,"Vehicle ground contact");
+            const auto extent=glm::max(-lo,hi);
+            Require(extent.x<=vehicle.halfSize.x+.02f && extent.z<=vehicle.halfSize.z+.02f &&
+                    hi.y<=vehicle.halfSize.y*2.f+.02f,"Vehicle deployment envelope");
+            if(detail)full=mesh.size();
+            else Require(mesh.size()<full/2,"Vehicle LOD reduction");
+        }
+        SurfaceWalls chassis;
+        chassis.Build(mesh.data(),mesh.size());
+        const auto travel=right*6.;
+        SurfaceCollision approach(waist-right*3.,travel,Shape::Standing);
+        chassis.Collect(approach,frame,origin);
+        Require(glm::dot(approach.SlideMetres(),right)<3.,"Suit crossed parked vehicle");
+        bool blockedCamera=false;
+        for(double height:{.48,.75,1.04,1.34}){
+            SurfaceCollision boom(origin+up*height-right*3.,travel,Shape::Camera);
+            chassis.Collect(boom,frame,origin);
+            if(glm::length(boom.Sweep(travel))<3.5)blockedCamera=true;
+        }
+        Require(blockedCamera,"Chase camera crossed parked vehicle");
+    }
+    const auto flat=[](glm::dvec3){return 6371000.;};
+    SurfaceCollision lens(waist,4.*right+2.*forward,Shape::Camera);
+    walls.Collect(lens,frame,origin);
+    Require(std::abs(lens.CameraFraction(flat)-(.6-SurfaceCollision::cameraRadius)/4.)<1e-6,
+            "Camera stops at a slanted approach to a wall without sliding");
+    SurfaceCollision rail(waist,9.*right,Shape::Camera);
+    rail.Capsule(3.*right-up,3.*right+up,.025);
+    Require(std::abs(rail.CameraFraction(flat)*9.-2.785)<1e-6,"Thin rail between the suit and camera");
+    Require(glm::distance(rail.Sweep(-right),-right)<1e-7,"Turning away frees the boom");
+    SurfaceCollision ridge(waist,4.*right,Shape::Camera);
+    const auto hill=[&](glm::dvec3 p){
+        const double x=glm::dot(p,right)*6371000.;
+        return 6371000.+std::max(0.,1.-std::abs(x-2.));
+    };
+    Require(std::abs(ridge.CameraFraction(hill)*4.-1.69)<.004,"Ridge blocks camera even with both endpoints clear");
+    Require(ridge.CameraFraction(flat)>.999999,"Unobstructed camera preserves zoom");
+    SurfaceCollision visor(waist,.84*up,Shape::Camera);
+    visor.Triangle(-right-forward+.9*up,right-forward+.9*up,2.*forward+.9*up);
+    Require(std::abs(visor.CameraFraction(flat)*.84-.71)<1e-6,"First-person lens stays under low ceiling");
+    const double nacelle=BodyPhysics::CameraFraction({2.52,0,-7},{0,0,4},.19,true,true);
+    Require(std::abs(nacelle*4.-1.25)<1e-6,"Camera stops before the Explorer nacelle");
+    Require(BodyPhysics::CameraFraction({0,0,-7},{0,0,4},.19,true,true)==1.,
+            "Interior camera can pass through the open ramp");
+    Require(BodyPhysics::CameraFraction({0,0,-7},{0,0,4},.19,true)<.5,
+            "Remote ship blocks the boom");
     SurfaceCollision suit(waist,delta,Shape::Standing);
     walls.Collect(suit,frame,origin);
     Require(glm::distance(suit.SlideMetres(),.21*right+.2*forward)<1e-5,"Suit slides along a rotated facade");
@@ -61,4 +127,26 @@ void CheckSurfaceCollision(){
     low.Triangle(-right-forward-.6*up,right-forward-.6*up,2.*forward-.6*up);
     Require(std::abs(low.Floor({},-.88)+.60)<1e-7 && glm::distance(low.SlideMetres(),forward)<1e-7,
             "Shallow step supports the feet without snagging");
+
+    Astronaut player;
+    const glm::vec3 aim(0,0,1),vertical(0,1,0);
+    player.Step({},false,0,aim,vertical,0,9.81f,[](glm::vec3){return 0.f;});
+    auto camera=[&](double fraction){
+        auto view=aim;
+        const auto eye=player.Follow(view,vertical,glm::mat3(1),0,0,0,1.f/60,
+            [&](glm::dvec3,glm::dvec3 move){return move.z<0?fraction:1.;});
+        Multiplayer::Pose peer{};
+        peer.position=eye/Astronomy::metresPerAu;
+        player.Export(peer);
+        Require(glm::distance(peer.position*Astronomy::metresPerAu,glm::dvec3(0,player.Height(),0))<1e-5,
+                "Camera collision must not displace the networked astronaut");
+        return -eye.z;
+    };
+    Require(std::abs(camera(.5)-player.range*.5)<1e-5,"Boom retracts immediately on contact");
+    const double recovering=camera(1.);
+    Require(recovering>player.range*.5 && recovering<player.range,"Boom eases back after leaving cover");
+    const auto blocked=camera(0.);
+    Require(!player.firstPerson && std::abs(blocked)<.5,"Tight clearance uses a temporary visor view");
+    player.firstPerson=true;
+    Require(std::abs(camera(1.)-blocked)<1e-5,"Temporary visor view matches first person");
 }

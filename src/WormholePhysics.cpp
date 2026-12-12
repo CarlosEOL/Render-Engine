@@ -1,4 +1,5 @@
 #include "WormholePhysics.h"
+#include "WormholeTransit.h"
 #include "Astronomy.h"
 #include "InterstellarWorlds.h"
 #include <cmath>
@@ -21,6 +22,102 @@ double WormholePhysics::MassLength() {
 double WormholePhysics::SpinLength() {return Spin*MassLength();}
 OrbitalMechanics::Orbit WormholePhysics::SaturnOrbit() {
     return {OrbitRadiusKm*1000/Astronomy::metresPerAu,.04,glm::radians(14.0),.65,1.1,.4};
+}
+
+namespace {
+// The mouth follows a prescribed Kepler orbit. In axes translating with
+// that orbit, subtract the acceleration of the origin from the acceleration
+// of the traveller. There is no fictional point mass at the throat.
+struct MouthField {
+    glm::dvec3 centreToMouth; // m
+    double mu; // m^3/s^2
+
+    glm::dvec3 Gravity(glm::dvec3 offset)const{
+        const auto r=centreToMouth;
+        const double r2=glm::dot(r,r);
+        // q = |r + offset|^2 / |r|^2 - 1. This form and expm1 retain
+        // metre-scale tides even against Gargantua's 300 AU orbit.
+        const double q=glm::dot(offset,offset+2.*r)/r2;
+        if(q<=-1.)return {};
+        const double change=std::expm1(-1.5*std::log1p(q));
+        return (-mu/(r2*std::sqrt(r2)))*(offset+(r+offset)*change);
+    }
+};
+MouthField FieldAt(bool solar,double time){
+    using namespace Astronomy;
+    const double mu=solar ? solarGravityAu*WormholePhysics::SaturnMassEarth*5.97217e24/1.98847e30
+                          : gargantuaGravityAu;
+    glm::dvec3 offset;
+    if(solar){
+        const auto p=OrbitalMechanics::PositionAtTimeDouble(WormholePhysics::SaturnOrbit(),mu,time);
+        offset={p.x,p.z,-p.y}; // StarSystem's ecliptic axes.
+    }else offset=WormholePhysics::GargantuaPosition(time);
+    return {offset*metresPerAu,mu*metresPerAu*metresPerAu*metresPerAu};
+}
+}
+
+void WormholeTransit::AdvanceDrop(glm::dvec3& position,glm::dvec3& velocity,bool solar,double time,double seconds){
+    if(!(seconds>0) || !std::isfinite(seconds))return;
+    velocity+=FieldAt(solar,time-seconds).Gravity(position)*(.5*seconds);
+    position+=velocity*seconds;
+    velocity+=FieldAt(solar,time).Gravity(position)*(.5*seconds);
+}
+
+bool WormholeTransit::AdvanceNearMouth(ExplorerFlight& ship,bool solar,double time,double seconds,glm::dvec3 thrust){
+    if(ship.body!=MouthBody)return false;
+    ship.impactSpeed=0;
+    if(!(seconds>0) || !std::isfinite(seconds))return true;
+    // Apply the same finite engine and fuel budget as ordinary flight.
+    // Assist tracks velocity relative to the moving mouth. With assist off
+    // a coasting craft and a released suit follow the same free-fall path.
+    const int steps=std::max(1,int(std::ceil(seconds*30.)));
+    const double dt=seconds/steps;
+    auto field=FieldAt(solar,time-seconds);
+    for(int i=1;i<=steps;++i){
+        const auto gravity=field.Gravity(ship.position);
+        const auto drive=ship.stabilizing ? (ship.requestedVelocity-ship.velocity)*1.65-gravity
+                                          : thrust*ship.AvailableAcceleration(dt);
+        const auto burn=ship.Burn(drive,dt);
+        ship.velocity+=gravity*(.5*dt)+burn.first;
+        ship.position+=ship.velocity*dt;
+        field=FieldAt(solar,time-(steps-i)*dt);
+        ship.velocity+=field.Gravity(ship.position)*(.5*dt)+burn.second;
+    }
+    return true;
+}
+
+void WormholeTransit::Transfer(ExplorerFlight& ship,const Crossing& crossing,const glm::dmat3& transform){
+    if(ship.body!=MouthBody){
+        // Planetary speed targets and launch assists are meaningless here.
+        ship.inertial=true;
+        ship.stabilizing=ship.boost=ship.braking=ship.launching=false;
+        ship.requestedVelocity={};
+    }
+    ship.body=MouthBody;
+    ship.radius=ship.mu=ship.density=0.;
+    ship.position=crossing.position;
+    ship.velocity=crossing.velocity;
+    ship.angularVelocity=transform*ship.angularVelocity;
+    ship.thrustDirection=transform*ship.thrustDirection;
+    ship.requestedVelocity=transform*ship.requestedVelocity;
+    ship.assist=ExplorerFlight::Assist::Manual;
+    ship.landingMode=false;
+}
+
+bool WormholeTransit::AdvanceUnpiloted(ExplorerFlight& motion,glm::mat3& axes,int& system,double time,double dt){
+    const bool solar=system==-2;
+    if(!solar && system!=0)return false;
+    const auto start=motion.position;
+    if(!AdvanceNearMouth(motion,solar,time,dt,{}))return false;
+    const auto rotation=Rotation(solar);
+    const auto crossing=Sweep(start,motion.position,{},{},{},rotation,
+                              WormholePhysics::ThroatRadiusKm*1000.,motion.velocity);
+    if(crossing.entered){
+        Transfer(motion,crossing,rotation);
+        axes=glm::mat3(rotation)*axes;
+        system=solar?0:-2;
+    }
+    return true;
 }
 
 const char* WormholePhysics::RayShaderFunctions() {

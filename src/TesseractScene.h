@@ -1,6 +1,9 @@
 #pragma once
 #include "glad/glad.h"
 #include "TesseractSpace.h"
+#include "SurfaceMaterial.h"
+#include <string>
+#include <cstddef>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -11,7 +14,7 @@ unsigned int compileShaderProgram(const char*,const char*);
 
 // An original child's bedroom, repeated in the interior lattice at metre scale.
 class TesseractScene {
-    struct Vertex {glm::vec3 position;glm::vec4 surface;};
+    struct Vertex {glm::vec3 position;glm::vec4 surface;glm::vec2 finish;};
     unsigned program=0,backdrop=0,gridProgram=0,vao=0,buffer=0,instances=0;
     int count=0,instanceCount=0;
 public:
@@ -19,21 +22,30 @@ public:
         const char* vertex=R"(#version 330 core
 layout(location=0)in vec3 position;layout(location=1)in vec4 surface;
 layout(location=2)in vec3 roomOffset;
+layout(location=3)in vec2 finish;
+out vec2 coating;
 uniform mat4 vp;out vec3 point,roomPoint;out vec4 material;
-void main(){point=position+roomOffset;roomPoint=position;material=surface;gl_Position=vp*vec4(point,1);})";
-        const char* fragment=R"(#version 330 core
+void main(){point=position+roomOffset;roomPoint=position;material=surface;coating=finish;gl_Position=vp*vec4(point,1);})";
+        const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
+in vec2 coating;
 in vec3 point,roomPoint;in vec4 material;uniform vec3 camera;uniform float time,fade;out vec4 result;
 void main(){
  vec3 n=cross(dFdx(point),dFdy(point));
  vec3 normal=n*inversesqrt(max(dot(n,n),1e-18));
  vec3 lamp=vec3(1.78,1.21,-1.45)-roomPoint;
- float light=.38+.52*abs(dot(normal,normalize(vec3(-.5,.8,.4))));
- float pool=.65*abs(dot(normal,normalize(lamp+vec3(0,.001,0))))/(1.0+3.0*dot(lamp,lamp));
+ vec3 view=normalize(camera-point);
+ if(dot(view,normal)<0.)normal=-normal;
+ vec3 daylight=normalize(vec3(-.5,.8,.4));
+ vec3 base=material.rgb;
+ float r=coating.x,m=coating.y;
+ vec3 light=.42*pbrAmbient(base,r,m,.04,normal,view)
+     +.54*pbrDirect(base,r,m,.04,normal,view,daylight);
+ vec3 pool=.65*pbrDirect(base,r,m,.04,normal,view,normalize(lamp+vec3(0,.001,0)))/(1.0+3.0*dot(lamp,lamp));
  float glow=material.a*(.9+.1*sin(time*.35+point.y*.14-point.z*.10));
  float fog=1.0-smoothstep(4.5,13.0,length(point-camera));
  if(fog<=0.0)discard;
- result=vec4(material.rgb*(light+glow+vec3(1.0,.7,.38)*pool),fade*fog);})";
-        program=compileShaderProgram(vertex,fragment);int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
+ result=vec4(light+base*glow+vec3(1.0,.7,.38)*pool,fade*fog);})";
+        program=compileShaderProgram(vertex,fragment.c_str());int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
         const char* fullscreen=R"(#version 330 core
 out vec2 screenPosition;
@@ -93,21 +105,21 @@ void main(){
 })");
         glGetProgramiv(gridProgram,GL_LINK_STATUS,&linked);if(!linked){Release();return false;}
         std::vector<Vertex> vertices;
-        const auto box=[&](glm::vec3 c,glm::vec3 size,glm::vec3 color,float glow=0){
+        const auto box=[&](glm::vec3 c,glm::vec3 size,glm::vec3 color,float glow=0,glm::vec2 finish={.73f,0.f}){
             const auto a=c-size*.5f,b=c+size*.5f;
             const glm::vec3 p[8]={{a.x,a.y,a.z},{b.x,a.y,a.z},{b.x,b.y,a.z},{a.x,b.y,a.z},
                 {a.x,a.y,b.z},{b.x,a.y,b.z},{b.x,b.y,b.z},{a.x,b.y,b.z}};
             const int faces[36]={0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,3,7,6,3,6,2,0,4,7,0,7,3,1,2,6,1,6,5};
-            for(int i:faces)vertices.push_back({p[i],glm::vec4(color,glow)});
+            for(int i:faces)vertices.push_back({p[i],glm::vec4(color,glow),finish});
         };
-        const auto oval=[&](glm::vec3 center,glm::vec3 radius,glm::vec3 color){
+        const auto oval=[&](glm::vec3 center,glm::vec3 radius,glm::vec3 color,glm::vec2 finish={.91f,0.f}){
             const auto point=[&](int row,int col){
                 const float lat=(row/6.f-.5f)*glm::pi<float>(),lon=col*glm::two_pi<float>()/10.f;
                 return center+radius*glm::vec3(std::cos(lat)*std::cos(lon),std::sin(lat),std::cos(lat)*std::sin(lon));
             };
             for(int row=0;row<6;++row)for(int col=0;col<10;++col){
                 const auto a=point(row,col),b=point(row+1,col),c=point(row+1,col+1),d=point(row,col+1);
-                for(const auto& p:{a,b,c,a,c,d})vertices.push_back({p,glm::vec4(color,0)});
+                for(const auto& p:{a,b,c,a,c,d})vertices.push_back({p,glm::vec4(color,0),finish});
             }
         };
         const glm::vec3 wood(.28f,.135f,.064f),trim(.47f,.27f,.13f),wall(.48f,.40f,.29f),linen(.77f,.67f,.51f);
@@ -119,7 +131,7 @@ void main(){
         box({0,-.094f,0},{2*halfWidth,.176f,2*halfDepth},wood);
         for(int plank=0;plank<18;++plank){
             const float shade=.86f+.055f*float((plank*7)%5);
-            box({0,-.003f,-halfDepth+.1f+.2f*plank},{2*halfWidth,.006f,.197f},wood*shade);
+            box({0,-.003f,-halfDepth+.1f+.2f*plank},{2*halfWidth,.006f,.197f},wood*shade,0,{.46f,0});
         }
         box({0,height*.5f,-1.76f},{4.4f,height,.08f},wall);
         box({-2.16f,.57f,-.64f},{.08f,1.14f,2.24f},wall);
@@ -130,7 +142,7 @@ void main(){
         box({0,2.58f,-1.54f},{4.4f,.14f,.52f},trim);
 
         // Cool window light, timber casing and folded curtains.
-        box({-2.18f,1.65f,-.645f},{.035f,1.04f,1.53f},{.26f,.43f,.52f},.45f);
+        box({-2.18f,1.65f,-.645f},{.035f,1.04f,1.53f},{.26f,.43f,.52f},.45f,{.22f,0});
         for(float z:{-1.37f,-.645f,.08f})box({-2.12f,1.65f,z},{.06f,1.10f,.055f},trim);
         for(float y:{1.12f,1.65f,2.18f})box({-2.12f,y,-.645f},{.06f,.055f,1.50f},trim);
         box({-2.06f,1.09f,-.645f},{.22f,.055f,1.59f},trim);
@@ -148,17 +160,18 @@ void main(){
         box({-1.42f,.47f,-.19f},{1.03f,.08f,1.49f},lake);
         for(int row=0;row<7;++row)for(int col=0;col<5;++col){
             const auto color=(row+col)%3==0?rose:(row+col)%3==1?lake:linen*.77f;
-            box({-1.42f+(col-2)*.20f,.513f,-.19f+(row-3)*.205f},{.193f,.015f,.197f},color);
+            box({-1.42f+(col-2)*.20f,.513f,-.19f+(row-3)*.205f},{.193f,.015f,.197f},color,0,{.94f,0});
         }
         box({-1.42f,.40f,.52f},{1.02f,.15f,.06f},rose);
         for(float x:{-1.84f,-1.0f})for(float z:{-1.34f,.46f})box({x,.095f,z},{.085f,.19f,.085f},wood);
         const glm::vec3 brass(.42f,.32f,.18f);
+        const glm::vec2 agedMetal(.49f,.92f);
         for(float x:{-1.93f,-.91f}){
-            box({x,.41f,.56f},{.042f,.82f,.042f},brass,.08f);
-            oval({x,.825f,.56f},{.033f,.032f,.033f},brass);
+            box({x,.41f,.56f},{.042f,.82f,.042f},brass,0,agedMetal);
+            oval({x,.825f,.56f},{.033f,.032f,.033f},brass,agedMetal);
         }
-        for(float y:{.32f,.71f})box({-1.42f,y,.56f},{1.0f,.031f,.031f},brass,.08f);
-        for(int rail=0;rail<6;++rail)box({-1.77f+rail*.14f,.515f,.56f},{.019f,.39f,.019f},brass);
+        for(float y:{.32f,.71f})box({-1.42f,y,.56f},{1.0f,.031f,.031f},brass,0,agedMetal);
+        for(int rail=0;rail<6;++rail)box({-1.77f+rail*.14f,.515f,.56f},{.019f,.39f,.019f},brass,0,agedMetal);
 
         // Stuffed bear and a patterned rug give the room a child's scale.
         const glm::vec3 bear(.46f,.25f,.104f),nose(.10f,.043f,.02f);
@@ -231,6 +244,7 @@ void main(){
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(Vertex),vertices.data(),GL_STATIC_DRAW);
         glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);glEnableVertexAttribArray(0);
         glVertexAttribPointer(1,4,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(sizeof(glm::vec3)));glEnableVertexAttribArray(1);
+        glVertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,finish)));glEnableVertexAttribArray(3);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
         glBufferData(GL_ARRAY_BUFFER,offsets.size()*sizeof(glm::vec3),offsets.data(),GL_STATIC_DRAW);
         glVertexAttribPointer(2,3,GL_FLOAT,GL_FALSE,sizeof(glm::vec3),nullptr);glEnableVertexAttribArray(2);glVertexAttribDivisor(2,1);

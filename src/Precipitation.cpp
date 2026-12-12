@@ -103,13 +103,16 @@ void Volume::Update(const PlanetWeather::State& weather,const PlanetWeather::Loc
     // Gravity balanced by drag gives different terminal speeds for flakes
     // and drops. The closed-form step stays stable at uneven frame rates.
     unsigned rain=0,snow=0;
+    const unsigned rainTarget=unsigned(maxRain*conditions.rain);
+    const unsigned snowTarget=unsigned(maxSnow*conditions.snow);
+    const auto airFlow=wind*.44f;
     std::erase_if(particles,[&](Particle& particle){
         particle.position-=shift;
         if(dt>0){
             const float gust=std::sin(gustPhase+particle.phase+particle.position.x*.12f);
             const float curl=std::cos(curlPhase+particle.phase+particle.position.z*.12f);
             const float flutter=particle.snow?.95f:.23f;
-            const auto air=wind*.44f+glm::vec3(gust,0,curl)*flutter;
+            const auto air=airFlow+glm::vec3(gust,0,curl)*flutter;
             const float drag=gravity/std::max(.1f,particle.terminalSpeed);
             const float passing=std::exp(-drag*dt);
             const auto target=air-glm::vec3(0,particle.terminalSpeed,0);
@@ -124,15 +127,12 @@ void Volume::Update(const PlanetWeather::State& weather,const PlanetWeather::Loc
             return true;
         }
         auto& count=particle.snow?snow:rain;
-        const float amount=particle.snow?conditions.snow:conditions.rain;
-        if(count>=unsigned((particle.snow?maxSnow:maxRain)*amount))return true;
+        if(count>=(particle.snow?snowTarget:rainTarget))return true;
         ++count;
         return false;
     });
-    const unsigned rainTarget=unsigned(maxRain*conditions.rain);
-    const unsigned snowTarget=unsigned(maxSnow*conditions.snow);
-    for(;rain<rainTarget;++rain)Spawn(false,refill,wind*.44f,gravity);
-    for(;snow<snowTarget;++snow)Spawn(true,refill,wind*.44f,gravity);
+    for(;rain<rainTarget;++rain)Spawn(false,refill,airFlow,gravity);
+    for(;snow<snowTarget;++snow)Spawn(true,refill,airFlow,gravity);
 }
 
 bool Renderer::Initialize(){
@@ -194,9 +194,21 @@ void Renderer::Render(const glm::mat4& viewProjection,bool logarithmic,const glm
     volume.Update(weather,conditions,eye,radiusAu*Astronomy::metresPerAu,gravity,seconds);
     const auto frame=glm::mat3(rotation*volume.Frame());
     vertices.clear();
-    vertices.reserve(volume.Particles().size()*6);
+    // Cull only the draw. Keep off-screen particles moving and colliding so
+    // a camera turn reveals the same storm. Each plane is in camera metres.
+    const auto rows=glm::transpose(viewProjection);
+    std::array<glm::vec4,4> planes{rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1]};
+    for(auto& plane:planes){
+        plane.w*=static_cast<float>(Astronomy::metresPerAu);
+        plane/=std::max(1e-12f,glm::length(glm::vec3(plane)));
+    }
     for(const auto& particle:volume.Particles()){
         const auto p=frame*particle.position;
+        const float halfLength=particle.snow?particle.size:std::max(particle.size,glm::length(particle.velocity)*.006f);
+        const auto center=glm::vec4(p,1.f);
+        const float margin=halfLength+particle.size;
+        if(glm::dot(planes[0],center)<-margin || glm::dot(planes[1],center)<-margin ||
+           glm::dot(planes[2],center)<-margin || glm::dot(planes[3],center)<-margin)continue;
         const float distance=glm::length(p);
         if(distance<.25f)continue;
         const float edge=(1-glm::smoothstep(radius-3.f,radius,glm::length(glm::vec2(particle.position.x,particle.position.z))))
@@ -213,7 +225,7 @@ void Renderer::Render(const glm::mat4& viewProjection,bool logarithmic,const glm
             along=glm::normalize(glm::cross(across,toward));
         }
         across=glm::normalize(across)*particle.size;
-        along*=particle.snow?particle.size:std::max(particle.size,glm::length(particle.velocity)*.006f);
+        along*=halfLength;
         const glm::vec2 look(particle.snow?1.f:0.f,edge*(particle.snow?.66f:.49f));
         const Vertex a{p-across-along,{-1,-1},look},b{p+across-along,{1,-1},look};
         const Vertex c{p+across+along,{1,1},look},d{p-across+along,{-1,1},look};

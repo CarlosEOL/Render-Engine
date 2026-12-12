@@ -7,6 +7,9 @@
 #endif
 #include "UiTheme.h"
 #include "WindowManager.h"
+#include "SurfaceFleet.h"
+#include "FighterGame.h"
+#include "SeatedSuit.h"
 #include "ServerAddressIds.h"
 #include "WorldClock.h"
 #ifdef _WIN32
@@ -398,6 +401,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         SelectObject(dc,previous);DeleteObject(bitmap);DeleteDC(dc);
         std::cout<<"UI capture: "<<name<<"; controls="<<children.size()<<"\n";
     };
+    const HWND inputWindow=glfwGetWin32Window(window);
+    const HWND playButton=GetDlgItem(inputWindow,2107);
+    // Focused scene checks don't need to repeat the launcher screenshots,
+    // input probes and background catalogue search on every invocation.
+    if(check==RenderCheck::UI || check==RenderCheck::All){
     mainMenu.Show(AppMenu::Page::Home);captureUi("ui-main-menu");
     mainMenu.Show(AppMenu::Page::Planetorium);captureUi("ui-destinations");
     HandleInterfaceCommand(3011,BN_CLICKED);captureUi("ui-quantum-library");
@@ -439,7 +447,6 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
     const auto remoteFound=navigationCatalog.Find(remoteName,0);
     if(remoteFound.empty() || remoteFound.front().name!=remoteName || remoteFound.front().system!=Universe::StarId(Universe::StarCount-1))fail();
     std::cout<<"Procedural catalogue: "<<Universe::StarCount<<" stars; sampled galaxy bounds, stable IDs, nearest lookup, planets and name search passed\n";
-    const HWND inputWindow=glfwGetWin32Window(window);
     const HWND information=GetDlgItem(inputWindow,2102);
     const auto informationShown=[&](){return (GetWindowLongPtrW(information,GWL_STYLE)&WS_VISIBLE)!=0;};
     const bool initialInformation=informationShown(),initialTrajectories=trajectories;
@@ -454,7 +461,6 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
     HandleInterfaceCommand(1362,0);
     const bool initialPlayback=simulationPlaying;
     const auto inputFront=cameraFront,inputUp=cameraUp;
-    const HWND playButton=GetDlgItem(inputWindow,2107);
     for(int click=0;click<2;++click){
         SetFocus(playButton);SendMessageW(playButton,BM_CLICK,0,0);
         if(GetFocus()!=inputWindow || !isFocused || simulationPlaying!=(click==0?!initialPlayback:initialPlayback)){
@@ -719,29 +725,41 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(buffer!=INVALID_HANDLE_VALUE){
                 nextConsoleTime=0;
                 UpdateConsole(buffer);
-                const auto row=consoleRow;
+                CONSOLE_SCREEN_BUFFER_INFO info{};
+                if(!GetConsoleScreenBufferInfo(buffer,&info))fail();
+                const int row=info.dwCursorPosition.Y-4;
                 nextConsoleTime=0;
                 UpdateConsole(buffer);
-                CONSOLE_SCREEN_BUFFER_INFO info{};
-                if(row<0 || consoleRow!=row || !GetConsoleScreenBufferInfo(buffer,&info) ||
-                   info.dwCursorPosition.Y!=row+3)fail();
-                for(int i=0;i<3;++i){
+                if(row<0 || !GetConsoleScreenBufferInfo(buffer,&info) ||
+                   info.dwCursorPosition.Y!=row+4)fail();
+                for(int i=0;i<4;++i){
                     char text[81]{};
                     DWORD length=0;
                     if(!ReadConsoleOutputCharacterA(buffer,text,80,{0,SHORT(row+i)},&length) ||
-                       !std::string_view(text,length).starts_with(i==0?"Player position":i==1?"Server  Host":"Internet  203.0.113.7:41000"))fail();
+                       !std::string_view(text,length).starts_with(i==0?"Player position":i==1?"Server  Host":i==2?"Internet  203.0.113.7:41000":"Ping  0 ms  [1]"))fail();
                 }
-                CloseHandle(buffer);
-                consoleRow=-1;
-                std::cout<<"Console position and server rows checked in private buffer\n";
+                std::cout<<"Console position, server and host ping checked in private buffer\n";
             }
             double seconds=0;int rate=0;bool playing=false;
-            for(int i=0;i<100 && !session.Connected();++i){
+            for(int i=0;i<150 && (!session.Connected() || session.PingMs(guest.Self())<0);++i){
                 guest.Tick({},seconds,rate,playing);
                 Update(dt);
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            if(!session.Connected())fail();
+            const int ping=session.PingMs(guest.Self());
+            if(!session.Connected() || ping<0)fail();
+            if(buffer!=INVALID_HANDLE_VALUE){
+                nextConsoleTime=0;
+                UpdateConsole(buffer);
+                CONSOLE_SCREEN_BUFFER_INFO info{};
+                char text[81]{};
+                DWORD length=0;
+                if(!GetConsoleScreenBufferInfo(buffer,&info) ||
+                   !ReadConsoleOutputCharacterA(buffer,text,80,{0,SHORT(info.dwCursorPosition.Y-1)},&length) ||
+                   !std::string_view(text,length).starts_with("Ping  "+std::to_string(ping)+" ms  [2]"))fail();
+                CloseHandle(buffer);
+                console={};
+            }
             SendMessageW(addressDialog,WM_CLOSE,0,0);
             if(addressDialog || !session.Connected())fail();
             std::cout<<"Server addresses: host panel, pasted endpoint, custom port and modeless join checked\n";
@@ -800,6 +818,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         std::cout<<"UI checks "<<(success?"PASSED":"FAILED")<<": "<<uiCaptures<<" captures; "<<failedLines.size()<<" assertion locations failed\n";
         return success;
     }
+    }else StartSolarSystem();
 #endif
     const auto capture = [&](const char *name,bool keepToast=false,const std::function<void()>& renderOverride={},bool allowDark=false) {
         ++captures;
@@ -848,6 +867,215 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             fail();
         return pixels;
     };
+    if(check==RenderCheck::Explorer){
+        scenePanel.SetVisible(false);
+        ResizeInterface();
+        optics.SetAutoExposure(false);
+        if(!astronaut.Prepare())return false;
+        int w,h;
+        glfwGetFramebufferSize(window,&w,&h);
+        using V=glm::vec3;
+        const auto view=[&](const char* name,V eye,V focus,V up,float fov,float power=0.f,
+                            V thrust=V(0,0,1),float hatch=0.f,float density=0.f,V sun=V(0),int vehicle=-1,
+                            bool fighter=false,const Multiplayer::Pulse* pulse=nullptr,bool practice=false,unsigned variant=0,bool carrier=false,bool seated=false,glm::vec4 sticks={},bool holo=false){
+            Multiplayer::Pose ship{};
+            ship.mode=Multiplayer::Pose::Ship;
+            ship.throttle=power;
+            ship.fighter=fighter;
+            ship.variant=variant;
+            ship.carrier=carrier;
+            ship.hatch=hatch;
+            astronaut.ClearVisitors();
+            if(vehicle>=0)astronaut.AddVehicle(vehicle,glm::translate(glm::mat4(1),-eye));
+            else astronaut.AddVisitor(ship,-eye,true,thrust,density,1.e6f,carrier?hatch:0.f,sticks,holo);
+            if(seated){
+                Multiplayer::Pose passenger{};
+                passenger.mode=Multiplayer::Pose::Suit;
+                for(int i=0;i<PassengerSeats::count;++i){
+                    passenger.bones=SeatedSuit::Pose(PassengerSeats::Side(i));
+                    astronaut.AddVisitor(passenger,PassengerSeats::Origin(i)-eye);
+                }
+            }
+            if(variant>=3){
+                astronaut.AddRock(variant-3,V(0,0,28)-eye,glm::mat3(1),5.f);
+                astronaut.ExtractBeam(-eye,glm::mat3(1),V(0,0,24)-eye,variant==4,.038f);
+            }
+            if(practice){
+                ship.fighter=0;
+                astronaut.AddVisitor(ship,V(0,0,43)-eye,true);
+            }
+            if(pulse)astronaut.AddPulse(V(pulse->start)-eye,pulse->axes,V(pulse->end)-eye,
+                                      .037f,pulse->target!=Multiplayer::MaxShips);
+            const auto projection=glm::perspective(glm::radians(fov),float(w)/h,
+                float(.04/Astronomy::metresPerAu),20000.f);
+            const auto vp=projection*glm::lookAt(V(0),focus-eye,up);
+            const auto light=glm::normalize(glm::dot(sun,sun)>0.f?sun:
+                V(-.54f,.84f,.39f)+.64f*glm::normalize(eye));
+            return capture(name,false,[&]{
+                glViewport(0,0,w,h);
+                glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+                optics.BeginFrame();
+                glClearColor(.004f,.007f,.013f,0);
+                glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                astronaut.Draw(vp,light);
+                optics.Render(0,fov,0,true,0,false,.016f);
+#ifdef RENDER_ENGINE_DX12
+                NativeDX12::PresentScene();
+#else
+                glfwSwapBuffers(window);
+#endif
+            });
+        };
+        const V up(0,1,0),ahead(0,0,1);
+        view("explorer-side",{-38,0,.4f},{0,0,.4f},up,13);
+        view("explorer-top",{0,42,0},{},ahead,21);
+        const V bow(-10,6,16);
+        const auto frontLit=view("explorer-bow",bow,{},up,31);
+        const auto rimLit=view("explorer-rim",bow,{},up,31,0,ahead,0,0,{.72f,.36f,-.66f});
+        const V aft(-16,6,-16),target(0,0,-2.8f);
+        const auto idle=view("explorer-idle",aft,target,up,32);
+        const auto burn=view("explorer-burn",aft,target,up,32,1);
+        const auto next=view("explorer-flow",aft,target,up,32,1);
+        const auto cutoff=view("explorer-cutoff",aft,target,up,32);
+        const auto changed=[](const auto& a,const auto& b){
+            size_t count=0;
+            for(size_t i=0;i<a.size();i+=3)
+                if(std::abs(int(a[i])-b[i])+std::abs(int(a[i+1])-b[i+1])+std::abs(int(a[i+2])-b[i+2])>12)++count;
+            return count;
+        };
+        const auto relit=changed(frontLit,rimLit);
+        std::cout<<"Explorer pixels changed under reversed light="<<relit<<"\n";
+        if(relit<frontLit.size()/300)fail();
+        const auto firing=changed(idle,burn),flowing=changed(burn,next),residual=changed(idle,cutoff);
+        std::cout<<"Explorer pixels changed under thrust="<<firing<<" in flow="<<flowing<<" after cutoff="<<residual<<"\n";
+        if(firing<1500 || flowing<100 || residual>firing/10)fail();
+        view("explorer-lift",{-14,-4,12},{0,-1,0},up,36,1,up,0,1);
+        view("explorer-braking",{-12,4,16},{0,0,1},up,34,1,-ahead);
+        const auto hatch=[&](const char* name,float amount){
+            return view(name,{.65f,.42f,-9.6f},{0,.02f,-4.8f},up,37,0,ahead,amount);
+        };
+        const auto closed=hatch("explorer-closed",0);
+        const auto partial=hatch("explorer-partial",.5f);
+        const auto open=hatch("explorer-open",1);
+        if(changed(closed,partial)<1000 || changed(partial,open)<1000)fail();
+        view("explorer-cabin",{0,.55f,-4.36f},{0,.21f,2.8f},up,74);
+        view("explorer-aft",{.32f,.58f,1.95f},{0,.19f,-4.7f},up,76);
+        view("explorer-helm",{-.44f,.51f,-.72f},{0,.13f,2.85f},up,70);
+        for(int i=0;i<int(Fleet::models.size());++i){
+            const auto& model=Fleet::models[i];
+            if(model.kind!=Fleet::Kind::Vehicle)continue;
+            const V size=model.halfSize,focus(0,size.y,0);
+            const std::string name=std::string("fleet-")+std::to_string(i);
+            auto study=[&](const char* suffix,V offset,V vertical,float fov){
+                return view((name+suffix).c_str(),focus+offset,focus,vertical,fov,0,ahead,0,0,
+                            {-.68f,.86f,.42f},i);
+            };
+            float side=std::max(size.y,size.z*float(h)/w);
+            const auto profile=study("-side",{-8.8f*side,0,0},up,16.5f);
+            const auto plan=study("-top",{0,8.2f*size.z,0},ahead,16.5f);
+            float distance=4.2f*std::max(size.y+.27f*size.z,.7f*size.z);
+            const auto studio=study("-studio",glm::normalize(V(-1,.44f,.83f))*distance,up,36);
+            if(changed(profile,plan)<w*h/45 || changed(profile,studio)<w*h/45)fail();
+        }
+        const auto cabinView=[&](const char* name,bool seated){
+            return view(name,{0,.45f,-4.4f},{0,.15f,2.4f},up,74,0,ahead,0,0,{},-1,false,nullptr,false,0,false,seated);
+        };
+        const auto seatedPixels=changed(cabinView("explorer-empty",false),cabinView("explorer-passengers",true));
+        std::cout<<"Passenger pixels="<<seatedPixels<<" suit triangles="<<astronaut.TriangleCount()<<"\n";
+        if(seatedPixels<w*h/100)fail();
+        auto helmView=[&](const char* name,glm::vec4 sticks,bool holo){
+            const auto eye=ExplorerInteraction::CockpitEye();
+            return view(name,eye,eye+ExplorerInteraction::CockpitLook(),up,73,0,ahead,0,0,{},-1,false,
+                        nullptr,false,0,true,false,sticks,holo);
+        };
+        const glm::vec4 deflection(-.6f,.88f,.78f,-.5f);
+        auto neutral=helmView("helm-analogue",{},false);
+        auto tilted=helmView("helm-turned",deflection,false);
+        auto projected=helmView("helm-holographic",deflection,true);
+        std::cout<<"Stick movement pixels="<<changed(neutral,tilted)<<" projection="<<changed(tilted,projected)<<"\n";
+        if(changed(neutral,tilted)<500 || changed(tilted,projected)<500)fail();
+        view("wayfarer-salon",{0,10.32f,-7.85f},{0,9.28f,-.5f},up,65,0,ahead,0,0,{},-1,false,nullptr,false,0,true);
+        view("wayfarer-quarters",{2.3f,9.96f,-10.68f},{4.86f,9.24f,-15.91f},up,58,0,ahead,0,0,{},-1,false,nullptr,false,0,true);
+        const auto deck=view("wayfarer-open",{-32,29,-97},{0,0,-36},up,51,0,ahead,1,0,{},-1,false,nullptr,false,0,true);
+        const auto gate=view("wayfarer-closed",{-32,29,-97},{0,0,-36},up,51,0,ahead,0,0,{},-1,false,nullptr,false,0,true);
+        if(changed(deck,gate)<w*h/100)fail();
+        const auto cabinStudy=[&](const char* name,unsigned variant){
+            return view(name,{0,.55f,-4.45f},{.25f,.1f,.25f},up,78,0,ahead,0,0,{},-1,false,nullptr,false,variant);
+        };
+        if(changed(cabinStudy("aurelia",1),cabinStudy("nocturne",2))<w*h/100)fail();
+        const auto miner=[&](const char* name,unsigned variant){
+            return view(name,{-24,14,-16},{0,0,8},up,37,0,ahead,0,0,{},-1,false,nullptr,false,variant);
+        };
+        if(changed(miner("prospector",3),miner("borealis",4))<w*h/150)fail();
+        const V look(0,.25f,1.6f);
+        view("vesper-side",{-92,.25f,1.6f},look,up,6.9f,0,ahead,0,0,{},-1,true);
+        view("vesper-top",{0,104,1.6f},look,ahead,10.6f,0,ahead,0,0,{},-1,true);
+        view("vesper-studio",{-17,11,21},look,up,30,0,ahead,0,0,{},-1,true);
+        Multiplayer::ShipState source{},targetShip{};
+        source.owner=0;source.fighter=1;source.body=targetShip.body=2;
+        targetShip.owner=1;targetShip.position={0,0,43};
+        const auto hit=Multiplayer::TracePulse(source,std::span<const Multiplayer::ShipState>(&targetShip,1));
+        const V chase(-17,10,-25),aim(0,0,7);
+        const auto beforeShot=view("vesper-coast",chase,aim,up,37,0,ahead,0,0,{},-1,true,nullptr,true);
+        const auto duringShot=view("vesper-pulse",chase,aim,up,37,0,ahead,0,0,{},-1,true,&hit,true);
+        const auto beamPixels=changed(beforeShot,duringShot);
+        std::cout<<"Vesper pulse changed pixels="<<beamPixels<<" hit="<<hit.target<<"\n";
+        if(hit.target!=1 || beamPixels<400)fail();
+        astronaut.ClearVisitors();
+        StartSolarSystem();
+        const auto earth=starSystem.Position(2,simulationTime);
+        starSystem.camera=earth+glm::normalize(-earth)*(1.2*Astronomy::earthRadiusAu);
+        ToggleShip();
+        if(!pilot.Active() || pilot.grounded || pilot.body!=2)return false;
+        const auto hull=ShipSnapshot();
+        const auto go=[&](int mods=0){KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,mods);};
+        SelectCatalogue(0);
+        pilot.inertial=true;
+        go();
+        if(flight.active || !pilot.Active())fail();
+        pilot.inertial=false;
+        go();
+        AdvanceSystemFlight(.05);
+        if(!flight.Piloted() || flight.drive!=SystemFlight::Drive::Assisted || flight.elapsed!=0)fail();
+        go();
+        AdvanceSystemFlight(.05);
+        if(!flight.Piloted() || flight.elapsed<=0)fail();
+        KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
+        if(flight.active || !pilot.Active() || pilot.body!=2 || !inStarSystem)fail();
+        const auto fly=[&](){
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+            bool fasterThanLight=false;
+            while(flight.active && std::chrono::steady_clock::now()<deadline){
+                const auto previous=flight.remainingAu;
+                AdvanceSystemFlight(.05);
+                fasterThanLight|=previous-flight.remainingAu>Astronomy::lightSpeedAu*.05;
+                if(!flight.switched && !arrivingSystem)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            if(flight.active || !fasterThanLight || !pilot.Active() || pilot.Speed()!=0 ||
+               pilot.fuel!=hull.fuel || ShipOwner()!=hull.owner || cabin.walking ||
+               !std::isfinite(pilot.Altitude()) || pilot.Altitude()<=0 || !ValidShipBody(pilot.body))fail();
+        };
+        go(GLFW_MOD_CONTROL);
+        fly();
+        if(inStarSystem || pilot.body!=0)return false;
+        ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.System(-2,simulationTime));
+        go();
+        fly();
+        if(!inStarSystem || !starSystem.IsSolarSystem() || pilot.body!=2 ||
+           std::abs(glm::length(pilot.position)/pilot.radius-5.)>1e-5)fail();
+        // Target a seeded star, letting the computer choose an arrival body.
+        for(int i=0;i<32 && !flight.active;++i){
+            SelectCatalogue(Universe::StarId(i));
+            go(GLFW_MOD_CONTROL);
+        }
+        if(!flight.Piloted())return false;
+        const int targetSystem=flight.system;
+        fly();
+        if(!inStarSystem || activeSystemTarget!=targetSystem || pilot.body!=flight.body)fail();
+        std::cout<<"FTL: assist, cancellation, Earth to Miller, solar return and generated star checked\n";
+        std::cout<<"Explorer checks "<<(success?"PASSED":"FAILED")<<"\n";
+        return success;
+    }
     if(check==RenderCheck::EdmundAtmosphere){
         StartGargantua();
         scenePanel.SetVisible(false);
@@ -985,6 +1213,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(activeSystemTarget!=-2 || starSystem.Selected()!=2 || starSystem.AsteroidCount()!=4096 ||
                std::abs(glm::length(starSystem.camera-starSystem.Position(2,0))/Astronomy::earthRadiusAu-5)>.001)fail();
             capture("travel-return-earth");
+            if(!starSystem.IsRotationFollowing())fail();
             std::cout<<"Flight checks: departure, cancel, retarget, catalogue arrival, return to Earth\n";
         }
         StartSolarSystem();
@@ -1308,7 +1537,20 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             const auto mars=starSystem.Position(3,0);
             starSystem.camera=mars+glm::normalize(-mars)*.00003;
             toggle();
-            if(!astronaut.active || !starSystem.IsLanded() || astronaut.TriangleCount()<50000){fail();return false;}
+            // Verify that the whole detailed suit reached the renderer, even
+            // when the mesh builder reduces tessellation on small parts.
+            const auto suitMesh=AstronautMesh::Build(true);
+            const auto suitTriangles=astronaut.TriangleCount();
+            std::array<bool,AstronautMesh::JointCount> articulated{};
+            for(auto index:suitMesh.indices)articulated.at(size_t(suitMesh.vertices.at(index).joint))=true;
+            if(!astronaut.active || !starSystem.IsLanded() ||
+               size_t(suitTriangles)*3!=suitMesh.indices.size() ||
+               suitMesh.indices.size()<=AstronautMesh::Build(false).indices.size() ||
+               !std::all_of(articulated.begin(),articulated.end(),[](bool present){return present;})){
+                std::cerr<<"Mars entry active="<<astronaut.active<<" landed="<<starSystem.IsLanded()
+                    <<" uploaded triangles="<<suitTriangles<<" expected="<<suitMesh.indices.size()/3<<"\n";
+                fail();return false;
+            }
             const auto origin=starSystem.camera;
             advance({0,0,1},false,60);
             const auto walk=astronaut.Speed();
@@ -1322,6 +1564,17 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             const bool moved=starSystem.camera!=origin;
             capture("astronaut-walk");
             if(glm::distance(at,anchorPoint())>.002 || !moved)fail();
+#ifdef RENDER_ENGINE_DX12
+            // A downward chase view exposes any copies of the suit cast
+            // sideways by undersampled indirect lighting on dry terrain.
+            {
+                const auto front=cameraFront,up=cameraUp;
+                CameraMotion::Look(cameraFront,cameraUp,0,-.49f,true);
+                sceneCacheValid=false;
+                checkModelRays("astronaut-ground-contact-dxr",AstronautMesh::JointCount);
+                cameraFront=front;cameraUp=up;sceneCacheValid=false;
+            }
+#endif
             switchView();
             capture("astronaut-first-person");
             KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
@@ -1362,6 +1615,34 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             advance({},false,120);
             if(astronaut.Airborne())fail();
             capture("astronaut-landing");
+            Multiplayer::Pose fallenSuit;
+            {
+                const auto site=anchorPoint();
+                const auto look=glm::transpose(LandingFrame())*cameraFront;
+                const float standing=astronaut.Height();
+                const auto ragdollKey=[&](){KeyCallback(window,GLFW_KEY_X,0,GLFW_PRESS,0);};
+                switchView();
+                ragdollKey();
+                if(!astronaut.Ragdoll() || astronaut.firstPerson || astronaut.Carried())fail();
+                advance({},false,270);
+                const float settled=astronaut.Height();
+                advance({},false,30);
+                if(!std::isfinite(settled) || standing-settled<.25f ||
+                   std::abs(astronaut.Height()-settled)>.08f)fail();
+                sceneCacheValid=false;
+                capture("astronaut-ragdoll");
+                astronaut.Export(fallenSuit);
+                ragdollKey();
+                advance({},false,90);
+                if(astronaut.Ragdoll() || !astronaut.firstPerson ||
+                   astronaut.Height()<settled+.25f || simulationPlaying!=worldPlaying)fail();
+                switchView();
+                // Preserve the starting patch for the uneven-rock footing test.
+                starSystem.MoveOnSurface(glm::dmat3(LandingFrame())*(site-anchorPoint())/Astronomy::metresPerAu,
+                                         0,cameraFront,cameraUp);
+                cameraFront=LandingFrame()*look;
+                std::cout<<"Mars ragdoll pelvis drop="<<standing-settled<<" m, first-person recovery checked\n";
+            }
             toggle();
             if(astronaut.active || !starSystem.IsLanded() || visionProfile!=0 || fieldOfView!=48)fail();
 #ifdef _WIN32
@@ -1475,6 +1756,43 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                    chatPanel.find("[1] Nova (you)   [2] Red Dune")==std::string::npos)fail();
                 KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
                 if(typingChat)fail();
+                {
+                    // A downed guest lies just ahead of the player's boots. Use the
+                    // same hold-F targets and host arbitration as a live rescue.
+                    const auto upright=guest;
+                    const auto normal=starSystem.LandingAnchor().direction;
+                    const glm::dvec3 look(glm::transpose(LandingFrame())*cameraFront);
+                    const auto forward=glm::normalize(look-normal*glm::dot(normal,look));
+                    guest=localPlayer;
+                    guest.ragdoll=guest.rescuable=1;
+                    guest.bones=fallenSuit.bones;
+                    guest.position+=(1.35*forward-.55*normal)/Astronomy::metresPerAu;
+                    for(int i=0;i<32;++i)networkTick();
+                    const auto choose=[&](float row,ShipAction action,Multiplayer::Carry style){
+                        KeyCallback(window,GLFW_KEY_F,0,GLFW_PRESS,0);
+                        int w,h;
+                        glfwGetWindowSize(window,&w,&h);
+                        shipCursor=glm::vec2(w-scenePanel.Width(),h)*glm::vec2(.5f,row);
+                        if(action==ShipAction::CarryBack)capture("astronaut-rescue-controls",true);
+                        if(!shipFocus || ShipControls(false)!=action)fail();
+                        MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+                        KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);
+                        const auto confirmed=[&](){
+                            return session.CarryStyle(peer.Self())==style && peer.CarryStyle(peer.Self())==style;
+                        };
+                        for(int i=0;i<100 && !confirmed();++i)networkTick();
+                        if(shipFocus || !confirmed())fail();
+                        sceneCacheValid=false;
+                    };
+                    choose(.44f,ShipAction::CarryBack,Multiplayer::Carry::Back);
+                    capture("astronaut-carry-back");
+                    choose(.44f,ShipAction::CarryShoulder,Multiplayer::Carry::Shoulder);
+                    capture("astronaut-carry-shoulder");
+                    choose(.56f,ShipAction::SetDown,Multiplayer::Carry::None);
+                    if(session.PassengerOf(session.Self())!=Multiplayer::MaxPlayers)fail();
+                    guest=upright;
+                    for(int i=0;i<24;++i)networkTick();
+                }
                 const auto savedEye=starSystem.camera;
                 const auto savedFront=cameraFront;
                 command("/tp nobody");
@@ -1491,15 +1809,30 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             }else fail();
             sceneCacheValid=false;
             astronaut.range=oldRange;
-            toggle();
             auto shipKey=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
             auto shipOrigin=(starSystem.camera-starSystem.Position(3,simulationTime))*Astronomy::metresPerAu;
             auto startUp=glm::normalize(shipOrigin);
             std::cout<<"Ship site altitude "<<glm::length(shipOrigin)-FlightSurface(3,startUp)
                      <<" m, floor delta "<<FlightSurface(3,glm::normalize(shipOrigin+glm::dvec3(cameraFront)*14.))-FlightSurface(3,startUp)<<" m\n";
-            shipKey(GLFW_KEY_P);
+            const auto beforeSpawn=cameraFront;
+            shipKey(GLFW_KEY_TAB);
+            for(const char ch:std::string("#ship"))AppendChat(ch);
+            if(!spawnMenu.open || spawnMenu.Selected()!=SpawnCatalog::Ship)fail();
+            shipKey(GLFW_KEY_ENTER);
+            if(spawnMenu.open)fail();
             std::cout<<"Spawn body "<<pilot.body<<" grounded "<<pilot.grounded<<" walking "<<cabin.walking<<"\n";
             if(!pilot.Active() || !pilot.grounded || !cabin.walking){fail();return false;}
+            if(glm::dot(cameraFront,beforeSpawn)<.9999f)fail();
+            const auto deck=shipAxes;
+            cameraFront=deck[2];
+            CameraMotion::Look(cameraFront,cameraUp,.55f,.47f,true);
+            const auto aimed=cameraFront;
+            for(int i=0;i<60;++i)FlyShip(1.f/60);
+            if(glm::dot(cameraFront,aimed)<.9999f || glm::dot(shipAxes[2],deck[2])<.9999f)fail();
+            capture("player-ship-look-up");
+            if(glm::dot(localPlayer.axes*glm::vec3(localPlayer.bones[AstronautMesh::Head][2]),cameraFront)<.9999f)fail();
+            cameraFront=shipAxes[2];
+            for(int i=0;i<60;++i)FlyShip(1.f/60);
             capture("player-ship-parked",true);
             checkModelRays("player-ship-parked-dxr",3);
             auto releaseF=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
@@ -1549,9 +1882,26 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             const glm::vec2 bounds(sw-scenePanel.Width(),sh);
             ExplorerInteraction panels;
             panels.Layout(cabin,true,false,false,false,{},ExplorerInteraction::PanelFov(bounds.x/bounds.y),bounds);
-            if(panels.count!=3 || panels.targets[0].action!=ShipAction::Power){fail();return false;}
-            shipCursor=panels.targets[0].pixel;
+            if(panels.count!=8 || panels.targets[0].action!=ShipAction::Power ||
+               panels.targets[3].action!=ShipAction::Gravity || panels.targets[7].action!=ShipAction::Markers){fail();return false;}
+            shipCursor=panels.targets[7].pixel;
+            if(ShipControls(false)!=ShipAction::Markers || !showShipMarkers)fail();
+            clickShip();
+            if(showShipMarkers || engineMenu.Checked(ShipMarkersCommand))fail();
+            HandleInterfaceCommand(ShipMarkersCommand,0);
+            if(!showShipMarkers || !engineMenu.Checked(ShipMarkersCommand))fail();
+            shipKey(GLFW_KEY_F);
+            shipCursor=panels.targets[3].pixel;
             capture("player-ship-console-controls",true);
+            if(ShipControls(false)!=ShipAction::Gravity)fail();
+            clickShip();
+            if(cabin.gravity)fail();
+            shipKey(GLFW_KEY_F);
+            shipCursor=panels.targets[3].pixel;
+            clickShip();
+            if(!cabin.gravity)fail();
+            shipKey(GLFW_KEY_F);
+            shipCursor=panels.targets[0].pixel;
             if(ShipControls(false)!=ShipAction::Power)fail();
             clickShip();
             if(!shipPowered || cabin.open)fail();
@@ -1562,10 +1912,22 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(cabin.open || !shipPowered)fail();
             shipKey(GLFW_KEY_U);
             if(shipPowered)fail();
-            shipKey(GLFW_KEY_U);
+            const bool capturedBeforePower=mouseCaptured;
+            shipKey(GLFW_KEY_LEFT_ALT);
+            KeyCallback(window,GLFW_KEY_R,0,GLFW_PRESS,GLFW_MOD_ALT);
+            KeyCallback(window,GLFW_KEY_LEFT_ALT,0,GLFW_RELEASE,0);
+            if(!shipPowered || mouseCaptured!=capturedBeforePower || pilotLooking)fail();
             shipKey(GLFW_KEY_Y);
+            KeyCallback(window,GLFW_KEY_Y,0,GLFW_RELEASE,0);
+            if(cabin.walking)fail();
+            shipKey(GLFW_KEY_Y);
+            leaveSeatStart=glfwGetTime()-.6;
+            isFocused=true;
+            FlyShip(0);
+            isFocused=false;
             if(!cabin.walking || !cabin.Inside())fail();
             shipKey(GLFW_KEY_E);
+            for(int i=0;i<36;++i)FlyShip(1.f/60);
             capture("player-ship-cockpit",true);
             if(!cockpitView || cabin.walking || !shipPowered)fail();
             switchView();
@@ -1574,6 +1936,31 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(cabin.walking || cabin.door!=0 || pilot.grounded || pilot.Speed()<50)fail();
             nextFlightStatus=0;
             capture("player-ship-ascent",true);
+            {
+                const bool captured=mouseCaptured;
+                SetMouseCaptured(true);
+                const auto nose=cameraFront;
+                shipKey(GLFW_KEY_LEFT_ALT);
+                isFocused=true;
+                MouseCallback(window,100,100);
+                MouseCallback(window,500,25);
+                isFocused=false;
+                const float angle=glm::length(pilotLook);
+                if(!pilotLooking || angle<.3f || cameraFront!=nose || pilot.steering!=glm::dvec2(0) ||
+                   glm::dot(PilotView(cameraFront,cameraUp),nose)>.98f)fail();
+                capture("player-ship-chase-look");
+                switchView();
+                capture("player-ship-cockpit-look");
+                if(!cockpitView || !pilotLooking || glm::dot(cameraFront,shipAxes[2])<.9999f ||
+                   glm::dot(nose,cameraFront)<.9999f || pilot.steering!=glm::dvec2(0))fail();
+                KeyCallback(window,GLFW_KEY_LEFT_ALT,0,GLFW_RELEASE,0);
+                RenderFrame(.04f);
+                if(pilotLooking || !mouseCaptured || glm::length(pilotLook)>=angle || pilotLook==glm::vec2(0))fail();
+                for(int i=0;i<7;++i)RenderFrame(.1f);
+                if(pilotLook!=glm::vec2(0) || glm::dot(cameraFront,shipAxes[2])<.9999f)fail();
+                switchView();
+                SetMouseCaptured(captured);
+            }
             shipKey(GLFW_KEY_U);
             if(!shipPowered)fail();
             shipKey(GLFW_KEY_F);
@@ -1590,8 +1977,88 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             const auto from=pilot.position;
             FlyShip(.1f);
             if(!cabin.walking || !cabin.Inside() || glm::length(pilot.position-from)<5)fail();
-            shipKey(GLFW_KEY_P);
-            if(pilot.Active())fail();
+            // Open from the rear keypad. Ship and suit must keep their
+            // separate ballistic trajectories once the astronaut clears it.
+            cabin.feet={0,ExplorerCabin::sill+1};
+            cameraFront=-shipAxes[2];
+            WalkShip(0,{},false);
+            shipKey(GLFW_KEY_E);
+            const auto opening=pilot.position;
+            for(int i=0;i<80;++i)FlyShip(1.f/60);
+            if(!cabin.open || cabin.door<.999f || glm::distance(pilot.position,opening)<5)fail();
+            for(int i=0;i<600 && !cabin.SteppedOffRamp(false);++i)WalkShip(1.f/60,{0,1},false);
+            const auto release=pilot.velocity;
+            const auto departedSlot=activeShipSlot;
+            FlyShip(1.f/60);
+            if(pilot.Active() || !fallingSuit.Active() || fleetSlots.Count()!=1 ||
+               !fleetSlots.IsShip(departedSlot) || unattended[departedSlot].body!=3 ||
+               glm::distance(fallingSuit.velocity,release)>10){fail();return false;}
+            const auto separated=fallingSuit.position;
+            AdvanceDrop(.1f);AdvanceUnattended(.1f);
+            if(!fallingSuit.Active() || glm::distance(separated,fallingSuit.position)<1)fail();
+            const auto beforeRemoval=fallingSuit.position;
+            shipKey(GLFW_KEY_Z);
+            if(fleetSlots.Count() || unattended[departedSlot].body>=0 || !fallingSuit.Active() ||
+               fallingSuit.position!=beforeRemoval)fail();
+            AdvanceDrop(.1f);
+            if(!fallingSuit.Active() || glm::distance(beforeRemoval,fallingSuit.position)<1)fail();
+            LeaveAstronaut();
+            {
+                // Use a sunlit site above the atmosphere, independent of the
+                // previous launch trajectory and the exact height of nearby rocks.
+                const auto centre=starSystem.Position(3,simulationTime);
+                starSystem.camera=centre+glm::normalize(-centre)*
+                    (starSystem.Planets()[3].radiusEarth*Astronomy::earthRadiusAu+50000./Astronomy::metresPerAu);
+                shipKey(GLFW_KEY_P);
+                if(!pilot.Active() || pilot.grounded || cabin.walking || fleetSlots.Count()!=1){fail();return false;}
+                const auto oldest=activeShipSlot;
+                shipKey(GLFW_KEY_TAB);
+                if(!spawnMenu.open || spawnMenu.Selected()!=SpawnCatalog::Ship){fail();return false;}
+                shipKey(GLFW_KEY_ENTER);
+                const auto newest=activeShipSlot;
+                if(!pilot.Active() || pilot.grounded || cabin.walking || oldest==newest ||
+                   fleetSlots.Count()!=2 || fleetSlots.Oldest()!=oldest || !fleetSlots.IsShip(oldest) ||
+                   !fleetSlots.IsShip(newest) || unattended[oldest].body!=3){fail();return false;}
+                // Check actual chase projection, including the difference between
+                // range from the ship and range from the offset camera.
+                if(cockpitView)switchView();
+                auto& nearby=unattended[oldest];
+                nearby.position=pilot.position+heading*glm::dvec3(-54,0,72);
+                const auto distant=fleetSlots.Next();
+                unattended[distant]=nearby;
+                unattended[distant].position=pilot.position+heading*glm::dvec3(960,0,1800);
+                unattended[distant].carrier=1;
+                capture("flight-ship-markers",true);
+                if(shipContacts.size()!=2 ||
+                   shipTags[LocalShipId(oldest)].label!="Explorer   90 m" ||
+                   shipTags[LocalShipId(distant)].label!="Wayfarer   2.04 km")fail();
+                KeyCallback(window,GLFW_KEY_M,0,GLFW_PRESS,GLFW_MOD_CONTROL);
+                RenderFrame(.016f);
+                if(!shipContacts.empty() || showShipMarkers || engineMenu.Checked(ShipMarkersCommand))fail();
+                HandleInterfaceCommand(ShipMarkersCommand,0);
+                switchView();
+                RenderFrame(.016f);
+                if(!shipContacts.empty() || !cockpitView || !showShipMarkers)fail();
+                switchView();
+                unattended[distant]={};
+                shipKey(GLFW_KEY_Z);
+                if(!pilot.Active() || activeShipSlot!=newest || fleetSlots.Count()!=1 ||
+                   fleetSlots.Oldest()!=newest || unattended[oldest].body>=0)fail();
+                // The next removal affects the occupied hull. Check actual
+                // inherited motion, rather than a stationary spawn at rest.
+                if(cockpitView)switchView();
+                shipKey(GLFW_KEY_O);
+                for(int i=0;i<12;++i)FlyShip(.1f);
+                const auto seat=pilot.position+heading[2]*double(ExplorerCabin::helmsman);
+                const auto velocity=pilot.velocity;
+                shipKey(GLFW_KEY_Z);
+                if(pilot.Active() || fallingSuit.body!=3 || !cabin.thirdPerson || fleetSlots.Count() ||
+                   HasUnattended() || glm::length(velocity)<1 || glm::distance(seat,fallingSuit.position)>.05 ||
+                   glm::distance(velocity,fallingSuit.velocity)>.05){fail();return false;}
+                capture("astronaut-ship-despawn");
+                if(!fallingSuit.Active() || glm::distance(seat,fallingSuit.position)<.01)fail();
+                LeaveAstronaut();
+            }
             starSystem.SelectPlanet(2);
             const auto earth=starSystem.Position(2,0);
             const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),earth));
@@ -1845,8 +2312,22 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             capture("endurance-boarding");
             for(int i=0;i<36;++i)WalkEndurance({1,0},1.f/60,false);
             for(int i=0;i<60;++i)WalkEndurance({0,1},1.f/60,false);
+            auto toggleStationGravity=[&](){
+                press(GLFW_KEY_F);
+                int width,height;
+                glfwGetWindowSize(window,&width,&height);
+                shipCursor=glm::vec2(width-scenePanel.Width(),height)*glm::vec2(.5f,.69f);
+                if(!shipFocus || ShipControls(false)!=ShipAction::Gravity)fail();
+                if(stationMode==StationMode::Helm)capture("endurance-gravity",true);
+                MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);
+            };
+            toggleStationGravity();
+            if(stationCabin.gravity || stationMode!=StationMode::Walking)fail();
             press(GLFW_KEY_E);
             if(stationMode!=StationMode::Helm)fail();
+            toggleStationGravity();
+            if(!stationCabin.gravity || stationMode!=StationMode::Helm)fail();
             capture("endurance-helm");
             checkModelRays("endurance-helm-dxr",1);
             press(GLFW_KEY_V);
@@ -2116,17 +2597,17 @@ void main(){
         visit("Salesforce Tower","sf-salesforce");
         visit("Coit Tower","sf-coit");
         // Verify the navigable waterway, the high ground and a street-level LOD transition.
-        const auto sfPoint=[](double latitude,double longitude){
+        const auto cityPoint=[](double latitude,double longitude){
             const double lat=glm::radians(latitude),lon=glm::radians(longitude);
             return glm::dvec3(std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon));
         };
         // The shared western anchorage is a concrete island. Sample the open span,
         // 200 m northeast along the bridge axis, rather than the anchor itself.
-        const auto bay=PlanetTerrain::EarthGeography(sfPoint(37.79956,-122.37638));
-        const auto gate=PlanetTerrain::EarthGeography(sfPoint(37.81973,-122.47850));
-        const auto peaks=PlanetTerrain::EarthGeography(sfPoint(37.75444,-122.44639));
+        const auto bay=PlanetTerrain::EarthGeography(cityPoint(37.79956,-122.37638));
+        const auto gate=PlanetTerrain::EarthGeography(cityPoint(37.81973,-122.47850));
+        const auto peaks=PlanetTerrain::EarthGeography(cityPoint(37.75444,-122.44639));
         if(bay.y<.5 || gate.y<.5 || peaks.x<240 || peaks.x>300)fail();
-        const auto market=sfPoint(37.788721152,-122.402065729);
+        const auto market=cityPoint(37.788721152,-122.402065729);
         const auto streetUp=starSystem.WeatherFrame(2,simulationTime)*market;
         const auto streetEast=glm::normalize(glm::cross(starSystem.WeatherFrame(2,simulationTime)[1],streetUp));
         const auto groundLevel=PlanetTerrain::EarthGeography(glm::vec3(market));
@@ -2168,11 +2649,96 @@ void main(){
             for(int i=0;i<225;++i)MoveAstronaut({0,0,1},true,1.f/60);
             const double suit=travelled(),height=astronaut.Height();
             if(suit<8.8 || suit>9.45 || height<75 || height>77 || astronaut.SwimmingFully())fail();
+            // Back the camera into the rail. The opposite direction should
+            // immediately be clear and neither query may move the avatar.
+            const auto datum=starSystem.Planets()[2].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+            const auto pivot=starSystem.LandingAnchor().direction*(datum+height+.11);
+            const auto boom=sfFrame*across*4.1;
+            const auto blocked=SuitCameraFraction(2,pivot,boom);
+            const auto clear=SuitCameraFraction(2,pivot,-boom);
+            std::cout<<"Bridge camera travel toward rail="<<blocked*4.1<<" m, away="<<clear*4.1<<" m\n";
+            if(blocked>.3 || clear<.99 || travelled()!=suit)fail();
+            cameraFront=-glm::vec3(localEarth*across);
+            capture("sf-suit-camera-rail");
+            cameraFront=glm::vec3(localEarth*across);
             ToggleAstronaut();
             starSystem.MoveOnSurface((localEarth*across)*(4./Astronomy::metresPerAu),0,cameraFront,cameraUp);
             if(astronaut.active || travelled()<suit+3.99)fail();
             std::cout<<"Golden Gate suit travelled="<<suit<<" height="<<height
                      <<" freecam continued="<<travelled()-suit<<"\n";
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        }
+        // Exercise narrow waterways where a coarse elevation sample or the
+        // near-shore shelf used to leave the suit standing on the bottom.
+        const auto swimAt=[&](const char* name,double latitude,double longitude){
+            const auto point=cityPoint(latitude,longitude);
+            const auto frame=starSystem.WeatherFrame(2,simulationTime);
+            const auto radial=frame*point;
+            starSystem.SelectPlanet(2);
+            starSystem.camera=starSystem.Position(2,simulationTime)+radial*(Astronomy::earthRadiusAu+3./Astronomy::metresPerAu);
+            cameraUp=glm::vec3(radial);
+            cameraFront=glm::vec3(frame*glm::normalize(glm::dvec3(0,1,0)-point.y*point));
+            ToggleAstronaut();
+            if(!astronaut.active || !starSystem.IsLanded()){fail();return;}
+            const auto column=starSystem.LandingWaterDepth();
+            const auto start=starSystem.LandingAnchor().direction;
+            if(column<3.4 || !astronaut.SwimmingFully())fail();
+            for(int i=0;i<120;++i)MoveAstronaut({0,1,0},false,1.f/60);
+            const auto dive=astronaut.depth;
+            if(dive<1.5 || column-dive<1.14)fail();
+            for(int i=0;i<150;++i)MoveAstronaut({0,-1,0},false,1.f/60);
+            if(astronaut.depth>.01 || !astronaut.SwimmingFully())fail();
+            for(int i=0;i<45;++i)MoveAstronaut({0,0,1},false,1.f/60);
+            const double travel=glm::distance(start,starSystem.LandingAnchor().direction)*6371000.;
+            std::cout<<name<<" water="<<column<<" dive="<<dive<<" swim travel="<<travel<<" m\n";
+            if(travel<.25 || !astronaut.SwimmingFully())fail();
+            ToggleAstronaut();
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        };
+        swimAt("East River",40.717,-73.969);
+        swimAt("East River north",40.740,-73.966);
+        swimAt("San Francisco waterfront",37.811,-122.410);
+        {
+            // Sea Cliff transect from dry land through the surf. Exercise
+            // gameplay as well as the city atlas and the underwater pass.
+            const auto coast=cityPoint(37.787320,-122.49653);
+            const auto rotation=starSystem.WeatherFrame(2,simulationTime);
+            const auto radial=rotation*coast;
+            const auto seaward=rotation*glm::normalize(glm::dvec3(0,1,0)-coast.y*coast);
+            starSystem.SelectPlanet(2);
+            starSystem.camera=starSystem.Position(2,simulationTime)+radial*(Astronomy::earthRadiusAu+20./Astronomy::metresPerAu);
+            cameraUp=glm::vec3(radial);
+            cameraFront=glm::vec3(seaward);
+            ToggleAstronaut();
+            if(!astronaut.active || !starSystem.IsLanded() || astronaut.SwimmingFully()){fail();return false;}
+            cameraFront=glm::vec3(seaward);
+            const auto start=starSystem.LandingAnchor().direction;
+            // Keep swimming after entering deep water, even on a steep shore.
+            for(int i=0;i<4800 && (starSystem.LandingWaterDepth()<3.5 ||
+                    glm::distance(start,starSystem.LandingAnchor().direction)*6371000. < 15.);++i)
+                MoveAstronaut({0,0,1},true,1.f/60);
+            const auto distance=glm::distance(start,starSystem.LandingAnchor().direction)*6371000.;
+            const auto depth=starSystem.LandingWaterDepth();
+            std::cout<<"Sea Cliff distance="<<distance<<" water="<<depth<<" swim="<<astronaut.SwimmingFully()<<"\n";
+            if(distance<12 || depth<3.4 || !astronaut.SwimmingFully())fail();
+            cameraFront=glm::normalize(-glm::vec3(seaward)-cameraUp*.15f);
+            capture("sf-swim");
+            for(int i=0;i<230;++i)MoveAstronaut({0,1,0},false,1.f/60);
+            const double clearance=starSystem.LandingWaterDepth()-astronaut.depth;
+            std::cout<<"Sea Cliff dive="<<astronaut.depth<<" bottom clearance="<<clearance<<"\n";
+            if(astronaut.depth<2 || clearance<1.14 || clearance>1.20)fail();
+            const auto previousRange=astronaut.range;
+            astronaut.range=2.6f;
+            cameraFront=glm::normalize(glm::vec3(seaward)-cameraUp*.32f);
+            capture("sf-dive");
+            astronaut.range=previousRange;
+            astronaut.firstPerson=true;
+            cameraFront=glm::normalize(glm::vec3(seaward)-cameraUp*.55f);
+            capture("sf-seabed");
+            astronaut.firstPerson=false;
+            for(int i=0;i<210;++i)MoveAstronaut({0,-1,0},false,1.f/60);
+            if(astronaut.depth>.01 || !astronaut.SwimmingFully())fail();
+            ToggleAstronaut();
             starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
         }
         simulationTime+=43200;
@@ -2195,6 +2761,53 @@ void main(){
         capture("asteroid-belt-orbits-off-again");
         std::cout<<"Asteroid markers after F2 on/off: "<<starSystem.DrawnAsteroidMarkers()<<" (initially "<<markerCount<<")\n";
         if(trajectories || markerCount!=4096 || starSystem.DrawnAsteroidMarkers()!=markerCount)fail();
+        // Look through Jupiter toward the belt. Isolate the post-optics guides
+        // on black so a single dot inside the silhouette is measurable.
+        {
+            const auto savedCamera=starSystem.camera;
+            const auto jupiter=starSystem.Position(4,simulationTime);
+            const auto outward=glm::normalize(jupiter);
+            starSystem.camera=jupiter+outward*(3*starSystem.Planets()[4].radiusEarth*Astronomy::earthRadiusAu);
+            const glm::vec3 front(-outward);
+            int width,height;
+            glfwGetFramebufferSize(window,&width,&height);
+            const float aspect=float(width)/height;
+            const auto guides=[&](const char* name,bool withPlanet){
+                return capture(name,false,[&]{
+                    // Exercise different scene and display resolutions.
+                    glViewport(0,0,width/2,height/2);
+                    glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+                    optics.BeginFrame();
+                    glClearColor(0,0,0,0);
+                    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+                    if(withPlanet)starSystem.Render(55,aspect,front,cameraUp,simulationTime,false);
+                    glBindFramebuffer(GL_FRAMEBUFFER,0);
+                    glViewport(0,0,width,height);
+                    glClear(GL_COLOR_BUFFER_BIT);
+                    starSystem.RenderOverlays(55,aspect,front,cameraUp,simulationTime,false,false,0,optics.SceneDepthTexture());
+#ifdef RENDER_ENGINE_DX12
+                    NativeDX12::PresentScene();
+#else
+                    glfwSwapBuffers(window);
+#endif
+                });
+            };
+            const auto clear=guides("belt-clear-sky",false);
+            const auto blocked=guides("belt-behind-jupiter",true);
+            int hidden=0,leaks=0,visible=0;
+            for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+                const int i=3*(y*width+x);
+                const float r=glm::length(glm::vec2(x+.5f-width*.5f,y+.5f-height*.5f))/height;
+                if(r<.27f){
+                    hidden+=clear[i]>10;
+                    leaks+=blocked[i]>10;
+                }else if(r>.39f && blocked[i]>10)++visible;
+            }
+            std::cout<<"Guide occlusion: behind="<<hidden<<", leaked="<<leaks<<", outside="<<visible<<"\n";
+            if(hidden<10 || leaks || visible<10)fail();
+            starSystem.camera=savedCamera;
+            sceneCacheValid=false;
+        }
         const auto group=navigationCatalog.Find("Wonders of the World",simulationTime);
         const auto parent=navigationCatalog.Object(-2,2,simulationTime);
         const auto children=navigationCatalog.Children(parent,simulationTime);
@@ -2777,7 +3390,11 @@ void main(){relativeMetres=position;gl_Position=vp*vec4(position,1);}
 in vec3 relativeMetres;
 out vec4 color;
 uniform bool dryTerrain;
-void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
+uniform float panelHighlight;
+void main(){
+    color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);
+    if(abs(relativeMetres.z+3.)<.01)color.r+=panelHighlight;
+}
 )";
         const auto probe=compileShaderProgram(rayVertex,rayFragment);
         unsigned probeVao,probeData;
@@ -2791,7 +3408,8 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             glClear(GL_COLOR_BUFFER_BIT);
         });
         const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0,bool lighting=false,bool occluded=false,
-                             bool dry=false,float transport=0.f,bool sideWall=false,bool shade=false,bool object=false){
+                             bool dry=false,float transport=0.f,bool sideWall=false,bool shade=false,bool object=false,
+                             float panelHighlight=-1.f){
             glViewport(0,0,128,128);optics.BeginFrame();
             glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2799,6 +3417,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             if(!BeginRayScene({testProjection,glm::vec3(0),probeLight,65,false,0.f,reflected,transmitted}))fail();
             glUseProgram(probe);
             glUniform1i(glGetUniformLocation(probe,"dryTerrain"),dry);
+            glUniform1f(glGetUniformLocation(probe,"panelHighlight"),panelHighlight);
             glUniformMatrix4fv(glGetUniformLocation(probe,"vp"),1,GL_FALSE,glm::value_ptr(testProjection));
             glBindVertexArray(probeVao);glBindBuffer(GL_ARRAY_BUFFER,probeData);
             const auto panel=[&](float z,RayMaterial material,bool hidden,float center=0,float halfWidth=18){
@@ -2814,6 +3433,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
                 const RayMaterial black{RayKind::Solid,RaySpace::RelativeMetres,glm::vec3(0),0};
                 if(sideWall)panel(object?-3.89f:-3.55f,black,true,-1.6f,1.50f);
                 if(shade)panel(-3.6f,black,true,.32f,.06f);
+                if(panelHighlight>=0)panel(-3,{RayKind::Solid,RaySpace::RelativeMetres,glm::vec3(.5f),0},false,.58f,.26f);
             }
             else if(!environment)panel(3,{RayKind::Solid,RaySpace::RelativeMetres,{.94f,.04f,.03f},0},true);
             panel(-11,{RayKind::Bottom,RaySpace::RelativeMetres,{.03f,.09f,.97f},0},true);
@@ -2825,6 +3445,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,optics.SceneTexture());
             glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,pixels.data());
             const auto center=(64*128+64)*4;
+            if(panelHighlight>=0 && std::abs(pixels[(64*128+84)*4+0]-(.028f+panelHighlight))>.01f)fail();
             return glm::vec3(pixels[center],pixels[center+1],pixels[center+2]);
         };
         const auto plain=sample(false,false);
@@ -2846,6 +3467,14 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             return sample(false,false,0,false,false,true,transport,wall,shade);
         };
         const auto open=terrainSignal(0,false,false);
+        // A view-dependent highlight on a nearby object must not appear as
+        // a second image on the matte floor. Keep geometry and albedo fixed.
+        const auto floorWithPanel=[&](float highlight){
+            return sample(false,false,0,false,false,true,0,false,false,false,highlight);
+        };
+        const auto noGlint=floorWithPanel(0),glint=floorWithPanel(1);
+        std::cout<<"DXR dry ground highlight leakage="<<glm::length(glint-noGlint)<<"\n";
+        if(glm::length(glint-noGlint)>.0001f)fail();
         const auto openObject=sample(false,false,0,false,false,true,0,false,false,true);
         const auto enclosedObject=sample(false,false,0,false,false,true,0,true,false,true);
         std::cout<<"DXR object AO open="<<openObject.r<<" hidden blocker="<<enclosedObject.r<<"\n";
@@ -3607,6 +4236,9 @@ void main(){
             const auto offset=starSystem.camera-starSystem.Position(2,brightDate);
             if(glm::dot(glm::normalize(offset),brightFrame[1]*double(hemisphere))<.999)fail();
             capture(hemisphere>0?"earth-arctic-pack-ice":"earth-antarctica-ice-sheet");
+            // The daylight site enabled rotation follow. Release it before
+            // jumping seasons so it cannot move the manually placed night camera.
+            starSystem.ReleaseCamera();
             starSystem.SetEarthClouds(true);simulationTime=darkDate;
             const auto darkFrame=starSystem.WeatherFrame(2,darkDate);
             const auto radial=darkFrame*oval;

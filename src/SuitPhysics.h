@@ -16,16 +16,39 @@ public:
         bool planted=false;
     };
     // forward is the view's horizontal direction, input is right/forward.
+    // In first person the gaze also guides the stance. Elevation is in radians.
     glm::vec2 Advance(float seconds,glm::vec2 input,glm::vec2 forward,bool run,
-                      float gravity,float immersion,const Floor& floor);
+                      float gravity,float immersion,const Floor& floor,
+                      bool firstPerson=false,float elevation=0);
     void Jump();
     Pose Bones(float swim,float phase,float effort,float divePitch) const;
+    static void AimHead(Pose& pose,glm::vec3 look);
     const Foot& Boot(int side) const {return feet[side];}
     bool Airborne() const {return airborne;}
     float Height() const {return pelvis;}
     void ConstrainHeight(float acceptedHeight){
         if((pelvis-acceptedHeight)*verticalSpeed>0)verticalSpeed=0;
         pelvis=acceptedHeight;
+    }
+    // Transfer the actual momentum and pose from a freely moving cabin
+    // occupant to the gait solver. Gravity can resume midair at any time.
+    void SetAirborneMotion(float height,glm::vec3 speed){
+        if(!airborne){
+            swing=-1;
+            lead=next;
+            flightTime=0;
+            for(int i=0;i<2;++i){
+                feet[i].planted=false;
+                takeoff[i]=feet[i];
+                takeoff[i].height-=pelvis;
+            }
+            airborne=true;
+        }
+        for(auto& foot:feet)foot.height+=height-pelvis;
+        pelvis=height;
+        velocity={speed.x,speed.z};
+        verticalSpeed=speed.y;
+        jumpRequested=false;
     }
     float VerticalSpeed() const {return verticalSpeed;}
     glm::vec2 Velocity() const {return velocity;}
@@ -48,7 +71,9 @@ private:
         void Drive(float target,float acceleration,float frequency,float dt);
     };
     static Foot Probe(glm::vec2 offset,glm::vec2 forward,const Floor& floor);
-    void Integrate(float dt,glm::vec2 desired,bool run,float gravity,float immersion,const Floor& floor);
+    void Integrate(float dt,glm::vec2 desired,bool run,float gravity,float immersion,const Floor& floor,
+                   glm::vec2 forward,bool firstPerson,float elevation);
+    void FaceView(float dt,glm::vec2 forward,float elevation,bool moving);
     void Gait(float dt,float gravity,float run,const Floor& floor);
     float SupportHeight() const;
     glm::mat4 BodyAxes(float weight) const;
@@ -60,5 +85,7 @@ private:
     float pelvis=0,verticalSpeed=0,impact=0;
     bool initialized=false,airborne=false,jumpRequested=false;
     Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread;
+    Motor lookYaw,lookPitch;
+    bool pivoting=false;
     float breath=0;
 };

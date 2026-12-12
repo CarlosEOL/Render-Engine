@@ -44,6 +44,7 @@ private:
     struct Vertex {
         glm::vec3 position, normal, color;
         float wing;
+        float roughness=.78f;
     };
     struct Instance {
         glm::vec4 positionScale, headingBank, wingPose;

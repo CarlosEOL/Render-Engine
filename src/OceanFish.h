@@ -28,7 +28,8 @@ public:
     using enum Wildlife::Kind;
     static constexpr unsigned BatchCount=2*KindCount;
     bool Initialize(){
-        program=compileShaderProgram(MarineAnimalShaders::Vertex,MarineAnimalShaders::Fragment);
+        const auto fragment=MarineAnimalShaders::Fragment();
+        program=compileShaderProgram(MarineAnimalShaders::Vertex,fragment.c_str());
         GLint linked=0;
         glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
@@ -181,9 +182,12 @@ public:
 #ifdef RENDER_ENGINE_DX12
             constexpr glm::vec3 colors[KindCount]={{.18f,.31f,.31f},{.47f,.49f,.50f},{.25f,.36f,.43f},
                 {.26f,.24f,.09f},{.04f,.22f,.84f},{.98f,.26f,.065f},{.86f,.71f,.25f}};
-            if(rayAnimals)NativeDX12::SetRayMaterial(
-                {animal==Dolphin?NativeDX12::RayKind::Solid:NativeDX12::RayKind::Submerged,
-                 NativeDX12::RaySpace::RelativeMetres,colors[animal],.06f},animal!=Dolphin && !submerged);
+            if(rayAnimals){
+                NativeDX12::RayMaterial finish{animal==Dolphin?NativeDX12::RayKind::Solid:NativeDX12::RayKind::Submerged,
+                    NativeDX12::RaySpace::RelativeMetres,colors[animal],.06f};
+                finish.roughness=animal==Dolphin?.32f:animal==Shark?.43f:animal==Turtle?.48f:.36f;
+                NativeDX12::SetRayMaterial(finish,animal!=Dolphin && !submerged);
+            }
 #endif
             glDrawArraysInstanced(GL_TRIANGLES,vertexStart[i],vertexCount[i],static_cast<int>(visible[i].size()));
             if(submerged || animal==Dolphin)lastDrawn[animal]+=visible[i].size();

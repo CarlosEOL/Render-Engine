@@ -92,7 +92,7 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 | --- | --- |
 | Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
-| Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. |
+| Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. The camera pulls in around obstacles, switches to helmet view in tight spaces and returns to your chosen distance when clear. |
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. |
 | Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
@@ -103,16 +103,16 @@ Try jumping on Earth and the Moon to compare airtime. Local gravity also affects
 
 ## Explorer ships
 
-Each player can spawn and pilot **one ship at a time**. Other players can see you board and fly, but they cannot ride as passengers.
+Press **Tab** to search the [vehicle catalogue](docs/MODELS.md) by model, manufacturer or role. Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
 
 1. On level ground, press **P** to spawn the ship ahead of you. If the ground is too steep, face a flatter patch and try again. In deep water or in space near a solid planet or moon, **P** puts you directly at the controls.
 2. Face the rear hatch and tap **F**, or hold **F** and click either illuminated keypad. Wait for the ramp to extend, then walk up the centre with **WASD**. Stand clear of the ramp before closing it.
-3. Approach the forward console and tap **F** to sit down. Hold **F** and click **Flight ready** on the left display, or press **U**. The ship seals the hatch before enabling thrust. Hold **W** to launch.
+3. Approach the forward console and tap **F** to sit down. Press **Alt+R** or **U**, or hold **F** and click **Flight ready** on the left display. Wait for the hatch to seal, then hold **Space** to lift off. Release it to hover in assisted flight.
 4. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the right one controls automatic landing. Release **F** without clicking to cancel.
-5. Press **Y** or **Shift+V** to leave the seat and walk in the cabin, even in flight. The ship keeps moving. Use **V** for a first-person or third-person view. Tap **F** at the helm to sit down again.
-6. Press **L** to land. Once grounded, press **U** to power down, leave the seat and open the rear hatch with **F**. You can also open it from the right cockpit display while powered down. Walk down the ramp and press **P** to dismiss the ship.
+5. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
+6. Once grounded, press **U** to power down. Hold **Y** for just over half a second to stand up, then open the rear hatch with **F**. Walk down the ramp and press **P** to dismiss the ship.
 
-**E** also operates the hatch and pilot seat by proximity. While flying in inertial mode, **E** rolls the ship.
+You can leave the seat in flight with **hold Y** or **Shift+V**. The ship continues flying. Use **V** to switch views while walking and tap **F** at the helm to sit down again. On foot, **E** also operates the hatch and pilot seat by proximity.
 
 | Boarding ramp | Cockpit controls |
 | --- | --- |
@@ -120,15 +120,26 @@ Each player can spawn and pilot **one ship at a time**. Other players can see yo
 
 ### Flight controls
 
-Press **C** while piloting to switch between assisted and inertial flight. In assisted flight the engines maintain your requested speed. In inertial flight you can steer independently while coasting.
+Press **C** while piloting to switch between assisted and inertial flight. Assisted flight brakes toward a hover when you release thrust. Use the mouse wheel in the assisted cockpit to adjust the speed limit. In inertial flight you can turn independently while coasting under gravity and drag.
 
 | Keys | Assisted flight | Inertial flight |
 | --- | --- | --- |
-| **W / S** | Accelerate / brake to a hover | Thrust forward / backward |
-| **A / D** | Bank and turn | Strafe left / right |
-| **R / Ctrl** | Climb / descend relative to the surface | Thrust up / down relative to the ship |
-| **Shift** | Hold with **W** to boost | Hold with thrust to boost |
-| **Q / E** | **E** also leaves the controls | Roll left / right |
+| **W / S** | Fly forward / backward | Thrust forward / backward |
+| **A / D** | Strafe left / right | Strafe left / right |
+| **Space / Ctrl** | Lift / descend, aligned to local gravity on approach | Thrust up / down relative to the ship |
+| **Shift** | Hold with thrust to boost | Hold with thrust to boost |
+| **Q / E** | Roll left / right | Roll left / right |
+| **Backspace** | Brake | Brake while held |
+
+### Assisted interstellar flight
+
+The **Explorer**, **Wayfarer**, **Aurelia** and **Nocturne** have a fictional faster-than-light drive. You stay in the pilot seat while the destination loads in the background.
+
+1. Power up your own ship, seal the doors and lift off. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
+2. Select a star or solid planet in another system with **F3**. Choose **Go to** or press **G** to set the course. The ship holds position and turns towards the destination.
+3. Press **G** again to engage FTL. **Ctrl+G** starts immediately with a destination selected. **V** switches between cockpit and chase view. **Esc** or **WASD** drops you back into manual control at your current position.
+
+When you select a star, the ship approaches the first solid world available. Selecting the Sun takes you to Earth and selecting Gargantua takes you to Miller's Planet. The drive disengages above the destination with zero relative velocity. Use **O** for orbit or **L** for landing. In multiplayer, the host verifies the ship and destination before accepting the transfer.
 
 From either mode, **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the key or apply manual thrust to cancel. Hold **Shift** during an automated manoeuvre to run flight physics at 20×. Flight continues while the world clock is paused.
 
@@ -427,11 +438,7 @@ The intergalactic background now contains **256 seeded distant galaxy appearance
 
 Gargantua's authored disk now extends to **8 Schwarzschild reference radii (~15.8 AU)**, with a **6.4 emission multiplier** and a **12,000 K inner temperature**. Its new starting view is close to the disk plane for a broad Interstellar-inspired band and lensed halo. GPU Kerr propagation, redshift and Doppler beaming remain active; HDR preserves highlights and auto exposure meters the brighter scene.
 
-![Larger, brighter Gargantua disk — native DX12 HDR capture](assets/screenshots/gargantua-cinematic-hdr.png)
-
 Sagittarius A* has a separate thick, optically thin blue flow and broad diffuse outflow, inspired by the requested [SpaceEngine article](https://spaceengine.org/news/blog220830/). Its gas temperature, spin, viewing angle and optical appearance are model assumptions. This original GPU volume is an illustrative approximation rather than a GRMHD simulation or a reconstruction of an EHT radio image.
-
-![Sagittarius A* hot flow — native DX12 auto-exposure capture](assets/screenshots/sgr-a-hot-flow-auto.png)
 
 [Every change and its reason, equations, accuracy limits and final validation](docs/MILKY_WAY_TRANSITION_AND_ACCRETION_2026-11-12.md).
 

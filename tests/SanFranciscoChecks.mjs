@@ -21,6 +21,11 @@ assert.ok(anchors.size >= 29);
 assert.ok(Math.abs(anchors.get('Salesforce Tower')-326.1) < .1);
 assert.ok(Math.abs(anchors.get('Transamerica Pyramid')-260) < .1);
 assert.ok(heightAt(-122.44639,37.75444) > 240);
+// Signed seafloor elevation is the same source used by the swim controller.
+assert.ok(heightAt(-122.49653,37.78732)>0);
+assert.ok(heightAt(-122.49653,37.787532)<-1.48);
+assert.ok(heightAt(-122.49653,37.788948)<-3.5);
+assert.ok(heightAt(-122.515,37.766)<-3.5 && heightAt(-122.391,37.795)<-3.5);
 assert.ok(heightAt(-122.47850,37.81973) < 0);
 
 let offset = 12 + 20*tiles, buildings = 0, roads = 0, landmarkParts = 0;

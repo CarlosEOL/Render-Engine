@@ -28,6 +28,8 @@ struct RayMaterial {
     bool visibleInReflections = true;
     bool capturesWaterNormal = false;
     float diffusionMetres = 0; // Effective transport length for opaque terrain.
+    // Representative finish for secondary hits outside the raster frame.
+    float roughness = .7f, metallic = 0;
 };
 struct RayView {
     glm::mat4 viewProjection{1.f};

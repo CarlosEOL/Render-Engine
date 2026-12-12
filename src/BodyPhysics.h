@@ -126,6 +126,28 @@ inline constexpr Box shipBoxes[]={
 inline constexpr Box suitBox{{0,0,0},{.32,.91,.32}};
 
 struct Ramp { V sill{},tip{}; };
+// Sweep the lens in the obstacle's own frame. The camera never transfers
+// momentum to a peer or changes the local character's position.
+inline double CameraFraction(V start,V travel,double radius,bool ship,bool cabin=false,Ramp ramp={}){
+    Detail::Hit hit;
+    const Box lens{{},V(radius)};
+    const Axes axes(1);
+    if(ship){
+        for(const auto& part:shipBoxes){
+            // The occupied cabin has its own interior walls and open hatch.
+            if(cabin && &part==shipBoxes)continue;
+            Detail::Sweep(start,travel,axes,lens,{},axes,part,hit,false);
+        }
+        if(ramp.tip.z<ramp.sill.z){
+            const V along=ramp.sill-ramp.tip;
+            const V forward=glm::normalize(along);
+            const Axes slope(V(1,0,0),glm::cross(forward,V(1,0,0)),forward);
+            Detail::Sweep(start,travel,axes,lens,(ramp.sill+ramp.tip)*.5,slope,
+                          {{},{1.045,.115,glm::length(along)*.5}},hit,false);
+        }
+    }else Detail::Sweep(start,travel,axes,lens,{},axes,suitBox,hit,false);
+    return std::min(1.,hit.time);
+}
 inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool otherShip,V start,Ramp ramp={}){
     const V travel=a.position-start;
     const double t=glm::clamp(glm::dot(b.position-start,travel)/std::max(1e-15,glm::dot(travel,travel)),0.,1.);

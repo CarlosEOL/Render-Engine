@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetAudio.h"
+#include "PlanetTerrain.h"
 #include "BodyPhysics.h"
 #include "Astronomy.h"
 #include "Atmosphere.h"
@@ -174,7 +175,7 @@ class StarSystem
     bool HasLocalReflectionReceivers(double seconds) const;
 #endif
     void RenderOverlays(float fieldOfView,float aspect,const glm::vec3& front,const glm::vec3& up,
-                        double seconds,bool trajectories,bool showSelection,int lensProfile=0);
+                        double seconds,bool trajectories,bool showSelection,int lensProfile,unsigned sceneDepth);
     void GoToSelected(double seconds, glm::vec3 &front, glm::vec3 &up);
     const GiantAtmosphere::Profile* GiantProfile(int planet) const;
     void ToggleLanding(double seconds, glm::vec3 &front, glm::vec3 &up);
@@ -182,6 +183,7 @@ class StarSystem
     bool Pick(const glm::vec3 &direction, double seconds, double tolerance = .012);
     void ToggleFollow(double seconds);
     void ToggleRotationFollow(double seconds);
+    bool FollowArrival(int planet,double seconds);
     bool IsRotationFollowing() const { return followingRotation; }
     double DetailRadiusAu() const;
     bool InDetailRange() const { return glm::length(camera)<DetailRadiusAu(); }
@@ -311,13 +313,14 @@ class StarSystem
     glm::dvec3 lastFollowPosition = glm::dvec3(0);
     glm::dvec3 photonDetector = glm::dvec3(0);
     unsigned int program = 0;
+    unsigned int guideProgram = 0;
     unsigned int sphereVao = 0, sphereBuffer = 0;
     unsigned int lineVao = 0, lineBuffer = 0;
     unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
     unsigned int beltVao=0,beltBuffer=0;
     unsigned int patchVao = 0, patchBuffer = 0;
     int sphereCount = 0, patchCount = 0;
-    glm::dvec3 patchDirection = glm::dvec3(0);
+    PlanetTerrain::SurfaceGrid patchGrid;
     double patchRadiusMetres = 0;
     bool patchCliffDetail = false;
     Atmosphere atmosphere;

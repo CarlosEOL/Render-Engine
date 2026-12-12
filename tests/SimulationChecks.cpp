@@ -1,8 +1,20 @@
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
 #include "Astronomy.h"
+#include <glm/gtx/intersect.hpp>
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
 #include "ExplorerInteraction.h"
 #include "ExplorerMesh.h"
+#include "FighterMesh.h"
+#include "CargoMesh.h"
+#include "MiningMesh.h"
+#include "LuxuryMesh.h"
+#include "MineField.h"
+#include "CargoFlight.h"
+#include "SpawnCatalog.h"
+#include "FighterGame.h"
 #include "EnduranceModel.h"
 #include "EnduranceEva.h"
 #include "VehicleInterior.h"
@@ -26,6 +38,7 @@
 #include "BlackHoleJourney.h"
 #include "TesseractSpace.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
@@ -45,6 +58,38 @@ void Require(bool result, const char *message)
 {
     if (!result)
         throw std::runtime_error(message);
+}
+void CheckLiveApproach(StarSystem& solar){
+    glm::vec3 front{},up{};
+    for(int i:{2,13}){
+        const double radius=solar.Planets()[i].radiusEarth*Astronomy::earthRadiusAu;
+        solar.SelectPlanet(i);
+        glm::dvec3 offset(0,0,5*radius);
+        solar.camera=solar.Position(i,0)+solar.WeatherFrame(i,0)*offset;
+        front=-glm::vec3(solar.WeatherFrame(i,0)[2]);up=glm::vec3(solar.WeatherFrame(i,0)[1]);
+        Require(solar.FollowArrival(i,0) && solar.IsRotationFollowing(),"G arrival missed rotation follow");
+        for(double now:{1.,1001.,86400.,85000.}){
+            solar.Update(now,front,up);
+            const auto inverse=glm::transpose(solar.WeatherFrame(i,now));
+            Require(glm::length(inverse*(solar.camera-solar.Position(i,now))-offset)*Astronomy::metresPerAu<.01,
+                    "Free camera slipped off moving landing site");
+            Require(glm::length(inverse*glm::dvec3(front)+glm::dvec3(0,0,1))<1e-5 &&
+                    glm::length(inverse*glm::dvec3(up)-glm::dvec3(0,1,0))<1e-5,
+                    "Approach did not carry camera orientation");
+            // Descend manually, then let the shared clock advance again.
+            offset.z=radius+50/Astronomy::metresPerAu;
+            solar.camera=solar.Position(i,now)+solar.WeatherFrame(i,now)*offset;
+        }
+        solar.ToggleRotationFollow(85000.);
+        const auto released=solar.camera;
+        solar.Update(85001.,front,up);
+        Require(!solar.IsFollowing() && solar.camera==released,"Released G lock moved camera");
+    }
+    solar.SelectPlanet(4);
+    Require(!solar.FollowArrival(4,0),"Gas giant captured landing camera");
+    solar.ClearSelection();
+    Require(!solar.FollowArrival(2,0),"Cleared selection captured landing camera");
+    std::cout<<"Live landing: rotating Earth and Moon, descent, clock corrections and release passed\n";
 }
 void CheckExplorerFlight(){
     ExplorerCabin cabin;
@@ -68,7 +113,7 @@ void CheckExplorerFlight(){
             if(i>0)Require(glm::distance(before,cabin.Eye())<.09f,"Continuous boarding");
         }
     };
-    Require(!cabin.CanStand({0,-4.85f}) && !cabin.ToggleDoor(false),"Hatch interlock");
+    Require(!cabin.CanStand({0,-4.85f}) && !cabin.ToggleDoor(false),"Closed hatch and no airborne exterior keypad access");
     Require(cabin.ToggleDoor(true),"Hatch opens");
     cabin.Animate(2);
     march(-7,1);
@@ -77,14 +122,26 @@ void CheckExplorerFlight(){
     march(1.8f,1);
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
     Require(target({0,0,1})==Action::Sit,"Pilot station");
+    Require(target(glm::normalize(ExplorerInteraction::GravitySwitch()-cabin.Eye()))==Action::Gravity,
+            "Gravity switch can be targeted independently of pilot seat");
     cabin.walking=false;
+    Require(ExplorerInteraction::GripInput({2,0},900)==glm::vec2(0) &&
+            ExplorerInteraction::GripInput({0,-110},900).y>.99f &&
+            ExplorerInteraction::GripInput({120,0},900).x<-.99f,"Stick dead zone and axis direction");
     for(float width:{540.f,1280.f,2560.f}){
         controls.Layout(cabin,true,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
-        Require(controls.count==3 && controls.targets[0].action==Action::Power &&
-            controls.targets[1].action==Action::Leave && !controls.targets[2].enabled,"Powered hatch interlock");
+        Require(controls.count==8 && controls.targets[7].action==Action::Markers &&
+            controls.targets[4].action==Action::Sticks && controls.targets[0].action==Action::Power &&
+            controls.targets[1].action==Action::Leave && !controls.targets[2].enabled &&
+            controls.targets[3].action==Action::Gravity,"Powered hatch interlock and docked gravity control");
         controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
-        Require(controls.count==3 && controls.targets[0].action==Action::Mode &&
-            controls.targets[2].action==Action::Land,"Flight controls");
+        Require(controls.count==9 && controls.targets[8].action==Action::Markers &&
+            controls.targets[8].pixel.x>controls.targets[3].pixel.x &&
+            controls.targets[5].action==Action::Sticks && controls.targets[0].action==Action::Mode &&
+            controls.targets[4].action==Action::Gravity &&
+            controls.targets[2].action==Action::Land && controls.targets[3].action==Action::Hatch &&
+            controls.targets[3].enabled && controls.targets[1].pixel.y-controls.targets[3].pixel.y>50.f,
+            "In-flight hatch control is independent of landing and seat exit");
     }
     cabin.walking=true;
     march(-3.65f,-1);
@@ -102,11 +159,23 @@ void CheckExplorerFlight(){
     Require(!ship.Spawn(3,.5,.1,.006,{0,earth,0},earth) && ship.body==2,"Duplicate ship");
     Require(std::abs(ship.EscapeSpeed()-11186)<10,"Earth escape speed");
     auto escape=ship;
+    {
+        auto vertical=ship;
+        const auto command=[&](double lift){
+            const auto drive=vertical.Controls({0,0,1},{0,1,0},{0,lift,0},false,false);
+            vertical.Advance(1./60,drive,sea);
+        };
+        for(int i=0;i<90;++i)command(1);
+        Require(!vertical.grounded && vertical.Altitude()>25,"Vertical launch");
+        vertical.landingMode=true;
+        for(int i=0;i<1200 && !vertical.grounded;++i)command(-1);
+        Require(vertical.grounded && vertical.Speed()==0,"Manual approach and touchdown");
+    }
     auto manual=ship;
     auto fly=[&](int frames,bool thrust,bool brake,bool boost){
         for(int i=0;i<frames;++i){
-            manual.Controls(1./60,{0,0,1},thrust,brake,boost,0);
-            manual.Advance(1./60,{},sea);
+            auto drive=manual.Controls({0,0,1},{0,1,0},{0,0,thrust?1.:0.},brake,boost);
+            manual.Advance(1./60,drive,sea);
         }
     };
     fly(150,true,false,false);
@@ -116,6 +185,39 @@ void CheckExplorerFlight(){
     Require(manual.Speed()>initialSpeed+75,"Boost");
     fly(1000,false,true,false);
     Require(manual.Speed()<.1 && manual.Altitude()>12,"Brake and hover");
+    {
+        auto test=manual;
+        test.density=0;
+        test.speedLimit=15;
+        const auto manoeuvre=[&](glm::dvec3 stick,bool stop=false){
+            for(int i=0;i<240;++i){
+                auto drive=test.Controls({0,0,1},{0,1,0},stick,stop,false);
+                test.Advance(1./60,drive,sea);
+            }
+        };
+        manoeuvre({1,0,0});
+        Require(std::abs(test.velocity.x+15)<.1 && std::abs(test.velocity.z)<.1,"Local strafe and speed limit");
+        manoeuvre({0,0,-1});
+        Require(test.velocity.z<-14.9 && std::abs(test.velocity.x)<.1,"Reverse thrust");
+        manoeuvre({});
+        Require(test.Speed()<.1,"Assisted release should hover");
+        test.ToggleInertial();
+        manoeuvre({0,1,0});
+        const auto before=test.fuel;
+        manoeuvre({});
+        Require(test.Speed()>100 && test.fuel==before,"Drift applied unwanted braking");
+        manoeuvre({},true);
+        Require(test.Speed()<10 && test.Speed()>0,"Brake exceeded available thrust or failed to slow");
+        manoeuvre({},true);
+        Require(test.Speed()<1 && test.fuel<before,"Space brake did not arrest drift");
+        glm::dvec3 nose(0,0,1),up(0,1,0);
+        test.steering={.3,.2};
+        test.Steer(.01,0,nose,up);
+        Require(nose.x>0 && nose.y>0 && nose.z>.999,"Hard steering snap");
+        for(int i=0;i<120;++i)test.Steer(1./120,1,nose,up);
+        Require(nose.x>.25 && nose.y>.15 && std::abs(up.x)>.8 &&
+                std::abs(glm::dot(nose,up))<1e-8,"Independent pitch, yaw and roll");
+    }
     manual.Toggle(ExplorerFlight::Assist::Landing,{});
     fly(900,false,false,false);
     Require(manual.grounded && manual.Speed()==0,"Assisted landing");
@@ -137,6 +239,8 @@ void CheckExplorerFlight(){
     auto vacuum=ship;
     vacuum.density=0;
     auto air=ship;
+    // Insertion clears the atmosphere. Compare identical lower orbits in air and vacuum.
+    air.position=vacuum.position=glm::normalize(ship.position)*(ship.radius+120000.);
     air.Advance(10,{},sea);
     vacuum.Advance(10,{},sea);
     Require(air.Speed()<vacuum.Speed(),"Atmospheric drag");
@@ -202,7 +306,60 @@ void CheckSystemFlight(){
     }
     std::cout<<"System flights: continuous departure, handoff and local arrival through 1e15 AU passed\n";
 }
+void CheckFleet(){
+    ExplorerCabin cabin;
+    cabin.walking=cabin.carrier=true;
+    cabin.feet={0,-2.5f};
+    Require(cabin.CallLift(),"Wayfarer lower landing");
+    float previous=ExplorerCabin::deck;
+    for(int i=0;i<180;++i){
+        cabin.RideLift(1.f/60);
+        Require(cabin.LiftFloor()>=previous && std::abs(cabin.Pelvis().y-cabin.LiftFloor()-.88f)<.01f,"Lift height");
+        previous=cabin.LiftFloor();
+    }
+    Require(cabin.upper && cabin.Inside() && !cabin.AtDoor() && !cabin.AtControls(),"Upper deck control isolation");
+    for(int i=0;i<4;i++){
+        const auto stand=PassengerSeats::Stand(i,true);
+        Require(cabin.CanStand({stand.x,stand.z}),"Blocked Wayfarer seat aisle");
+    }
+    Require(!cabin.CanStand({4.86f,-16.35f}) && !cabin.CanStand({0,6.f}),"Upper deck collision");
+    Require(cabin.CallLift(),"Wayfarer upper landing");
+    for(int i=0;i<180;++i)cabin.RideLift(1.f/60);
+    Require(!cabin.upper && std::abs(cabin.Pelvis().y+.17f)<.01f,"Lift return");
+    SpawnCatalog picker;
+    picker.AddShips(false);
+    picker.query="strata mining";
+    picker.Filter();
+    Require(picker.hits.size()==2 && SpawnCatalog::Variant(picker.Selected())==3,"Mining ship catalog");
+    MineField::Field field;
+    const glm::dvec3 here(0,6700000,0);
+    field.Survey(0,2,here,glm::dmat3(1));
+    double depth=0;
+    const int rock=field.Aim(here,{0,0,1},&depth);
+    Require(rock==0 && depth>70 && depth<80,"Survey surface hit");
+    const auto before=field.rocks[rock].remaining;
+    std::array<unsigned,3> load{};
+    Require(field.Extract(rock,3,1.f,load) && load[field.rocks[rock].material]==50,"Prospector rate");
+    field.Survey(0,2,here,glm::dmat3(1));
+    Require(field.rocks[rock].remaining==before-50,"Resurvey replenished ore");
+    load={11990,0,0};
+    Require(field.Extract(rock,4,1.f,load) && load[0]+load[1]+load[2]==12000 &&
+            !field.Extract(rock,4,1.f,load),"Borealis capacity");
+    Multiplayer::ShipState parent{},child{};
+    parent.owner=1;parent.carrier=parent.grounded=child.grounded=1;
+    parent.health=child.health=1;parent.position=here;
+    child.owner=2;child.variant=1;child.position=here+glm::dvec3(12,.60,-25);
+    CargoFlight::Mount mount;
+    Require(!CargoFlight::Latch(child,parent,mount,1),"Solenne wing extends over cargo rail");
+    child.position.x=9.;
+    Require(CargoFlight::Latch(child,parent,mount,1),"Fitting yacht cannot park");
+    child.position=here+glm::dvec3(24,0,-90);
+    const auto hit=Multiplayer::TracePulse(child,std::span<const Multiplayer::ShipState>(&parent,1));
+    Require(hit.target==parent.owner,"Carrier side missed");
+    std::cout<<"Fleet search, survey, mining capacity, deck fit and carrier hits passed\n";
+}
 void CheckFlightModels(bool detailed){
+    if(detailed)CheckFleet();
     using namespace AstronautMesh;
     const auto checkFace=[](const auto& a,const auto& b,const auto& c){
         const auto face=glm::cross(b.position-a.position,c.position-a.position);
@@ -216,38 +373,110 @@ void CheckFlightModels(bool detailed){
     };
     const auto suit=AstronautMesh::Build(detailed);
     Require(suit.indices.size()%3==0,"Incomplete suit triangle");
+    Require(suit.indices.size()/3<=(detailed?40000u:2000u),"Suit LOD exceeded its triangle budget");
     checkNormals(suit.vertices);
     std::array<bool,JointCount> joints{};
     for(size_t i=0;i<suit.indices.size();i+=3){
         const auto& a=suit.vertices.at(suit.indices[i]);
         const auto& b=suit.vertices.at(suit.indices[i+1]);
         const auto& c=suit.vertices.at(suit.indices[i+2]);
-        Require(a.joint==b.joint && a.joint==c.joint && a.joint>=0 && a.joint<JointCount &&
+        Require(a.joint==b.joint && a.joint==c.joint && a.joint>=0 && a.joint<float(JointCount) &&
                 a.joint==std::floor(a.joint),"Suit triangle splits across rigid draw ranges");
         joints[static_cast<size_t>(a.joint)]=true;
         Require(glm::dot(checkFace(a,b,c),a.normal+b.normal+c.normal)>0,"Folded suit triangle");
     }
     for(bool present:joints)Require(present,"Missing articulated suit part");
 
-    // The renderer splits the two sliding doors at the midpoint of one range.
-    std::vector<Vertex> ship;
-    int doors=0,ramp=0;
-    ExplorerMesh::Append(ship,doors,ramp,detailed);
-    Require(doors>0 && doors%3==0 && ramp>doors && (ramp-doors)%6==0 &&
+    // The renderer splits the hatch into two telescoping leaves per jamb.
+    const auto validateShip=[&](const std::vector<Vertex>& ship,int doors,int ramp){
+    Require(doors>0 && doors%3==0 && ramp>doors && (ramp-doors)%(3*ExplorerCabin::leafCount)==0 &&
             size_t(ramp)<ship.size() && ship.size()%3==0,"Invalid Explorer draw ranges");
     checkNormals(ship);
     for(size_t i=0;i<ship.size();i+=3)checkFace(ship[i],ship[i+1],ship[i+2]);
-    for(int i=doors;i<ramp;++i){
-        float side=i<(doors+ramp)/2?-1.f:1.f;
-        Require(side*ship[i].position.x>=-.002f,"Explorer door moves to the wrong side");
+    // A centre ray alone misses landing feet grazing the rim of a lift jet.
+    const auto checkOutlets=[&](const auto& jets){
+        for(const auto& jet:jets){
+            const auto x=jet.direction.x!=0 ? glm::vec3(0,1,0) : glm::vec3(1,0,0);
+            const auto y=glm::cross(jet.direction,x);
+            for(int sample=0;sample<=8;++sample){
+                const float angle=glm::radians(45.f*sample);
+                const auto start=jet.outlet+(x*std::cos(angle)+y*std::sin(angle))*
+                    (sample==0 ? 0.f : .9f*jet.radius);
+                for(int i=0;i<doors;i+=3){
+                    glm::vec2 bary;
+                    float t=0;
+                    const bool hit=glm::intersectRayTriangle(start,jet.direction,ship[i].position,
+                        ship[i+1].position,ship[i+2].position,bary,t);
+                    Require(!hit || t<=.0001f || t>=1.f,"Explorer hull obstructs exhaust outlet");
+                }
+            }
+        }
+    };
+    checkOutlets(ExplorerNozzles::mainJets);
+    checkOutlets(ExplorerNozzles::liftJets);
+    checkOutlets(ExplorerNozzles::brakeJets);
+    checkOutlets(ExplorerNozzles::sideJets);
+    checkOutlets(ExplorerNozzles::topJets);
+    const int leafSize=(ramp-doors)/ExplorerCabin::leafCount;
+    float previousZ=0;
+    for(int leaf=0;leaf<ExplorerCabin::leafCount;++leaf){
+        const float side=leaf<2?-1.f:1.f;
+        const int first=doors+leaf*leafSize;
+        auto lo=ship[first].position,hi=lo;
+        for(int i=first;i<first+leafSize;++i){
+            lo=glm::min(lo,ship[i].position);
+            hi=glm::max(hi,ship[i].position);
+        }
+        Require(lo.z>ExplorerCabin::sill && (!(leaf%2) || lo.z>previousZ+.01f),
+                "Explorer leaf hits ramp or neighbouring track");
+        previousZ=hi.z;
+        const auto travel=ExplorerCabin::LeafOffset(leaf,1.f);
+        const float inner=side<0?-hi.x:lo.x;
+        Require(inner>=0 && inner+side*travel>ExplorerCabin::halfDoor,
+                "Explorer leaf crosses centre or blocks the open doorway");
+        // Motion is monotonic along X. Its full swept box must clear every
+        // fixed triangle, including both keypads and the chamfered shoulders.
+        lo.x+=std::min(0.f,travel);hi.x+=std::max(0.f,travel);
+        const auto center=(lo+hi)*.5f,half=(hi-lo)*.5f;
+        for(int i=0;i<doors;i+=3){
+            const auto a=ship[i].position,b=ship[i+1].position,c=ship[i+2].position;
+            if(glm::any(glm::greaterThan(glm::min(a,glm::min(b,c)),hi)) ||
+               glm::any(glm::lessThan(glm::max(a,glm::max(b,c)),lo)))continue;
+            const auto n=glm::cross(b-a,c-a);
+            Require(std::abs(glm::dot(center-a,n))>glm::dot(half,glm::abs(n)),
+                    "Explorer door sweep intrudes into fixed hull or hatch controls");
+        }
     }
+    };
+    std::vector<Vertex> ship,fighter;
+    int doors=0,ramp=0;
+    ExplorerMesh::Append(ship,doors,ramp,detailed);
+    validateShip(ship,doors,ramp);
+    FighterMesh::Append(fighter,doors,ramp,detailed);
+    validateShip(fighter,doors,ramp);
+    Require(fighter.size()!=ship.size(),"Fighter incorrectly uses Explorer mesh");
+    std::vector<Vertex> hull;
+    int gate=0;
+    CargoMesh::Append(hull,doors,ramp,gate,detailed);
+    Require(doors>0 && doors<ramp && ramp<gate && size_t(gate)<hull.size(),"Wayfarer ramp draw ranges");
+    checkNormals(hull);
+    std::cout<<(detailed?"Near":"Far")<<" fleet triangles: Wayfarer="<<hull.size()/3;
+    for(unsigned v=1;v<=4;++v){
+        hull.clear();
+        if(v<3)LuxuryMesh::Append(hull,doors,ramp,detailed,v==2);
+        else MiningMesh::Append(hull,doors,ramp,detailed,v==4);
+        Require(doors>0 && doors<ramp && size_t(ramp)<hull.size(),"Invalid moving hull ranges");
+        checkNormals(hull);
+        std::cout<<" variant "<<v<<"="<<hull.size()/3;
+    }
+    std::cout<<"\n";
     const auto station=EnduranceModel::Build(detailed);
     Require(!station.empty() && station.size()%3==0,"Incomplete station mesh");
     for(size_t i=0;i<station.size();i+=3)checkFace(station[i],station[i+1],station[i+2]);
     if(!detailed)Require(suit.indices.size()<30000 && ship.size()<12000 && station.size()<6000,
         "Distant meshes exceed their triangle budgets");
     std::cout<<(detailed?"Near":"Far")<<" model triangles: suit="<<suit.indices.size()/3<<" Explorer="<<ship.size()/3
-             <<" Endurance="<<station.size()/3<<"\n";
+             <<" Vesper="<<fighter.size()/3<<" Endurance="<<station.size()/3<<"\n";
 }
 void CheckEndurance(){
     EnduranceEva eva;
@@ -272,6 +501,16 @@ void CheckEndurance(){
     Require(!cabin.AtControls(),"Walked through the pilot seat");
     cabin.Move({.82f,0});cabin.Move({0,-1});
     Require(cabin.AtControls(),"Helm inaccessible");
+    cabin.gravity=false;
+    cabin.Advance({},1,.1f,false);
+    const float start=cabin.Eye().y;
+    cabin.Advance({},0,.1f,false);
+    Require(cabin.Eye().y>start,"Endurance cabin lost zero-g momentum");
+    for(int i=0;i<30;++i)cabin.Advance({},1,.1f,false);
+    Require(cabin.Eye().y<1.1f && cabin.velocity.y==0,"Floated through Endurance roof");
+    cabin.gravity=true;
+    for(int i=0;i<10;++i)cabin.Advance({},0,.1f,false);
+    Require(cabin.lift==0 && cabin.velocity.y==0,"Endurance gravity failed to restore deck contact");
     cabin.LeaveSeat();cabin.Move({0,10});
     Require(cabin.AtHatch(),"Cannot return to hatch");
 }
@@ -338,6 +577,11 @@ void CheckMarineModels(){
 }
 void CheckSuitPhysics();
 void CheckBodyPhysics();
+void CheckExplorerDrop();
+void CheckExplorerOrbit();
+void CheckWormholeTransit();
+void CheckVehiclePhysics();
+void CheckSuitRagdoll();
 void CheckModelPhysics();
 void CheckSurfaceCollision();
 void CheckCityCollision();
@@ -352,6 +596,11 @@ int main()
 #endif
     try {
     CheckExplorerFlight();
+    CheckExplorerDrop();
+    CheckExplorerOrbit();
+    CheckWormholeTransit();
+    CheckVehiclePhysics();
+    CheckSuitRagdoll();
     CheckSystemFlight();
     CheckFlightModels(true);
     CheckFlightModels(false);
@@ -443,6 +692,7 @@ int main()
     }
     StarSystem solar;
     solar.LoadSolarSystem();
+    CheckLiveApproach(solar);
     {
         const auto earth=solar.Position(2,0);
         const auto outward=glm::normalize(earth);
@@ -733,6 +983,42 @@ int main()
     Require(Universe::StarPosition(37)!=Universe::StarPosition(37,619),"World seed did not change stars");
     Require(std::abs(CameraZoom::Magnification(45,CameraZoom::MinimumFieldOfView(45))-20)<1e-5,"Zoom did not reach 20x");
     Require(std::abs(CameraZoom::MagnitudeLimit(7,20)-13.50515f)<.001 && CameraZoom::MagnitudeLimit(7,1)==7 && CameraZoom::MagnitudeLimit(29,20)==30,"Zoom magnitude boost/clamp failed");
+    // Compare the actual triangles underfoot, including diagonal orientation,
+    // as the patch follows the eye in both directions on the sphere.
+    for(bool cliff:{false,true}){
+        constexpr double radius=6371000.;
+        PlanetTerrain::SurfaceGrid grid;
+        grid.Track(glm::normalize(glm::dvec3(.01,.9999,.001)),radius);
+        const auto start=grid.anchor,x=grid.right,y=glm::cross(start,x);
+        const auto mesh=PlanetTerrain::SurfaceLodVertices(radius,cliff);
+        const auto track=[&](double east,double north){
+            grid.Track(start+(east*x+north*y)/radius,radius);
+        };
+        const auto triangles=[&](){
+            std::set<std::array<float,6>> cells;
+            for(size_t i=0;i<mesh.size();i+=3){
+                const auto a=mesh[i]+glm::vec2(grid.offset);
+                if(glm::length(a-glm::vec2(6,-6))>9)continue;
+                const auto b=mesh[i+1]+glm::vec2(grid.offset);
+                const auto c=mesh[i+2]+glm::vec2(grid.offset);
+                cells.insert({a.x,a.y,b.x,b.y,c.x,c.y});
+            }
+            return cells;
+        };
+        const auto before=triangles();
+        track(7,-7);
+        Require(grid.offset==glm::dvec2(0),"Sub-cell camera motion shifted the terrain grid");
+        track(8,-8);
+        Require(grid.offset==glm::dvec2(12.5,-12.5) && !before.empty() && before==triangles(),
+                "Nearby terrain changed geometry after translating the detail rings");
+        track(6,-6);
+        Require(grid.offset==glm::dvec2(12.5,-12.5),"Boundary jitter toggled the terrain LOD");
+        track(0,0);
+        Require(grid.offset==glm::dvec2(0) && grid.anchor==start && before==triangles(),"Terrain return path shifted");
+        track(812.5,0);
+        Require(glm::distance(grid.anchor,glm::normalize(start+812.5*x/radius))*radius<.001 &&
+                glm::dot(x,grid.right)>.9999 && glm::length(grid.offset)==0,"Grid rebase drifted");
+    }
     const auto lod=PlanetTerrain::SurfaceLodVertices(6371000);
     Require(lod.size()<200000 && lod.size()>30000,"Surface LOD memory budget incorrect");
     double nearMaxEdge=0,farMaxEdge=0;

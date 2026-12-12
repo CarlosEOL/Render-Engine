@@ -8,18 +8,130 @@ The three columns show side, overhead and three-quarter studio renders of the pr
 ![Turtle and reef fish](models/Marine.png)
 ![Shark and dolphin](models/Ocean.png)
 
+## Astronaut
+
+![Astronaut from the side, overhead and in studio lighting with a life-support pack, helmet and seated pose](models/Eva.png)
+
+The suit uses 12 rigid joints. Its pressure folds taper into ribbed elbow and knee seals. The helmet, harness, backpack, glove fingers and boot tread have their own geometry. A tiled normal map supplies the finer fabric weave. The near mesh uses 67.8% fewer triangles than the previous suit, and the distant mesh uses 64.0% fewer.
+
+## Fleet catalog
+
+![Side, top and studio renders of the seven spacecraft by manufacturer](models/Fleet.png)
+
+Press **Tab** and type a model, maker, role or tag. **Left / Right** changes manufacturer, **Page Up / Page Down** narrows the class, and **Delete** resets the filters. Use **Up / Down** to choose and **Enter** to deploy.
+
+| Manufacturer | Class | Models |
+| --- | --- | --- |
+| Halcyon Dynamics | Exploration and fighter | [Explorer](models/Explorer.png), [Vesper](models/Vesper.png) |
+| Keelworks | Cargo | [Wayfarer](models/Wayfarer.png) |
+| Solenne | Luxury | [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png) |
+| Strata Works | Mining | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png) |
+
+### Flight sticks
+
+All seven spacecraft have articulated cockpit controls. Press **V** from the pilot seat for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
+
+![Analogue controls, holographic controls, hangar and lift](models/FlightDeck.png)
+
+### Explorer passengers and Wayfarer cargo
+
+![Four Explorer seats and Wayfarer cargo ramp and deck](models/CabinAndCargo.png)
+
+Walk down Explorer's aisle, face either of the two seats on each side, then press **E** to sit. Press **V** to change view and **E** to stand. The host reserves each seat for one passenger. The pilot can keep flying.
+
+![Wayfarer in profile, plan and three-quarter view with rear gate open](models/Wayfarer.png)
+
+Land Wayfarer on level ground. From the pilot seat, **I** lowers or raises the loading ramp. Drive a vehicle up the ramp or taxi a grounded ship near the carrier using **W / S** to roll, **A / D** to turn and **Q / E** to slide. Move fully onto the 40 × 48 m deck. Keep the hinge clear and close both ramps before takeoff. Land, lower the loading ramp and reverse to unload.
+
+### Wayfarer observation deck
+
+Hold **Y** to stand up from the helm. Walk aft to the lit chevrons in the lower cabin and press **E** to ride the lift. The upper deck has four forward-facing seats, a panoramic lounge, a galley and two private sleeping cabins. Walk to the front of a seat and press **E** to sit or stand. Use **E** on the lift pad to return to the flight deck.
+
+![Wayfarer panoramic lounge, bedroom, galley and seat view with an illustrative orbital backdrop](models/WayfarerLiving.png)
+
+### Solenne living quarters
+
+![Walkable Solenne interiors](models/Solenne.png)
+
+Aurelia pairs ivory and teal upholstery with brass inlays, a backlit island panorama and a marble tea bar. Nocturne pairs plum upholstery and dark wood with copper trim, an eclipse relief and an espresso bar. [Compare the lounges and wall art](models/SolenneArt.png).
+
+Both salons have a central skylight, pendant lighting, a [screened berth and fitted galley](models/SolenneDetails.png). Walk through the center aisle to reach the helm. The furnishings and bar equipment are decorative.
+
+### Strata Works mining
+
+Power up with **U** if needed. At 30 km altitude or above, press **I** to survey a nearby cluster. Aim at a rock within 160 m and hold **J** or the captured left mouse button. The display tracks iron, nickel and water ice. Prospector extracts 50 kg/s into a 2,000 kg hold. Borealis extracts 100 kg/s into a 12,000 kg hold.
+
+Each player surveys a local asteroid cluster. Resurveying the same nearby cluster preserves depletion. The mineral manifest travels with the ship in multiplayer. The game has no ore unloading or trading yet.
+
+## Vesper fighter
+
+![Vesper fighter in profile, overhead, studio and dual laser views](models/Vesper.png)
+
+Near a solid planet or moon, press **Tab**, search for **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take the pilot seat and press **U** if the ship is powered down.
+
+Hold **J** or the **left mouse button** with the cursor captured to fire paired pulses. The sight follows the ship's forward direction in cockpit and chase views. Cyan means clear, yellow means a ship is lined up and orange confirms a hit. In solo flight, choose **Practice ship** from the Tab catalog to place a stationary Explorer ahead. Select it again to reset the exercise.
+
+Each paired pulse counts as one hit and removes 12.5 percentage points of hull health. A pristine ship loses power after six hits and is destroyed after eight. Multiplayer uses host-confirmed damage. Update the host and all clients together.
+
+## Surface vehicles
+
+On foot, face a clear, fairly level patch of dry ground and press **M** to deploy a vehicle about seven metres ahead. Press **M** again to cycle through models or **Shift+M** to pack up. **Tab** opens the searchable catalog. Approach the deployed vehicle and press **E** to drive. Use **WASD** to steer and move, **Space** to brake and **E** to leave the vehicle.
+
+![Meridian expedition rover and Pioneer survey rover](models/Rovers.png)
+![Kestrel trail bike and Flux speeder](models/Bikes.png)
+![Atlas cargo crawler and Scout sampling robot](models/Utility.png)
+
+Each vehicle has two meshes. The close view shows individual tyre treads, fittings and instruments. At a distance the renderer switches to a lighter mesh based on projected size. The astronaut and chase camera use the same collision geometry across both levels of detail. Freecam can pass through the models.
+
+## Explorer
+
+![Explorer side, top, forward quarter and passenger seating](models/Explorer.png)
+
+![Explorer cabin from the ramp, airlock from the helm and instrument panel](models/Cabin.png)
+
+The cabin has 2.65 m from deck to ceiling. The side seats leave a central aisle leading to the flight consoles. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the helm.
+
+The Explorer has two main engines, four lift jets, two braking jets and eight manoeuvring jets. The flight controller drives each group from the applied thrust vector. The exhaust expands in thin air and forms a tighter column in dense air. The bright exhaust is a visual effect. The flight simulation computes acceleration separately.
+
+![Explorer hatch closed, half open and fully open, plus the four lift jets](models/ExplorerSystems.png)
+
+Two leaves on each side of the hatch slide into separate tracks behind the fixed keypad housings. Run `--explorer-check <directory>` for the studio views, hatch travel, animated exhaust, braking and cutoff. The simulation checks cover the full door sweep and probe the centre and rim of each nozzle at both detail levels.
+
 ## Rendering
 
 | Mesh | Near triangles | Far triangles |
 | --- | ---: | ---: |
-| Astronaut | 115,832 | 5,008 |
-| Explorer | 11,542 | 2,218 |
+| Astronaut | 37,240 | 1,804 |
+| Explorer | 35,642 | 2,942 |
+| Vesper | 25,312 | 3,224 |
+| Wayfarer | 94,728 | 11,726 |
+| Aurelia | 58,076 | 4,016 |
+| Nocturne | 61,196 | 4,128 |
+| Prospector | 34,086 | 4,654 |
+| Borealis | 44,822 | 6,978 |
 | Endurance | 12,868 | 784 |
 | Shark | 10,277 | 1,258 |
 | Dolphin | 9,764 | 1,208 |
 | Turtle | 10,414 | 1,030 |
 
-The meshes change detail with viewing distance or projected size. Those triangle counts describe geometry per mesh. Frame time also depends on lighting, screen coverage and the rest of the scene.
+The meshes change detail with viewing distance or projected size. The counts describe each base mesh. A shared set of flight controls adds 6,604 triangles within 12 m of the helm. The moving lift platform draws separately. Frame time also depends on lighting, screen coverage and the rest of the scene.
+
+## Physically based materials
+
+![Explorer photographed from the same position under two light directions, plus the engines and cabin](models/MaterialLight.png)
+
+OpenGL and DX12 use the same [surface shader](../src/SurfaceMaterial.h). It combines a GGX distribution, height-correlated Smith visibility and Schlick Fresnel. A rough surface spreads the highlight over more viewing angles. Bare metal tints the highlight and has no diffuse component. Paint, fabric and exposed alloy have separate finishes, even when they share a mesh.
+
+The shader expects linear base color, perceptual roughness, metalness and dielectric reflectance at normal incidence. The engine's light intensities already include the Lambert normalization. Emissive displays, lamps and engine cores add radiance independently. The Moon retains its particulate scattering model. Clouds, stars and the accretion disk use their own scattering or emission models.
+
+![Visor, dry ground, grassland, hardware ray-traced rain puddles, city streets and submerged plants](models/WorldMaterials.png)
+
+- Dry regolith and boulders have broad highlights. The reflection pass skips dry terrain. Rain changes the soil finish, with a separate water film on level patches. Grass suppresses puddle formation.
+- Plant shading includes light transmitted through leaves, snow coverage, wetness and ambient occlusion. Aquatic surfaces use lower index contrast under water.
+- DX12 uses the shaded raster pixel when a secondary ray hits a visible surface. For offscreen hits, it estimates the finish from a representative color, roughness and metalness per draw. Rough materials attenuate sharp reflections.
+- The model viewer reads color and scalar factors from OBJ material libraries and FBX materials. For legacy shininess it estimates the corresponding roughness. Use a leading zero for fractional values in MTL files, such as `Pr 0.35`. External texture maps are not imported.
+
+Run `tests\RunSurfaceMaterialChecks.cmd` for numerical checks on a floating-point target before tone mapping. The `--explorer-check` captures include a fixed viewpoint under two light directions. The `--precipitation-check` captures compare wet ground with reflections disabled and enabled. On supported DX12 hardware they also exercise ray-traced puddles.
 
 ## Ambient occlusion
 
@@ -78,7 +190,11 @@ In the object finder, search **SF** or **San Francisco** and choose **Go**. Sepa
 
 The exterior model uses real-world metres on the Earth sphere. It combines [DataSF building surveys, streets, elevation contours and shoreline](../assets/sf/CREDITS.md) with regional terrain around the bay. The city streams 256-metre tiles. Nearby buildings use the surveyed outer perimeter, distant buildings use oriented boxes, and landmark towers retain their custom silhouettes. Facades, street widths, bridge approaches and some heights are approximate. The model does not include interiors or the Yerba Buena tunnel.
 
-Run `--city-check <directory>` to exercise both New York and San Francisco, including landmark navigation, local relief, bridge water masks, distant rendering and astronaut movement on the Golden Gate Bridge.
+![Walking into the ocean, swimming and diving at Sea Cliff](models/SeaCliff.png)
+
+At Sea Cliff, the same elevation data drives the rendered seabed and the astronaut's footing. The shallow shelf uses a modelled slope that blends into regional bathymetry. Near the camera the terrain grid stays anchored to the planet as the camera moves.
+
+Run `--city-check <directory>` to exercise both New York and San Francisco, including landmark navigation, local relief, bridge water masks, distant rendering, astronaut movement on the Golden Gate Bridge and the transition from walking to swimming and diving at Sea Cliff.
 
 ## Interaction
 

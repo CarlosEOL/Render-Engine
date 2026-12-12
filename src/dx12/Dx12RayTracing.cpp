@@ -58,8 +58,9 @@ struct GpuMaterial {
     float unitScale;
     unsigned kind;
     float diffusionMetres;
+    float roughness, metallic;
 };
-static_assert(sizeof(GpuMaterial) == 32);
+static_assert(sizeof(GpuMaterial) == 40);
 
 struct GpuView {
     glm::mat4 projection, inverseProjection;
@@ -203,7 +204,8 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
         const std::array<float, 12> matrix{scale,0,0,translation.x, 0,scale,0,translation.y, 0,0,scale,translation.z};
         std::memcpy(transform + i * 12, matrix.data(), sizeof(matrix));
         const auto kind = static_cast<unsigned>(g.material.kind);
-        material[i] = {g.material.color, g.material.reflectivity, g.firstVertex, scale, kind,g.material.diffusionMetres};
+        material[i] = {g.material.color,g.material.reflectivity,g.firstVertex,scale,kind,
+            g.material.diffusionMetres,g.material.roughness,g.material.metallic};
         ++tracedKinds[kind];
         auto& geo = triangles[i];
         geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
@@ -333,7 +335,9 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     commands->SetComputeRoot32BitConstant(5, 0, 0);
     commands->Dispatch((viewport.z+7)/8, (viewport.w+7)/8, 1);
     if(packIce)++packIcePasses;
-    if(reflections){
+    // Dry terrain shares the reconstruction pass even with mirrors disabled.
+    const bool groundLighting=!submerged && tracedKinds[static_cast<unsigned>(RayKind::Surface)]!=0;
+    if(reflections || groundLighting){
         D3D12_RESOURCE_BARRIER ready[3]{};
         ID3D12Resource* produced[] = {output,samples,guides};
         for (unsigned i=0;i<3;++i) {
