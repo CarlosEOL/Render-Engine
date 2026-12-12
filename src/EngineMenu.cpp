@@ -1,0 +1,278 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <stdexcept>
+#include "UiTheme.h"
+#include "EngineMenu.h"
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cmath>
+
+void EngineMenu::Check(int id,bool on){
+    for(auto& page:pages)for(auto& item:page.items)
+        if(item.id==id && item.checked!=on){item.checked=on;dirty=true;}
+}
+void EngineMenu::Radio(int begin,int end,int selected){
+    for(auto& page:pages)for(auto& item:page.items)
+        if(item.id>=begin && item.id<=end && item.checked!=(item.id==selected)){
+            item.checked=item.id==selected;dirty=true;
+        }
+}
+void EngineMenu::Enable(int id,bool on){
+    for(auto& page:pages)for(auto& item:page.items)
+        if(item.id==id && item.enabled!=on){item.enabled=on;dirty=true;}
+}
+bool EngineMenu::Checked(int id)const{
+    for(const auto& page:pages)for(const auto& item:page.items)if(item.id==id)return item.checked;
+    return false;
+}
+bool EngineMenu::Enabled(int id)const{
+    for(const auto& page:pages)for(const auto& item:page.items)if(item.id==id)return item.enabled;
+    return false;
+}
+void EngineMenu::Reset(){
+    Select(-1);hot=px=py=-1;slide=linger=0;show=keyboard=false;
+}
+void EngineMenu::Resize(int w,int h,int scale){
+    if(w==width && h==height && dpi==scale)return;
+    width=w;height=h;dpi=scale;
+    bar=MulDiv(40,dpi,96);row=MulDiv(29,dpi,96);
+    span=std::min(width,MulDiv(666,dpi,96));
+    panel=std::min(width,MulDiv(398,dpi,96));
+    first=0;hover=-1;dirty=true;
+}
+int EngineMenu::Top()const{return int(std::round((slide*slide*(3-2*slide)-1)*bar));}
+int EngineMenu::TabX(int i)const{return (width-span)/2+span*i/std::max(1,int(root.items.size()));}
+int EngineMenu::PanelX()const{return std::clamp(TabX(tab),0,width-panel);}
+int EngineMenu::Capacity()const{return std::max(1,(height-bar-8)/std::max(1,row));}
+int EngineMenu::Count()const{
+    if(!Open())return 0;
+    const auto* parent=path.empty()?&root.items[tab]:path.back();
+    return int(parent->sub->items.size())+int(!path.empty());
+}
+const EngineMenu::Item* EngineMenu::Entry(int i)const{
+    if(i<0 || i>=Count())return nullptr;
+    if(path.empty())return &root.items[tab].sub->items[i];
+    return i==0?nullptr:&path.back()->sub->items[i-1];
+}
+void EngineMenu::Select(int index){
+    tab=index;first=0;hover=-1;path.clear();dirty=true;
+}
+void EngineMenu::Move(int x,int y){
+    if(x==px && y==py)return;
+    px=x;py=y;keyboard=false;
+    const bool inside=x>=0 && x<width && y>=0 && y<height;
+    if(inside && y<=std::max(3,bar/7))show=true;
+    const bool onBar=inside && show && y<bar;
+    int next=-1;
+    if(onBar)for(int i=0;i<int(root.items.size());++i)
+        if(x>=TabX(i) && x<TabX(i+1))next=i;
+    if(next!=hot){hot=next;dirty=true;}
+    if(Open() && hot>=0 && hot!=tab)Select(hot);
+    const int offset=y-Top()-bar;
+    const bool onPanel=inside && Open() && x>=PanelX() && x<PanelX()+panel &&
+        offset>=0 && offset<row*std::min(Count(),Capacity());
+    const int item=onPanel?first+offset/row:-1;
+    if(item!=hover){hover=item;dirty=true;}
+    linger=onBar || onPanel?0.f:.32f;
+}
+void EngineMenu::Advance(float seconds){
+    if(linger>0 && !keyboard && (linger-=seconds)<=0){
+        Select(-1);show=false;
+    }
+    slide=std::clamp(slide+(show?1.f:-1.f)*seconds/.18f,0.f,1.f);
+}
+void EngineMenu::Activate(int& command){
+    if(hover==0 && !path.empty())path.pop_back();
+    else{
+        const auto* item=Entry(hover);
+        if(!item || !item->enabled)return;
+        if(item->sub)path.push_back(item);
+        else{command=item->id;Select(-1);show=false;keyboard=false;return;}
+    }
+    hover=-1;first=0;dirty=true;
+}
+bool EngineMenu::Click(int& command){
+    if(!show)return false;
+    if(hot>=0){Select(tab==hot?-1:hot);slide=1;return true;}
+    if(!Open())return py>=0 && py<bar;
+    if(hover>=0)Activate(command);
+    else{Select(-1);show=false;}
+    return true;
+}
+bool EngineMenu::Scroll(double amount){
+    if(!Open())return show && py>=0 && py<bar;
+    first=std::clamp(first+(amount>0?-3:3),0,std::max(0,Count()-Capacity()));
+    const int x=px;px=-1;dirty=true;Move(x,py);return true;
+}
+bool EngineMenu::Key(int key,int& command){
+    if(!Open())return false;
+    keyboard=true;
+    const int n=int(root.items.size());
+    switch(key){
+    case GLFW_KEY_ESCAPE:Reset();break;
+    case GLFW_KEY_LEFT:case GLFW_KEY_RIGHT:
+        if(key==GLFW_KEY_LEFT && !path.empty()){hover=0;Activate(command);}
+        else if(key==GLFW_KEY_RIGHT && Entry(hover) && Entry(hover)->sub)Activate(command);
+        else{hot=(tab+(key==GLFW_KEY_LEFT?n-1:1))%n;Select(hot);}
+        break;
+    case GLFW_KEY_DOWN:case GLFW_KEY_UP:
+        if(key==GLFW_KEY_DOWN && hover<0 && !path.empty())hover=0;
+        for(int i=0;i<Count();++i){
+            hover=key==GLFW_KEY_DOWN?(hover+1)%Count():(hover<=0?Count()-1:hover-1);
+            if(!Entry(hover) || Entry(hover)->enabled)break;
+        }
+        first=std::clamp(first,std::max(0,hover-Capacity()+1),hover);
+        dirty=true;break;
+    case GLFW_KEY_ENTER:case GLFW_KEY_KP_ENTER:Activate(command);break;
+    default:Reset();return false;
+    }
+    return true;
+}
+
+// Paint the engine's top layer in one pass, above the scene and every
+// native panel. The same compositor is used by hidden interface checks.
+void EngineMenu::Composite(void* target){
+    if(!Visible() || width<=0 || !target)return;
+    auto hwnd=static_cast<HWND>(owner);
+    const int rows=std::min(Count(),Capacity());
+    const int h=bar+rows*row;
+    auto output=static_cast<HDC>(target);
+    HDC dc=CreateCompatibleDC(output);
+    const auto bitmap=CreateCompatibleBitmap(output,width,h);
+    if(!bitmap){DeleteDC(dc);return;}
+    const auto old=SelectObject(dc,bitmap);
+    const int left=Open()?PanelX():0;
+    using namespace UiTheme;
+    constexpr auto center=DT_SINGLELINE|DT_VCENTER|DT_CENTER;
+    Fill(dc,{0,0,width,h},Background);
+    Fill(dc,{0,bar-1,width,bar},Border);
+    for(int i=0;i<int(root.items.size());++i){
+        RECT box{TabX(i),0,TabX(i+1),bar};
+        if(i==hot || i==tab){
+            Fill(dc,box,Raised);
+            Fill(dc,{box.left,bar-3,box.right,bar},Accent);
+        }
+        TextAt(dc,hwnd,root.items[i].text,box,span/float(root.items.size())<Px(hwnd,96)?11:13,
+            i==tab || i==hot?Accent:Text,FW_SEMIBOLD,center);
+    }
+    if(rows)Fill(dc,{left,bar,left+panel,h},Panel);
+    for(int i=0;i<rows;++i){
+        const int index=first+i,y=bar+i*row;
+        const auto* item=Entry(index);
+        const bool active=index==hover && (!item || item->enabled);
+        RECT box{left,y,left+panel,y+row};
+        if(active)Fill(dc,box,Raised);
+        if(item && item->text.empty()){
+            Fill(dc,{left+row,y+row/2,left+panel-row,y+row/2+1},Border);
+            continue;
+        }
+        const auto color=!item?Accent:!item->enabled?Muted:active?Accent:Text;
+        if(item && item->checked)TextAt(dc,hwnd,L"\u2713",{left,y,left+row,y+row},15,Accent,FW_BOLD,center);
+        if(item && item->sub)TextAt(dc,hwnd,L"\u203A",{left+panel-row,y,left+panel,y+row},19,Accent,FW_NORMAL,center);
+        InflateRect(&box,-row,0);
+        TextAt(dc,hwnd,item?item->text:L"\u2039  "+path.back()->text,box,13,color,FW_NORMAL,
+            DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+    }
+    if(rows<Count()){
+        const int x=left+panel-4;
+        Fill(dc,{x,bar+first*rows*row/Count(),x+3,bar+(first+rows)*rows*row/Count()},Accent);
+    }
+    BitBlt(output,0,Top(),width,bar,dc,0,0,SRCCOPY);
+    if(rows)BitBlt(output,left,Top()+bar,panel,rows*row,dc,left,bar,SRCCOPY);
+    SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);
+}
+
+void EngineMenu::Create(void* parent){
+    owner=parent;
+    WNDCLASSW cls{};
+    cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=L"RenderEngineMenuLayer";
+    cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    cls.lpfnWndProc=+[](HWND window,UINT message,WPARAM w,LPARAM l)->LRESULT{
+        auto* menu=reinterpret_cast<EngineMenu*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if(message==WM_NCCREATE){
+            menu=static_cast<EngineMenu*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(menu));
+        }
+        if(!menu)return DefWindowProcW(window,message,w,l);
+        const auto host=static_cast<HWND>(menu->owner);
+        switch(message){
+        case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+        case WM_ERASEBKGND:return 1;
+        case WM_PAINT:{
+            PAINTSTRUCT paint{};
+            const auto dc=BeginPaint(window,&paint);
+            menu->Composite(dc);
+            EndPaint(window,&paint);return 0;
+        }
+        case WM_MOUSEMOVE:case WM_LBUTTONDOWN:{
+            POINT p{};GetCursorPos(&p);ScreenToClient(host,&p);
+            menu->Move(p.x,p.y);
+            if(message==WM_LBUTTONDOWN){
+                SetFocus(host);
+                int command=0;
+                menu->Click(command);
+                if(command)PostMessageW(host,WM_COMMAND,command,0);
+            }
+            return 0;
+        }
+        case WM_RBUTTONDOWN:menu->Reset();return 0;
+        case WM_MOUSEWHEEL:menu->Scroll(GET_WHEEL_DELTA_WPARAM(w));return 0;
+        }
+        return DefWindowProcW(window,message,w,l);
+    };
+    if(!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
+        throw std::runtime_error("Cannot register the engine menu layer");
+    // An owned, non-activating surface can cover sibling dialogs without
+    // becoming system-wide topmost or entering the Windows menu loop.
+    layer=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,cls.lpszClassName,L"Render Engine controls",
+        WS_POPUP,0,0,0,0,static_cast<HWND>(parent),nullptr,cls.hInstance,this);
+    if(!layer)throw std::runtime_error("Cannot create the engine menu layer");
+}
+void EngineMenu::Update(float seconds,bool allowed){
+    const auto host=static_cast<HWND>(owner),surface=static_cast<HWND>(layer);
+    if(!surface)return;
+    if(!allowed && !show && !Visible() && !shown)return;
+    const auto active=GetForegroundWindow();
+    if(!allowed || !IsWindowVisible(host) || IsIconic(host) || GetAncestor(active,GA_ROOTOWNER)!=host){
+        if(show || Visible())Reset();
+    }else{
+        RECT bounds{};GetClientRect(host,&bounds);
+        Resize(bounds.right,bounds.bottom,GetDpiForWindow(host));
+        POINT p{};GetCursorPos(&p);ScreenToClient(host,&p);
+        Move(p.x,p.y);
+        Advance(seconds);
+    }
+    if(!Visible() || width<=0 || height<=0){
+        if(shown)ShowWindow(surface,SW_HIDE);
+        shown=false;
+        return;
+    }
+    POINT origin{};ClientToScreen(host,&origin);
+    const int rows=std::min(Count(),Capacity());
+    const int bottom=bar+Top();
+    if(bottom<1)return;
+    const bool moved=lastTop!=origin.y || lastLeft!=origin.x;
+    const bool animating=slide<1 || show!=shown;
+    RECT previous{};GetWindowRect(surface,&previous);
+    const bool reshape=!shown || dirty || previous.bottom-origin.y!=bottom+rows*row;
+    if(reshape || moved || animating || active!=host){
+        if(reshape){
+            HRGN region=CreateRectRgn(0,0,width,bottom);
+            if(rows){
+                auto list=CreateRectRgn(PanelX(),bottom,PanelX()+panel,bottom+rows*row);
+                CombineRgn(region,region,list,RGN_OR);DeleteObject(list);
+            }
+            if(!SetWindowRgn(surface,region,FALSE))DeleteObject(region);
+        }
+        SetWindowPos(surface,HWND_TOP,origin.x,origin.y,width,bottom+rows*row,
+                     SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        if(reshape || animating)InvalidateRect(surface,nullptr,FALSE);
+        shown=true;dirty=false;lastTop=origin.y;lastLeft=origin.x;
+    }
+}
+void EngineMenu::Release(){
+    if(layer)DestroyWindow(static_cast<HWND>(layer));
+    layer=owner=nullptr;
+}

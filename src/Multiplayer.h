@@ -2,6 +2,7 @@
 #include "SuitPhysics.h"
 #include "Wildlife.h"
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -9,6 +10,10 @@
 namespace Multiplayer {
 constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
+struct Forward {
+    unsigned short local,external;
+    bool operator==(const Forward&)const=default;
+};
 struct Pose {
     glm::dvec3 position{}; // AU in a system, or in the body's rotating frame
     glm::mat3 axes{1};
@@ -35,7 +40,15 @@ public:
     ~Session();
     bool Start(int argc,char** argv);
     bool Host(unsigned short port=DefaultPort,bool dedicated=false,bool loopbackOnly=false);
-    bool Join(const std::string& ip,unsigned short port=DefaultPort);
+    // An explicit port in the pasted IPv4:port takes precedence over fallbackPort.
+    bool Join(const std::string& address,unsigned short fallbackPort=DefaultPort);
+    bool DirectHost() const;
+    std::vector<std::string> LocalAddresses() const;
+    // Read existing local gateway mappings without blocking the simulation.
+    std::future<std::vector<Forward>> FindForwards() const;
+    bool UseForward(Forward rule);
+    // Blocking HTTPS lookup. Call only on request, off the simulation thread.
+    static std::string PublicAddress(unsigned short port);
     bool Steam(unsigned long long host=0);
     bool Invite();
     void Leave();

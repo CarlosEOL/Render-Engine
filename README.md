@@ -4,6 +4,18 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 [Play as an astronaut](#playable-astronaut) · [Fly an explorer ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
 
+## Render gallery
+
+| Gargantua | Sagittarius A* |
+| :---: | :---: |
+| [![Light from the accretion disk bends above and below Gargantua's shadow](assets/screenshots/gargantua-cinematic-hdr.png)](assets/screenshots/gargantua-cinematic-hdr.png) | [![Blue light from hot gas surrounds the shadow of Sagittarius A*](assets/screenshots/sgr-a-hot-flow-auto.png)](assets/screenshots/sgr-a-hot-flow-auto.png) |
+| **Ocean coastlines** | **San Francisco by day and night** |
+| [![Surf along a beach and the cliffs of San Francisco, Seven Sisters and the Faroe Islands](docs/models/Coastlines.png)](docs/models/Coastlines.png) | [![The Financial District, the Golden Gate Bridge and the city seen from above](docs/models/SanFrancisco.png)](docs/models/SanFrancisco.png) |
+| **On foot, underwater and in orbit** | **DX12 lighting comparison** |
+| [![An astronaut walking on Mars, approaching the Explorer, diving on Earth and boarding Endurance](docs/models/Astronaut.png)](docs/models/Astronaut.png) | [![Ambient occlusion on the astronaut and Explorer with screen-space shading on the left and hardware ray tracing on the right](docs/models/AmbientOcclusion.png)](docs/models/AmbientOcclusion.png) |
+
+Open any capture at full size. In the DX12 comparison, look at the shadows under the astronaut's boots and the Explorer's hull. [Compare reflections on wet ground](docs/models/Materials.png) or [explore the San Francisco waterfront](docs/models/SFWaterfront.png).
+
 ## Documentation
 
 | Topic | Guides |
@@ -130,10 +142,10 @@ Use the same build on each computer. A **player host** can play with up to seven
 
 ### Host or join from the menu
 
-1. Open **Planetorium** on each computer. On the host, choose **Multiplayer → Host LAN / direct IP**. The clock starts automatically when the first guest connects.
-2. On the host, run `ipconfig` in PowerShell and find the IPv4 address of the active Wi-Fi or Ethernet connection.
-3. On each guest computer, copy just that address (for example, `192.168.1.10`) and choose **Multiplayer → Join IP address from clipboard**. The window title changes from **Connecting...** to **Online** when connected.
-4. Press **Ctrl+J** to meet the next explorer. Choose **Multiplayer → Disconnect** to leave. Disconnecting the host ends the session.
+1. Open **Planetorium** on each computer. Choose **Multiplayer → Host LAN / direct IP** on the host. Reopen the panel with **Multiplayer → Server controls → Server addresses**.
+2. For LAN or shared VPN play, copy the matching local address. For another network, wait for the [router check](docs/SERVER_SETUP.md#share-an-internet-address), select **Find IP**, then **Copy**. Share the full `IPv4:port` privately.
+3. Guests choose **Multiplayer → Join by IP**, paste the address and press **Enter**. **Join IP address from clipboard** also accepts `IPv4:port`. The title changes from **Connecting...** to **Online** when connected.
+4. Press **Ctrl+J** to meet the next explorer. Guests can leave with **Multiplayer → Disconnect**. The host can end the session with **Multiplayer → Server controls → Stop server**.
 
 ### Start a server from PowerShell
 
@@ -154,13 +166,13 @@ Run the command for your role from the repository root. These examples use OpenG
 **Join either host** from another computer. Replace the example with the host's IPv4 address. To play on the dedicated server's computer, open a second terminal and use `127.0.0.1`.
 
 ```powershell
-.\build\current\bin\Render-Engine.exe --join 192.168.1.10
+.\build\current\bin\Render-Engine.exe --join 192.168.1.10:27840
 ```
 
 Use direct IP only on trusted networks. It provides no account authentication or encryption.
 
 - **Stuck on Connecting...** — Check the address, available player slots and the host firewall. Allow **UDP 27840** for game updates and **TCP 27840** for chat. If movement works but chat does not, check TCP.
-- **Port already in use** — Append `--port 27841` to the host or server command and every join command. The menu always uses 27840.
+- **Port already in use** - Append `--port 27841` to the host or server command and share the updated address. A bare IPv4 address defaults to 27840 unless the guest specifies `--port`.
 - **Test locally** — Run `.\build\current\bin\Render-Engine.exe --multiplayer-check` to check both hosting modes with two local clients.
 
 ### Meet players and chat
@@ -205,7 +217,7 @@ The **Saturn Kerr Wormhole** is a fictional rotating throat orbiting Saturn. Fin
 
 ![Theoretical Saturn Kerr-like wormhole, native engine capture](assets/screenshots/saturn-kerr-wormhole.png)
 
-**F3** finds named stars, planets, moons, spacecraft, representative asteroids, galaxies, black holes and nebulae. A single click selects; **Go to** travels. **Shift+F3** searches nearby systems within a radius in light-years. **F1** browses the modeled parent/satellite hierarchy; **Back** ascends. Existing F4 side browsers remain available.
+**F3** finds named stars, planets, moons, spacecraft, representative asteroids, galaxies, black holes and nebulae. A single click selects; **Go to** travels. **Shift+F3** searches for nearby systems in the background. Enter a radius in light-years and select **Search** to replace a pending request. **F1** browses the modeled parent/satellite hierarchy; **Back** ascends. Existing F4 side browsers remain available.
 
 Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Orion / M42**, **Helix**, **Crab**, or **Veil** using the finder. TON 618's disk/outflow is an original reference-inspired illustration; its uncertain mass and cosmological distance assumptions are documented. Earth clouds blend from a distant shell to a local volume. Stellar corona PNGs supplement the existing prominences, including eclipses.
 
@@ -220,6 +232,8 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 
 ## Controls
 
+Move the free cursor to the top edge of the viewport to reveal the menu in windowed or fullscreen mode. Press **Esc** to release mouse look. Click a tab, then use the mouse or arrow keys and **Enter**. Scroll longer menus with the wheel. Move away to hide the bar.
+
 **F11** toggles fullscreen. Press it again to restore the previous window size and position.
 
 **F5 / View > Object editor** opens a compact, modeless editor for the selected object. Select Gargantua to adjust signed spin with a live slider, a numeric value, ±0.01 buttons or Reset. Numeric edits apply with Enter/Apply; slider arrows change spin by 0.0001. The supported range is -0.98…+0.98. Horizon and disk-inner-orbit distances update alongside it. Other object types are read-only. Editing does not move the camera or restart the simulation.
@@ -232,7 +246,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **Navigation > Endurance exterior** moves close to the ring-shaped spacecraft and follows it. **B** starts its prograde booster manually. **Ctrl+R** restores the initial transfer, onboard clock, docked Rangers and fuel at the current playback time.
 - **F8** cycles Endurance interior, Ranger 1 interior, Ranger 2 interior and free flight. These views also have entries under **Navigation**. Mouse-look stays upright within the cabin. **Shift+L** can face a planet from the seat. Object-follow, rotation-follow, free-flight translation and roll are disabled while seated. **Home** leaves the cockpit for the overview. Interiors are original simplified geometry with open windows and instrument panels, not film-accurate scanned models.
 - **Home view** or **Home** returns to a scene overview and exits planet-follow mode.
-- **Right mouse button** toggles mouse-look capture. Hold **Shift + right mouse button** and move the mouse forward or backward to zoom up to **20x**; **middle mouse button** resets zoom. Zoom increases the effective magnitude limit (base 7.00 becomes 13.51 at 20x), revealing fainter stars; reset restores the manual base. A compact readout near the top shows zoom, field of view and magnitude for one second. **Esc** releases the cursor for the clickable Windows controls. Changing window focus also releases it.
+- **Right mouse button** toggles mouse-look capture. Hold **Shift + right mouse button** and move the mouse forward or backward to zoom up to **20x**; **middle mouse button** resets zoom. Zoom increases the effective magnitude limit (base 7.00 becomes 13.51 at 20x), revealing fainter stars; reset restores the manual base. A compact readout near the top shows zoom, field of view and magnitude for one second. **Esc** releases the cursor for the on-screen controls. Changing window focus also releases it.
 - **WASD** moves forward, backward, and sideways. **Q / E** rolls the free-flight camera left/right; **R / F** moves up/down along its local up axis. **Left Shift** gives a temporary 5× speed boost. Grounded cameras retain their gravity-aligned upright orientation; use **L** to lift off before rolling.
 - **[ / ]** or **Slower / Faster** halves or doubles flight speed. The title shows the selected speed. Camera speed operates independently of playback time.
 - **F1** opens the hierarchy overview. Click to select, **Open satellites** or double-click to browse moons, and **Back** to ascend to the parent system. **Shift+F1** retains the wireframe toggle. **F9** opens the separate controls panel.
@@ -240,7 +254,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
 - **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns or dismisses your [explorer ship](#explorer-ships). While piloting, **L** starts a landing.
 - **Left-click** with the cursor released to select an object. Click empty space to clear the selection pointer and stop following the object. The camera stays in place.
-- **G / Go to selection** flies to a star system or a planet in another system. The destination loads in the background as the camera accelerates, cruises and slows down. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. Local planet shortcuts and wormhole views retain direct positioning. Free camera control resumes on arrival.
+- **G / Go to selection** flies to the selected object, including planets in your current system. The camera accelerates, cruises and slows for arrival while distant systems load in the background. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. For a surface destination, the camera curves around the planet before descending. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
 - **F6 / Photon view** toggles illustrative photon packets. Gold packets originate in the accretion disk, cyan packets originate at the spacecraft, and a green point marks a detector fixed at the camera position when enabled. Fly sideways to inspect the streams. Toggle off and on to reposition the detector. Packet motion pauses with playback.
 
@@ -301,7 +315,7 @@ Saturn has physically scaled D/C/B/A rings, a faint F ring, the Cassini Division
 
 Solar/generated-system camera clocks include the star's potential and the smoothly summed potentials of the planets, plus carried orbital/rotation motion when landed or following. Outside the H plunge, Gargantua uses its Schwarzschild clock factor with additional weak planetary potentials. No discrete nearest-planet clock switch occurs. Free-flight navigation is treated as position changes between local reference frames; superluminal navigation speed is not a physical spacecraft velocity. These approximate many-body clock contributions do not constitute a multi-body spacetime solution.
 
-Menus are grouped under **Scene**, **Time**, **Navigation**, **View** and **Performance**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
+The top bar groups commands under **Scene**, **Time**, **Navigation**, **View**, **Multiplayer** and **Performance**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
 
 The current optimized OpenGL executable is `build/current/bin/Render-Engine.exe`; DX12 is `build/dx12/Release/bin/Render-Engine-DX12.exe`. Superseded Debug builds and duplicate packages were removed after validation. Either executable accepts `--render-check <output-directory>` for opt-in scene/UI checks. CPU checks: `tests/RunSimulationChecks.cmd`. Generated outputs are ignored by Git. See [the latest validation and cleanup record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration record](docs/DX12_MIGRATION.md).
 

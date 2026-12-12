@@ -63,6 +63,9 @@ public:
   int Nearest(const glm::dvec3& camera) const;
   size_t LastNearestTreeVisits() const {return nearestTreeVisits;}
   std::vector<int> Closest(const glm::dvec3& camera,double radiusAu,size_t limit=1000) const;
+  // Read only the fixed spatial index and the caller's own streamed cells.
+  std::vector<int> ClosestInStream(const glm::dvec3& camera,double radiusAu,size_t limit,
+                                   const std::vector<StreamStar>& stars) const;
   const std::vector<int>& DrawOrder() const {return drawOrder;}
   glm::dvec3 Position(int index) const {return index<StarCount?positions.at(index):StarPosition(index);}
   // Complete padded cells, never a camera-centred random shell. Coverage fades
@@ -80,8 +83,10 @@ private:
   struct Node {int star,left=-1,right=-1,axis=0,bounds=-1;};
   std::vector<Node> tree;
   std::vector<Bounds> treeBounds;
+  struct StreamRange {Bounds bounds;size_t begin,end;};
   mutable std::unordered_map<int,std::vector<StreamStar>> streamCells;
   mutable std::vector<StreamStar> streamStars;
+  mutable std::vector<StreamRange> streamRanges;
   mutable unsigned streamRevision=0;
   mutable float streamMagnitude=-100;
   mutable bool streamQueryValid=false,nearestQueryValid=false;

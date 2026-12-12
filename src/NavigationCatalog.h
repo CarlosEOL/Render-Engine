@@ -2,6 +2,7 @@
 #include "UniverseCatalog.h"
 #include "StarSystem.h"
 #include <unordered_map>
+#include <functional>
 #include <string>
 #include <vector>
 struct NavigationEntry {
@@ -32,6 +33,8 @@ public:
     bool Visible(const NavigationEntry& entry) const;
     std::vector<NavigationEntry> Find(const std::string& query,double seconds);
     std::vector<NavigationEntry> Nearby(const glm::dvec3& anchor,const glm::dvec3& local,double radiusLy,double seconds);
+    using NearbyTask=std::function<std::vector<NavigationEntry>()>;
+    NearbyTask PrepareNearby(glm::dvec3 anchor,glm::dvec3 local,double radiusLy,double seconds)const;
     std::vector<NavigationEntry> Children(const NavigationEntry& parent,double seconds);
     NavigationEntry System(int id,double seconds=0) const;
     NavigationEntry Parent(const NavigationEntry& entry,double seconds=0);

@@ -204,7 +204,7 @@ glm::dvec3 Universe::StarPosition(int index, std::uint64_t seed) {
 }
 
 void Universe::Catalog::Generate(std::uint64_t seed) {
-  streamCells.clear();streamStars.clear();streamMagnitude=-100;++streamRevision;
+  streamCells.clear();streamStars.clear();streamRanges.clear();streamMagnitude=-100;++streamRevision;
   streamQueryValid=nearestQueryValid=false;
   positions.clear();
   positions.reserve(StarCount);
@@ -253,7 +253,17 @@ int Universe::Catalog::Nearest(const glm::dvec3& camera) const{
   int nearest=-2;double squared=glm::dot(camera,camera);
   // A local resident supplies a tight initial radius before searching the
   // far catalogue. Starting at the Sun made remote-galaxy queries enormous.
-  for(const auto& star:streamStars){const auto d=star.position-camera;const double r=glm::dot(d,d);if(r<squared){squared=r;nearest=StarId(star.index);}}
+  // Visit cells in catalogue order so equal distances keep the same winner.
+  for(const auto& range:streamRanges){
+    const auto delta=glm::clamp(camera,range.bounds.low,range.bounds.high)-camera;
+    if(glm::dot(delta,delta)>=squared)continue;
+    for(size_t i=range.begin;i<range.end;++i){
+      const auto& star=streamStars[i];
+      const auto d=star.position-camera;
+      const double r=glm::dot(d,d);
+      if(r<squared){squared=r;nearest=StarId(star.index);}
+    }
+  }
   if(!tree.empty())SearchTree(0,camera,nearest,squared);
   nearestQueryValid=true;nearestQueryCamera=camera;nearestQueryRevision=streamRevision;nearestQueryResult=nearest;
   return nearest;
@@ -263,20 +273,35 @@ std::vector<int> Universe::Catalog::Nearby(const glm::dvec3 &camera,
   return radius>0 && radius<=8?Closest(camera,radius,64):std::vector<int>{};
 }
 std::vector<int> Universe::Catalog::Closest(const glm::dvec3& camera,double radius,size_t limit) const{
-  if(generatedHidden || radius<=0 || limit==0)return {};
+  if(generatedHidden)return {};
+  return ClosestInStream(camera,radius,limit,streamStars);
+}
+std::vector<int> Universe::Catalog::ClosestInStream(const glm::dvec3& camera,double radius,size_t limit,
+                                                  const std::vector<StreamStar>& stars) const{
+  if(radius<=0 || limit==0)return {};
   std::priority_queue<std::pair<double,int>> heap;const double radius2=radius*radius;
+  const auto consider=[&](double distance,int index){
+    if(!(distance<=radius2))return;
+    // The index breaks distance ties just as it does in the priority queue.
+    const std::pair<double,int> candidate{distance,index};
+    if(heap.size()==limit){
+      if(candidate>=heap.top())return;
+      heap.pop();
+    }
+    heap.push(candidate);
+  };
   const auto search=[&](const auto& self,int node)->void{
     if(node<0)return;const auto& entry=tree[node];
     const double currentBound=heap.size()==limit?std::min(radius2,heap.top().first):radius2;
     if(entry.bounds>=0){const auto& box=treeBounds[entry.bounds];const auto d=camera-glm::clamp(camera,box.low,box.high);if(glm::dot(d,d)>currentBound)return;}
     const auto delta=camera-positions[entry.star];
     const double distance=glm::dot(delta,delta),axis=delta[entry.axis];
-    if(distance<=radius2){heap.emplace(distance,entry.star);if(heap.size()>limit)heap.pop();}
+    consider(distance,entry.star);
     self(self,axis<0?entry.left:entry.right);
     const double bound=heap.size()==limit?std::min(radius2,heap.top().first):radius2;
     if(axis*axis<=bound)self(self,axis<0?entry.right:entry.left);
   };
-  for(const auto& star:streamStars){const auto d=star.position-camera;const double r=glm::dot(d,d);if(r<=radius2){heap.emplace(r,star.index);if(heap.size()>limit)heap.pop();}}
+  for(const auto& star:stars){const auto d=star.position-camera;consider(glm::dot(d,d),star.index);}
   if(!tree.empty())search(search,0);
   std::vector<int> result(heap.size());for(size_t i=result.size();i>0;--i){result[i-1]=StarId(heap.top().second);heap.pop();}return result;
 }
@@ -304,49 +329,77 @@ double Universe::StellarDensity(int galaxy,const glm::dvec3& world){
   }
   return boundary*std::clamp(density,0.0,1.0);
 }
+namespace {
+bool SampleStreamStar(int index,int galaxy,std::uint64_t seed,glm::dvec3& position){
+  auto state=Universe::SystemSeed(Universe::StarId(index),seed)^0x4a8ec572ULL;
+  position=Universe::StarPosition(index,seed);
+  return FastUnit(state)<Universe::StellarDensity(galaxy,position);
+}
+}
 bool Universe::StreamExists(int index,std::uint64_t seed){
   if(index<StarCount || index>=StarCount+StreamCount)return false;
-  auto state=SystemSeed(StarId(index),seed)^0x4a8ec572ULL;
-  return FastUnit(state)<StellarDensity(GalaxyForStar(index),StarPosition(index,seed));
+  glm::dvec3 position;
+  return SampleStreamStar(index,GalaxyForStar(index),seed,position);
 }
 bool Universe::Catalog::UpdateStream(const glm::dvec3& camera,float magnitude) const{
   if(generatedHidden)return false;
   if(streamQueryValid && streamMagnitude==magnitude && streamQueryCamera==camera)return false;
   streamQueryCamera=camera;streamQueryValid=true;
   std::vector<int> wanted;
+  wanted.reserve(streamCells.size());
   std::array<float,StreamGalaxyCount> radii{};
+  const double viewRadius=12000*Astronomy::auPerLightYear*std::pow(10.0,.08*(magnitude-13));
   for(int galaxy=0;galaxy<StreamGalaxyCount;++galaxy){
     const int grid=CellGrid(galaxy);
     const auto& group=CachedGalaxy(galaxy);const auto half=StreamHalfSize(galaxy),width=half*(2.0/grid);
     const auto local=glm::transpose(group.rotation)*(camera-group.centerAu);
-    const double radius=std::min(12000*Astronomy::auPerLightYear*std::pow(10.0,.08*(magnitude-13)),3*std::max({width.x,width.y,width.z}));
+    const double radius=std::min(viewRadius,3*std::max({width.x,width.y,width.z}));
     radii[galaxy]=static_cast<float>(radius);
     const auto outside=glm::max(glm::abs(local)-half,glm::dvec3(0));
     if(glm::dot(outside,outside)>radius*radius)continue;
     const auto a=glm::clamp(glm::floor((local-glm::dvec3(radius)+half)/width)-1.0,glm::dvec3(0),glm::dvec3(grid-1));
     const auto b=glm::clamp(glm::floor((local+glm::dvec3(radius)+half)/width)+1.0,glm::dvec3(0),glm::dvec3(grid-1));
+    const double padded=radius+glm::length(width)*.15;
+    const double paddedSquared=padded*padded;
     for(int z=int(a.z);z<=int(b.z);++z)for(int y=int(a.y);y<=int(b.y);++y)for(int x=int(a.x);x<=int(b.x);++x){
       const auto low=glm::dvec3(x,y,z)*width-half;
       const auto delta=local-glm::clamp(local,low,low+width);
-      if(glm::dot(delta,delta)>(radius+glm::length(width)*.15)*(radius+glm::length(width)*.15))continue;
+      if(glm::dot(delta,delta)>paddedSquared)continue;
       wanted.push_back(FirstCell(galaxy)+x+grid*(y+grid*z));
     }
   }
-  std::sort(wanted.begin(),wanted.end());
+  // FirstCell and the z/y/x traversal already emit increasing cell keys.
   bool changed=magnitude!=streamMagnitude || wanted.size()!=streamCells.size();
-  for(const int key:wanted)if(!streamCells.count(key)){
-    changed=true;auto& cell=streamCells[key];
-    for(int slot=0;slot<CellSlots(CellGalaxy(key));++slot){
+  for(const int key:wanted){
+    const auto [it,inserted]=streamCells.try_emplace(key);
+    if(!inserted)continue;
+    changed=true;auto& cell=it->second;
+    const int galaxy=CellGalaxy(key);
+    for(int slot=0;slot<CellSlots(galaxy);++slot){
       const int index=CellStarIndex(key,slot);
-      if(!StreamExists(index))continue;
+      glm::dvec3 position;
+      if(!SampleStreamStar(index,galaxy,WorldSeed,position))continue;
       const auto properties=Properties(index);
-      cell.push_back({index,StarPosition(index),static_cast<float>(properties.temperature),static_cast<float>(properties.luminositySolar),radii[CellGalaxy(key)]});
+      cell.push_back({index,position,static_cast<float>(properties.temperature),static_cast<float>(properties.luminositySolar),radii[galaxy]});
     }
   }
   if(!changed)return false;
   for(auto it=streamCells.begin();it!=streamCells.end();)if(!std::binary_search(wanted.begin(),wanted.end(),it->first))it=streamCells.erase(it);else ++it;
-  streamStars.clear();
-  for(const int key:wanted)for(auto star:streamCells.at(key)){star.radiusAu=radii[CellGalaxy(key)];streamStars.push_back(star);}
+  streamStars.clear();streamRanges.clear();
+  for(const int key:wanted){
+    const auto& cell=streamCells.at(key);
+    if(cell.empty())continue;
+    const auto begin=streamStars.size();
+    const auto radius=radii[CellGalaxy(key)];
+    Bounds bounds{cell.front().position,cell.front().position};
+    for(auto star:cell){
+      bounds.low=glm::min(bounds.low,star.position);
+      bounds.high=glm::max(bounds.high,star.position);
+      star.radiusAu=radius;
+      streamStars.push_back(star);
+    }
+    streamRanges.push_back({bounds,begin,streamStars.size()});
+  }
   streamMagnitude=magnitude;++streamRevision;return true;
 }
 

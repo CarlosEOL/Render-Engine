@@ -99,6 +99,83 @@ void Stride(bool run){
     }
 }
 
+void LimbClearance(float gravity,bool run,bool rapid=false){
+    using namespace AstronautMesh;
+    SuitPhysics suit;
+    vec2 pos(0);
+    const auto floor=[&](vec2 p){
+        p+=pos;
+        return rapid?.29f*p.x+.06f*std::sin(5*p.y):.18f*p.x+.06f*std::sin(3*p.y);
+    };
+    const vec2 directions[]{forward,{1,0},{-1,0},-forward,forward,{},vec2(.65f,.76f),{}};
+    vec3 previous[2]{};
+    float boots=1,legs=1,sleeves=1,contact=0,travel=0;
+    for(int frame=0;frame<(rapid?9600:1440);++frame){
+        // Vary turn and jump timing independently to exercise reversals
+        // throughout both the swing and the weight transfer.
+        const int index=rapid?(frame/51)*7+(frame/193)*3:frame/90;
+        const auto input=directions[index%8];
+        if(rapid?frame%277==260:(frame==260 || frame==799))suit.Jump();
+        pos+=suit.Advance(1.f/120,input,forward,run,gravity,0,floor);
+        const auto pose=suit.Bones(0,0,1,0);
+        vec3 hip[2],knee[2],ankle[2],heel[2],toe[2],elbow[2],hand[2];
+        for(int i=0;i<2;++i){
+            float s=i?-1.f:1.f;
+            auto point=[&](int joint,float x,float y,float z=0.f){
+                return vec3(pose[joint]*glm::vec4(s*x,y,z,1));
+            };
+            hip[i]=point(Body,.145f,.91f);
+            knee[i]=point(ShinX+2*i,.145f,.49f);
+            ankle[i]=point(BootX+i,.145f,.13f);
+            if(frame)travel=std::max(travel,glm::distance(ankle[i],previous[i]));
+            previous[i]=ankle[i];
+            heel[i]=point(BootX+i,.145f,.085f,-.04f);
+            toe[i]=point(BootX+i,.145f,.085f,.14f);
+            elbow[i]=point(ArmX+2*i,.34f,1.16f);
+            hand[i]=point(ForearmX+2*i,.34f,.765f,.016f);
+            Check(glm::length(elbow[i]-point(ForearmX+2*i,.34f,1.16f))<.0001f,"Elbow detached");
+            Check(glm::length(knee[i]-point(ThighX+2*i,.145f,.49f))<.0001f,"Knee detached");
+            Check(glm::length(ankle[i]-point(ShinX+2*i,.145f,.13f))<.0001f,"Ankle detached");
+            const auto& foot=suit.Boot(i);
+            if(foot.planted){
+                vec3 target(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
+                contact=std::max(contact,glm::distance(target,point(BootX+i,.145f,0)));
+            }
+        }
+        // Independently sample the rendered bones, including their interiors.
+        for(int k=0;k<=12;++k){
+            const float t=k/12.f;
+            auto distance=[&](vec3 p,vec3 a,vec3 b){
+                float u=glm::clamp(glm::dot(p-a,b-a)/glm::dot(b-a,b-a),0.f,1.f);
+                return glm::distance(p,glm::mix(a,b,u));
+            };
+            boots=std::min(boots,distance(glm::mix(heel[0],toe[0],t),heel[1],toe[1]));
+            for(int i=0;i<2;++i){
+                for(vec3 p:{glm::mix(hip[i],knee[i],t),glm::mix(knee[i],ankle[i],t)}){
+                    legs=std::min({legs,distance(p,hip[1-i],knee[1-i]),distance(p,knee[1-i],ankle[1-i])});
+                    for(int arm=0;arm<2;++arm)sleeves=std::min(sleeves,distance(p,elbow[arm],hand[arm]));
+                }
+            }
+        }
+    }
+    std::cout<<"Turns g="<<gravity<<" run="<<run<<" rapid="<<rapid<<" boots="<<boots<<" legs="<<legs
+             <<" sleeves="<<sleeves<<" contact error="<<contact<<" m\n";
+    Check(boots>.20f && legs>.19f && sleeves>.18f,"Limbs interpenetrated during a turn");
+    Check(contact<.001f,"Turn displaced a planted boot");
+    Check(travel<.19f,"Ankle skipped a swing during a reversal");
+}
+
+void CornerSupport(){
+    SuitPhysics suit;
+    auto rock=[](vec2 p){return p.x>.22f && p.y>.18f?.075f:0.f;};
+    suit.Advance(0,{},forward,false,9.81f,0,rock);
+    const auto& foot=suit.Boot(0);
+    const vec3 corner(.09f,0,.21f);
+    Check(foot.height-glm::dot(foot.normal,corner)/foot.normal.y>=.0749f,
+          "Outer toe sank through a raised corner");
+    Check(suit.Boot(1).height==0,"Corner displaced the opposite boot");
+}
+
 void Transitions(){
     SuitPhysics suit;
     constexpr float dt=1.f/60;
@@ -163,6 +240,11 @@ void CheckSuitPhysics(){
     for(bool run:{false,true})Stride(run);
     for(float g:{1.62f,3.71f,9.81f,19.6f})Jump(g);
     Transitions();
+    CornerSupport();
+    for(float g:{9.81f,3.71f,1.62f})for(bool run:{false,true}){
+        LimbClearance(g,run);
+        LimbClearance(g,run,true);
+    }
 }
 
 #ifdef SUIT_CHECK_MAIN

@@ -4,6 +4,10 @@
 
 Open **Planetorium** and choose **Solar System** or **Gargantua system**. From either starting point, press **F3**, enter a name below, select the result and choose **Go to**. Press **Shift+F4** to browse the bodies in your current system.
 
+![Solar System orbits and the asteroid belt beside the All star systems browser with the Sun selected](../assets/screenshots/ui-star-systems.png)
+
+Press **F4** to open **All star systems**. Search by name or catalogue number, select a system, then press **G** to fly there.
+
 ## Starting systems
 
 | System | Try these F3 searches | What to explore |

@@ -174,6 +174,15 @@ void CheckSystemFlight(){
         trip.initialFocus={0,0,0};
         trip.offset={0,-.0001,0};
         trip.Plan({0,0,-1},{0,1,0},.00004);
+        auto delayed=trip;
+        for(int frame=0;frame<420;++frame){
+            const auto before=delayed.elapsed;
+            delayed.Advance(trip.duration/600,false);
+            Require(delayed.elapsed>before,"Travel paused waiting for a system load");
+        }
+        Require(delayed.elapsed>delayed.duration*.5,"Travel froze at midpoint");
+        for(int frame=0;frame<600;++frame)delayed.Advance(1./30,true);
+        Require(delayed.elapsed==delayed.duration,"Flight did not finish after loading");
         double previous=range;
         for(int i=0;i<=1000;++i){
             const double f=i/1000.;

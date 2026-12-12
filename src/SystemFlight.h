@@ -29,6 +29,7 @@ struct SystemFlight {
     // Never subtract two cosmological positions to recover a local arrival.
     Sample Evaluate(double fraction,bool destinationFrame,glm::dvec3 focus) const;
     void Plan(glm::vec3 front,glm::vec3 up,double launchScale);
+    double Advance(double seconds,bool ready);
     bool active=false,switched=false;
     int system=0,body=-1;
     std::string name;
@@ -37,5 +38,5 @@ struct SystemFlight {
 private:
     glm::quat initialView{};
     glm::vec3 viewUp{};
-    double acceleration=0,braking=0,scale=0;
+    double acceleration=0,braking=0,scale=0,pace=1;
 };

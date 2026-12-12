@@ -11,7 +11,6 @@ void AppMenu::Create(void *nativeParent, const std::vector<std::string> &names)
 {
     parent = nativeParent;
     const auto window = static_cast<HWND>(parent);
-    menu=GetMenu(window);
     UiTheme::DarkTitle(window);
     const UINT dpi = GetDpiForWindow(window);
     font = CreateFontW(-MulDiv(12, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -85,7 +84,6 @@ void AppMenu::Show(Page next)
     visible = true;
     page = next;
     const auto window = static_cast<HWND>(parent);
-    if(GetMenu(window)){SetMenu(window,nullptr);DrawMenuBar(window);}
     for (auto control : controls)
     {
         const int id = GetDlgCtrlID(static_cast<HWND>(control));
@@ -122,7 +120,6 @@ void AppMenu::Hide()
     visible = false;
     for (auto control : controls)
         ShowWindow(static_cast<HWND>(control), SW_HIDE);
-    if(parent && menu && !GetMenu(static_cast<HWND>(parent))){SetMenu(static_cast<HWND>(parent),static_cast<HMENU>(menu));DrawMenuBar(static_cast<HWND>(parent));}
 }
 
 void AppMenu::Resize(int width, int height)

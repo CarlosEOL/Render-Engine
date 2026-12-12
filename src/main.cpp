@@ -1,4 +1,5 @@
 #include <iostream>
+#include <string_view>
 #include <chrono>
 #include <thread>
 
@@ -13,48 +14,54 @@ using namespace std;
 
 int RunEngine(int argc,char** argv) {
     using clock = chrono::steady_clock;
-    float deltaTime = 0.0f;
-    if(argc>1 && std::string(argv[1])=="--version"){
+    const std::string_view option=argc>1?argv[1]:"";
+    if(option=="--version"){
         std::cout<<RENDER_ENGINE_RELEASE_NAME<<'\n';
         return 0;
     }
-    if(argc>1 && std::string(argv[1])=="--audio-check")return PlanetAudio::RunChecks()?0:1;
-    if(argc>1 && std::string(argv[1])=="--server")return Multiplayer::Session::Server(argc,argv);
-    if(argc>1 && std::string(argv[1])=="--multiplayer-check")return Multiplayer::Session::Check();
+    if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
+    if(option=="--server")return Multiplayer::Session::Server(argc,argv);
+    if(option=="--multiplayer-check")return Multiplayer::Session::Check();
 
     std::cout << "[Startup] Initializing the window system..." << std::endl;
     WindowManager window;
-    const bool uiChecks=argc>1 && std::string(argv[1])=="--ui-check";
-    const bool galaxyChecks=argc>1 && std::string(argv[1])=="--galaxy-check";
-    const bool lensingChecks=argc>1 && std::string(argv[1])=="--lensing-check";
-    const bool wormholeChecks=argc>1 && std::string(argv[1])=="--wormhole-check";
-    const bool weatherChecks=argc>1 && std::string(argv[1])=="--weather-check";
-    const bool rayChecks=argc>1 && std::string(argv[1])=="--raytracing-check";
-    const bool wondersChecks=argc>1 && std::string(argv[1])=="--wonders-check";
-    const bool precipitationChecks=argc>1 && std::string(argv[1])=="--precipitation-check";
-    const bool shorelineChecks=argc>1 && std::string(argv[1])=="--shoreline-check";
-    const bool cityChecks=argc>1 && std::string(argv[1])=="--city-check";
-    const bool earthAtmosphereChecks=argc>1 && std::string(argv[1])=="--earth-atmosphere-check";
-    const bool solarPerformanceCheck=argc>1 && std::string(argv[1])=="--solar-performance-check";
-    const bool suitCheck=argc>1 && std::string(argv[1])=="--astronaut-performance-check";
-    const bool exposureChecks=argc>1 && std::string(argv[1])=="--exposure-check";
-    const bool planetChecks=argc>1 && std::string(argv[1])=="--planet-check";
-    const bool edmundAtmosphereChecks=argc>1 && std::string(argv[1])=="--edmund-atmosphere-check";
-    const bool renderChecks=suitCheck || uiChecks || galaxyChecks || lensingChecks || wormholeChecks || weatherChecks || rayChecks || wondersChecks ||
-        precipitationChecks || shorelineChecks || cityChecks || earthAtmosphereChecks || exposureChecks || solarPerformanceCheck || planetChecks || edmundAtmosphereChecks ||
-        (argc>1 && std::string(argv[1])=="--render-check");
+    using Check=WindowManager::RenderCheck;
+    static constexpr struct { std::string_view option; Check check; } checks[]={
+        {"--ui-check",Check::UI},
+        {"--galaxy-check",Check::Galaxy},
+        {"--lensing-check",Check::Lensing},
+        {"--wormhole-check",Check::Wormhole},
+        {"--weather-check",Check::Weather},
+        {"--raytracing-check",Check::RayTracing},
+        {"--wonders-check",Check::Wonders},
+        {"--precipitation-check",Check::Precipitation},
+        {"--shoreline-check",Check::Shoreline},
+        {"--city-check",Check::City},
+        {"--earth-atmosphere-check",Check::EarthAtmosphere},
+        {"--exposure-check",Check::Exposure},
+        {"--planet-check",Check::Planet},
+        {"--edmund-atmosphere-check",Check::EdmundAtmosphere},
+        {"--solar-performance-check",Check::SolarPerformance},
+        {"--astronaut-performance-check",Check::AstronautPerformance},
+        {"--render-check",Check::All}
+    };
+    auto check=Check::Disabled;
+    for(const auto& entry:checks){
+        if(option==entry.option){check=entry.check;break;}
+    }
+    const bool renderChecks=check!=Check::Disabled;
     if(renderChecks){std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}
 #ifdef RENDER_ENGINE_DX12
-    bool warp=false;for(int i=1;i<argc;++i)if(std::string(argv[i])=="--warp")warp=true;
+    bool warp=false;for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--warp")warp=true;
     NativeDX12::ConfigureSceneBridge(renderChecks,warp);
 #endif
     glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
     window.MakeNewWindow(!renderChecks);
     cout << "Made a new window.\n" << endl;
     if(renderChecks) {
-        bool success=suitCheck?window.RunAstronautPerformanceCheck():
-            solarPerformanceCheck?window.RunSolarPerformanceCheck():window.RunRenderChecks(argc>2?argv[2]:"build/render-checks",uiChecks,galaxyChecks,lensingChecks,wormholeChecks,
-            weatherChecks,rayChecks,wondersChecks,precipitationChecks,shorelineChecks,cityChecks,earthAtmosphereChecks,exposureChecks,planetChecks,edmundAtmosphereChecks);
+        bool success=check==Check::AstronautPerformance?window.RunAstronautPerformanceCheck():
+            check==Check::SolarPerformance?window.RunSolarPerformanceCheck():
+            window.RunRenderChecks(argc>2?argv[2]:"build/render-checks",check);
 #ifdef RENDER_ENGINE_DX12
         const auto errors=NativeDX12::SceneValidationErrors();
         std::cout<<"DX12 scene validation errors="<<errors<<"\n";
@@ -77,14 +84,9 @@ int RunEngine(int argc,char** argv) {
     }
     window.StartEnvironmentalAudio();
     // Main application loop
-    auto lastTime = clock::now();
     while (!window.isClosed()) {
         auto now = clock::now();
-        chrono::duration<float> elapsed = now - lastTime;
-        deltaTime = elapsed.count();
-        lastTime = now;
-
-        window.Update(deltaTime);
+        window.UpdateInteractive();
         const int limit=window.GetFrameLimit();
         if(limit>0)std::this_thread::sleep_until(now+chrono::duration_cast<clock::duration>(chrono::duration<double>(1.0/limit)));
     }

@@ -7,6 +7,7 @@
 #endif
 #include "UiTheme.h"
 #include "WindowManager.h"
+#include "ServerAddressIds.h"
 #include "WorldClock.h"
 #ifdef _WIN32
 #include <GLFW/glfw3native.h>
@@ -182,7 +183,7 @@ bool WindowManager::RunSolarPerformanceCheck(){
 }
 
 // Optional hidden-window GPU smoke checks; normal application startup never runs this.
-bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,bool galaxyOnly,bool lensingOnly,bool wormholeOnly,bool weatherOnly,bool rayOnly,bool wondersOnly,bool precipitationOnly,bool shorelineOnly,bool cityOnly,bool earthAtmosphereOnly,bool exposureOnly,bool planetOnly,bool edmundAtmosphereOnly)
+bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck check)
 {
     if (!blackHoleReady || !starSystemReady || !quantumReady || !opticsReady)
         return false;
@@ -261,6 +262,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             SendMessageW(child,edit?WM_PRINTCLIENT:WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
             RestoreDC(dc,saved);
         }
+        if(!target && engineMenu.Visible())engineMenu.Composite(dc);
         GdiFlush();std::ofstream file(std::filesystem::path(directory)/(std::string(name)+".ppm"),std::ios::binary);
         file<<"P6\n"<<rect.right<<' '<<rect.bottom<<"\n255\n";
         for(int y=0;y<rect.bottom;++y)for(int x=0;x<rect.right;++x){const auto p=pixels+(static_cast<size_t>(y)*rect.right+x)*4;const char rgb[]={char(p[2]),char(p[1]),char(p[0])};file.write(rgb,3);}
@@ -368,9 +370,23 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
     navigationPanel.Toggle(NavigationPanel::Mode::Overview,false);captureUi("ui-earth-satellites",navigationPanel.NativeHandle());
     ActivateNavigation(NavigationPanel::Action::Back,{});navigationPanel.Refresh();captureUi("ui-solar-hierarchy",navigationPanel.NativeHandle());
     navigationScope=navigationCatalog.Object(-2,4,simulationTime);navigationPanel.Refresh();captureUi("ui-jupiter-satellites",navigationPanel.NativeHandle());
-    navigationPanel.Toggle(NavigationPanel::Mode::Nearby,false);navigationPanel.SetQuery("20");navigationPanel.Refresh();captureUi("ui-nearby-systems",navigationPanel.NativeHandle());
+    KeyCallback(window,GLFW_KEY_F3,0,GLFW_PRESS,GLFW_MOD_SHIFT);
+    if(navigationPanel.CurrentMode()!=NavigationPanel::Mode::Nearby || !navigationPanel.Searching())fail();
+    navigationPanel.SetQuery("20");navigationPanel.Refresh();
+    if(!navigationPanel.Searching())fail();
+    const auto searchDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    int searchFrames=0;
+    while(navigationPanel.Searching() && std::chrono::steady_clock::now()<searchDeadline){
+        float searchStep=.016f;
+        Update(searchStep);
+        ++searchFrames;
+    }
+    if(!searchFrames || navigationPanel.Searching() ||
+       ListView_GetItemCount(GetDlgItem(static_cast<HWND>(navigationPanel.NativeHandle()),5))<=0)fail();
+    std::cout<<"Shift+F3 background search and replacement completed in "<<searchFrames<<" frames\n";
+    captureUi("ui-nearby-systems",navigationPanel.NativeHandle());
     navigationPanel.Hide();navigationSelectionValid=false;mainMenu.Show(AppMenu::Page::Home);
-    if(uiOnly){
+    if(check==RenderCheck::UI){
         OpenMainMenu();
         RECT windowedBounds{};
         GetWindowRect(inputWindow,&windowedBounds);
@@ -390,15 +406,14 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         sendFullscreenKey(inputWindow);
         RECT restoredBounds{};
         GetWindowRect(inputWindow,&restoredBounds);
-        if(!EqualRect(&restoredBounds,&windowedBounds) || GetMenu(inputWindow)!=static_cast<HMENU>(nativeMenu))fail();
+        if(!EqualRect(&restoredBounds,&windowedBounds) || GetMenu(inputWindow)!=nullptr)fail();
         std::cout<<"Fullscreen check: F11 from launcher control and viewport, monitor bounds, and restored menu and placement\n";
         const bool startsHidden=!scenePanel.IsBrowserVisible();
         KeyCallback(window,GLFW_KEY_F4,0,GLFW_PRESS,GLFW_MOD_CONTROL);
         const bool opens=scenePanel.IsBrowserVisible() && !scenePanel.IsCurrentSystemBrowser();
         float dt=.016f;Update(dt);captureUi("ui-star-browser-and-clock");
         const auto orbitCamera=starSystem.camera;
-        const auto viewMenu=static_cast<HMENU>(nativeViewMenu);
-        const auto generatedChecked=[&]{return (GetMenuState(viewMenu,HideGeneratedCommand,MF_BYCOMMAND)&MF_CHECKED)!=0;};
+        const auto generatedChecked=[&]{return engineMenu.Checked(HideGeneratedCommand);};
         const auto browserCount=[&]{return SendDlgItemMessageW(inputWindow,2101,LB_GETCOUNT,0,0);};
         const auto rows=browserCount();
         const auto savedLimit=limitingMagnitude;
@@ -462,8 +477,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         remote.position=starSystem.camera;
         const auto command=[&](int id){SendMessageW(inputWindow,WM_COMMAND,id,0);};
         const auto checked=[&](int id){
-            const auto flags=GetMenuState(static_cast<HMENU>(nativePerformanceMenu),id,MF_BYCOMMAND);
-            return flags!=UINT(-1) && (flags&MF_CHECKED);
+            return engineMenu.Checked(id);
         };
         const auto receive=[&](double seconds){
             int rate=0;bool playing=false;
@@ -479,8 +493,18 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         };
         if(!checked(1301) || !checked(1310) || !checked(1341))fail();
         command(1302);command(1311);command(1342);command(1201);command(1105);command(WeatherMenuCommand);
-        if(!host.Host(0,false,true) || !session.Join("127.0.0.1",host.BoundPort()))fail();
+        if(!host.Host(0,false,true))fail();
         else{
+            command(1455);
+            if(!addressDialog)return false;
+            SetDlgItemTextW(addressDialog,IDC_JOIN_ADDRESS,L"127.0.0.1:65536");
+            SendMessageW(addressDialog,WM_COMMAND,IDOK,0);
+            if(!addressDialog || session.Active())return false;
+            SetDlgItemTextA(addressDialog,IDC_JOIN_ADDRESS,host.LocalAddresses().front().c_str());
+            SetFocus(GetDlgItem(addressDialog,IDOK));
+            captureUi("ui-join-by-ip",addressDialog);
+            SendMessageW(addressDialog,WM_COMMAND,IDOK,0);
+            if(addressDialog || !session.Client())return false;
             remote.candela=1600;
             if(!receive(42) || flashlightEnabled || frameLimit!=120 || blackHoleResolution!=.75f ||
                 blackHole.RayBudget()!=256 || hdrMode || exposureEv!=4 || weatherEnabled ||
@@ -524,6 +548,48 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         Multiplayer::Session guest;
         if(!session.Host(0,false,true) || !guest.Join("127.0.0.1",session.BoundPort()))fail();
         else{
+            RefreshServerMenu();
+            command(1454);
+            if(!addressDialog)return false;
+            const auto port=std::to_wstring(session.BoundPort());
+            if(UiTheme::Label(GetDlgItem(addressDialog,IDC_LAN_ADDRESSES))!=L"127.0.0.1:"+port ||
+               !IsWindowEnabled(GetDlgItem(addressDialog,IDC_COPY_LAN)) ||
+               IsWindowEnabled(GetDlgItem(addressDialog,IDC_COPY_PUBLIC)) || publicLookup.valid())fail();
+            // Simulate a translated port without contacting a router or ipify.
+            std::promise<std::vector<Multiplayer::Forward>> mappings;
+            routerLookup=mappings.get_future();
+            mappings.set_value({{session.BoundPort(),41000}});
+            SendMessageW(addressDialog,WM_TIMER,2,0);
+            if(invitePort!=41000 || !IsWindowEnabled(GetDlgItem(addressDialog,IDC_USE_FORWARD)) ||
+               UiTheme::Label(GetDlgItem(addressDialog,IDC_LAN_ADDRESSES))!=L"127.0.0.1:"+port)fail();
+            std::promise<std::string> reply;
+            publicLookup=reply.get_future();
+            reply.set_value("203.0.113.7:"+std::to_string(invitePort));
+            SendMessageW(addressDialog,WM_TIMER,1,0);
+            if(UiTheme::Label(GetDlgItem(addressDialog,IDC_PUBLIC_ADDRESS))!=L"203.0.113.7:41000" ||
+               !IsWindowEnabled(GetDlgItem(addressDialog,IDC_COPY_PUBLIC)))fail();
+            captureUi("ui-server-addresses",addressDialog);
+            // Write only to a private, inactive console buffer, never to the user's terminal.
+            const HANDLE buffer=CreateConsoleScreenBuffer(GENERIC_READ|GENERIC_WRITE,0,nullptr,CONSOLE_TEXTMODE_BUFFER,nullptr);
+            if(buffer!=INVALID_HANDLE_VALUE){
+                nextConsoleTime=0;
+                UpdateConsole(buffer);
+                const auto row=consoleRow;
+                nextConsoleTime=0;
+                UpdateConsole(buffer);
+                CONSOLE_SCREEN_BUFFER_INFO info{};
+                if(row<0 || consoleRow!=row || !GetConsoleScreenBufferInfo(buffer,&info) ||
+                   info.dwCursorPosition.Y!=row+3)fail();
+                for(int i=0;i<3;++i){
+                    char text[81]{};
+                    DWORD length=0;
+                    if(!ReadConsoleOutputCharacterA(buffer,text,80,{0,SHORT(row+i)},&length) ||
+                       !std::string_view(text,length).starts_with(i==0?"Player position":i==1?"Server  Host":"Internet  203.0.113.7:41000"))fail();
+                }
+                CloseHandle(buffer);
+                consoleRow=-1;
+                std::cout<<"Console position and server rows checked in private buffer\n";
+            }
             double seconds=0;int rate=0;bool playing=false;
             for(int i=0;i<100 && !session.Connected();++i){
                 guest.Tick({},seconds,rate,playing);
@@ -531,8 +597,35 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             if(!session.Connected())fail();
+            SendMessageW(addressDialog,WM_CLOSE,0,0);
+            if(addressDialog || !session.Connected())fail();
+            std::cout<<"Server addresses: host panel, pasted endpoint, custom port and modeless join checked\n";
             KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
             checkRunning();
+            const double menuStart=simulationTime;
+            int menuWidth=0,menuHeight=0,selected=0;
+            glfwGetWindowSize(window,&menuWidth,&menuHeight);
+            const int dpi=GetDpiForWindow(inputWindow);
+            const int multiplayerX=menuWidth/2+std::min(menuWidth,MulDiv(666,dpi,96))/4;
+            engineMenu.Resize(menuWidth,menuHeight,dpi);
+            engineMenu.Move(multiplayerX,0);
+            engineMenu.Advance(.09f);
+            if(engineMenu.Reveal()<=0 || engineMenu.Reveal()>=1)fail();
+            engineMenu.Advance(.1f);
+            if(!engineMenu.Click(selected) || !engineMenu.Open() || !engineMenu.Layer() || GetMenu(inputWindow))fail();
+            if(playerMenu->items.front().sub!=serverMenu)fail();
+            engineMenu.Key(GLFW_KEY_DOWN,selected);
+            engineMenu.Key(GLFW_KEY_ENTER,selected);
+            engineMenu.Key(GLFW_KEY_DOWN,selected);
+            Update(dt);
+            if(simulationTime<=menuStart || !session.Connected() || !engineMenu.Open())fail();
+            captureUi("ui-server-controls");
+            engineMenu.Key(GLFW_KEY_ENTER,selected);
+            if(selected!=1454 || engineMenu.Open())fail();
+            engineMenu.Move(10,menuHeight-5);
+            engineMenu.Advance(.6f);
+            if(engineMenu.Visible())fail();
+            std::cout<<"Top menu frame, slide, live host clock and server controls checked\n";
             OpenMainMenu();
             const double start=simulationTime;
             Update(dt);
@@ -543,7 +636,21 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             command(2107);
             if(simulationPlaying)fail();
             session.Leave();
+            RefreshServerMenu();
+            if(playerMenu->items.front().id!=1440 || playerMenu->items.front().sub)fail();
             std::cout<<"World clock: astronaut, hidden guest, host menu, 1000x cap and solo controls checked\n";
+            StartSolarSystem();
+            simulationPlaying=false;
+            ActivateNavigation(NavigationPanel::Action::Select,navigationCatalog.Object(-2,2,simulationTime));
+            const auto departure=starSystem.camera;
+            KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+            if(!flight.active || !flight.switched || starSystem.camera!=departure)fail();
+            AdvanceSystemFlight(.016);
+            if(starSystem.camera==departure)fail();
+            for(int i=0;i<700 && flight.active;++i)AdvanceSystemFlight(.016);
+            if(flight.active || std::abs(glm::length(starSystem.camera-starSystem.Position(2,simulationTime))/
+                Astronomy::earthRadiusAu-5)>.001)fail();
+            std::cout<<"G local flight: continuous launch, same-system handoff and Earth arrival checked\n";
         }
         std::cout<<"UI checks "<<(success?"PASSED":"FAILED")<<": "<<uiCaptures<<" captures; "<<failedLines.size()<<" assertion locations failed\n";
         return success;
@@ -557,7 +664,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         const auto renderStart=std::chrono::steady_clock::now();
         if(renderOverride)renderOverride();else Update(dt);
         glFinish();
-        if(galaxyOnly)std::cout<<"Galaxy frame including bake/readiness: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-renderStart).count()<<" ms\n";
+        if(check==RenderCheck::Galaxy)std::cout<<"Galaxy frame including bake/readiness: "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-renderStart).count()<<" ms\n";
         if(selectedTarget==9 && showBlackHole){
             const auto relative=blackHole.ObservedSpacecraftPosition(cameraPos,simulationTime)-cameraPos;
             std::cout<<"Craft distance="<<glm::length(relative)*Astronomy::metresPerAu
@@ -596,7 +703,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             fail();
         return pixels;
     };
-    if(edmundAtmosphereOnly){
+    if(check==RenderCheck::EdmundAtmosphere){
         StartGargantua();
         scenePanel.SetVisible(false);
         ResizeInterface();
@@ -697,10 +804,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             }
             const double prior=flight.elapsed;
             AdvanceSystemFlight(1./60.);
-            if(prior==flight.elapsed)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(prior==flight.elapsed || (!flight.switched && !arrivingSystem && flight.elapsed>.35*flight.duration))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     };
-    if(planetOnly){
+    if(check==RenderCheck::Planet){
         StartSolarSystem();
         scenePanel.SetVisible(false);
         ResizeInterface();
@@ -1093,7 +1201,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             const bool worldPlaying=simulationPlaying;
             if(!worldPlaying)fail();
 #ifdef _WIN32
-            if(IsWindowEnabled(playButton) || !(GetMenuState(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,MF_BYCOMMAND)&MF_GRAYED))fail();
+            if(IsWindowEnabled(playButton) || engineMenu.Enabled(GLFW_KEY_SPACE))fail();
             HandleInterfaceCommand(2107,BN_CLICKED);
             HandleInterfaceCommand(GLFW_KEY_SPACE,0);
             advance({},false,1);
@@ -1112,7 +1220,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             toggle();
             if(astronaut.active || !starSystem.IsLanded() || visionProfile!=0 || fieldOfView!=48)fail();
 #ifdef _WIN32
-            if(!IsWindowEnabled(playButton) || (GetMenuState(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,MF_BYCOMMAND)&MF_GRAYED))fail();
+            if(!IsWindowEnabled(playButton) || !engineMenu.Enabled(GLFW_KEY_SPACE))fail();
 #endif
             KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
             if(simulationPlaying==worldPlaying)fail();
@@ -1614,7 +1722,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         std::cout<<"Planet checks "<<(success?"PASSED":"FAILED")<<" with "<<captures<<" captures\n";
         return success;
     }
-    if(earthAtmosphereOnly){
+    if(check==RenderCheck::EarthAtmosphere){
         static_assert(Atmosphere::EarthScattering(.499)==Atmosphere::Scattering::DetailedEarth);
         static_assert(Atmosphere::EarthScattering(.5)==Atmosphere::Scattering::DetailedEarth);
         static_assert(Atmosphere::EarthScattering(.501)==Atmosphere::Scattering::Earth);
@@ -1791,7 +1899,7 @@ void main(){
         std::cout<<"Earth atmosphere checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(cityOnly){
+    if(check==RenderCheck::City){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;visionProfile=0;lensFlareStrength=0;exposureEv=0;hdrMode=true;
         starSystem.SetEarthClouds(false);
@@ -1928,7 +2036,7 @@ void main(){
         std::cout<<"City checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(wondersOnly){
+    if(check==RenderCheck::Wonders){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;visionProfile=0;lensFlareStrength=0;exposureEv=0;hdrMode=true;
         starSystem.camera={0,8.5,6};
@@ -2125,7 +2233,7 @@ void main(){
         std::cout<<"Earth wonder checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(precipitationOnly){
+    if(check==RenderCheck::Precipitation){
         constexpr double earthRadiusMetres=Astronomy::earthRadiusAu*Astronomy::metresPerAu;
         PlanetWeather::State stillAir;
         stillAir.climate.oceanOnly=true;
@@ -2386,7 +2494,7 @@ void main(){
         std::cout<<"Precipitation checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(rayOnly){
+    if(check==RenderCheck::RayTracing){
 #ifdef RENDER_ENGINE_DX12
         using namespace NativeDX12;
         if(HardwareRaysEnabled() || !ScreenSpaceReflectionsEnabled())fail();
@@ -3315,11 +3423,11 @@ void main(){
         if(weatherEnabled || clearWeather==storm || weatherOff.parameters.x!=0 ||
             weatherOff.storms[active].w!=0 || weatherOff.auroraAxis!=weather.auroraAxis)fail();
 #ifdef _WIN32
-        if(GetMenuState(static_cast<HMENU>(nativeViewMenu),WeatherMenuCommand,MF_BYCOMMAND)!=MF_UNCHECKED)fail();
+        if(engineMenu.Checked(WeatherMenuCommand))fail();
 #endif
         KeyCallback(window,WeatherMenuCommand,0,GLFW_PRESS,0);
 #ifdef _WIN32
-        if(GetMenuState(static_cast<HMENU>(nativeViewMenu),WeatherMenuCommand,MF_BYCOMMAND)!=MF_CHECKED)fail();
+        if(!engineMenu.Checked(WeatherMenuCommand))fail();
 #endif
         sceneCacheValid=false;const auto paused=capture("weather-earth-storm-paused");if(paused!=storm)fail();
         simulationTime=3600;const auto nextEarth=starSystem.Position(2,simulationTime);
@@ -3718,6 +3826,7 @@ void main(){
         const float nativeField=fieldOfView;
         ActivateNavigation(NavigationPanel::Action::Select,paired.front());
         KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+        flyUntil();
         const double narrowDistance=glm::length(cameraPos-jumpMouth);
         const double visibleFraction=WormholePhysics::ThroatRadiusAu()/
             (narrowDistance*std::tan(glm::radians(fieldOfView*.5)));
@@ -3834,7 +3943,7 @@ void main(){
         wormholeCooldown=0;
         std::cout<<"Wormhole checks "<<(success?"PASSED":"FAILED")<<": "<<failedLines.size()<<" failed locations\n";
     };
-    if(wormholeOnly){checkWormhole();return success;}
+    if(check==RenderCheck::Wormhole){checkWormhole();return success;}
     const auto checkGalaxy=[&](){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         showWireframe=false;glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
@@ -3874,7 +3983,7 @@ void main(){
         polar/=viewWidth*3;
         std::cout<<"Interior off-plane mean display value="<<polar<<"\n";
         if(polar>40){std::cerr<<"Interior galaxy became an all-sky fog\n";fail();}
-        if(galaxyOnly){
+        if(check==RenderCheck::Galaxy){
             // A clear night over the South Pacific keeps the Galactic core
             // above the horizon and tests the same sky through Earth's air.
             const double latitude=glm::radians(-32.0),longitude=glm::radians(-110.0);
@@ -4302,7 +4411,7 @@ void main(){
         if(quasarLight<=brightestGenerated || quasarMean<=hotFlowMean)fail();
         std::cout<<"Galactic disk checks "<<(success?"PASSED":"FAILED")<<"\n";
     };
-    if(lensingOnly){checkLensing();checkGalacticDisks();checkSagittarius();return success;}
+    if(check==RenderCheck::Lensing){checkLensing();checkGalacticDisks();checkSagittarius();return success;}
     const auto checkCoastAndBirds=[&](){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;lensFlareStrength=0;fieldOfView=74;visionProfile=0;exposureEv=0;
@@ -4357,7 +4466,7 @@ void main(){
         const auto beachPixels=changed(original,shoreline);
         std::cout<<"Earth shoreline detail: changed pixels="<<beachPixels<<"\n";
         if(beachPixels<1000)fail();
-        if(shorelineOnly){
+        if(check==RenderCheck::Shoreline){
             const auto& earth=starSystem.Planets()[2];
             const double radius=Astronomy::earthRadiusAu*Astronomy::metresPerAu;
             const auto across=glm::normalize(glm::cross(glm::dvec3(0,1,0),coast));
@@ -4920,7 +5029,7 @@ void main(){
         }
         KeyCallback(window,1200,0,GLFW_PRESS,0);
     };
-    if(exposureOnly){
+    if(check==RenderCheck::Exposure){
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;lensFlareStrength=0;exposureEv=0;
         KeyCallback(window,1000+LensCalibration::hubbleProfile,0,GLFW_PRESS,0);
@@ -5377,8 +5486,8 @@ void main(){
         std::cout<<"Exposure checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(galaxyOnly){checkGalaxy();checkSagittarius();checkGargantua();return success;}
-    if(shorelineOnly){
+    if(check==RenderCheck::Galaxy){checkGalaxy();checkSagittarius();checkGargantua();return success;}
+    if(check==RenderCheck::Shoreline){
         checkCoastAndBirds();
         // Measure the same matte surface at two distances in the linear HDR
         // buffer. Display exposure and tone mapping would obscure the ratio.
@@ -5463,7 +5572,7 @@ void main(){
         std::cout<<"Shoreline checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
-    if(weatherOnly){checkOceanWeather();checkLiquidOptics();checkWeather();checkCoastAndBirds();checkNatureJourney();checkGargantua();return success;}
+    if(check==RenderCheck::Weather){checkOceanWeather();checkLiquidOptics();checkWeather();checkCoastAndBirds();checkNatureJourney();checkGargantua();return success;}
     // Check many seeds before GPU captures. A range error must become a
     // named failure, not an interactive CRT assertion hidden behind the app.
     try {

@@ -47,7 +47,9 @@ glm::quat View(glm::vec3 forward,glm::vec3 up){
 // Exponential departure / approach over many orders of magnitude. Unit
 // derivative at u=1 matches the linear cruise section on both sides.
 double Ramp(double u,double k){
-    return std::expm1(k*u*u*(2-u))*std::exp(-k)/k;
+    // Some initial velocity makes even very long departures visible on
+    // the first frame. Blend back to zero velocity at the arrival end.
+    return std::expm1(k*u*(.8+.4*u-.2*u*u))*std::exp(-k)/k;
 }
 constexpr double rampTime=.36,cruiseTime=1-2*rampTime;
 }
@@ -57,12 +59,21 @@ void SystemFlight::Plan(glm::vec3 front,glm::vec3 up,double launchScale){
     viewUp=initialView*glm::vec3(0,1,0);
     scale=std::max(1e-12,launchScale);
     remainingAu=glm::length((toAnchor-fromAnchor)+(initialFocus+offset-start));
-    duration=glm::clamp(3.3+.55*std::log10(1+remainingAu),3.3,11.);
+    duration=glm::clamp(2.3+.58*std::log10(1+remainingAu),2.3,10.);
     acceleration=std::max(1.,std::log1p(remainingAu/scale));
     braking=std::max(1.,std::log1p(remainingAu/std::max(1e-12,glm::length(offset))));
     active=true;
-    switched=false;
-    elapsed=0;
+    elapsed=0;pace=1;
+}
+
+double SystemFlight::Advance(double seconds,bool ready){
+    const double dt=glm::clamp(seconds,0.,.1);
+    // Keep travelling in the departure frame while a slow destination loads.
+    // Reserve the final approach for the destination's high precision frame.
+    const double limit=ready?1.:1.-glm::smoothstep(.38,.84,elapsed/duration);
+    pace=std::min(limit,pace+dt*2.);
+    elapsed=std::min(duration,elapsed+dt*pace);
+    return elapsed/duration;
 }
 
 SystemFlight::Sample SystemFlight::Evaluate(double fraction,bool destinationFrame,glm::dvec3 focus) const {
@@ -74,7 +85,8 @@ SystemFlight::Sample SystemFlight::Evaluate(double fraction,bool destinationFram
         travelled=rampTime*Ramp(t/rampTime,acceleration)/total;
         remaining=1-travelled;
     }else if(t>1-rampTime){
-        remaining=rampTime*Ramp((1-t)/rampTime,braking)/total;
+        const double u=(1-t)/rampTime;
+        remaining=rampTime*Ramp(u,braking)*glm::smoothstep(0.,.28,u)/total;
         travelled=1-remaining;
     }else{
         travelled=(left+t-rampTime)/total;
@@ -86,6 +98,6 @@ SystemFlight::Sample SystemFlight::Evaluate(double fraction,bool destinationFram
     auto local=destinationFrame?focus+offset-delta*remaining:start+delta*travelled;
     auto aim=delta*remaining-offset-lift;
     auto target=glm::length(aim)>1e-14?View(glm::vec3(glm::normalize(aim)),viewUp):initialView;
-    auto view=glm::slerp(initialView,target,float(glm::smoothstep(0.,.22,t)));
+    auto view=glm::slerp(initialView,target,float(glm::smoothstep(0.,std::min(.22,.88/duration),t)));
     return {local+lift,view*glm::vec3(0,0,-1),view*glm::vec3(0,1,0),distance*remaining};
 }

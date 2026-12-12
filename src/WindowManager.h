@@ -22,6 +22,7 @@
 
 #include <vector>
 #include <array>
+#include <future>
 #include "BlackHole.h"
 #include "CameraOptics.h"
 #include "CameraMotion.h"
@@ -29,6 +30,7 @@
 #include "SystemFlight.h"
 #include "ScenePanel.h"
 #include "AppMenu.h"
+#include "EngineMenu.h"
 #include "QuantumSimulation.h"
 #include "BlackHoleJourney.h"
 #include "TesseractScene.h"
@@ -55,6 +57,7 @@ public:
     void InitializeGLFW();
     void MakeNewWindow(bool visible);
     void Update(float&);
+    void UpdateInteractive();
     bool isClosed();
     void ReleaseGraphics();
     void StartEnvironmentalAudio() { environmentAudio.Start(); }
@@ -63,9 +66,11 @@ public:
     int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
     bool RunSolarPerformanceCheck();
     bool RunAstronautPerformanceCheck();
-    bool RunRenderChecks(const std::string& directory, bool uiOnly = false, bool galaxyOnly = false, bool lensingOnly = false, bool wormholeOnly = false,
-        bool weatherOnly=false,bool rayOnly=false,bool wondersOnly=false,bool precipitationOnly=false,bool shorelineOnly=false,bool cityOnly=false,
-        bool earthAtmosphereOnly=false,bool exposureOnly=false,bool planetOnly=false,bool edmundAtmosphereOnly=false);
+    enum class RenderCheck {
+        Disabled, All, UI, Galaxy, Lensing, Wormhole, Weather, RayTracing, Wonders, Precipitation,
+        Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, AstronautPerformance
+    };
+    bool RunRenderChecks(const std::string& directory, RenderCheck check=RenderCheck::All);
 
     static void FramebufferSizeCallback(GLFWwindow* window, int width, int height);
     static void MouseCallback(GLFWwindow* window, double xPos, double yPos);
@@ -93,6 +98,17 @@ public:
     static void ProcessCamera(GLFWwindow*, const float&);
 
 private:
+    void RenderFrame(float dT);
+    void UpdateConsole(HANDLE output);
+    double lastFrameTime=-1,nextConsoleTime=0;
+    EngineMenu engineMenu;
+    EngineMenu::Page *playerMenu=nullptr,*serverMenu=nullptr;
+#ifdef _WIN32
+    short consoleRow=-1;
+    unsigned short consolePort=0;
+    std::string consoleLan,consoleInternet;
+    void SetInternetAddress(const std::string& value);
+#endif
     static void ScrollCallback(GLFWwindow* window, double xOffset, double yOffset);
     static void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
     static void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
@@ -146,6 +162,17 @@ private:
                                bool ship,glm::dvec3 start) const;
     double FlightSurface(int body,glm::dvec3 up)const;
     Multiplayer::Session session;
+    void SessionChanged();
+#ifdef _WIN32
+    HWND addressDialog=nullptr;
+    std::future<std::string> publicLookup;
+    std::future<std::vector<Multiplayer::Forward>> routerLookup;
+    std::vector<Multiplayer::Forward> forwardedPorts;
+    unsigned short invitePort=0;
+    ULONGLONG routerDeadline=0;
+    void ShowAddressDialog(bool joining);
+    static INT_PTR CALLBACK AddressProcedure(HWND dialog,UINT message,WPARAM w,LPARAM l);
+#endif
     bool typingChat=false;
     std::string chatDraft,chatPanel;
     unsigned chatTexture=0,chatRevision=0;
@@ -194,7 +221,7 @@ private:
     void ToggleGeneratedObjects();
     void SelectCatalogue(int id);
     void EnterSelectedSystem(bool overview,bool continuousFlight=false);
-    bool BeginSystemFlight();
+    bool BeginSystemFlight(const NavigationEntry* destination=nullptr);
     void AdvanceSystemFlight(double seconds);
     void CancelSystemFlight();
     void RefreshPanel();
@@ -202,7 +229,7 @@ private:
     void ResizeInterface();
 #ifdef _WIN32
     void ToggleFullscreen();
-    void UpdateNativeMenu();
+    void RefreshServerMenu();
     void UpdatePerformanceMenu();
     bool fullscreen = false;
     WINDOWPLACEMENT windowedPlacement{};
@@ -238,8 +265,6 @@ private:
 #endif
     bool idleFrame = false;
     std::array<double,25> lastSceneSignature = {};
-    NavigationCatalog navigationCatalog;
-    NavigationPanel navigationPanel;
     NavigationEntry navigationScope,navigationSelection;
     bool navigationSelectionValid=false;
     std::string navigationAnchorName;
@@ -250,6 +275,14 @@ private:
     StarSystem starSystem;
     StarSystem previewSystem;
     SystemFlight flight;
+    struct FlightView {
+        bool fixed=false,surface=false;
+        int craft=0;
+        NavigationEntry site;
+        glm::dvec3 eye{};
+        glm::dmat3 axes{1};
+        float startFov=0,endFov=0;
+    } flightView;
     SystemLoader systemLoader;
     std::unique_ptr<StarSystem> arrivingSystem;
     float wormholeCooldown=0;
@@ -278,11 +311,6 @@ private:
     glm::dmat3 lastCabinRotation=glm::dmat3(1);
     int quantumRateIndex = 2;
     bool quantumPlaying = false;
-    void* nativeMenu = nullptr;
-    void* nativeViewMenu = nullptr;
-    void* nativeChargeMenu = nullptr;
-    void* nativePerformanceMenu = nullptr;
-    void* nativeDlssMenu = nullptr;
     static constexpr int WeatherMenuCommand = 1380;
     static constexpr int RayTracingMenuCommand = 1381;
     static constexpr int EnvironmentalAudioMenuCommand = 1382;
@@ -292,10 +320,6 @@ private:
     static constexpr int FlashlightAdaptiveCommand = 1392;
     static constexpr int FlashlightStaticCommand = 1393;
     static constexpr int HideGeneratedCommand = 1394;
-    void* nativeFlashlightMenu = nullptr;
-    void* nativeFlashlightBrightnessMenu = nullptr;
-    void* nativeFlashlightReachMenu = nullptr;
-    void* nativeFlashlightBehaviorMenu = nullptr;
     bool flashlightEnabled=false, flashlightAdaptive=true;
     int flashlightBrightness=1, flashlightReach=2;
     void UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu={});
@@ -335,6 +359,9 @@ private:
 
     GLFWwindow* window;
     BlackHole blackHole;
+    // The search future must be destroyed before either catalogue.
+    NavigationCatalog navigationCatalog;
+    NavigationPanel navigationPanel;
     bool blackHoleReady = false;
     bool showBlackHole = false;
     bool followPlanet = false;

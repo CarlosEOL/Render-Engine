@@ -197,6 +197,10 @@
     <ClInclude Include="src\EnduranceModel.h" />
     <ClCompile Include="src\SystemFlight.cpp" />
     <ClCompile Include="src\Multiplayer.cpp" />
+    <ClCompile Include="src\EngineMenu.cpp" />
+    <ClInclude Include="src\EngineMenu.h" />
+    <ClCompile Include="src\ServerAddressPanel.cpp" />
+    <ClInclude Include="src\ServerAddressIds.h" />
     <ClInclude Include="src\Multiplayer.h" />
     <ClInclude Include="src\WorldClock.h" />
     <ClInclude Include="src\TcpChat.h" />
@@ -334,7 +338,9 @@ copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(TargetDir)ass
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <Image Include="assets\ui\render-engine.ico" />
     <ResourceCompile Include="src\ReleaseVersion.rc" />
+    <ResourceCompile Include="src\ServerAddress.rc" />
   </ItemGroup>
   <ItemDefinitionGroup>
     <ClCompile>

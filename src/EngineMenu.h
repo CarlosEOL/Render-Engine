@@ -1,0 +1,65 @@
+#pragma once
+#include <deque>
+#include <string>
+#include <vector>
+
+// The menu is part of the scene overlay. Input never opens a modal popup.
+class EngineMenu {
+public:
+    struct Page;
+    struct Item {
+        int id;
+        std::wstring text;
+        Page* sub=nullptr;
+        bool checked=false,enabled=true;
+    };
+    struct Page {
+        std::vector<Item> items;
+        void Add(int id,std::wstring text,bool checked=false,bool enabled=true){
+            items.push_back({id,std::move(text),nullptr,checked,enabled});
+        }
+        void Group(Page* child,std::wstring text){items.push_back({0,std::move(text),child});}
+        void Separator(){items.push_back({0,L"",nullptr,false,false});}
+    };
+    Page root;
+    Page* NewPage(){return &pages.emplace_back();}
+    void Check(int id,bool on);
+    void Radio(int first,int last,int selected);
+    void Enable(int id,bool on);
+    bool Checked(int id)const;
+    bool Enabled(int id)const;
+    void Reset();
+    void Resize(int width,int height,int dpi);
+    void Move(int x,int y);
+    void Advance(float seconds);
+    bool Click(int& command);
+    bool Key(int key,int& command);
+    bool Scroll(double amount);
+    bool Open()const{return tab>=0;}
+    bool Visible()const{return slide>0;}
+    float Reveal()const{return slide;}
+    void Create(void* parent);
+    void Update(float seconds,bool allowed);
+    void Composite(void* dc);
+    void* Layer()const{return layer;}
+    void Release();
+private:
+    std::deque<Page> pages;
+    std::vector<const Item*> path;
+    int width=0,height=0,dpi=0,bar=0,row=0,panel=0,span=0;
+    int tab=-1,hot=-1,hover=-1,first=0,px=-1,py=-1;
+    float slide=0,linger=0;
+    bool dirty=true,show=false,keyboard=false;
+    void *owner=nullptr,*layer=nullptr;
+    int lastTop=-1,lastLeft=-1;
+    bool shown=false;
+    int Top()const;
+    int TabX(int i)const;
+    int PanelX()const;
+    int Capacity()const;
+    int Count()const;
+    const Item* Entry(int i)const;
+    void Select(int index);
+    void Activate(int& command);
+
+};

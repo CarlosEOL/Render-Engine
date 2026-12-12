@@ -224,6 +224,7 @@ void Display(const std::atomic<bool>& finished){
     if(finished || canvas.frame.GetLastStatus()!=Ok)return;
     WNDCLASSW cls{};
     cls.hInstance=GetModuleHandleW(nullptr);
+    cls.hIcon=LoadIconW(cls.hInstance,L"GLFW_ICON");
     cls.lpfnWndProc=Procedure;
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     cls.lpszClassName=L"RenderEngineStartup";

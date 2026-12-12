@@ -2,6 +2,10 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <winhttp.h>
+#include <natupnp.h>
+#include <wrl/client.h>
 #include "Multiplayer.h"
 #include "WorldClock.h"
 #include "TcpChat.h"
@@ -13,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <random>
 #include <sstream>
 #include <string_view>
@@ -20,6 +25,10 @@
 #include <type_traits>
 #include <glm/gtc/quaternion.hpp>
 #pragma comment(lib,"Ws2_32.lib")
+#pragma comment(lib,"Iphlpapi.lib")
+#pragma comment(lib,"Winhttp.lib")
+#pragma comment(lib,"Ole32.lib")
+#pragma comment(lib,"OleAut32.lib")
 #ifdef RENDER_STEAMWORKS
 #include <steam/steam_api.h>
 #pragma comment(lib,"steam_api64.lib")
@@ -43,6 +52,101 @@ bool Port(int argc,char** argv,unsigned short& port){
     for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--port")
         return i+1<argc && Number(argv[i+1],port);
     return true;
+}
+std::string_view Trim(std::string_view input){
+    const auto first=input.find_first_not_of(" \t\r\n");
+    if(first==input.npos)return {};
+    return input.substr(first,input.find_last_not_of(" \t\r\n")-first+1);
+}
+bool ParseAddress(std::string_view input,unsigned short port,sockaddr_in& result){
+    input=Trim(input);
+    const auto colon=input.find(':');
+    if(colon!=input.npos){
+        if(!Number(input.substr(colon+1),port))return false;
+        input=input.substr(0,colon);
+    }
+    if(!port || input.empty() || input.size()>=INET_ADDRSTRLEN || input.find('\0')!=input.npos)return false;
+    result={};
+    result.sin_family=AF_INET;
+    result.sin_port=htons(port);
+    if(inet_pton(AF_INET,std::string(input).c_str(),&result.sin_addr)!=1)return false;
+    const auto first=ntohl(result.sin_addr.s_addr)>>24;
+    return first!=0 && first<224;
+}
+std::string Endpoint(in_addr ip,unsigned short port){
+    char text[INET_ADDRSTRLEN]{};
+    if(!inet_ntop(AF_INET,&ip,text,sizeof(text)))return {};
+    return std::string(text)+":"+std::to_string(port);
+}
+std::string PublicEndpoint(std::string_view body,unsigned short port){
+    // The address service cannot supply a port or a different destination type.
+    sockaddr_in addr{};
+    if(body.find(':')!=body.npos || !ParseAddress(body,port,addr))return {};
+    const auto ip=ntohl(addr.sin_addr.s_addr);
+    if((ip>>24)==10 || (ip>>24)==127 || (ip>>16)==0xa9fe || (ip>>16)==0xc0a8 ||
+       (ip>>20)==0xac1 || (ip>>22)==0x191)return {};
+    return Endpoint(addr.sin_addr,port);
+}
+// A usable invite needs the same external port for gameplay and chat,
+// pointing at the same active IPv4 interface and the same local port.
+struct ForwardTable {
+    std::map<std::tuple<std::string,unsigned short,unsigned short>,unsigned> protocols;
+    void Add(const std::vector<std::string>& addresses,unsigned short bound,const wchar_t* client,
+             long local,long external,const wchar_t* protocol){
+        if(!client || !protocol || local<1 || local>65535 || external<1 || external>65535 ||
+           (local<1024 && local!=bound))return;
+        in_addr ip{};
+        if(InetPtonW(AF_INET,client,&ip)!=1)return;
+        const auto address=Endpoint(ip,bound);
+        if(std::find(addresses.begin(),addresses.end(),address)==addresses.end())return;
+        const unsigned bit=!_wcsicmp(protocol,L"TCP")?1:!_wcsicmp(protocol,L"UDP")?2:0;
+        if(bit)protocols[{address,static_cast<unsigned short>(local),static_cast<unsigned short>(external)}]|=bit;
+    }
+    std::vector<Forward> Pairs(unsigned short bound)const{
+        std::vector<Forward> result;
+        for(const auto& [key,mask]:protocols)if(mask==3){
+            const auto& [client,local,external]=key;
+            Forward pair{local,external};
+            if(std::find(result.begin(),result.end(),pair)==result.end())result.push_back(pair);
+        }
+        auto rank=[bound](Forward rule){return rule.local!=bound?2:rule.external!=bound?1:0;};
+        std::stable_sort(result.begin(),result.end(),[&](Forward a,Forward b){return rank(a)<rank(b);});
+        return result;
+    }
+};
+std::vector<Forward> RouterForwards(const std::vector<std::string>& addresses,unsigned short bound){
+    using Microsoft::WRL::ComPtr;
+    if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return {};
+    struct Apartment{~Apartment(){CoUninitialize();}} apartment;
+    ComPtr<IUPnPNAT> router;
+    ComPtr<IStaticPortMappingCollection> mappings;
+    ComPtr<IUnknown> unknown;
+    ComPtr<IEnumVARIANT> entries;
+    if(FAILED(CoCreateInstance(__uuidof(UPnPNAT),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&router))) ||
+       FAILED(router->get_StaticPortMappingCollection(&mappings)) || !mappings ||
+       FAILED(mappings->get__NewEnum(&unknown)) || !unknown || FAILED(unknown.As(&entries)))return {};
+    ForwardTable table;
+    const auto deadline=Clock::now()+std::chrono::seconds(7);
+    for(int i=0;i<512 && Clock::now()<deadline;++i){
+        VARIANT v{};
+        ULONG fetched=0;
+        const auto hr=entries->Next(1,&v,&fetched);
+        ComPtr<IStaticPortMapping> entry;
+        IUnknown* object=v.vt==VT_DISPATCH?v.pdispVal:v.vt==VT_UNKNOWN?v.punkVal:nullptr;
+        if(object)object->QueryInterface(IID_PPV_ARGS(&entry));
+        VariantClear(&v);
+        if(hr!=S_OK || !fetched)break;
+        VARIANT_BOOL enabled=VARIANT_FALSE;
+        long local=0,external=0;
+        BSTR client=nullptr,protocol=nullptr;
+        if(entry && SUCCEEDED(entry->get_Enabled(&enabled)) && enabled &&
+           SUCCEEDED(entry->get_InternalPort(&local)) && SUCCEEDED(entry->get_ExternalPort(&external)) &&
+           SUCCEEDED(entry->get_InternalClient(&client)) && SUCCEEDED(entry->get_Protocol(&protocol)))
+            table.Add(addresses,bound,client,local,external,protocol);
+        SysFreeString(client);
+        SysFreeString(protocol);
+    }
+    return table.Pairs(bound);
 }
 struct Address {
     sockaddr_in ip{};
@@ -138,7 +242,7 @@ void SteamLink::JoinGame(GameRichPresenceJoinRequested_t* event){
 }
 struct Session::State {
     SOCKET socket=INVALID_SOCKET;
-    bool host=false,dedicated=false,steam=false;
+    bool host=false,dedicated=false,steam=false,loopbackOnly=false;
     unsigned short port=0;
     Address server{};
     Token nonce=0,ticket=0;
@@ -316,17 +420,91 @@ bool Session::Host(unsigned short port,bool dedicated,bool loopback){
         auto next=std::make_unique<State>();
         if(!next->Open(port,loopback))return false;
         if(!next->chat.Listen(next->port,loopback))continue;
-        next->host=true;next->dedicated=dedicated;
+        next->host=true;next->dedicated=dedicated;next->loopbackOnly=loopback;
         state=std::move(next);return true;
     }
     return false;
 }
-bool Session::Join(const std::string& ip,unsigned short port){
+bool Session::DirectHost()const{return state && state->host && !state->steam;}
+std::vector<std::string> Session::LocalAddresses()const{
+    if(!DirectHost())return {};
+    if(state->loopbackOnly)return {"127.0.0.1:"+std::to_string(state->port)};
+    // Prefer adapters with gateways, but keep VPN and secondary LAN choices.
+    ULONG bytes=15000;
+    std::vector<unsigned char> buffer;
+    IP_ADAPTER_ADDRESSES* adapters=nullptr;
+    ULONG status=ERROR_BUFFER_OVERFLOW;
+    for(int attempt=0;attempt<3 && status==ERROR_BUFFER_OVERFLOW;++attempt){
+        buffer.resize(bytes);
+        adapters=reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data());
+        status=GetAdaptersAddresses(AF_INET,GAA_FLAG_INCLUDE_GATEWAYS|GAA_FLAG_SKIP_ANYCAST|
+            GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER,nullptr,adapters,&bytes);
+    }
+    if(status!=NO_ERROR)return {};
+    std::vector<std::string> result;
+    for(bool gateway:{true,false})for(auto* a=adapters;a;a=a->Next){
+        if(a->OperStatus!=IfOperStatusUp || a->IfType==IF_TYPE_SOFTWARE_LOOPBACK ||
+           bool(a->FirstGatewayAddress)!=gateway)continue;
+        for(auto* entry=a->FirstUnicastAddress;entry;entry=entry->Next){
+            const auto* address=reinterpret_cast<const sockaddr_in*>(entry->Address.lpSockaddr);
+            if(!address || address->sin_family!=AF_INET || entry->DadState!=IpDadStatePreferred)continue;
+            const auto value=Endpoint(address->sin_addr,state->port);
+            if(!value.empty() && std::find(result.begin(),result.end(),value)==result.end())result.push_back(value);
+        }
+    }
+    return result;
+}
+std::future<std::vector<Forward>> Session::FindForwards()const{
+    if(!DirectHost() || state->loopbackOnly)return {};
+    const auto addresses=LocalAddresses();
+    if(addresses.empty())return {};
+    // COM calls can stall on an unresponsive gateway. The worker owns only
+    // a snapshot, so closing the panel or timing out never waits on it.
+    try{
+        std::packaged_task<std::vector<Forward>()> task([addresses,port=BoundPort()]{
+            return RouterForwards(addresses,port);
+        });
+        auto future=task.get_future();
+        std::thread(std::move(task)).detach();
+        return future;
+    }catch(const std::system_error&){return {};}
+}
+bool Session::UseForward(Forward rule){
+    if(!DirectHost() || !rule.local || !rule.external)return false;
+    if(rule.local==BoundPort())return true;
+    if(Connected())return false;
+    // Acquire both sockets before releasing a working server.
+    Session replacement;
+    if(!replacement.Host(rule.local,state->dedicated,state->loopbackOnly))return false;
+    state.swap(replacement.state);
+    return true;
+}
+std::string Session::PublicAddress(unsigned short port){
+    using Http=std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
+    Http client(WinHttpOpen(L"Render-Engine",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0),WinHttpCloseHandle);
+    if(!client || !WinHttpSetTimeouts(client.get(),3000,3000,3000,4000))return {};
+    Http connection(WinHttpConnect(client.get(),L"api.ipify.org",INTERNET_DEFAULT_HTTPS_PORT,0),WinHttpCloseHandle);
+    if(!connection)return {};
+    Http request(WinHttpOpenRequest(connection.get(),L"GET",L"/",nullptr,nullptr,nullptr,
+        WINHTTP_FLAG_SECURE|WINHTTP_FLAG_REFRESH),WinHttpCloseHandle);
+    DWORD disabled=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES;
+    if(!request || !WinHttpSetOption(request.get(),WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)) ||
+       !WinHttpSendRequest(request.get(),nullptr,0,nullptr,0,0,0) || !WinHttpReceiveResponse(request.get(),nullptr))return {};
+    DWORD code=0,size=sizeof(code);
+    if(!WinHttpQueryHeaders(request.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
+        nullptr,&code,&size,nullptr) || code!=200)return {};
+    char data[32];
+    DWORD used=0,count=0;
+    while(used<sizeof(data)){
+        if(!WinHttpReadData(request.get(),data+used,DWORD(sizeof(data))-used,&count))return {};
+        if(!count)return PublicEndpoint({data,used},port);
+        used+=count;
+    }
+    return {};
+}
+bool Session::Join(const std::string& address,unsigned short fallbackPort){
     auto next=std::make_unique<State>();
-    auto& target=next->server.ip;
-    target.sin_family=AF_INET;target.sin_port=htons(port);
-    if(!next->Open(0,false) || inet_pton(AF_INET,ip.c_str(),&target.sin_addr)!=1 ||
-       target.sin_addr.s_addr==INADDR_ANY || (ntohl(target.sin_addr.s_addr)>>24)>=224)return false;
+    if(!ParseAddress(address,fallbackPort,next->server.ip) || !next->Open(0,false))return false;
     Leave();next->nonce=RandomToken();state=std::move(next);return true;
 }
 bool Session::Steam(unsigned long long host){
@@ -540,6 +718,26 @@ int Session::Server(int argc,char** argv){
         std::cerr<<"Cannot start UDP and TCP server. Check the port number and availability.\n";return 1;
     }
     std::cout<<"Planetorium dedicated server listening on UDP and TCP "<<port<<std::endl;
+    for(const auto& address:server.LocalAddresses())std::cout<<"LAN address  "<<address<<std::endl;
+    std::jthread lookup;
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--public-address"){
+        lookup=std::jthread([port,router=server.FindForwards()]()mutable{
+            unsigned short external=port;
+            if(router.valid() && router.wait_for(std::chrono::seconds(8))==std::future_status::ready){
+                const auto rules=router.get();
+                if(!rules.empty() && rules.front().local==port){
+                    external=rules.front().external;
+                    std::cout<<"Router forwards UDP and TCP "<<external<<" to "<<port<<std::endl;
+                }else if(!rules.empty()){
+                    std::cout<<"Other forwarding rule found. To use it restart with --port "<<rules.front().local<<std::endl;
+                }
+            }
+            const auto address=PublicAddress(external);
+            if(address.empty())std::cerr<<"Public IPv4 lookup failed. Check the router's WAN address.\n";
+            else std::cout<<"Internet address  "<<address<<"  (requires inbound UDP and TCP)"<<std::endl;
+        });
+        break;
+    }
     const double start=Now();int rate=0;bool playing=true;
     for(;;){
         double time=Now()-start;
@@ -548,11 +746,44 @@ int Session::Server(int argc,char** argv){
     }
 }
 int Session::Check(){
+    const std::vector<std::string> interfaces={"192.168.1.2:27840","10.0.0.2:27840"};
+    ForwardTable table;
+    const auto add=[&](const wchar_t* ip,int local,int external,const wchar_t* protocol){
+        table.Add(interfaces,DefaultPort,ip,local,external,protocol);
+    };
+    add(L"192.168.1.2",27840,45000,L"UDP");
+    add(L"10.0.0.2",27840,45000,L"TCP");
+    add(L"192.168.1.2",27841,45000,L"TCP");
+    add(L"192.168.1.2",27840,45001,L"TCP");
+    for(auto protocol:{L"udp",L"TCP"}){
+        add(L"192.168.1.3",27840,45002,protocol);
+        add(L"10.0.0.2",27840,65536,protocol);
+    }
+    if(!table.Pairs(DefaultPort).empty())return 44;
+    add(L"192.168.1.2",27840,45000,L"tcp");
+    for(auto protocol:{L"UDP",L"tcp"})add(L"10.0.0.2",30000,30001,protocol);
+    if(table.Pairs(DefaultPort)!=std::vector<Forward>{{27840,45000},{30000,30001}})return 45;
+    std::cout<<"Router rules: matched UDP and TCP pairs, port translation and adapter filtering passed\n";
+    sockaddr_in parsed{};
+    if(!ParseAddress(" 192.168.1.10\r\n",DefaultPort,parsed) || ntohs(parsed.sin_port)!=DefaultPort ||
+       !ParseAddress("10.0.0.2:65535",DefaultPort,parsed) || ntohs(parsed.sin_port)!=65535 ||
+       PublicEndpoint(" 8.8.8.8\n",32100)!="8.8.8.8:32100" ||
+       !PublicEndpoint("192.168.1.10",DefaultPort).empty() ||
+       !PublicEndpoint("8.8.8.8:1",DefaultPort).empty())return 39;
+    for(auto bad:{"","0.0.0.0","255.255.255.255","224.1.1.1","127.0.0.1:","127.0.0.1:0",
+                  "127.0.0.1:65536","127.0.0.1:-1","127.0.0.1:80:9","127.0.0.1:80 xx",
+                  "127.0.0.1\n10.0.0.1","http://127.0.0.1","::1"})
+        if(ParseAddress(bad,DefaultPort,parsed))return 40;
     for(bool dedicated:{false,true}){
         Session host,a,b;
         if(!host.Host(0,dedicated,true))return 1;
         auto port=host.state->port;
-        if(!a.Join("127.0.0.1",port) || !b.Join("127.0.0.1",port))return 2;
+        if(!a.Host(0,false,true) || host.UseForward({a.BoundPort(),42000}) || host.BoundPort()!=port)return 46;
+        a.Leave();
+        const auto addresses=host.LocalAddresses();
+        if(!host.DirectHost() || addresses.size()!=1 || addresses.front()!="127.0.0.1:"+std::to_string(port))return 41;
+        if(!a.Join(" \t"+addresses.front()+"\r\n") || !b.Join("127.0.0.1",port))return 2;
+        if(a.DirectHost() || !a.LocalAddresses().empty())return 42;
         Pose pa{},pb{},ph{};
         pa.mode=Pose::Camera;pa.position.x=1.25;pb.mode=Pose::Suit;pb.body=3;pb.bones.fill(glm::mat4(1));
         pa.candela=400;pb.candela=1600;pb.adaptiveLamp=1;
@@ -577,6 +808,9 @@ int Session::Check(){
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         };
         if(!host.ChatReady() || !a.ChatReady() || !b.ChatReady())return 6;
+        if(a.Join("192.168.1.2:99999") || !a.Connected() || !a.ChatReady())return 43;
+        if(host.UseForward({static_cast<unsigned short>(port==30000?30001:30000),42000}))return 47;
+        std::cout<<"Copied IPv4:port, whitespace, malformed address and active session checks passed\n";
         const auto lampOff=[](const Session& viewer,int mode){
             for(const auto& visitor:viewer.Visitors())
                 if(visitor.pose.mode==mode && !visitor.pose.candela)return true;

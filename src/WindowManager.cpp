@@ -68,7 +68,6 @@ namespace {
     double lastX = WIDTH / 2.0;
     double lastY = HEIGHT / 2.0;
 
-    float timeSinceLastLog = 0.0f;
     constexpr double quantumRates[] = {.1, .25, 1, 2, 4};
     constexpr std::array flashlightPowerPercent{25,100,200,400};
     constexpr std::array flashlightMetres{20,40,80,160};
@@ -305,6 +304,7 @@ void WindowManager::FramebufferSizeCallback(GLFWwindow* window, int width, int h
 
 void WindowManager::ScrollCallback(GLFWwindow* window, double, double yOffset) {
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
+    if(manager.engineMenu.Open() && manager.engineMenu.Scroll(yOffset))return;
     if (yOffset == 0.0 || manager.mainMenu.Visible() || manager.shipFocus)
         return;
     if(glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS){manager.SetMagnitudeLimit(manager.limitingMagnitude+static_cast<float>(yOffset)*.2f);return;}
@@ -372,6 +372,13 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
         return;
     }
+    if(action==GLFW_PRESS && manager.engineMenu.Open()){
+        int command=0;
+        if(manager.engineMenu.Key(key,command)){
+            if(command)manager.HandleInterfaceCommand(command,0);
+            return;
+        }
+    }
     if(action!=GLFW_PRESS)return;
     if(manager.shipFocus){
         manager.EndShipFocus();
@@ -400,10 +407,31 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
     }
     if((key==GLFW_KEY_J && (mods&GLFW_MOD_CONTROL)) || key==1444){manager.MeetPlayer();return;}
+#ifdef _WIN32
+    if(key>=1456 && key<=1458 && manager.session.DirectHost()){
+        if(key==1458){
+            unsigned target=0;
+            if(manager.session.SubmitChat("/players",target))manager.chatUntil=glfwGetTime()+9;
+            return;
+        }
+        std::string value;
+        if(key==1457)value=manager.consoleInternet;
+        else if(const auto local=manager.session.LocalAddresses();!local.empty())value=local.front();
+        if(value.empty()){manager.ShowAddressDialog(false);return;}
+        glfwGetError(nullptr);
+        glfwSetClipboardString(window,value.c_str());
+        manager.ShowStatusToast(glfwGetError(nullptr)==GLFW_NO_ERROR?"Server address copied":"Clipboard busy");
+        return;
+    }
+    if(key==1454 || key==1455 || (key==1440 && manager.session.DirectHost())){
+        manager.ShowAddressDialog(key==1455);
+        return;
+    }
+#endif
     if(key>=1440 && key<=1445){
         auto& session=manager.session;
         bool ok=true;
-        if(key==1440)ok=session.Host();
+        if(key==1440)ok=session.Host() || session.Host(0);
         if(key==1441){
             const char* address=glfwGetClipboardString(window);
             ok=address && session.Join(address);
@@ -411,13 +439,12 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         if(key==1442)ok=session.Steam();
         if(key==1443)ok=session.Invite();
         if(key==1445)session.Leave();
-        if(key!=1443){
-            manager.typingChat=false;manager.chatDraft.clear();manager.chatUntil=0;manager.chatRevision=0;
-            manager.UpdatePlaybackControls();
-            manager.RefreshPanel();
-        }
-        manager.ShowStatusToast(ok?session.Status():key==1441?"Copy an IPv4 address before joining":
-            key==1440?"Cannot open UDP and TCP port 27840":"Requires Steamworks build and Steam overlay");
+        if(key!=1443 && (ok || !session.Active()))manager.SessionChanged();
+        manager.ShowStatusToast(ok?session.Status():key==1441?"Copy an IPv4 address or IPv4:port before joining":
+            key==1440?"Cannot open a UDP and TCP port":"Requires Steamworks build and Steam overlay");
+#ifdef _WIN32
+        if(ok && key==1440)manager.ShowAddressDialog(false);
+#endif
         manager.UpdateTitle();return;
     }
     if(manager.flight.active && (key==GLFW_KEY_ESCAPE || key==GLFW_KEY_W || key==GLFW_KEY_A ||
@@ -431,8 +458,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if((key==GLFW_KEY_K && !(mods&~GLFW_MOD_SHIFT)) || key==FlashlightMenuCommand){
         manager.flashlightEnabled=!manager.flashlightEnabled;
 #ifdef _WIN32
-        CheckMenuItem(static_cast<HMENU>(manager.nativeFlashlightMenu),FlashlightMenuCommand,
-            MF_BYCOMMAND | (manager.flashlightEnabled?MF_CHECKED:MF_UNCHECKED));
+        manager.engineMenu.Check(FlashlightMenuCommand,manager.flashlightEnabled);
 #endif
         manager.ShowStatusToast(manager.astronaut.active?(manager.flashlightEnabled?"Helmet lights on":"Helmet lights off"):
             (manager.flashlightEnabled?"Flashlight on":"Flashlight off"));
@@ -441,8 +467,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if(key>=FlashlightBrightnessCommand && key<FlashlightReachCommand){
         manager.flashlightBrightness=key-FlashlightBrightnessCommand;
 #ifdef _WIN32
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightBrightnessMenu),
-            FlashlightBrightnessCommand,FlashlightReachCommand-1,key,MF_BYCOMMAND);
+        manager.engineMenu.Radio(FlashlightBrightnessCommand,FlashlightReachCommand-1,key);
 #endif
         manager.ShowStatusToast("Flashlight brightness "+std::to_string(flashlightPowerPercent[manager.flashlightBrightness])+"%");
         return;
@@ -450,8 +475,8 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if(key>=FlashlightReachCommand && key<FlashlightReachCommand+static_cast<int>(flashlightMetres.size())){
         manager.flashlightReach=key-FlashlightReachCommand;
 #ifdef _WIN32
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightReachMenu),FlashlightReachCommand,
-            FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,key,MF_BYCOMMAND);
+        manager.engineMenu.Radio(FlashlightReachCommand,
+            FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,key);
 #endif
         const auto reach=flashlightMetres[manager.flashlightReach]
             *std::sqrt(flashlightPowerPercent[manager.flashlightBrightness]*.01f);
@@ -461,8 +486,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if(key==FlashlightAdaptiveCommand || key==FlashlightStaticCommand){
         manager.flashlightAdaptive=key==FlashlightAdaptiveCommand;
 #ifdef _WIN32
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeFlashlightBehaviorMenu),
-            FlashlightAdaptiveCommand,FlashlightStaticCommand,key,MF_BYCOMMAND);
+        manager.engineMenu.Radio(FlashlightAdaptiveCommand,FlashlightStaticCommand,key);
 #endif
         manager.ShowStatusToast(manager.flashlightAdaptive?"Adaptive flashlight beam":"Static flashlight beam");
         return;
@@ -476,8 +500,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.audioSampleElapsed=0;
         if(!manager.environmentAudioEnabled)manager.environmentAudio.Set({});
 #ifdef _WIN32
-        CheckMenuItem(static_cast<HMENU>(manager.nativeViewMenu),EnvironmentalAudioMenuCommand,
-            MF_BYCOMMAND | (manager.environmentAudioEnabled?MF_CHECKED:MF_UNCHECKED));
+        manager.engineMenu.Check(EnvironmentalAudioMenuCommand,manager.environmentAudioEnabled);
 #endif
         manager.ShowStatusToast(manager.environmentAudioEnabled?"Environmental audio on":"Environmental audio off");
         return;
@@ -488,8 +511,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.starSystem.SetWeatherEnabled(manager.weatherEnabled);
         manager.blackHole.SetWeatherEnabled(manager.weatherEnabled);
 #ifdef _WIN32
-        CheckMenuItem(static_cast<HMENU>(manager.nativeViewMenu),WeatherMenuCommand,
-                      MF_BYCOMMAND | (manager.weatherEnabled?MF_CHECKED:MF_UNCHECKED));
+        manager.engineMenu.Check(WeatherMenuCommand,manager.weatherEnabled);
 #endif
         manager.ShowStatusToast(manager.weatherEnabled?"Weather on":"Weather off");
         return;
@@ -497,16 +519,15 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
 #ifdef RENDER_ENGINE_DX12
     if(key==RayTracingMenuCommand){
         const bool enabled=NativeDX12::SetHardwareRays(!NativeDX12::HardwareRaysEnabled());
-        CheckMenuItem(static_cast<HMENU>(manager.nativePerformanceMenu),RayTracingMenuCommand,
-            MF_BYCOMMAND | (enabled?MF_CHECKED:MF_UNCHECKED));
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeDlssMenu),1350,1354,
-            1350+static_cast<unsigned>(NativeDX12::GetDlssMode()),MF_BYCOMMAND);
+        manager.engineMenu.Check(RayTracingMenuCommand,enabled);
+        manager.engineMenu.Radio(1350,1354,
+            1350+static_cast<unsigned>(NativeDX12::GetDlssMode()));
         manager.ShowStatusToast(enabled?"Hardware ray tracing on":"Screen-space reflections on");
         return;
     }
     if(key>=1350 && key<=1354){
         NativeDX12::SetDlssMode(static_cast<NativeDX12::DlssMode>(key-1350));
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeDlssMenu),1350,1354,key,MF_BYCOMMAND);
+        manager.engineMenu.Radio(1350,1354,key);
         manager.ShowStatusToast(key==1350?"DLSS off":NativeDX12::DlssStatus());
         return;
     }
@@ -559,7 +580,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         const double fractions[]={0,.25,.50,.75,.90};
         manager.blackHole.SetChargeFraction(fractions[key-1343]);
 #ifdef _WIN32
-        CheckMenuRadioItem(static_cast<HMENU>(manager.nativeChargeMenu),1343,1347,key,MF_BYCOMMAND);
+        manager.engineMenu.Radio(1343,1347,key);
 #endif
         std::ostringstream label;
         label<<"Gargantua charge |Q/M| "<<std::fixed<<std::setprecision(3)<<manager.blackHole.Charge();
@@ -731,13 +752,9 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.ResizeInterface(); return;
     }
     if (key==706) { manager.PrepareCurrentBrowser(); manager.scenePanel.ToggleBrowser(true); manager.ResizeInterface(); return; }
-    if(key==GLFW_KEY_G && manager.navigationSelectionValid && (manager.navigationSelection.kind==NavigationEntry::Kind::Nebula || manager.navigationSelection.kind==NavigationEntry::Kind::Galaxy || manager.navigationSelection.kind==NavigationEntry::Kind::Asteroid || manager.navigationSelection.kind==NavigationEntry::Kind::Barycentre || manager.navigationSelection.kind==NavigationEntry::Kind::Craft || manager.navigationSelection.kind==NavigationEntry::Kind::SurfaceRegion)){manager.GoToNavigation(manager.navigationSelection);return;}
     if (key==GLFW_KEY_G) {
-        if(manager.navigationSelectionValid && manager.navigationSelection.wormhole &&
-            manager.navigationSelection.system==0){
-            manager.GoToNavigation(manager.navigationSelection);return;
-        }
-        if(manager.BeginSystemFlight())return;
+        if(manager.BeginSystemFlight(manager.navigationSelectionValid?&manager.navigationSelection:nullptr))return;
+        if(manager.navigationSelectionValid){manager.GoToNavigation(manager.navigationSelection);return;}
         if (manager.pendingSystemTarget!=0) { manager.EnterSelectedSystem(false); return; }
         if (manager.inStarSystem) {
             manager.inStarSystem=false; manager.showBlackHole=true;
@@ -1037,10 +1054,9 @@ void WindowManager::UpdatePlaybackControls(){
     const bool pauseDisabled=locked && !quantumMode;
     const bool remote=!quantumMode && session.Client() && session.Connected();
     EnableWindow(GetDlgItem(glfwGetWin32Window(window),2107),!pauseDisabled);
-    EnableMenuItem(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,
-                   MF_BYCOMMAND | (pauseDisabled?MF_GRAYED:MF_ENABLED));
+    engineMenu.Enable(GLFW_KEY_SPACE,!pauseDisabled);
     for(int key:{GLFW_KEY_COMMA,GLFW_KEY_PERIOD})
-        EnableMenuItem(static_cast<HMENU>(nativeMenu),key,MF_BYCOMMAND | (remote?MF_GRAYED:MF_ENABLED));
+        engineMenu.Enable(key,!remote);
 #endif
 }
 
@@ -1891,21 +1907,11 @@ void WindowManager::UpdatePerformanceMenu() {
     // Show this player's choices even when idle throttling or paused sharpening is active.
     const auto check=[&](UINT first,const auto& values,auto value){
         const auto selected=std::find(values.begin(),values.end(),value);
-        if(selected!=values.end())CheckMenuRadioItem(static_cast<HMENU>(nativePerformanceMenu),
-            first,first+UINT(values.size())-1,first+UINT(selected-values.begin()),MF_BYCOMMAND);
+        if(selected!=values.end())engineMenu.Radio(first,first+UINT(values.size())-1,first+UINT(selected-values.begin()));
     };
     check(1300,frameLimits,frameLimit);
     check(1310,blackHoleScales,blackHoleResolution);
     check(1340,rayBudgets,blackHole.RayBudget());
-}
-
-void WindowManager::UpdateNativeMenu() {
-    const HWND handle = glfwGetWin32Window(window);
-    const HMENU menu = fullscreen || mainMenu.Visible() ? nullptr : static_cast<HMENU>(nativeMenu);
-    if (GetMenu(handle) != menu) {
-        SetMenu(handle,menu);
-        DrawMenuBar(handle);
-    }
 }
 
 void WindowManager::ToggleFullscreen() {
@@ -1920,7 +1926,7 @@ void WindowManager::ToggleFullscreen() {
         if (!IsWindowVisible(handle)) windowedPlacement.showCmd = SW_HIDE;
 
         fullscreen = true;
-        UpdateNativeMenu();
+        engineMenu.Reset();
         SetWindowLongPtrW(handle,GWL_STYLE,(windowedStyle & ~(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE)) | WS_POPUP);
         const RECT& bounds = monitor.rcMonitor;
         if (SetWindowPos(handle,nullptr,bounds.left,bounds.top,bounds.right-bounds.left,bounds.bottom-bounds.top,
@@ -1929,7 +1935,7 @@ void WindowManager::ToggleFullscreen() {
 
     fullscreen = false;
     SetWindowLongPtrW(handle,GWL_STYLE,windowedStyle);
-    UpdateNativeMenu();
+    engineMenu.Reset();
     SetWindowPlacement(handle,&windowedPlacement);
     SetWindowPos(handle,nullptr,0,0,0,0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -1937,6 +1943,9 @@ void WindowManager::ToggleFullscreen() {
 #endif
 
 void WindowManager::OpenMainMenu() {
+#ifdef _WIN32
+    if(addressDialog)DestroyWindow(addressDialog);
+#endif
     typingChat=false;chatDraft.clear();
     CancelSystemFlight();
     objectEditor.Hide();
@@ -1948,7 +1957,7 @@ void WindowManager::OpenMainMenu() {
     scenePanel.SetVisible(false);
     mainMenu.Show(AppMenu::Page::Home);
 #ifdef _WIN32
-    UpdateNativeMenu();
+    engineMenu.Reset();
 #endif
     SetApplicationTitle(window,"Main menu");
 }
@@ -1988,8 +1997,7 @@ void WindowManager::ToggleGeneratedObjects(){
     sceneCacheValid=false;
     idleFrame=false;
 #ifdef _WIN32
-    CheckMenuItem(static_cast<HMENU>(nativeViewMenu),HideGeneratedCommand,
-        MF_BYCOMMAND | (hidden?MF_CHECKED:MF_UNCHECKED));
+    engineMenu.Check(HideGeneratedCommand,hidden);
 #endif
     if(!quantumMode && (inStarSystem || showBlackHole)){
         // Keep the occupied system and surface anchor. Drop remote destinations
@@ -2027,7 +2035,7 @@ void WindowManager::StartSolarSystem() {
     starSystem.LoadSolarSystem(); previewSystem.LoadSolarSystem(false);
     mainMenu.Hide(); scenePanel.SetVisible(true);
 #ifdef _WIN32
-    UpdateNativeMenu();
+    engineMenu.Reset();
 #endif
     scenePanel.SetTitle("Star / object browser");
     RefreshSystemCatalogue();
@@ -2055,7 +2063,7 @@ void WindowManager::StartGargantua() {
     trajectories=false;
     mainMenu.Hide(); scenePanel.SetVisible(true); scenePanel.SetTitle("Star / object browser");
 #ifdef _WIN32
-    UpdateNativeMenu();
+    engineMenu.Reset();
 #endif
     RefreshSystemCatalogue();
     SelectCatalogue(0);
@@ -2079,7 +2087,7 @@ void WindowManager::StartQuantum(int index) {
     cameraSpeed=4;fieldOfView=45;SyncCameraAngles();
     SetMouseCaptured(false); mainMenu.Hide(); scenePanel.SetVisible(true);
 #ifdef _WIN32
-    UpdateNativeMenu();
+    engineMenu.Reset();
 #endif
     scenePanel.SetTitle("Quantum state browser");
     std::vector<std::pair<int,std::string>> catalogue;
@@ -2127,16 +2135,79 @@ void WindowManager::CancelSystemFlight(){
     idleFrame=false;
 }
 
-bool WindowManager::BeginSystemFlight(){
+// The preview and final placement share the same surface coordinates. Only
+// the preview is moved when planning the flight, leaving the live eye intact.
+static void PlaceAtSite(StarSystem& starSystem,const NavigationEntry& entry,double simulationTime,
+                        glm::vec3& cameraFront,glm::vec3& cameraUp,float& fieldOfView){
+    const auto frame=starSystem.WeatherFrame(entry.body,simulationTime);
+    const auto radial=frame*entry.surfaceNormal;
+    const double radius=starSystem.Planets()[entry.body].radiusEarth*Astronomy::earthRadiusAu;
+    const auto centre=starSystem.Position(entry.body,simulationTime);
+    starSystem.camera=centre+radial*(radius*1.85);
+    cameraFront=glm::vec3(-radial);cameraUp=glm::vec3(frame[0]);
+    fieldOfView=50;starSystem.speedAu=150000/Astronomy::metresPerAu;
+    if(entry.city){
+        // The local compass rotates with Earth, including its axial tilt.
+        const auto east=glm::normalize(glm::cross(frame[1],radial));
+        const auto south=glm::cross(east,radial);
+        // Bridge and waterfront views use sea level rather than the seabed.
+        const double ground=std::max(0.f,PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal)).x);
+        const glm::dvec4 view(entry.cityView);
+        const auto base=centre+radial*(radius+ground/Astronomy::metresPerAu);
+        const auto offset=east*view.x+radial*view.y+south*view.z;
+        starSystem.camera=base+offset/Astronomy::metresPerAu;
+        cameraFront=glm::vec3(glm::normalize(radial*view.w-offset));cameraUp=glm::vec3(radial);
+        fieldOfView=64;starSystem.speedAu=45/Astronomy::metresPerAu;
+    }else if(entry.earthWonder>=0 && entry.earthWonder<static_cast<int>(EarthWonders::destinationCount)){
+        const auto& site=EarthWonders::Destination(entry.earthWonder);
+        const auto localFrame=site.Frame();
+        const double elevation=site.Elevation(),metres=Astronomy::metresPerAu;
+        const auto origin=localFrame[1]*(radius+elevation/metres);
+        const auto eye=origin+localFrame*site.viewpoint/metres;
+        const auto eyeDirection=glm::normalize(eye);
+        const auto target=centre+frame*(origin+localFrame*site.focus/metres);
+        if(site.submerged){
+            starSystem.camera=centre+frame*eyeDirection*(radius*1.001);
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+            const double depth=std::max(0.0,-elevation-site.viewpoint.y);
+            starSystem.MoveOnSurface({},Astronomy::observerClearanceAu*metres+depth,cameraFront,cameraUp);
+        }else{
+            const double ground=PlanetTerrain::EarthGeography(glm::vec3(eyeDirection),true).x;
+            const double minimumRadius=radius+(ground+12)/metres;
+            starSystem.camera=centre+frame*eyeDirection*std::max(glm::length(eye),minimumRadius);
+        }
+        cameraFront=glm::vec3(glm::normalize(target-starSystem.camera));cameraUp=glm::vec3(frame*eyeDirection);
+        fieldOfView=57;starSystem.speedAu=(site.submerged?4.0:35.0)/metres;
+    }else if(entry.surfaceView!=NavigationEntry::SurfaceView::Orbit){
+        const auto geography=PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal));
+        const auto tangent=glm::normalize(glm::cross(frame[1],radial));
+        if(entry.surfaceView==NavigationEntry::SurfaceView::Terrain){
+            const auto terrain=centre+radial*(radius+geography.x/Astronomy::metresPerAu);
+            starSystem.camera=terrain+(radial*6500.0+tangent*12000.0)/Astronomy::metresPerAu;
+            cameraFront=glm::vec3(glm::normalize(terrain-starSystem.camera));cameraUp=glm::vec3(radial);
+            starSystem.speedAu=220/Astronomy::metresPerAu;
+        }else if(geography.y>.5f && geography.x<-50){
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+            starSystem.MoveOnSurface({},Astronomy::observerLengthMetres*.5-geography.x-14.0,cameraFront,cameraUp);
+            cameraFront=glm::vec3(glm::normalize(tangent*.42-radial));cameraUp=glm::vec3(radial);
+        }
+    }
+}
+
+bool WindowManager::BeginSystemFlight(const NavigationEntry* destination){
     CancelSystemFlight();
     if(!starSystemReady || !blackHoleReady || quantumMode || (!inStarSystem && !showBlackHole))return false;
-    int id=pendingSystemTarget;
-    bool same=inStarSystem?activeSystemTarget==id:id==0;
+    using Kind=NavigationEntry::Kind;
+    const auto kind=destination?destination->kind:Kind::Star;
+    if(kind==Kind::Group || kind==Kind::Universe)return false;
+    const bool deepSky=kind==Kind::Galaxy || kind==Kind::Nebula;
+    const bool fixed=deepSky || kind==Kind::Asteroid || kind==Kind::Barycentre;
+    const int id=deepSky?-2:pendingSystemTarget;
+    const bool same=inStarSystem?activeSystemTarget==id:id==0;
     const auto& model=same && inStarSystem?starSystem:previewSystem;
-    int body=id==0?selectedTarget:model.Selected();
-    // Local body shortcuts and explicit portal views keep their own framing.
-    if((same && (id==0?body!=0:body>=0)) || (id==0 && (body<0 || body>8))
-        || (id!=0 && body>=0 && model.Planets()[body].wormhole))return false;
+    const int body=fixed?-1:id==0?selectedTarget:model.Selected();
+    if(id==0 && (body<0 || (body>9 && body!=12)))return false;
+    if(id!=0 && body>=int(model.Planets().size()))return false;
 
     LeaveAstronaut();
     flight={};
@@ -2145,22 +2216,68 @@ bool WindowManager::BeginSystemFlight(){
     flight.fromAnchor=inStarSystem?systemOriginAu:glm::dvec3(0);
     flight.start=inStarSystem?starSystem.camera:cameraPos;
     flight.toAnchor=same?flight.fromAnchor:navigationCatalog.System(id,simulationTime).anchorAu;
-    flight.switched=same;
+    flightView={};
+    flightView.startFov=flightView.endFov=fieldOfView;
+    flightView.fixed=fixed;
     double radius,standOff;
-    if(id==0){
+    if(fixed){
+        flight.name=destination->name;
+        flight.initialFocus=destination->localAu;
+        if(kind==Kind::Nebula){
+            const auto& nebula=CelestialPhenomena::Get(destination->system);
+            flight.initialFocus=nebula.positionAu;
+            standOff=nebula.radiusLy*Astronomy::auPerLightYear*3;
+        }else if(kind==Kind::Galaxy){
+            if(NearbyGalaxies::IsCatalogued(destination->system)){
+                const auto& galaxy=NearbyGalaxies::Catalog.at(destination->system-NearbyGalaxies::firstId);
+                flight.initialFocus=galaxy.Center();
+                standOff=galaxy.Radius()*3.5;
+            }else{
+                const int index=destination->system;
+                const auto galaxy=Universe::GalaxyAt(index>=10000?index-10000:index);
+                flight.initialFocus=galaxy.centerAu;
+                standOff=galaxy.axesAu.x*2.4;
+            }
+        }else standOff=kind==Kind::Asteroid?10000/Astronomy::metresPerAu:
+            std::max(.00001,destination->diameterKm*3000/Astronomy::metresPerAu);
+        flight.arrivalSpeed=standOff*.08;
+        if(deepSky)flightView.endFov=55;
+    }else if(id==0){
         auto target=blackHole.ResolveTarget(body,simulationTime);
         flight.name=body==0?"Gargantua":target.name;
         flight.initialFocus=target.position;
         radius=target.radius;
-        standOff=6*radius;
+        standOff=std::max(6*radius,10*Astronomy::observerClearanceAu);
         flight.arrivalSpeed=radius*.25;
+        if(body==12)standOff=std::max(standOff,2*radius/std::tan(glm::radians(fieldOfView*.5)));
+        if(kind==Kind::Craft){
+            flightView.craft=destination->body-8;
+            flight.name=destination->name;
+            flight.initialFocus=blackHole.CockpitPose(flightView.craft,simulationTime).position;
+            standOff=105/Astronomy::metresPerAu;
+            flight.arrivalSpeed=2/Astronomy::metresPerAu;
+        }
     }else{
         flight.name=body<0?model.Host().name:model.Planets()[body].name;
         flight.initialFocus=model.Position(body,simulationTime);
         radius=body<0?model.Host().radiusSolar*Astronomy::solarRadiusAu:
             model.Planets()[body].radiusEarth*Astronomy::earthRadiusAu;
-        standOff=5*radius;
+        standOff=body>=0 && model.Planets()[body].wormhole?12*radius:5*radius;
         flight.arrivalSpeed=radius*.5;
+        if(kind==Kind::SurfaceRegion && body>=0){
+            flightView.surface=true;
+            flightView.site=*destination;
+            flight.name=destination->name;
+            previewSystem.ReleaseCamera();
+            previewSystem.SelectPlanet(body);
+            glm::vec3 front=cameraFront,up=cameraUp;
+            PlaceAtSite(previewSystem,*destination,simulationTime,front,up,flightView.endFov);
+            const auto inverse=glm::transpose(previewSystem.WeatherFrame(body,simulationTime));
+            flightView.eye=inverse*(previewSystem.camera-flight.initialFocus);
+            flightView.axes=inverse*glm::dmat3(glm::transpose(glm::lookAt(glm::vec3(0),front,up)));
+            flight.arrivalSpeed=previewSystem.speedAu;
+            standOff=radius*1.6;
+        }
         if(model.IsCore()){
             standOff=2.9*GalacticCores::Get(id).DiskOuterRadiusAu();
             flight.arrivalSpeed=radius*.2;
@@ -2214,6 +2331,7 @@ bool WindowManager::BeginSystemFlight(){
     followSelected=followSelectedRotation=followPlanet=followSpacecraft=false;
     blackHoleJourney.Reset();
     flight.Plan(cameraFront,cameraUp,scale);
+    flight.switched=same;
     sceneCacheValid=idleFrame=false;
     ShowStatusToast("Flying to "+flight.name+"   |   Esc to stop");
     RefreshPanel();UpdateTitle();
@@ -2233,9 +2351,7 @@ void WindowManager::AdvanceSystemFlight(double seconds){
         }
     }
     const bool ready=flight.switched || id==0 || arrivingSystem;
-    // Never block a frame or pass the handoff point without a ready system.
-    flight.elapsed=std::min(flight.duration*(ready?1.:.5),flight.elapsed+glm::clamp(seconds,0.,.1));
-    const double t=flight.elapsed/flight.duration;
+    const double t=flight.Advance(seconds,ready);
     if(!flight.switched && ready && t>=.5){
         inStarSystem=id!=0;
         showBlackHole=!inStarSystem;
@@ -2255,10 +2371,31 @@ void WindowManager::AdvanceSystemFlight(double seconds){
         scenePanel.SetCurrentSystemName(inStarSystem?starSystem.Host().name:"Gargantua system");
     }
     glm::dvec3 focus=flight.initialFocus;
-    if(id==0)focus=blackHole.ResolveTarget(flight.body,simulationTime).position;
-    else if(flight.switched)focus=starSystem.Position(flight.body,simulationTime);
-    else if(arrivingSystem)focus=arrivingSystem->Position(flight.body,simulationTime);
+    if(!flightView.fixed){
+        if(flightView.craft)focus=blackHole.CockpitPose(flightView.craft,simulationTime).position;
+        else if(id==0)focus=blackHole.ResolveTarget(flight.body,simulationTime).position;
+        else if(flight.switched)focus=starSystem.Position(flight.body,simulationTime);
+        else if(arrivingSystem)focus=arrivingSystem->Position(flight.body,simulationTime);
+    }
     auto sample=flight.Evaluate(t,flight.switched,focus);
+    fieldOfView=glm::mix(flightView.startFov,flightView.endFov,float(glm::smoothstep(.25,.95,t)));
+    if(flightView.surface && flight.switched && t>.5){
+        // Arc around the planet before descending, even for a far-side site.
+        const auto frame=starSystem.WeatherFrame(flight.body,simulationTime);
+        const auto eye=frame*flightView.eye;
+        const auto relative=sample.local-focus;
+        const double distance=glm::length(relative);
+        if(distance>1e-15 && glm::length(eye)>1e-15){
+            const auto direction=relative/distance;
+            const auto turn=glm::slerp(glm::dquat(1,0,0,0),glm::dquat(direction,glm::normalize(eye)),glm::smoothstep(.5,.81,t));
+            const double descent=glm::smoothstep(.74,1.,t);
+            sample.local=focus+(turn*direction)*glm::mix(distance,glm::length(eye),descent);
+            auto view=turn*glm::quat_cast(glm::dmat3(glm::transpose(glm::lookAt(glm::vec3(0),sample.front,sample.up))));
+            view=glm::slerp(view,glm::quat_cast(frame*flightView.axes),descent);
+            sample.front=glm::vec3(-glm::mat3_cast(view)[2]);
+            sample.up=glm::vec3(glm::mat3_cast(view)[1]);
+        }
+    }
     if(inStarSystem)starSystem.camera=sample.local;
     else cameraPos=sample.local;
     cameraFront=sample.front;
@@ -2268,6 +2405,7 @@ void WindowManager::AdvanceSystemFlight(double seconds){
     if(t>=1){
         if(inStarSystem)starSystem.speedAu=flight.arrivalSpeed;
         else cameraSpeed=flight.arrivalSpeed;
+        if(flightView.surface)PlaceAtSite(starSystem,flightView.site,simulationTime,cameraFront,cameraUp,fieldOfView);
         flight.active=false;
         SyncCameraAngles();
         ShowStatusToast("Arrived at "+flight.name);
@@ -2357,7 +2495,7 @@ void WindowManager::OpenNavigation(NavigationPanel::Mode mode){
     if(quantumMode){ShowStatusToast("Open Planetorium to browse celestial objects");return;}
     SetMouseCaptured(false);
     if(mode==NavigationPanel::Mode::Overview){const auto selected=CurrentNavigationObject();navigationScope=selected.kind==NavigationEntry::Kind::Planet || selected.kind==NavigationEntry::Kind::Galaxy?selected:navigationCatalog.System(pendingSystemTarget);}
-    navigationPanel.Toggle(mode);
+    navigationPanel.Toggle(mode,glfwGetWindowAttrib(window,GLFW_VISIBLE)==GLFW_TRUE);
 }
 void WindowManager::ActivateNavigation(NavigationPanel::Action action,const NavigationEntry& entry){
     using Kind=NavigationEntry::Kind;
@@ -2385,59 +2523,7 @@ void WindowManager::GoToNavigation(const NavigationEntry& entry){
     if(entry.kind==Kind::SurfaceRegion){
         SelectCatalogue(entry.system);previewSystem.SelectPlanet(entry.body);
         EnterSelectedSystem(false);starSystem.SelectPlanet(entry.body);
-        const auto frame=starSystem.WeatherFrame(entry.body,simulationTime);
-        const auto radial=frame*entry.surfaceNormal;
-        const double radius=starSystem.Planets()[entry.body].radiusEarth*Astronomy::earthRadiusAu;
-        const auto centre=starSystem.Position(entry.body,simulationTime);
-        starSystem.camera=centre+radial*(radius*1.85);
-        cameraFront=glm::vec3(-radial);cameraUp=glm::vec3(frame[0]);
-        fieldOfView=50;starSystem.speedAu=150000/Astronomy::metresPerAu;
-        if(entry.city){
-            // The local compass rotates with Earth, including its axial tilt.
-            const auto east=glm::normalize(glm::cross(frame[1],radial));
-            const auto south=glm::cross(east,radial);
-            // Bridge and waterfront views use sea level rather than the seabed.
-            const double ground=std::max(0.f,PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal)).x);
-            const glm::dvec4 view(entry.cityView);
-            const auto base=centre+radial*(radius+ground/Astronomy::metresPerAu);
-            const auto offset=east*view.x+radial*view.y+south*view.z;
-            starSystem.camera=base+offset/Astronomy::metresPerAu;
-            cameraFront=glm::vec3(glm::normalize(radial*view.w-offset));cameraUp=glm::vec3(radial);
-            fieldOfView=64;starSystem.speedAu=45/Astronomy::metresPerAu;
-        }else if(entry.earthWonder>=0 && entry.earthWonder<static_cast<int>(EarthWonders::destinationCount)){
-            const auto& site=EarthWonders::Destination(entry.earthWonder);
-            const auto localFrame=site.Frame();
-            const double elevation=site.Elevation(),metres=Astronomy::metresPerAu;
-            const auto origin=localFrame[1]*(radius+elevation/metres);
-            const auto eye=origin+localFrame*site.viewpoint/metres;
-            const auto eyeDirection=glm::normalize(eye);
-            const auto target=centre+frame*(origin+localFrame*site.focus/metres);
-            if(site.submerged){
-                starSystem.camera=centre+frame*eyeDirection*(radius*1.001);
-                starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
-                const double depth=std::max(0.0,-elevation-site.viewpoint.y);
-                starSystem.MoveOnSurface({},Astronomy::observerClearanceAu*metres+depth,cameraFront,cameraUp);
-            }else{
-                const double ground=PlanetTerrain::EarthGeography(glm::vec3(eyeDirection),true).x;
-                const double minimumRadius=radius+(ground+12)/metres;
-                starSystem.camera=centre+frame*eyeDirection*std::max(glm::length(eye),minimumRadius);
-            }
-            cameraFront=glm::vec3(glm::normalize(target-starSystem.camera));cameraUp=glm::vec3(frame*eyeDirection);
-            fieldOfView=57;starSystem.speedAu=(site.submerged?4.0:35.0)/metres;
-        }else if(entry.surfaceView!=NavigationEntry::SurfaceView::Orbit){
-            const auto geography=PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal));
-            const auto tangent=glm::normalize(glm::cross(frame[1],radial));
-            if(entry.surfaceView==NavigationEntry::SurfaceView::Terrain){
-                const auto terrain=centre+radial*(radius+geography.x/Astronomy::metresPerAu);
-                starSystem.camera=terrain+(radial*6500.0+tangent*12000.0)/Astronomy::metresPerAu;
-                cameraFront=glm::vec3(glm::normalize(terrain-starSystem.camera));cameraUp=glm::vec3(radial);
-                starSystem.speedAu=220/Astronomy::metresPerAu;
-            }else if(geography.y>.5f && geography.x<-50){
-                starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
-                starSystem.MoveOnSurface({},Astronomy::observerLengthMetres*.5-geography.x-14.0,cameraFront,cameraUp);
-                cameraFront=glm::vec3(glm::normalize(tangent*.42-radial));cameraUp=glm::vec3(radial);
-            }
-        }
+        PlaceAtSite(starSystem,entry,simulationTime,cameraFront,cameraUp,fieldOfView);
     }
     else if(entry.kind==Kind::Nebula){
         const auto& nebula=CelestialPhenomena::Get(entry.system);const int nearest=blackHole.NearestStar(nebula.positionAu);
@@ -2612,6 +2698,7 @@ void WindowManager::HandleInterfaceCommand(int id,int notification) {
 #ifdef _WIN32
     // Both native playback controls dispatch a synthetic Space press.
     if(!quantumMode && WorldClockLocked() && (id==2107 || id==GLFW_KEY_SPACE))return;
+    if(id==3030){OpenMainMenu();return;}
     if (id==3010) mainMenu.Show(AppMenu::Page::Planetorium);
     else if (id==3011) {
         mainMenu.Show(AppMenu::Page::Quantum);
@@ -2715,6 +2802,7 @@ void WindowManager::SetMouseCaptured(bool captured) {
 void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     auto& manager=*static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
     if (manager.mainMenu.Visible()) return;
+    if(action==GLFW_PRESS && manager.engineMenu.Open()){manager.engineMenu.Reset();return;}
     if(manager.shipFocus){
         if(action==GLFW_PRESS){
             const auto control=button==GLFW_MOUSE_BUTTON_LEFT?manager.ShipControls(false):ShipAction::None;
@@ -2974,7 +3062,7 @@ void WindowManager::ProcessCamera(GLFWwindow* window, const float& deltaTime) {
     if (!isFocused)
         return;
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
-    if(manager.typingChat){
+    if(manager.typingChat || manager.engineMenu.Open()){
         if(manager.astronaut.active)manager.MoveAstronaut({},false,deltaTime);
         return;
     }
@@ -3590,9 +3678,50 @@ void WindowManager::UpdateEnvironmentalAudio(float elapsed,double previousTime,c
     lastAudioTime=simulationTime;
 }
 
+void WindowManager::SetInternetAddress(const std::string& value){
+    consoleInternet=value;
+    engineMenu.Enable(1457,!value.empty());
+    nextConsoleTime=0;
+}
+
+void WindowManager::RefreshServerMenu(){
+    if(!playerMenu)return;
+    engineMenu.Reset();
+    playerMenu->items.clear();
+    if(session.DirectHost()){
+        playerMenu->Group(serverMenu,L"Server controls");
+        engineMenu.Enable(1457,!consoleInternet.empty());
+    }else{
+        playerMenu->Add(1440,L"Host LAN / direct IP");
+        playerMenu->Add(1455,L"Join by IP...");
+        playerMenu->Add(1441,L"Join IP address from clipboard");
+#ifdef RENDER_STEAMWORKS
+        playerMenu->Add(1442,L"Host Steam friends");
+        playerMenu->Add(1443,L"Invite Steam friends");
+#endif
+    }
+    playerMenu->Separator();
+    playerMenu->Add(1444,L"Meet next player (Ctrl+J)");
+    playerMenu->Add(1446,L"Text chat (Enter)");
+    if(!session.DirectHost())playerMenu->Add(1445,L"Disconnect");
+}
+
+void WindowManager::SessionChanged(){
+#ifdef _WIN32
+    if(addressDialog)DestroyWindow(addressDialog);
+    consoleInternet.clear();
+    consolePort=0;
+    nextConsoleTime=0;
+    RefreshServerMenu();
+#endif
+    typingChat=false;chatDraft.clear();chatUntil=0;chatRevision=0;
+    UpdatePlaybackControls();
+    RefreshPanel();
+}
+
 bool WindowManager::ConfigureMultiplayer(int argc,char** argv){
     if(!session.Start(argc,argv))return false;
-    if(session.Active())StartSolarSystem();
+    if(session.Active()){RefreshServerMenu();StartSolarSystem();}
     return true;
 }
 
@@ -3770,9 +3899,62 @@ void WindowManager::MeetPlayer(unsigned playerNumber){
     ShowStatusToast("Meeting "+session.PlayerName(target->id));
 }
 
+void WindowManager::UpdateConsole(HANDLE output){
+#ifdef _WIN32
+    const double now=glfwGetTime();
+    if(now<nextConsoleTime)return;
+    nextConsoleTime=now+.25;
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    // Redirected logs should not receive a stream of position updates.
+    if(!GetConsoleScreenBufferInfo(output,&info) || info.dwSize.Y<4)return;
+    DWORD written=0;
+    if(consoleRow<0 || consoleRow+3>=info.dwSize.Y){
+        std::cout.flush();
+        if(!WriteConsoleW(output,L"\r\n\r\n\r\n",6,&written,nullptr) ||
+           !GetConsoleScreenBufferInfo(output,&info) || info.dwCursorPosition.Y<3)return;
+        consoleRow=info.dwCursorPosition.Y-3;
+    }
+    // Leave the log cursor below the live rows.
+    const auto line=[&](int offset,std::string value){
+        value.resize(info.dwSize.X,' ');
+        WriteConsoleOutputCharacterA(output,value.data(),DWORD(value.size()),
+            {0,static_cast<SHORT>(consoleRow+offset)},&written);
+    };
+    const auto position=inStarSystem?starSystem.camera:cameraPos;
+    std::ostringstream player;
+    player<<std::setprecision(9)<<"Player position ("<<position.x<<", "<<position.y<<", "<<position.z
+          <<")  "<<std::setprecision(3)<<"Front ("<<cameraFront.x<<", "<<cameraFront.y<<", "<<cameraFront.z<<")";
+    line(0,player.str());
+    if(session.DirectHost() && consolePort!=session.BoundPort()){
+        const auto addresses=session.LocalAddresses();
+        consoleLan=addresses.empty()?"":addresses.front();
+        consolePort=session.BoundPort();
+    }
+    line(1,session.Active()?"Server  "+session.Status()+(session.DirectHost()?"  UDP + TCP  "+consoleLan:""):"");
+    line(2,session.DirectHost() && !consoleInternet.empty()?"Internet  "+consoleInternet:"");
+#endif
+}
+
+void WindowManager::UpdateInteractive(){
+    if(lastFrameTime<0)lastFrameTime=glfwGetTime();
+    glfwPollEvents();
+    if(isClosed())return;
+    const double now=glfwGetTime();
+    const float elapsed=float(now-lastFrameTime);
+    lastFrameTime=now;
+    RenderFrame(elapsed);
+    UpdateConsole(GetStdHandle(STD_OUTPUT_HANDLE));
+    engineMenu.Update(elapsed,!mainMenu.Visible() && !mouseCaptured && !zoomDragging && !shipFocus && !typingChat);
+}
+
 void WindowManager::Update(float& dT) {
     glfwPollEvents();
+    RenderFrame(dT);
+}
+
+void WindowManager::RenderFrame(float dT) {
     if (isClosed()) return;
+    navigationPanel.Poll();
     const double previousTime=simulationTime;
     if(session.Active()){
         if(mainMenu.Visible() || quantumMode)localPlayer.mode=Multiplayer::Pose::Hidden;
@@ -3832,7 +4014,7 @@ void WindowManager::Update(float& dT) {
     UpdateObserver(previousTime,dT);
     if (blackHoleReady && showBlackHole && !inStarSystem && (glm::length(cameraPos)<20000 || interiorVehicle || followSpacecraft || eva.active)){
         glm::dvec3 thrustAxis{};
-        if(AtStationHelm() && isFocused && !typingChat){
+        if(AtStationHelm() && isFocused && !typingChat && !engineMenu.Open()){
             auto held=[&](int key){return glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
             const auto right=glm::normalize(glm::cross(cameraFront,cameraUp));
             thrustAxis=cameraFront*(held(GLFW_KEY_W)-held(GLFW_KEY_S))+right*(held(GLFW_KEY_D)-held(GLFW_KEY_A));
@@ -3880,7 +4062,7 @@ void WindowManager::Update(float& dT) {
     if(travelling)AdvanceSystemFlight(dT);
     else if(pilot.Active())FlyShip(dT);
     else if(eva.active || stationMode==StationMode::Walking){
-        auto held=[&](int key){return isFocused && !typingChat && glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
+        auto held=[&](int key){return isFocused && !typingChat && !engineMenu.Open() && glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
         WalkEndurance({held(GLFW_KEY_D)-held(GLFW_KEY_A),held(GLFW_KEY_W)-held(GLFW_KEY_S)},dT,
             held(GLFW_KEY_LEFT_SHIFT) || held(GLFW_KEY_RIGHT_SHIFT));
     }
@@ -4316,19 +4498,6 @@ void WindowManager::Update(float& dT) {
     glPolygonMode(GL_FRONT_AND_BACK, showWireframe ? GL_LINE : GL_FILL);
     PresentFrame(window);
 
-    // Print camera transformations
-    timeSinceLastLog += dT;
-
-    if (timeSinceLastLog >= 1.0f)
-    {
-        std::cout << "Camera Pos: ("
-                  << cameraPos.x << ", " << cameraPos.y << ", " << cameraPos.z << ") "
-                  << "| Front: ("
-                  << cameraFront.x << ", " << cameraFront.y << ", " << cameraFront.z << ")"
-                  << std::endl;
-
-        timeSinceLastLog = 0.0f; // Reset timer
-    }
 }
 
 void WindowManager::InitializeGLFW()
@@ -4445,185 +4614,178 @@ void WindowManager::MakeNewWindow(bool visible) {
 #ifdef _WIN32
     StartupScreen::Report(Stage::Menus);
     const HWND nativeWindow = glfwGetWin32Window(window);
-    const HMENU menu = CreateMenu();
-    nativeMenu=menu;
-    const HMENU sceneMenu=CreatePopupMenu(),timeMenu=CreatePopupMenu(),navigationMenu=CreatePopupMenu(),viewMenu=CreatePopupMenu();
-    nativeViewMenu=viewMenu;
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(sceneMenu),L"Scene");
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(timeMenu),L"Time");
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(navigationMenu),L"Navigation");
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(viewMenu),L"View");
-    const HMENU players=CreatePopupMenu();
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(players),L"Multiplayer");
-    AppendMenuW(players,MF_STRING,1440,L"Host LAN / direct IP (UDP + TCP 27840)");
-    AppendMenuW(players,MF_STRING,1441,L"Join IP address from clipboard");
-#ifdef RENDER_STEAMWORKS
-    AppendMenuW(players,MF_STRING,1442,L"Host Steam friends");
-    AppendMenuW(players,MF_STRING,1443,L"Invite Steam friends");
-#endif
-    AppendMenuW(players,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(players,MF_STRING,1444,L"Meet next player (Ctrl+J)");
-    AppendMenuW(players,MF_STRING,1446,L"Text chat (Enter)");
-    AppendMenuW(players,MF_STRING,1445,L"Disconnect");
-    AppendMenuW(sceneMenu,MF_STRING,3030,L"Main menu (F10)");
-    AppendMenuW(sceneMenu,MF_STRING,700,L"Black hole / Model");
-    AppendMenuW(sceneMenu,MF_STRING,701,L"Miller flyby");
-    AppendMenuW(sceneMenu,MF_STRING,703,L"Restart experiment / craft (Ctrl+R)");
-    AppendMenuW(sceneMenu,MF_STRING,GLFW_KEY_N,L"New terrain (N)");
-    AppendMenuW(timeMenu,MF_STRING,GLFW_KEY_SPACE,L"Play / pause (Space)");
-    AppendMenuW(timeMenu,MF_STRING,GLFW_KEY_COMMA,L"Slower time (<)");
-    AppendMenuW(timeMenu,MF_STRING,GLFW_KEY_PERIOD,L"Faster time (>)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_HOME,L"Overview / leave cockpit (Home)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_G,L"Go to selection (G)");
-    AppendMenuW(navigationMenu,MF_STRING,707,L"Look at planet (Shift+L)");
-    AppendMenuW(navigationMenu,MF_STRING,705,L"Follow position (Shift+F / T)");
-    AppendMenuW(navigationMenu,MF_STRING,704,L"Follow rotation (Shift+R)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_L,L"Land / lift off (L)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_V,L"Astronaut / switch camera (V)");
-    AppendMenuW(navigationMenu,MF_STRING,1453,L"Leave astronaut or flight controls (Shift+V)");
-    AppendMenuW(navigationMenu,MF_STRING,1447,L"Spawn / dismiss explorer ship (P)");
-    AppendMenuW(navigationMenu,MF_STRING,1450,L"Ship / hatch or flight controls (E)");
-    AppendMenuW(navigationMenu,MF_STRING,1451,L"Ship / landing assist (L)");
-    AppendMenuW(navigationMenu,MF_STRING,1452,L"Ship / toggle inertial flight (C)");
-    AppendMenuW(navigationMenu,MF_STRING,1448,L"Ship / circular orbit assist (O)");
-    AppendMenuW(navigationMenu,MF_STRING,1449,L"Ship / escape assist (X)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_H,L"Gravity (H)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_LEFT_BRACKET,L"Slower flight [");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_RIGHT_BRACKET,L"Faster flight ]");
-    AppendMenuW(navigationMenu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(navigationMenu,MF_STRING,702,L"Endurance exterior");
-    AppendMenuW(navigationMenu,MF_STRING,708,L"Endurance interior");
-    AppendMenuW(navigationMenu,MF_STRING,709,L"Ranger 1 interior");
-    AppendMenuW(navigationMenu,MF_STRING,710,L"Ranger 2 interior");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_F8,L"Cycle vehicle view (F8)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_B,L"Boost (B)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F2,L"Orbits (F2)");
-    AppendMenuW(viewMenu,MF_STRING,HideGeneratedCommand,L"Hide Generated Star Systems && Galaxies");
-    AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,WeatherMenuCommand,L"Weather");
-    AppendMenuW(viewMenu,MF_STRING|MF_CHECKED,EnvironmentalAudioMenuCommand,L"Environmental audio");
-    const HMENU flashlightMenu=CreatePopupMenu(), flashlightBrightnessMenu=CreatePopupMenu(), flashlightReachMenu=CreatePopupMenu();
-    const HMENU flashlightBehaviorMenu=CreatePopupMenu();
-    nativeFlashlightMenu=flashlightMenu;
-    nativeFlashlightBrightnessMenu=flashlightBrightnessMenu;
-    nativeFlashlightReachMenu=flashlightReachMenu;
-    nativeFlashlightBehaviorMenu=flashlightBehaviorMenu;
-    AppendMenuW(flashlightMenu,MF_STRING,FlashlightMenuCommand,L"Flashlight (K)");
+    auto* menu=&engineMenu.root;
+    auto* sceneMenu=engineMenu.NewPage();
+    auto* timeMenu=engineMenu.NewPage();
+    auto* navigationMenu=engineMenu.NewPage();
+    auto* viewMenu=engineMenu.NewPage();
+    menu->Group(sceneMenu,L"Scene");
+    menu->Group(timeMenu,L"Time");
+    menu->Group(navigationMenu,L"Navigation");
+    menu->Group(viewMenu,L"View");
+    playerMenu=engineMenu.NewPage();
+    serverMenu=engineMenu.NewPage();
+    menu->Group(playerMenu,L"Multiplayer");
+    serverMenu->Add(1454,L"Server addresses...");
+    serverMenu->Add(1456,L"Copy LAN address");
+    serverMenu->Add(1457,L"Copy internet address");
+    serverMenu->Add(1458,L"Show players");
+    serverMenu->Separator();
+    serverMenu->Add(1445,L"Stop server");
+    RefreshServerMenu();
+    sceneMenu->Add(3030,L"Main menu (F10)");
+    sceneMenu->Add(700,L"Black hole / Model");
+    sceneMenu->Add(701,L"Miller flyby");
+    sceneMenu->Add(703,L"Restart experiment / craft (Ctrl+R)");
+    sceneMenu->Add(GLFW_KEY_N,L"New terrain (N)");
+    timeMenu->Add(GLFW_KEY_SPACE,L"Play / pause (Space)");
+    timeMenu->Add(GLFW_KEY_COMMA,L"Slower time (<)");
+    timeMenu->Add(GLFW_KEY_PERIOD,L"Faster time (>)");
+    navigationMenu->Add(GLFW_KEY_HOME,L"Overview / leave cockpit (Home)");
+    navigationMenu->Add(GLFW_KEY_G,L"Go to selection (G)");
+    navigationMenu->Add(707,L"Look at planet (Shift+L)");
+    navigationMenu->Add(705,L"Follow position (Shift+F / T)");
+    navigationMenu->Add(704,L"Follow rotation (Shift+R)");
+    navigationMenu->Add(GLFW_KEY_L,L"Land / lift off (L)");
+    navigationMenu->Add(GLFW_KEY_V,L"Astronaut / switch camera (V)");
+    navigationMenu->Add(1453,L"Leave astronaut or flight controls (Shift+V)");
+    navigationMenu->Add(1447,L"Spawn / dismiss explorer ship (P)");
+    navigationMenu->Add(1450,L"Ship / hatch or flight controls (E)");
+    navigationMenu->Add(1451,L"Ship / landing assist (L)");
+    navigationMenu->Add(1452,L"Ship / toggle inertial flight (C)");
+    navigationMenu->Add(1448,L"Ship / circular orbit assist (O)");
+    navigationMenu->Add(1449,L"Ship / escape assist (X)");
+    navigationMenu->Add(GLFW_KEY_H,L"Gravity (H)");
+    navigationMenu->Add(GLFW_KEY_LEFT_BRACKET,L"Slower flight [");
+    navigationMenu->Add(GLFW_KEY_RIGHT_BRACKET,L"Faster flight ]");
+    navigationMenu->Separator();
+    navigationMenu->Add(702,L"Endurance exterior");
+    navigationMenu->Add(708,L"Endurance interior");
+    navigationMenu->Add(709,L"Ranger 1 interior");
+    navigationMenu->Add(710,L"Ranger 2 interior");
+    navigationMenu->Add(GLFW_KEY_F8,L"Cycle vehicle view (F8)");
+    navigationMenu->Add(GLFW_KEY_B,L"Boost (B)");
+    viewMenu->Add(GLFW_KEY_F2,L"Orbits (F2)");
+    viewMenu->Add(HideGeneratedCommand,L"Hide Generated Star Systems & Galaxies");
+    viewMenu->Add(WeatherMenuCommand,L"Weather",true);
+    viewMenu->Add(EnvironmentalAudioMenuCommand,L"Environmental audio",true);
+    auto* flashlightMenu=engineMenu.NewPage();
+    auto* flashlightBrightnessMenu=engineMenu.NewPage();
+    auto* flashlightReachMenu=engineMenu.NewPage();
+    auto* flashlightBehaviorMenu=engineMenu.NewPage();
+    flashlightMenu->Add(FlashlightMenuCommand,L"Flashlight (K)");
     for(int i=0;i<static_cast<int>(flashlightPowerPercent.size());++i){
         const auto label=std::to_wstring(flashlightPowerPercent[i])+L"%";
-        AppendMenuW(flashlightBrightnessMenu,MF_STRING,FlashlightBrightnessCommand+i,label.c_str());
+        flashlightBrightnessMenu->Add(FlashlightBrightnessCommand+i,label.c_str());
     }
     for(int i=0;i<static_cast<int>(flashlightMetres.size());++i){
         const auto label=std::to_wstring(flashlightMetres[i])+L" m at 100%";
-        AppendMenuW(flashlightReachMenu,MF_STRING,FlashlightReachCommand+i,label.c_str());
+        flashlightReachMenu->Add(FlashlightReachCommand+i,label.c_str());
     }
-    CheckMenuRadioItem(flashlightBrightnessMenu,FlashlightBrightnessCommand,FlashlightReachCommand-1,
-        FlashlightBrightnessCommand+flashlightBrightness,MF_BYCOMMAND);
-    CheckMenuRadioItem(flashlightReachMenu,FlashlightReachCommand,FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,
-        FlashlightReachCommand+flashlightReach,MF_BYCOMMAND);
-    AppendMenuW(flashlightBehaviorMenu,MF_STRING,FlashlightAdaptiveCommand,L"Adaptive (HL2-inspired)");
-    AppendMenuW(flashlightBehaviorMenu,MF_STRING,FlashlightStaticCommand,L"Static");
-    CheckMenuRadioItem(flashlightBehaviorMenu,FlashlightAdaptiveCommand,FlashlightStaticCommand,
-        flashlightAdaptive?FlashlightAdaptiveCommand:FlashlightStaticCommand,MF_BYCOMMAND);
-    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightBehaviorMenu),L"Behavior");
-    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightBrightnessMenu),L"Brightness");
-    AppendMenuW(flashlightMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightReachMenu),L"Reach");
-    AppendMenuW(viewMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(flashlightMenu),L"Flashlight");
-    AppendMenuW(viewMenu,MF_STRING,1362,L"Object information (Shift+F2)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F3,L"Find object (F3)");
-    AppendMenuW(viewMenu,MF_STRING,1361,L"Nearby systems (Shift+F3)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F1,L"System overview (F1)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F9,L"Controls (F9)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F11,L"Fullscreen (F11)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F4,L"Star systems (F4)");
-    AppendMenuW(viewMenu,MF_STRING,706,L"Current system (Shift+F4)");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F6,L"Photon view (F6)");
-    const HMENU magnitudeMenu=CreatePopupMenu();
-    AppendMenuW(magnitudeMenu,MF_STRING,1370,L"Show fewer stars (Ctrl+[)");
-    AppendMenuW(magnitudeMenu,MF_STRING,1371,L"Reset magnitude limit to 7.00");
-    AppendMenuW(magnitudeMenu,MF_STRING,1372,L"Show fainter stars (Ctrl+])");
-    AppendMenuW(viewMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(magnitudeMenu),L"Star magnitude limit");
-    AppendMenuW(viewMenu,MF_STRING,GLFW_KEY_F5,L"Object editor (F5)");
-    const HMENU visionMenu = CreatePopupMenu();
-    AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::hubbleProfile, L"Hubble WFC3 / UVIS (default)");
-    AppendMenuW(visionMenu, MF_STRING, 1020, L"Hubble native field of view");
-    AppendMenuW(visionMenu, MF_STRING, 1000+LensCalibration::webbProfile, L"James Webb / NIRCam");
-    AppendMenuW(visionMenu, MF_STRING, 1021, L"James Webb native field of view");
-    AppendMenuW(visionMenu, MF_STRING, 1000, L"Free camera");
-    AppendMenuW(visionMenu, MF_STRING, 1001, L"Human vision (approx.)");
-    AppendMenuW(visionMenu, MF_STRING, 1002, L"Canon EF 50mm f/1.2L (Lensfun)");
-    AppendMenuW(visionMenu, MF_STRING, 1003, L"Nikkor 14-24mm at 14mm (Lensfun)");
-    AppendMenuW(visionMenu, MF_STRING, 1004, L"ZEISS Otus 85mm (Lensfun)");
-    AppendMenuW(visionMenu, MF_STRING, 1005, L"Ideal 200mm f/4 telephoto");
-    AppendMenuW(visionMenu, MF_STRING, 1006, L"ZEISS Distagon 35mm f/2 (Lensfun)");
-    AppendMenuW(visionMenu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(visionMenu,MF_STRING,1326,L"Stellar corona sprites on (default)");
-    AppendMenuW(visionMenu,MF_STRING,1327,L"Stellar corona sprites off");
-    AppendMenuW(visionMenu,MF_STRING,1220,L"Flare off");
-    AppendMenuW(visionMenu,MF_STRING,1221,L"Subtle flare - default");
-    AppendMenuW(visionMenu,MF_STRING,1222,L"Standard flare");
-    AppendMenuW(visionMenu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(visionMenu,MF_STRING,1223,L"Reference glare on - default");
-    AppendMenuW(visionMenu,MF_STRING,1224,L"Reference glare off");
-    AppendMenuW(viewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(visionMenu), L"Vision / Lens");
-    const HMENU exposureMenu = CreatePopupMenu();
-    AppendMenuW(exposureMenu, MF_STRING, 1200, L"HDR tone mapping (F7)");
-    AppendMenuW(exposureMenu, MF_STRING, 1201, L"Pure exposure (F7)");
-    AppendMenuW(exposureMenu,MF_STRING,1202,L"Free camera / human vision auto exposure on");
-    AppendMenuW(exposureMenu,MF_STRING,1203,L"Free camera / human vision auto exposure off");
-    AppendMenuW(exposureMenu,MF_STRING,1204,L"Free camera / human vision black hole assist on");
-    AppendMenuW(exposureMenu,MF_STRING,1205,L"Free camera / human vision black hole assist off");
-    AppendMenuW(exposureMenu, MF_SEPARATOR, 0, nullptr);
+    engineMenu.Radio(FlashlightBrightnessCommand,FlashlightReachCommand-1,
+        FlashlightBrightnessCommand+flashlightBrightness);
+    engineMenu.Radio(FlashlightReachCommand,FlashlightReachCommand+static_cast<int>(flashlightMetres.size())-1,
+        FlashlightReachCommand+flashlightReach);
+    flashlightBehaviorMenu->Add(FlashlightAdaptiveCommand,L"Adaptive (HL2-inspired)");
+    flashlightBehaviorMenu->Add(FlashlightStaticCommand,L"Static");
+    engineMenu.Radio(FlashlightAdaptiveCommand,FlashlightStaticCommand,
+        flashlightAdaptive?FlashlightAdaptiveCommand:FlashlightStaticCommand);
+    flashlightMenu->Group(flashlightBehaviorMenu,L"Behavior");
+    flashlightMenu->Group(flashlightBrightnessMenu,L"Brightness");
+    flashlightMenu->Group(flashlightReachMenu,L"Reach");
+    viewMenu->Group(flashlightMenu,L"Flashlight");
+    viewMenu->Add(1362,L"Object information (Shift+F2)");
+    viewMenu->Add(GLFW_KEY_F3,L"Find object (F3)");
+    viewMenu->Add(1361,L"Nearby systems (Shift+F3)");
+    viewMenu->Add(GLFW_KEY_F1,L"System overview (F1)");
+    viewMenu->Add(GLFW_KEY_F9,L"Controls (F9)");
+    viewMenu->Add(GLFW_KEY_F11,L"Fullscreen (F11)");
+    viewMenu->Add(GLFW_KEY_F4,L"Star systems (F4)");
+    viewMenu->Add(706,L"Current system (Shift+F4)");
+    viewMenu->Add(GLFW_KEY_F6,L"Photon view (F6)");
+    auto* magnitudeMenu=engineMenu.NewPage();
+    magnitudeMenu->Add(1370,L"Show fewer stars (Ctrl+[)");
+    magnitudeMenu->Add(1371,L"Reset magnitude limit to 7.00");
+    magnitudeMenu->Add(1372,L"Show fainter stars (Ctrl+])");
+    viewMenu->Group(magnitudeMenu,L"Star magnitude limit");
+    viewMenu->Add(GLFW_KEY_F5,L"Object editor (F5)");
+    auto* visionMenu=engineMenu.NewPage();
+    visionMenu->Add(1000+LensCalibration::hubbleProfile,L"Hubble WFC3 / UVIS (default)");
+    visionMenu->Add(1020,L"Hubble native field of view");
+    visionMenu->Add(1000+LensCalibration::webbProfile,L"James Webb / NIRCam");
+    visionMenu->Add(1021,L"James Webb native field of view");
+    visionMenu->Add(1000,L"Free camera");
+    visionMenu->Add(1001,L"Human vision (approx.)");
+    visionMenu->Add(1002,L"Canon EF 50mm f/1.2L (Lensfun)");
+    visionMenu->Add(1003,L"Nikkor 14-24mm at 14mm (Lensfun)");
+    visionMenu->Add(1004,L"ZEISS Otus 85mm (Lensfun)");
+    visionMenu->Add(1005,L"Ideal 200mm f/4 telephoto");
+    visionMenu->Add(1006,L"ZEISS Distagon 35mm f/2 (Lensfun)");
+    visionMenu->Separator();
+    visionMenu->Add(1326,L"Stellar corona sprites on (default)");
+    visionMenu->Add(1327,L"Stellar corona sprites off");
+    visionMenu->Add(1220,L"Flare off");
+    visionMenu->Add(1221,L"Subtle flare - default");
+    visionMenu->Add(1222,L"Standard flare");
+    visionMenu->Separator();
+    visionMenu->Add(1223,L"Reference glare on - default");
+    visionMenu->Add(1224,L"Reference glare off");
+    viewMenu->Group(visionMenu,L"Vision / Lens");
+    auto* exposureMenu=engineMenu.NewPage();
+    exposureMenu->Add(1200,L"HDR tone mapping (F7)");
+    exposureMenu->Add(1201,L"Pure exposure (F7)");
+    exposureMenu->Add(1202,L"Free camera / human vision auto exposure on");
+    exposureMenu->Add(1203,L"Free camera / human vision auto exposure off");
+    exposureMenu->Add(1204,L"Free camera / human vision black hole assist on");
+    exposureMenu->Add(1205,L"Free camera / human vision black hole assist off");
+    exposureMenu->Separator();
     const wchar_t* exposureNames[] = {L"-8 EV", L"-4 EV", L"-2 EV", L"0 EV", L"+2 EV", L"+4 EV", L"+8 EV", L"+12 EV", L"+16 EV"};
     for (int level = 0; level < 9; ++level)
-        AppendMenuW(exposureMenu, MF_STRING, 1100 + level, exposureNames[level]);
-    AppendMenuW(viewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(exposureMenu), L"Exposure / HDR");
-    const HMENU performance=CreatePopupMenu();
-    nativePerformanceMenu=performance;
+        exposureMenu->Add(1100 + level,exposureNames[level]);
+    viewMenu->Group(exposureMenu,L"Exposure / HDR");
+    auto* performance=engineMenu.NewPage();
 #ifdef RENDER_ENGINE_DX12
-    AppendMenuW(performance,MF_STRING | (NativeDX12::HardwareRaysAvailable()?MF_ENABLED:MF_GRAYED),
-        RayTracingMenuCommand,L"Hardware ray tracing");
-    const HMENU reconstruction=CreatePopupMenu();
-    nativeDlssMenu=reconstruction;
+    performance->Add(RayTracingMenuCommand,L"Hardware ray tracing",false,NativeDX12::HardwareRaysAvailable());
+    auto* reconstruction=engineMenu.NewPage();
     const wchar_t* dlssModes[]={L"Off - native rendering (default)",L"DLSS Quality",L"DLSS Balanced",L"DLSS Performance",L"DLAA - native resolution"};
-    for(int i=0;i<5;++i)AppendMenuW(reconstruction,MF_STRING,1350+i,dlssModes[i]);
-    CheckMenuRadioItem(reconstruction,1350,1354,1350,MF_BYCOMMAND);
-    AppendMenuW(performance,MF_POPUP,reinterpret_cast<UINT_PTR>(reconstruction),L"NVIDIA DLSS (experimental)");
+    for(int i=0;i<5;++i)reconstruction->Add(1350+i,dlssModes[i]);
+    engineMenu.Radio(1350,1354,1350);
+    performance->Group(reconstruction,L"NVIDIA DLSS (experimental)");
 #endif
-    AppendMenuW(performance,MF_STRING,1303,L"Cooler mode: 30 FPS / 50% resolution");
-    AppendMenuW(performance,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(performance,MF_STRING,1300,L"30 FPS");
-    AppendMenuW(performance,MF_STRING,1301,L"60 FPS - default");
-    AppendMenuW(performance,MF_STRING,1302,L"120 FPS");
-    AppendMenuW(performance,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(performance,MF_STRING,1310,L"Black hole 50% in motion - paused view sharpens (default)");
-    AppendMenuW(performance,MF_STRING,1311,L"Black hole 75% in motion - paused view sharpens");
-    AppendMenuW(performance,MF_STRING,1312,L"Black hole 100% resolution");
-    AppendMenuW(performance,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(performance,MF_STRING,1330,L"Black hole spin 0 - Schwarzschild");
-    AppendMenuW(performance,MF_STRING,1331,L"Kerr spin 0.5");
-    AppendMenuW(performance,MF_STRING,1332,L"Kerr spin 0.8 - default");
-    AppendMenuW(performance,MF_STRING,1333,L"Kerr spin 0.98 - demanding");
-    const HMENU charge=CreatePopupMenu();
-    nativeChargeMenu=charge;
+    performance->Add(1303,L"Cooler mode: 30 FPS / 50% resolution");
+    performance->Separator();
+    performance->Add(1300,L"30 FPS");
+    performance->Add(1301,L"60 FPS - default");
+    performance->Add(1302,L"120 FPS");
+    performance->Separator();
+    performance->Add(1310,L"Black hole 50% in motion - paused view sharpens (default)");
+    performance->Add(1311,L"Black hole 75% in motion - paused view sharpens");
+    performance->Add(1312,L"Black hole 100% resolution");
+    performance->Separator();
+    performance->Add(1330,L"Black hole spin 0 - Schwarzschild");
+    performance->Add(1331,L"Kerr spin 0.5");
+    performance->Add(1332,L"Kerr spin 0.8 - default");
+    performance->Add(1333,L"Kerr spin 0.98 - demanding");
+    auto* charge=engineMenu.NewPage();
     const wchar_t* charges[]={L"Zero charge (default)",L"25% of the charge limit",L"50% of the charge limit",
         L"75% of the charge limit",L"90% of the charge limit"};
-    for(int i=0;i<5;++i)AppendMenuW(charge,MF_STRING,1343+i,charges[i]);
-    CheckMenuRadioItem(charge,1343,1347,1343,MF_BYCOMMAND);
-    AppendMenuW(performance,MF_POPUP,reinterpret_cast<UINT_PTR>(charge),L"Gargantua electric charge");
-    AppendMenuW(performance,MF_STRING,1340,L"Ray budget: 96 - faster / approximate");
-    AppendMenuW(performance,MF_STRING,1341,L"Ray budget: 160 - default");
-    AppendMenuW(performance,MF_STRING,1342,L"Ray budget: 256 - higher accuracy");
+    for(int i=0;i<5;++i)charge->Add(1343+i,charges[i]);
+    engineMenu.Radio(1343,1347,1343);
+    performance->Group(charge,L"Gargantua electric charge");
+    performance->Add(1340,L"Ray budget: 96 - faster / approximate");
+    performance->Add(1341,L"Ray budget: 160 - default");
+    performance->Add(1342,L"Ray budget: 256 - higher accuracy");
     UpdatePerformanceMenu();
-    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(performance),L"Performance");
-    const HMENU activity=CreatePopupMenu();
-    AppendMenuW(activity,MF_STRING,1321,L"Stellar activity on - default");
-    AppendMenuW(activity,MF_STRING,1320,L"Stellar activity off");
-    AppendMenuW(activity,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(activity,MF_STRING,1322,L"Trigger eruption on visible stars");
-    AppendMenuW(activity,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(activity,MF_STRING,1324,L"Warm stellar color - default (artistic)");
-    AppendMenuW(activity,MF_STRING,1325,L"Natural stellar color (three-band spectrum)");
-    AppendMenuW(viewMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(activity),L"Stellar activity");
+    menu->Group(performance,L"Performance");
+    auto* activity=engineMenu.NewPage();
+    activity->Add(1321,L"Stellar activity on - default");
+    activity->Add(1320,L"Stellar activity off");
+    activity->Separator();
+    activity->Add(1322,L"Trigger eruption on visible stars");
+    activity->Separator();
+    activity->Add(1324,L"Warm stellar color - default (artistic)");
+    activity->Add(1325,L"Natural stellar color (three-band spectrum)");
+    viewMenu->Group(activity,L"Stellar activity");
     SetPropW(nativeWindow, L"RenderEngineWindow", window);
     originalWindowProcedure = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(nativeWindow, GWLP_WNDPROC,
         reinterpret_cast<LONG_PTR>(+[](HWND handle, UINT message, WPARAM wParam, LPARAM lParam) -> LRESULT {
@@ -4658,8 +4820,7 @@ void WindowManager::MakeNewWindow(bool visible) {
             }
             return CallWindowProcW(originalWindowProcedure, handle, message, wParam, lParam);
         })));
-    SetMenu(nativeWindow, menu);
-    DrawMenuBar(nativeWindow);
+    engineMenu.Create(nativeWindow);
     scenePanel.Create(nativeWindow);
     scenePanel.SetVisible(false);
     std::vector<std::string> quantumNames;
@@ -4674,10 +4835,12 @@ void WindowManager::MakeNewWindow(bool visible) {
         blackHole.SetSpin(spin);sceneCacheValid=false;RefreshPanel();UpdateTitle();
     }))std::cerr<<"Object editor could not be created\n";
     if(!navigationPanel.Create(nativeWindow,
-        [this](NavigationPanel::Mode mode,const std::string& query,double radius){
+        [this](NavigationPanel::Mode mode,const std::string& query){
             if(mode==NavigationPanel::Mode::Finder)return navigationCatalog.Find(query,simulationTime);
-            if(mode==NavigationPanel::Mode::Nearby){const auto anchor=inStarSystem?systemOriginAu:glm::dvec3(0);const auto local=inStarSystem?starSystem.camera:cameraPos;return navigationCatalog.Nearby(anchor,local,radius,simulationTime);}
             navigationPanel.SetScopeName(navigationScope.name);return navigationCatalog.Children(navigationScope,simulationTime);
+        },[this](double radius){
+            return navigationCatalog.PrepareNearby(inStarSystem?systemOriginAu:glm::dvec3(0),
+                inStarSystem?starSystem.camera:cameraPos,radius,simulationTime);
         },[this](NavigationPanel::Action action,const NavigationEntry& entry){ActivateNavigation(action,entry);}))std::cerr<<"Navigation panels could not be created\n";
     if(!controlsPanel.Create(nativeWindow))std::cerr<<"Controls panel could not be created\n";
     OpenMainMenu();
@@ -4687,6 +4850,9 @@ void WindowManager::MakeNewWindow(bool visible) {
 }
 
 void WindowManager::ReleaseGraphics() {
+#ifdef _WIN32
+    if(addressDialog)DestroyWindow(addressDialog);
+#endif
     environmentAudio.Stop();
     navigationPanel.Release();
     controlsPanel.Release();
@@ -4719,11 +4885,9 @@ void WindowManager::ReleaseGraphics() {
     },0);
     mainMenu.Release();
     scenePanel.Release();
-    const HMENU menu = static_cast<HMENU>(nativeMenu);
+    engineMenu.Release();
     SetWindowLongPtrW(nativeWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(originalWindowProcedure));
     RemovePropW(nativeWindow, L"RenderEngineWindow");
-    SetMenu(nativeWindow, nullptr);
-    DestroyMenu(menu);
 #endif
 }
 

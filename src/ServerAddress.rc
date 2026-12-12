@@ -1,0 +1,36 @@
+#include <windows.h>
+#include "ServerAddressIds.h"
+
+IDD_SERVER_ADDRESSES DIALOGEX 0, 0, 300, 232
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Server addresses"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Existing router forwards   /   UDP and TCP", -1, 12, 10, 276, 13
+    COMBOBOX IDC_FORWARD_LIST, 12, 26, 216, 85, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Use port", IDC_USE_FORWARD, 232, 24, 56, 21, WS_DISABLED
+    LTEXT "", IDC_PORT_HINT, 12, 48, 276, 24
+    LTEXT "Internet   /   Friends on another network", -1, 12, 76, 276, 13
+    EDITTEXT IDC_PUBLIC_ADDRESS, 12, 92, 154, 17, ES_READONLY | ES_AUTOHSCROLL
+    PUSHBUTTON "Find IP", IDC_LOOKUP_ADDRESS, 171, 90, 57, 21
+    PUSHBUTTON "Copy", IDC_COPY_PUBLIC, 232, 90, 56, 21, WS_DISABLED
+    LTEXT "Find IP contacts ipify to look up your public IPv4 address.", -1, 12, 114, 276, 13
+    LTEXT "Local network   /   LAN or VPN", -1, 12, 129, 276, 13
+    COMBOBOX IDC_LAN_ADDRESSES, 12, 145, 216, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Copy", IDC_COPY_LAN, 232, 143, 56, 21
+    LTEXT "Share only with trusted players. Direct IP has no login or encryption.", -1, 12, 170, 276, 23
+    LTEXT "", IDC_ADDRESS_STATUS, 12, 198, 211, 26
+    PUSHBUTTON "Close", IDCANCEL, 232, 198, 56, 22
+END
+
+IDD_JOIN_SERVER DIALOGEX 0, 0, 270, 114
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Join by IP"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Paste the host's IPv4 address or IPv4:port", -1, 12, 10, 246, 14
+    EDITTEXT IDC_JOIN_ADDRESS, 12, 28, 246, 19, ES_AUTOHSCROLL
+    LTEXT "The default port is 27840.", IDC_ADDRESS_STATUS, 12, 52, 246, 23
+    PUSHBUTTON "Cancel", IDCANCEL, 130, 80, 60, 22
+    DEFPUSHBUTTON "Join", IDOK, 196, 80, 62, 22
+END

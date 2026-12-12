@@ -1,6 +1,9 @@
 #include <winver.h>
 #include "ReleaseVersion.h"
 
+// GLFW uses this named resource for the native window and taskbar icons.
+GLFW_ICON ICON "assets\\ui\\render-engine.ico"
+
 1 VERSIONINFO
 FILEVERSION RENDER_ENGINE_VERSION_NUMBERS
 PRODUCTVERSION RENDER_ENGINE_VERSION_NUMBERS

@@ -34,13 +34,13 @@ public:
     }
     void Subscribe(unsigned slot,const Site& site,double now){
         if(!Valid(site))return;
-        Cell* cell=nullptr;
-        unsigned active=0;
-        for(auto& c:cells){
-            active+=c.until[slot]>now;
-            if(c.site.key==site.key)cell=&c;
+        const auto found=std::find_if(cells.begin(),cells.end(),[&](const Cell& c){return c.site.key==site.key;});
+        Cell* cell=found==cells.end()?nullptr:&*found;
+        // A host refreshes its nearby cells every frame. Only a new subscription can exceed the cap.
+        if((!cell || cell->until[slot]<=now) && cells.size()>=MaxSites*2){
+            unsigned active=0;
+            for(const auto& c:cells)if(c.until[slot]>now && ++active>=MaxSites*2)return;
         }
-        if((!cell || cell->until[slot]<=now) && active>=MaxSites*2)return;
         if(!cell){
             // Retain empty schools and recent deaths across short trips out of range.
             if(cells.size()>=Players*MaxSites*3){
@@ -60,20 +60,24 @@ public:
     void Advance(double seconds,double now){
         const double elapsed=started?seconds-previous:0.;
         started=true;previous=seconds;
-        std::erase_if(cells,[&](const auto& c){return now-c.touched>30.;});
+        const double delta=std::clamp(elapsed,0.,.25);
+        bool expired=false;
         for(auto& c:cells){
+            const double idle=now-c.touched;
+            if(idle>30.){expired=true;continue;}
             if(elapsed<0){
                 c.group=Spawn(c.site);c.remainder=0;
             }
-            if(now-c.touched>1.)continue;
+            if(idle>1. || delta==0.)continue;
             const double step=Step(c.site.key);
-            c.remainder+=std::clamp(elapsed,0.,.25);
+            c.remainder+=delta;
             while(c.remainder>=step){
                 if(c.site.key.type==Ocean)Swim(c.group,float(step));
                 else Fly(c.group,c.site,float(step));
                 c.remainder-=step;
             }
         }
+        if(expired)std::erase_if(cells,[&](const auto& c){return now-c.touched>30.;});
     }
     template<class Emit>
     void Publish(unsigned slot,double now,Emit emit)const{

@@ -54,7 +54,11 @@ NavigationEntry NavigationCatalog::System(int id,double seconds) const{
         e.color=star.temperature>7500?glm::vec3(.55,.72,1):star.temperature<4500?glm::vec3(1,.45,.18):glm::vec3(1,.85,.50);return e;
     }
     if(index>=0)return systems.at(7+index);
-    for(auto entry:systems)if(entry.system==id){if(id>=4 && id<=8)entry.anchorAu=InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(InterstellarWorlds::CompanionOrbit(id-4),Astronomy::gargantuaGravityAu,seconds);return entry;}
+    for(const auto& system:systems)if(system.system==id){
+        auto entry=system;
+        if(id>=4 && id<=8)entry.anchorAu=InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(InterstellarWorlds::CompanionOrbit(id-4),Astronomy::gargantuaGravityAu,seconds);
+        return entry;
+    }
     throw std::invalid_argument("Unknown navigation system");
 }
 std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
@@ -161,10 +165,13 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
     for(auto& body:out)body.satelliteCount=static_cast<int>(std::count_if(out.begin(),out.end(),[&](const auto& child){return child.kind==Kind::Planet && child.parentKey==body.key;}));
     return out;
 }
-bool NavigationCatalog::SystemVisible(int id) const{
-    if(!catalog || !catalog->GeneratedHidden())return true;
+static bool VisibleSystem(int id,bool generatedHidden){
+    if(!generatedHidden)return true;
     const bool generatedCore=id>GalacticCores::firstId && id<GalacticCores::tonId;
     return !Universe::IsStar(id) && !generatedCore;
+}
+bool NavigationCatalog::SystemVisible(int id) const{
+    return VisibleSystem(id,catalog && catalog->GeneratedHidden());
 }
 bool NavigationCatalog::Visible(const NavigationEntry& entry) const{
     // Galaxy navigation IDs overlap legacy star IDs. Classify by kind first.
@@ -176,7 +183,7 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
     const auto normalized=Normalize(query);
     const auto q=normalized=="artic"?std::string("arctic"):normalized;
     std::vector<NavigationEntry> result;
-    const auto matches=[&](const NavigationEntry& entry){
+    const auto matches=[&](const NavigationEntry& entry,const std::string* normalizedName=nullptr){
         if(q=="sf")return entry.city && entry.name=="San Francisco";
         if(entry.city && q=="nyc")return entry.name=="New York City";
         if(entry.earthWonder>=0){
@@ -188,9 +195,9 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
                (index<EarthWonders::sites.size() && (q=="wonders" || q=="wondersoftheworld")) ||
                Normalize(site.aliases).find(q)!=std::string::npos)return true;
         }
-        const auto name=Normalize(entry.name);
-        return q.empty() || name.find(q)!=std::string::npos || (entry.system==-2 && entry.kind==Kind::Star && q=="solarsystem") ||
-            (entry.kind==Kind::Core && q=="blackhole") || (entry.name=="Sagittarius A*" && (q=="sgra" || q=="sgra*"));
+        return q.empty() || (normalizedName?normalizedName->find(q):Normalize(entry.name).find(q))!=std::string::npos ||
+            (entry.system==-2 && entry.kind==Kind::Star && q=="solarsystem") ||
+            (entry.kind==Kind::Core && q=="blackhole") || (entry.name=="Sagittarius A*" && q=="sgra");
     };
     const std::string prefix="proceduralstar";
     const std::string seedPrefix="seedstar";
@@ -215,11 +222,14 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
     for(int i=0;i<(generated?4:1);++i){auto galaxy=Galaxy(i);if(matches(galaxy))result.push_back(galaxy);}
     if(generated)for(int i=Universe::MainStreamGalaxies;i<Universe::StreamGalaxyCount;++i){auto galaxy=Galaxy(i);if(matches(galaxy))result.push_back(galaxy);}
     for(int i=0;i<static_cast<int>(NearbyGalaxies::Catalog.size());++i){auto galaxy=NearbyGalaxy(i);if(matches(galaxy) || Normalize(NearbyGalaxies::Catalog[i].aliases).find(q)!=std::string::npos)result.push_back(galaxy);}
-    for(auto system:systems){
+    for(const auto& system:systems){
         if(!Visible(system))continue;
-        if(system.system>=4 && system.system<=8)system=System(system.system,seconds);
-        if(matches(system))result.push_back(system);
-        if(system.system==0 || system.system==-2 || (!q.empty() && q.find(Normalize(system.name))!=std::string::npos))
+        const auto name=q.empty()?std::string{}:Normalize(system.name);
+        if(matches(system,&name)){
+            if(system.system>=4 && system.system<=8)result.push_back(System(system.system,seconds));
+            else result.push_back(system);
+        }
+        if(system.system==0 || system.system==-2 || (!q.empty() && q.find(name)!=std::string::npos))
             for(auto entry:Bodies(system.system,seconds)){
                 if(matches(entry))result.push_back(entry);
                 if(q.find("barycentre")!=std::string::npos && entry.satelliteCount>0)
@@ -231,18 +241,55 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
         NavigationEntry group;group.system=-2;group.kind=Kind::Group;group.key="small-bodies";group.name="Solar small bodies";
         for(auto entry:Children(group,seconds))if(matches(entry))result.push_back(std::move(entry));
     }
-    std::stable_sort(result.begin(),result.end(),[&](const auto& a,const auto& b){const bool exactA=Normalize(a.name)==q,exactB=Normalize(b.name)==q;return exactA!=exactB?exactA:a.name<b.name;});
+    // Preserve alphabetical order within the exact and partial matches.
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.name<b.name;});
+    if(!q.empty())std::stable_partition(result.begin(),result.end(),[&](const auto& entry){return Normalize(entry.name)==q;});
     if(result.size()>1000)result.resize(1000);return result;
 }
 std::vector<NavigationEntry> NavigationCatalog::Nearby(const glm::dvec3& anchor,const glm::dvec3& local,double radiusLy,double seconds){
+    return PrepareNearby(anchor,local,radiusLy,seconds)();
+}
+NavigationCatalog::NearbyTask NavigationCatalog::PrepareNearby(glm::dvec3 anchor,glm::dvec3 local,double radiusLy,double seconds)const{
     if(!std::isfinite(radiusLy) || radiusLy<=0 || radiusLy>1e12)throw std::invalid_argument("Enter a radius greater than zero, up to 1e12 light-years.");
-    std::vector<NavigationEntry> result;const double radius=radiusLy*Astronomy::auPerLightYear;
-    catalog->UpdateStream(anchor+local,7);
-    for(auto entry:systems){if(entry.kind==Kind::Nebula || !Visible(entry))continue;if(entry.system>=4 && entry.system<=8)entry=System(entry.system,seconds);entry.distanceAu=entry.Distance(anchor,local);if(entry.distanceAu<=radius)result.push_back(std::move(entry));}
-    for(int id:catalog->Closest(anchor+local,radius,1000))if(Universe::StarIndex(id)>=Universe::LegacyStarCount){auto e=System(id,seconds);e.distanceAu=e.Distance(anchor,local);result.push_back(std::move(e));}
-    std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.distanceAu<b.distanceAu;});if(result.size()>1000)result.resize(1000);
-    for(auto& entry:result){if(entry.kind==Kind::Star){StarSystem model;Load(model,entry.system,entry.name);entry.planetCount=static_cast<int>(model.Planets().size());}}
-    return result;
+    // Freeze camera, time and filter on the UI thread. The worker shares only
+    // immutable positions, the spatial index and initialized system metadata.
+    return [this,anchor,local,seconds,radius=radiusLy*Astronomy::auPerLightYear,hidden=catalog->GeneratedHidden()]{
+        // Rank lightweight candidates before copying strings or generating star metadata.
+        struct Candidate {double distance;int id;};
+        constexpr size_t limit=1000;
+        std::vector<Candidate> candidates;
+        for(const auto& system:systems){
+            if(system.kind==Kind::Nebula || !VisibleSystem(system.system,hidden))continue;
+            const bool companion=system.system>=4 && system.system<=8;
+            const auto distance=companion?System(system.system,seconds).Distance(anchor,local):system.Distance(anchor,local);
+            if(distance<=radius)candidates.push_back({distance,system.system});
+        }
+        if(!hidden){
+            Universe::Catalog stream;
+            stream.UpdateStream(anchor+local,7);
+            for(int id:catalog->ClosestInStream(anchor+local,radius,limit,stream.StreamStars())){
+                const auto index=Universe::StarIndex(id);
+                if(index<Universe::LegacyStarCount)continue;
+                candidates.push_back({glm::length((catalog->Position(index)-anchor)-local),id});
+            }
+        }
+        const auto count=std::min(limit,candidates.size());
+        std::partial_sort(candidates.begin(),candidates.begin()+count,candidates.end(),[](const Candidate& a,const Candidate& b){
+            return a.distance!=b.distance?a.distance<b.distance:a.id<b.id;
+        });
+        std::vector<NavigationEntry> result;
+        result.reserve(count);
+        for(size_t i=0;i<count;++i){
+            result.push_back(System(candidates[i].id,seconds));
+            result.back().distanceAu=candidates[i].distance;
+        }
+        for(auto& entry:result)if(entry.kind==Kind::Star){
+            StarSystem model;
+            Load(model,entry.system,entry.name);
+            entry.planetCount=static_cast<int>(model.Planets().size());
+        }
+        return result;
+    };
 }
 std::vector<NavigationEntry> NavigationCatalog::Children(const NavigationEntry& parent,double seconds){
     std::vector<NavigationEntry> result;

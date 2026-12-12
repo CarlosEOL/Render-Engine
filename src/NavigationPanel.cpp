@@ -167,7 +167,8 @@ struct NavigationPanelWin32 {
     }
 };
 #endif
-bool NavigationPanel::Create(void* parent,Search find,Activate select){owner=parent;search=std::move(find);activate=std::move(select);
+bool NavigationPanel::Create(void* parent,Search find,Prepare prepare,Activate select){
+    owner=parent;search=std::move(find);prepareNearby=std::move(prepare);activate=std::move(select);
 #ifdef _WIN32
     INITCOMMONCONTROLSEX controls={sizeof(controls),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&controls);
     WNDCLASSW type={};type.lpfnWndProc=NavigationPanelWin32::Procedure;type.hInstance=GetModuleHandleW(nullptr);type.hCursor=LoadCursorW(nullptr,IDC_ARROW);type.lpszClassName=L"RenderEngineNavigation";
@@ -235,13 +236,51 @@ void NavigationPanel::Toggle(Mode value,bool show){
 void NavigationPanel::Refresh(){
 #ifdef _WIN32
     if(!window || !search)return;KillTimer(static_cast<HWND>(window),1);char query[512];GetDlgItemTextA(static_cast<HWND>(window),2,query,512);
-    try{double radius=10;if(mode==Mode::Nearby){size_t used=0;radius=std::stod(query,&used);if(used!=std::string(query).size() || !std::isfinite(radius) || radius<=0)throw std::invalid_argument("Enter a positive search radius in light-years.");}
-        entries=search(mode,query,radius);Fill();
-        const std::string status=entries.empty()?"No matches. Try a different name or search radius.":
-            entries.size()==1000?"Showing the first 1,000 matches. Narrow your search to see fewer.":
-            std::to_string(entries.size())+(entries.size()==1?" object":" objects")+"    /    Select an object, then choose Go to.";
-        SetDlgItemTextA(static_cast<HWND>(window),6,status.c_str());
+    publish=false;queued={};
+    try{
+        if(mode==Mode::Nearby){
+            entries.clear();Fill();
+            size_t used=0;
+            const double radius=std::stod(query,&used);
+            if(used!=std::string(query).size() || !std::isfinite(radius) || radius<=0)
+                throw std::invalid_argument("Enter a positive search radius in light-years.");
+            queued=prepareNearby(radius);
+            SetDlgItemTextW(static_cast<HWND>(window),6,L"Searching nearby systems...");
+            Poll();
+            return;
+        }
+        entries=search(mode,query);
+        ShowResults();
     }catch(const std::exception& error){SetDlgItemTextA(static_cast<HWND>(window),6,error.what());}
+#endif
+}
+void NavigationPanel::Poll(){
+#ifdef _WIN32
+    // Don't replace an unfinished async future. Its destructor would wait
+    // on the render thread. Keep just the newest requested search instead.
+    if(running.valid()){
+        if(running.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        if(publish){
+            publish=false;
+            try{entries=running.get();ShowResults();}
+            catch(const std::exception& error){SetDlgItemTextA(static_cast<HWND>(window),6,error.what());}
+        }else running={};
+    }
+    if(queued){
+        auto job=std::move(queued);
+        queued={};
+        try{running=std::async(std::launch::async,std::move(job));publish=true;}
+        catch(const std::exception& error){SetDlgItemTextA(static_cast<HWND>(window),6,error.what());}
+    }
+#endif
+}
+void NavigationPanel::ShowResults(){
+#ifdef _WIN32
+    Fill();
+    const std::string status=entries.empty()?"No matches. Try a different name or search radius.":
+        entries.size()==1000?"Showing the first 1,000 matches. Narrow your search to see fewer.":
+        std::to_string(entries.size())+(entries.size()==1?" object":" objects")+"    /    Select an object, then choose Go to.";
+    SetDlgItemTextA(static_cast<HWND>(window),6,status.c_str());
 #endif
 }
 void NavigationPanel::Fill(){
@@ -271,11 +310,14 @@ void NavigationPanel::Dispatch(Action action){
 #endif
 }
 void NavigationPanel::Hide(){
+    queued={};publish=false;
 #ifdef _WIN32
     if(window){KillTimer(static_cast<HWND>(window),1);ShowWindow(static_cast<HWND>(window),SW_HIDE);}if(owner)SetFocus(static_cast<HWND>(owner));
 #endif
 }
 void NavigationPanel::Release(){
+    queued={};publish=false;
+    if(running.valid())running.wait();
 #ifdef _WIN32
     if(window)DestroyWindow(static_cast<HWND>(window));if(images)ImageList_Destroy(static_cast<HIMAGELIST>(images));if(brush)DeleteObject(static_cast<HBRUSH>(brush));
 #endif
