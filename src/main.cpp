@@ -42,6 +42,7 @@ int RunEngine(int argc,char** argv) {
         {"--planet-check",Check::Planet},
         {"--edmund-atmosphere-check",Check::EdmundAtmosphere},
         {"--solar-performance-check",Check::SolarPerformance},
+        {"--location-performance-check",Check::LocationPerformance},
         {"--astronaut-performance-check",Check::AstronautPerformance},
         {"--render-check",Check::All}
     };
@@ -51,15 +52,20 @@ int RunEngine(int argc,char** argv) {
     }
     const bool renderChecks=check!=Check::Disabled;
     if(renderChecks){std::cout<<std::unitbuf;std::cerr<<std::unitbuf;}
+    const auto hasOption=[&](std::string_view flag){
+        for(int i=1;i<argc;++i)if(std::string_view(argv[i])==flag)return true;
+        return false;
+    };
 #ifdef RENDER_ENGINE_DX12
-    bool warp=false;for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--warp")warp=true;
-    NativeDX12::ConfigureSceneBridge(renderChecks,warp);
+    // Measure the same command submission path as a normal Release session.
+    NativeDX12::ConfigureSceneBridge(renderChecks && check!=Check::LocationPerformance,hasOption("--warp"));
 #endif
     glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
     window.MakeNewWindow(!renderChecks);
     cout << "Made a new window.\n" << endl;
     if(renderChecks) {
         bool success=check==Check::AstronautPerformance?window.RunAstronautPerformanceCheck():
+            check==Check::LocationPerformance?window.RunLocationPerformanceCheck(hasOption("--isolate")):
             check==Check::SolarPerformance?window.RunSolarPerformanceCheck():
             window.RunRenderChecks(argc>2?argv[2]:"build/render-checks",check);
 #ifdef RENDER_ENGINE_DX12

@@ -1352,12 +1352,15 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
       0, Constants(program.vs, program));
   gpu.commands->SetGraphicsRootConstantBufferView(
       1, Constants(program.ps, program));
-  auto point = Upload(256);
-  const float pointValues[] = {static_cast<float>(viewport[2]),
-                               static_cast<float>(viewport[3]), pointSize, 0};
-  std::memcpy(point.first, pointValues, sizeof(pointValues));
-  gpu.commands->SetGraphicsRootConstantBufferView(2, point.second);
-  gpu.commands->SetGraphicsRootDescriptorTable(3, BindTextures(program));
+  if (mode == GL_POINTS && program.gs) {
+    auto point = Upload(256);
+    const float pointValues[] = {static_cast<float>(viewport[2]),
+                                 static_cast<float>(viewport[3]), pointSize, 0};
+    std::memcpy(point.first, pointValues, sizeof(pointValues));
+    gpu.commands->SetGraphicsRootConstantBufferView(2, point.second);
+  }
+  if(!program.samplers.empty())
+    gpu.commands->SetGraphicsRootDescriptorTable(3, BindTextures(program));
   if(!program.vertexSamplers.empty())
     gpu.commands->SetGraphicsRootDescriptorTable(5, BindTextures(program,true));
   gpu.commands->SetPipelineState(Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,

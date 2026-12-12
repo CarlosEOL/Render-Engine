@@ -142,6 +142,8 @@ uniform vec3 giantGas,giantHaze,giantUpperDeck,giantMiddleDeck,giantLowerDeck;
 uniform bool earthAtmosphere;
 uniform bool detailedScattering;
 uniform sampler2D earthSunColumns;
+uniform sampler2D shaftGrid;
+uniform float shaftGridWeight;
 uniform bool earthClouds;
 uniform bool thinPolarClouds;
 uniform float orbitalCloudHeightKm;
@@ -387,6 +389,25 @@ float cloudSunlight(vec3 p,vec3 sun){
         +2.4*cloudDensity(entry+sun*(1.65/(slope*auToKm)),layers)
         +3.8*cloudDensity(entry+sun*(5.1/(slope*auToKm)),layers);
     return exp(-dense/slope);
+}
+
+// Pack 64 view-aligned slices into an 8x8 atlas. Only incident sunlight
+// is shared. Geometry, the visible cloud march and extinction stay per ray.
+const float shaftRangeKm=24.0;
+float shaftSlice(vec2 uv,float slice){
+    vec2 tile=vec2(mod(slice,8.0),floor(slice/8.0));
+    vec2 border=4.0/vec2(textureSize(shaftGrid,0));
+    return textureLod(shaftGrid,(tile+clamp(uv,border,1.0-border))/8.0,0.0).r;
+}
+float shaftLight(vec3 p,vec3 sun,float distanceKm){
+    float weight=shaftGridWeight*(1.0-smoothstep(20.0,shaftRangeKm,distanceKm));
+    float direct=1.0;
+    if(weight<1.0)direct=cloudSunlight(p,sun);
+    if(weight<=0.0)return direct;
+    float slice=63.0*sqrt(max(0.0,distanceKm)/shaftRangeKm);
+    vec2 uv=screenPosition*.5+.5;
+    float light=mix(shaftSlice(uv,floor(slice)),shaftSlice(uv,ceil(slice)),fract(slice));
+    return mix(direct,light,weight);
 }
 
 // Advect the same planet-fixed dust field for the view and light paths.
@@ -830,6 +851,18 @@ vec4 giantCloudVolume(vec3 origin,vec3 ray,float geometryEnd,vec3 background){
 )"+R"(
 void main() {
     vec2 uv=screenPosition*.5+.5;
+    if(shaftGridWeight<0.0){
+        vec2 tile=floor(uv*8.0);
+        float t=(tile.x+tile.y*8.0)/63.0;
+        vec4 farPoint=inverseViewProjection*vec4(fract(uv*8.0)*2.0-1.0,1.0,1.0);
+        vec3 dir=normalize(farPoint.xyz-cameraPosition*farPoint.w);
+        vec3 p=cameraPosition-planetCenter+dir*(t*t*shaftRangeKm/auToKm);
+        float altitudeKm=(length(p)-planetRadius)*auToKm-lowerAir.z;
+        vec3 sun=normalize(lightPosition-planetCenter-p);
+        float light=altitudeKm>6.5?1.0:cloudSunlight(p,sun);
+        fragColor=vec4(light);
+        return;
+    }
     vec4 source = texture(scene, uv);
     bool diskEmitter=source.a>1.5;
     if(diskForegroundPass!=0 && !diskEmitter){
@@ -1168,7 +1201,7 @@ void main() {
         float lowAir=1.0-smoothstep(2.5,5.5,heightKm);
         float direct=1.0;
         if(shaftViewWeight*lowAir>0.0 && illumination>0.0){
-            direct=mix(1.0,cloudSunlight(samplePosition,sunDirection),shaftViewWeight*lowAir);
+            direct=mix(1.0,shaftLight(samplePosition,sunDirection,(begin+end)*(.5*auToKm)),shaftViewWeight*lowAir);
         }
         float fog=lowerAir.x*exp(-heightKm/.95)*lowAir;
         float dust=lowerAir.y*exp(-heightKm/2.1)*lowAir;
@@ -1242,6 +1275,7 @@ void main() {
     }
     glGenVertexArrays(1, &vao);
     glGenFramebuffers(1,&diskForegroundFramebuffer);
+    glGenFramebuffers(1,&shaftFramebuffer);
     if(precipitation.Initialize())return true;
     Release();
     return false;
@@ -1443,6 +1477,44 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_FALSE);
     if(attachedDepth)glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glBindVertexArray(vao);
+    // Rebuild once for this view. The ocean and foreground passes can reuse
+    // it, but reflection probes and small targets are cheaper to trace directly.
+    float gridWeight=0;
+    if(earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
+       viewport[2]*viewport[3]>=400000 && !glIsEnabled(GL_SCISSOR_TEST) &&
+       (glm::length(camera-center)-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
+        // Low-angle light paths sweep across much more of the weather field
+        // between slices. Fade back to per-sample shadows near the horizon.
+        const auto up=glm::normalize(camera-center);
+        const auto sun=glm::normalize(glm::dvec3(lightPosition)-camera);
+        gridWeight=float(glm::smoothstep(.12,.25,glm::dot(up,sun)));
+    }
+    const int gridUniform=glGetUniformLocation(program,"shaftGridWeight");
+    glUniform1i(glGetUniformLocation(program,"shaftGrid"),gridWeight>0?4:0);
+    GLint previousGrid=0;
+    if(gridWeight>0){
+        constexpr int width=128*8,height=72*8;
+        glActiveTexture(GL_TEXTURE4);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousGrid);
+        glBindFramebuffer(GL_FRAMEBUFFER,shaftFramebuffer);
+        if(!shaftTexture){
+            glGenTextures(1,&shaftTexture);
+            glBindTexture(GL_TEXTURE_2D,shaftTexture);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shaftTexture,0);
+        }
+        glBindTexture(GL_TEXTURE_2D,0);
+        glViewport(0,0,width,height);
+        glUniform1f(gridUniform,-1.f);
+        glDrawArrays(GL_TRIANGLES,0,3);
+        glBindFramebuffer(GL_FRAMEBUFFER,target);
+        glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+        glBindTexture(GL_TEXTURE_2D,shaftTexture);
+        glActiveTexture(GL_TEXTURE1);
+    }
+    glUniform1f(gridUniform,gridWeight);
     const bool bounded=region.z!=viewport[2] || region.w!=viewport[3];
     const bool scissor=bounded && glIsEnabled(GL_SCISSOR_TEST);
     int previousScissor[4];
@@ -1500,6 +1572,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(gridWeight>0){glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,previousGrid);}
     if(earth){glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,previousColumns);}
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -1517,6 +1590,9 @@ void Atmosphere::Release() {
     if (vao) glDeleteVertexArrays(1, &vao);
     if(earthSunColumns)glDeleteTextures(1,&earthSunColumns);
     earthSunColumns=0;
+    if(shaftTexture)glDeleteTextures(1,&shaftTexture);
+    if(shaftFramebuffer)glDeleteFramebuffers(1,&shaftFramebuffer);
+    shaftTexture=shaftFramebuffer=0;
     for(auto* copy:{&cameraCopy,&reflectionCopy}){
         if(copy->color)glDeleteTextures(1,&copy->color);
         if(copy->depth)glDeleteTextures(1,&copy->depth);

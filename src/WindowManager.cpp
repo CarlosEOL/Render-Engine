@@ -558,12 +558,21 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
         return;
     }
-    if((key>=1300 && key<=1303) || (key>=1310 && key<=1312) || (key>=1340 && key<=1342)){
-        if(key==1303){
-            manager.frameLimit=frameLimits.front();
-            manager.blackHoleResolution=blackHoleScales.front();
-        }else if(key<=1302)manager.frameLimit=frameLimits[key-1300];
-        else if(key<=1312)manager.blackHoleResolution=blackHoleScales[key-1310];
+    if((key>=1300 && key<=UnlimitedFpsCommand) || (key>=1310 && key<=1312) || (key>=1340 && key<=1342)){
+        if(key<=UnlimitedFpsCommand){
+            const bool unlimited=key==UnlimitedFpsCommand;
+            if(unlimited!=(manager.frameLimit==0)){
+#ifdef RENDER_ENGINE_DX12
+                NativeDX12::SetSceneSwapInterval(unlimited?0:1);
+#else
+                glfwSwapInterval(unlimited?0:1);
+#endif
+            }
+            if(key==1303){
+                manager.frameLimit=frameLimits.front();
+                manager.blackHoleResolution=blackHoleScales.front();
+            }else manager.frameLimit=unlimited?0:frameLimits[key-1300];
+        }else if(key<=1312)manager.blackHoleResolution=blackHoleScales[key-1310];
         else{
             manager.blackHole.SetRayBudget(rayBudgets[key-1340]);
             manager.RefreshPanel();
@@ -1909,7 +1918,9 @@ void WindowManager::UpdatePerformanceMenu() {
         const auto selected=std::find(values.begin(),values.end(),value);
         if(selected!=values.end())engineMenu.Radio(first,first+UINT(values.size())-1,first+UINT(selected-values.begin()));
     };
-    check(1300,frameLimits,frameLimit);
+    for(int i=0;i<static_cast<int>(frameLimits.size());++i)
+        engineMenu.Check(1300+i,frameLimit==frameLimits[i]);
+    engineMenu.Check(UnlimitedFpsCommand,frameLimit==0);
     check(1310,blackHoleScales,blackHoleResolution);
     check(1340,rayBudgets,blackHole.RayBudget());
 }
@@ -4757,6 +4768,7 @@ void WindowManager::MakeNewWindow(bool visible) {
     performance->Add(1300,L"30 FPS");
     performance->Add(1301,L"60 FPS - default");
     performance->Add(1302,L"120 FPS");
+    performance->Add(UnlimitedFpsCommand,L"Unlimited");
     performance->Separator();
     performance->Add(1310,L"Black hole 50% in motion - paused view sharpens (default)");
     performance->Add(1311,L"Black hole 75% in motion - paused view sharpens");

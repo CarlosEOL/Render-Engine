@@ -459,6 +459,13 @@ float filteredFbm(vec3 p,float footprint){
 
 )") + R"(
 void main() {
+    vec2 originalUv=screenPosition*.5+.5;
+    float originalDepth=texture(sourceDepth,originalUv).r;
+    const float localSceneRadius=1000000.0/149597870700.0;
+    float backgroundStart=max(localSceneRadius,length(cameraPosition)-3.0*horizonRadius);
+    if(originalDepth<.99999 && depthDistance(originalDepth)<backgroundStart) {
+        fragColor=texture(sourceScene,originalUv);gl_FragDepth=originalDepth;return;
+    }
     vec4 farPoint = inverseViewProjection * vec4(screenPosition, 1.0, 1.0);
     vec3 cameraDirection = normalize(farPoint.xyz);
     vec3 direction = physicalObserver?cameraDirection:observerRayDirection(cameraDirection);
@@ -471,13 +478,6 @@ void main() {
         else kerrPastRay(kx,toDisk*direction,horizonRadius,blackHoleSpin,blackHoleCharge,kp,pt);
     }
     float angularZ=cross(kx,kp).z;
-    vec2 originalUv=screenPosition*.5+.5;
-    float originalDepth=texture(sourceDepth,originalUv).r;
-    const float localSceneRadius=1000000.0/149597870700.0;
-    float backgroundStart=max(localSceneRadius,length(cameraPosition)-3.0*horizonRadius);
-    if(originalDepth<.99999 && depthDistance(originalDepth)<backgroundStart) {
-        fragColor=texture(sourceScene,originalUv);gl_FragDepth=originalDepth;return;
-    }
     float observerRadius = length(cameraPosition);
     bool insideHorizon = (spinning?kerrRadius(kx,.5*horizonRadius*blackHoleSpin):observerRadius) < captureRadius;
     float impact=length(cross(cameraPosition,direction));
@@ -495,7 +495,12 @@ void main() {
 
     vec3 position = cameraPosition;
     vec3 tangent = photonInitialTangent(position, direction);
-    if(spinning){vec3 initialDx,initialDp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,initialDx,initialDp);tangent=fromDisk*initialDx;}
+    // The derivative at an accepted endpoint is also the next RK4 first stage.
+    vec3 dx1=vec3(0),dp1=vec3(0);
+    if(spinning){
+        kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx1,dp1);
+        tangent=fromDisk*dx1;
+    }
     vec3 momentum = cross(position, tangent);
     float angularMomentumSquared = dot(momentum, momentum);
     float travelled = 0.0;
@@ -549,16 +554,15 @@ void main() {
 
         vec3 nextPosition,nextTangent;
         if(spinning){
-            vec3 dx1,dp1,dx2,dp2,dx3,dp3,dx4,dp4;
-            kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx1,dp1);
+            vec3 dx2,dp2,dx3,dp3,dx4,dp4;
             interval/=max(1.0,length(dx1));
             kerrDerivative(kx+.5*interval*dx1,kp+.5*interval*dp1,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx2,dp2);
             kerrDerivative(kx+.5*interval*dx2,kp+.5*interval*dp2,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx3,dp3);
             kerrDerivative(kx+interval*dx3,kp+interval*dp3,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx4,dp4);
             kx+=interval*(dx1+2.0*dx2+2.0*dx3+dx4)/6.0;
             kp+=interval*(dp1+2.0*dp2+2.0*dp3+dp4)/6.0;
-            vec3 dx,dp;kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx,dp);
-            nextPosition=fromDisk*kx;nextTangent=fromDisk*dx;
+            kerrDerivative(kx,kp,pt,horizonRadius,blackHoleSpin,blackHoleCharge,dx1,dp1);
+            nextPosition=fromDisk*kx;nextTangent=fromDisk*dx1;
         }else{
             vec3 acceleration=photonAcceleration(position,angularMomentumSquared);
             nextPosition=position+interval*tangent+.5*interval*interval*acceleration;
@@ -583,18 +587,20 @@ void main() {
             float axial=abs(p.z),radial=length(p.xy),width=.15+axial*.055;
             float edge=smoothstep(1.0,2.2,axial)*(1.0-smoothstep(.45,.75,axial*horizonRadius/diskRadii.y));
             float density=exp(-radial*radial/(width*width))*edge;
-            density*=.7+.3*valueNoise(vec3(p.xy*8.0,axial*3.0-plasmaTime*.4));
-            vec3 velocity=diskAxis*sign(p.z)*.35;
-            float shift=clamp(frequencyRatio(midRadius,observerRadius,velocity,-normalize(tangent)),.15,4.0);
-            float passing=exp(-density*segmentLength/horizonRadius*.18);
-            plasma+=flowTransmission*(1.0-passing)*blackbody(diskTemperature*shift/(1.0+axial*.12))*pow(shift,3.0)*diskEmission*.12;
-            flowTransmission*=passing;
+            if(density>0.0){
+                density*=.7+.3*valueNoise(vec3(p.xy*8.0,axial*3.0-plasmaTime*.4));
+                vec3 velocity=diskAxis*sign(p.z)*.35;
+                float shift=clamp(frequencyRatio(midRadius,observerRadius,velocity,-normalize(tangent)),.15,4.0);
+                float passing=exp(-density*segmentLength/horizonRadius*.18);
+                plasma+=flowTransmission*(1.0-passing)*blackbody(diskTemperature*shift/(1.0+axial*.12))*pow(shift,3.0)*diskEmission*.12;
+                flowTransmission*=passing;
+            }
         }
         if(accretionModel==2){
-            // Integrate the quasar's flared, optically thick disk. Four
-            // bounded volume samples per geodesic segment resolve sheared knots
-            // without storing or integrating gas particles on the CPU.
-            for(int cloudSample=0;cloudSample<4;++cloudSample){
+            // Bound the flared disk at its outer edge. No point on the segment
+            // is farther from its midpoint than half its length.
+            float maxHeight=3.0*(.06*horizonRadius+.065*diskRadii.y)*diskThickness;
+            if(abs(midPlane)<=maxHeight+.5*segmentLength) for(int cloudSample=0;cloudSample<4;++cloudSample){
                 vec3 samplePoint=mix(position,nextPosition,(float(cloudSample)+.5)/4.0);
                 vec3 p=toDisk*samplePoint/horizonRadius;
                 float rho=length(p.xy),inner=diskRadii.x/horizonRadius,outer=diskRadii.y/horizonRadius;

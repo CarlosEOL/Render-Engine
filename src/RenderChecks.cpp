@@ -95,6 +95,134 @@ bool WindowManager::RunAstronautPerformanceCheck(){
     return astronaut.active && starSystem.IsLanded() && glGetError()==GL_NO_ERROR;
 }
 
+bool WindowManager::RunLocationPerformanceCheck(bool isolate){
+    if(!blackHoleReady || !starSystemReady || !opticsReady)return false;
+#ifdef RENDER_ENGINE_DX12
+    NativeDX12::SetSceneSwapInterval(0);
+#else
+    glfwSwapInterval(0);
+#endif
+    int width,height;
+    glfwGetFramebufferSize(window,&width,&height);
+    constexpr int warmup=32,batches=9,frames=20;
+    std::cout<<"Location timings | "<<width<<"x"<<height<<" | "<<batches<<" batches of "<<frames
+             <<" frames | 1x playback | uncapped\n";
+    const auto prepare=[&]{
+        scenePanel.SetVisible(false);
+        ResizeInterface();
+        trajectories=false;
+        simulationPlaying=true;
+        isFocused=false;
+        sceneCacheValid=false;
+    };
+    const auto measure=[&](const char* label,bool city=false){
+        using Clock=std::chrono::steady_clock;
+        constexpr float dt=1.f/60;
+        // Drain window events outside the timer. A focus event must not let
+        // live camera input change the benchmark's field of view or position.
+        const auto poll=[&]{glfwPollEvents();isFocused=false;};
+        poll();
+        for(int i=0;i<warmup;++i)RenderFrame(dt);
+        const auto streaming=[&]{return city && (starSystem.CityNeedsFrame() || starSystem.EarthWondersNeedFrame());};
+        for(int i=0;i<120 && streaming();++i)RenderFrame(dt);
+        glFinish();
+        const unsigned tiles=city?starSystem.VisibleCityTiles():0;
+        if(city && (tiles<12 || streaming())){
+            std::cerr<<label<<" did not finish loading the skyline ("<<tiles<<" tiles)\n";
+            return false;
+        }
+        std::array<double,batches> samples{};
+        for(auto& ms:samples){
+            poll();
+            const auto start=Clock::now();
+            for(int frame=0;frame<frames;++frame)RenderFrame(dt);
+            // Retire the GPU queue once per batch to retain normal CPU/GPU overlap.
+            glFinish();
+            ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count()/frames;
+            if(city && (starSystem.Selected()!=2 || !starSystem.IsRotationFollowing() || streaming() ||
+                        starSystem.VisibleCityTiles()!=tiles || std::abs(fieldOfView-64.f)>.001f)){
+                std::cerr<<label<<" changed during measurement ("<<tiles<<" to "
+                         <<starSystem.VisibleCityTiles()<<" tiles)\n";
+                return false;
+            }
+        }
+        std::sort(samples.begin(),samples.end());
+        const auto median=samples[batches/2];
+        std::cout<<label<<" | "<<median<<" ms/frame | "<<1000/median<<" FPS | batch range "
+                 <<samples.front()<<".."<<samples.back()<<" ms";
+        if(city)std::cout<<" | "<<tiles<<" city tiles";
+        else std::cout<<" | scene scale "<<renderedBlackHoleScale;
+        std::cout<<"\n";
+        return !idleFrame && !isClosed() && glGetError()==GL_NO_ERROR;
+    };
+
+    StartSolarSystem();
+    for(const auto* key:{"NYC","SF"}){
+        const auto cities=navigationCatalog.Find(key,simulationTime);
+        if(cities.size()!=1 || !cities.front().city)return false;
+        const auto& city=cities.front();
+        double best=-2;
+        for(int hour=0;hour<24;++hour){
+            const double t=hour*3600.;
+            const double sun=glm::dot(starSystem.WeatherFrame(2,t)*city.surfaceNormal,glm::normalize(-starSystem.Position(2,t)));
+            if(sun>best){best=sun;simulationTime=t;}
+        }
+        ActivateNavigation(NavigationPanel::Action::Go,city);
+        if(!starSystem.IsRotationFollowing())starSystem.ToggleRotationFollow(simulationTime);
+        prepare();
+        if(!starSystem.IsRotationFollowing() || !measure(city.name.c_str(),true))return false;
+        if(isolate){
+            starSystem.SetEarthClouds(false);
+            if(!measure("  without clouds",true))return false;
+            starSystem.SetEarthClouds(true);
+        }
+    }
+
+    SelectCatalogue(GalacticCores::tonId);
+    EnterSelectedSystem(true);
+    prepare();
+    fieldOfView=55;
+    if(!starSystem.IsCore() || activeSystemTarget!=GalacticCores::tonId || !measure("TON 618"))return false;
+
+    StartGargantua();
+    prepare();
+    selectedTarget=-1;
+    fieldOfView=55;
+    const auto disk=InterstellarWorlds::Orientation();
+    cameraPos=disk*glm::dvec3(0,1.44,12)*double(BlackHole::HorizonRadius());
+    cameraFront=glm::normalize(glm::vec3(-cameraPos));
+    cameraUp=glm::vec3(disk[1]);
+    SyncCameraAngles();
+    if(!measure("Gargantua"))return false;
+    if(isolate){
+        blackHole.SetAccretionCloudsEnabled(false);
+        if(!measure("  without disk volume"))return false;
+        blackHole.SetAccretionCloudsEnabled(true);
+    }
+
+    // Anchor to the sea surface so orbital motion cannot carry Miller out of view.
+    const auto centre=BlackHole::PlanetPosition(simulationTime);
+    const auto toward=glm::normalize(-centre);
+    const auto side=glm::normalize(glm::cross(toward,glm::dvec3(0,1,0)));
+    const auto radial=glm::normalize(toward*.02+side);
+    cameraPos=centre+radial*(Astronomy::millerRadiusAu*1.01);
+    cameraFront=glm::vec3(toward);cameraUp=glm::vec3(radial);
+    fieldOfView=65;
+    blackHole.SetWeather(1,0);
+    ToggleLanding();
+    SyncCameraAngles();
+    if(!landed || landedPlanet!=0 || !measure("Miller's Planet"))return false;
+    if(isolate){
+        blackHole.SetWeatherCloudsEnabled(false);
+        if(!measure("  without weather clouds"))return false;
+        blackHole.SetWeatherCloudsEnabled(true);
+        blackHole.SetOceanReflectionsEnabled(false);
+        if(!measure("  without ocean reflections"))return false;
+        blackHole.SetOceanReflectionsEnabled(true);
+    }
+    return true;
+}
+
 bool WindowManager::RunSolarPerformanceCheck(){
     if(!blackHoleReady || !starSystemReady || !opticsReady)return false;
 #ifdef RENDER_ENGINE_DX12
@@ -492,7 +620,24 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             return false;
         };
         if(!checked(1301) || !checked(1310) || !checked(1341))fail();
-        command(1302);command(1311);command(1342);command(1201);command(1105);command(WeatherMenuCommand);
+        const bool previousFocus=isFocused,previousIdle=idleFrame;
+        isFocused=true;
+        idleFrame=false;
+        command(UnlimitedFpsCommand);
+        if(GetFrameLimit()!=0 || !checked(UnlimitedFpsCommand) || checked(1300) || checked(1301) || checked(1302))fail();
+        idleFrame=true;
+        if(GetFrameLimit()!=30)fail();
+        idleFrame=false;
+        isFocused=false;
+        if(GetFrameLimit()!=30)fail();
+        isFocused=true;
+        if(GetFrameLimit()!=0)fail();
+        command(1302);
+        if(GetFrameLimit()!=120 || !checked(1302) || checked(UnlimitedFpsCommand))fail();
+        isFocused=previousFocus;
+        idleFrame=previousIdle;
+        std::cout<<"Unlimited FPS, background throttling and fixed cap restoration checked\n";
+        command(1311);command(1342);command(1201);command(1105);command(WeatherMenuCommand);
         if(!host.Host(0,false,true))fail();
         else{
             command(1455);

@@ -63,12 +63,13 @@ public:
     void StartEnvironmentalAudio() { environmentAudio.Start(); }
     bool ConfigureMultiplayer(int argc,char** argv);
     double GetSimulationTime() const { return simulationTime; }
-    int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
+    int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? 30 : frameLimit; }
     bool RunSolarPerformanceCheck();
+    bool RunLocationPerformanceCheck(bool isolate);
     bool RunAstronautPerformanceCheck();
     enum class RenderCheck {
         Disabled, All, UI, Galaxy, Lensing, Wormhole, Weather, RayTracing, Wonders, Precipitation,
-        Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, AstronautPerformance
+        Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, LocationPerformance, AstronautPerformance
     };
     bool RunRenderChecks(const std::string& directory, RenderCheck check=RenderCheck::All);
 
@@ -244,7 +245,7 @@ private:
     void GoToNavigation(const NavigationEntry& entry);
     void UpdateNavigationAnchor();
     bool showWireframe = true;
-    int frameLimit = 60;
+    int frameLimit = 60; // Zero disables pacing during active rendering.
     float blackHoleResolution = .5f;
     bool adaptiveBlackHoleQuality=true;
     double lastBlackHoleCameraChange=-1e30;
@@ -311,6 +312,7 @@ private:
     glm::dmat3 lastCabinRotation=glm::dmat3(1);
     int quantumRateIndex = 2;
     bool quantumPlaying = false;
+    static constexpr int UnlimitedFpsCommand = 1304;
     static constexpr int WeatherMenuCommand = 1380;
     static constexpr int RayTracingMenuCommand = 1381;
     static constexpr int EnvironmentalAudioMenuCommand = 1382;
