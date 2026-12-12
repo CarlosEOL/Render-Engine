@@ -38,6 +38,7 @@ void Require(bool result, const char *message)
     if (!result)
         throw std::runtime_error(message);
 }
+void CheckSuitPhysics();
 int main()
 {
 #ifdef _MSC_VER
@@ -48,6 +49,7 @@ int main()
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
     try {
+    CheckSuitPhysics();
     Require(Astronomy::gargantuaHorizonAu>1.97 && Astronomy::gargantuaHorizonAu<1.98,"Black hole mass-to-horizon scale incorrect");
     Require(Astronomy::millerOrbitAu>Astronomy::gargantuaHorizonAu*3,"Miller model orbit is inside Schwarzschild ISCO");
     Require(std::abs(Astronomy::millerRadiusAu*Astronomy::metresPerAu-6371000)<.001,"Miller radius is not Earth scale");
@@ -265,6 +267,11 @@ int main()
     Require(std::abs(StellarPhotometry::ApparentMagnitude(1,10*pc)-4.74)<1e-12
         && std::abs(StellarPhotometry::ApparentMagnitude(1,100*pc)-9.74)<1e-12
         && std::abs(StellarPhotometry::ApparentMagnitude(100,10*pc)+.26)<1e-12,"Magnitude does not follow luminosity/distance scaling");
+    for(double limit:{-2.,7.,30.})for(double luminosity:{1e-12,1.,4.,1e6}){
+        const double edge=StellarPhotometry::SolarVisibilityDistanceAu(limit)*std::sqrt(luminosity);
+        Require(StellarPhotometry::Visible(luminosity,edge*.999999,limit) &&
+                !StellarPhotometry::Visible(luminosity,edge*1.000001,limit),"Batch culling changed the visibility threshold");
+    }
     NavigationCatalog navigator;navigator.Initialize(catalogue);
     const auto earthSearch=navigator.Find("Earth",0),moonSearch=navigator.Find("Moon",0),tonSearch=navigator.Find("TON 618",0);
     Require(!earthSearch.empty() && earthSearch[0].name=="Earth","Object finder lost Earth");
@@ -454,12 +461,14 @@ int main()
         Require(!journey.tesseract,"A stationary camera reached the interior through a timer");
         journey.Advance(0,true,.016,horizon-1001*kmToAu,horizon);
         Require(journey.gridBlend>0 && journey.gridBlend<1 && journey.interiorBlend==0,"Grid did not start just beyond 1,000 km");
+        journey.Advance(0,true,.016,horizon-999*kmToAu,horizon);
+        Require(!journey.tesseract && journey.interiorBlend==0,"Outward flight retained the grid inside the cutoff");
         double lastBlend=0;
         for(int i=0;i<=500;++i){journey.Advance(0,true,.016,horizon*(1-i*.001),horizon);
             Require(journey.interiorBlend>=lastBlend && journey.interiorBlend-lastBlend<.010,"Interior reveal is discontinuous with depth");lastBlend=journey.interiorBlend;}
         Require(journey.tesseract && journey.interiorBlend==1,"Gargantua spatial interior did not appear");
         journey.Advance(0,true,.016,horizon-999*kmToAu,horizon);
-        Require(!journey.tesseract && journey.interiorBlend==0,"Outward flight retained the grid inside the cutoff");
+        Require(journey.tesseract && journey.interiorBlend==1,"Exploring the furnished interior reverted to the grid");
         journey.Advance(0,false,.25,horizon,horizon);Require(!journey.inside && !journey.tesseract && journey.insideSeconds==0,"Leaving the horizon retained the interior scene");
         for(int id=GalacticCores::firstId;id<GalacticCores::firstId+GalacticCores::count;++id){
             for(int frame=0;frame<80;++frame)journey.Advance(id,true,.25,.1,horizon);

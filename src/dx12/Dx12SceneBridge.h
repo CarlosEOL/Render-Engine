@@ -1,5 +1,7 @@
 #pragma once
 #include "Dx12Dlss.h"
+#include "../VertexRange.h"
+#include <span>
 #include <vector>
 
 namespace NativeDX12 {
@@ -8,6 +10,7 @@ void ConfigureSceneBridge(bool validation, bool warp = false);
 // No OpenGL context, driver, frame capture or interop copy is involved.
 void InitializeSceneBridge(void *window);
 void PresentScene();
+void DrawPointRanges(std::span<const VertexRange> ranges,int instances);
 void SetSceneSwapInterval(int interval);
 void ReleaseSceneBridge();
 unsigned SceneValidationErrors();
@@ -20,6 +23,7 @@ struct RayMaterial {
     float reflectivity = 0;
     bool visibleInReflections = true;
     bool capturesWaterNormal = false;
+    float diffusionMetres = 0; // Effective transport length for opaque terrain.
 };
 struct RayView {
     glm::mat4 viewProjection{1.f};

@@ -946,6 +946,23 @@ float seabedElevation(vec3 direction,float height,float radiusMetres){
 const char* PlanetTerrain::SurfaceDetailShaderFunctions(){
     static const std::string source=std::string(PlanetWeather::SurfaceShaderFunctions())+R"(
 uniform float groundClearanceMetres;
+uniform vec3 explorerBootA;
+uniform vec3 explorerBootB;
+// Contact patches fade independently with each sole's clearance.
+float explorerShadow(vec3 position,vec3 up,vec3 light){
+    if(dot(explorerBootA,explorerBootA)<.001)return 1.0;
+    vec3 a=position*149597870700.0-explorerBootA;
+    vec3 b=position*149597870700.0-explorerBootB;
+    vec3 p=(a+b)*.5;
+    float elevation=dot(light,up);
+    vec3 projection=(up*elevation-light)/max(elevation,.21);
+    p-=up*dot(p,up)+projection*max(0.,-dot(p,up));
+    vec3 end=projection*1.73;
+    vec3 closest=end*clamp(dot(p,end)/max(dot(end,end),.001),0.,1.);
+    float shade=(1.-smoothstep(.15,.49,length(p-closest)))*smoothstep(.0,.19,elevation);
+    float contact=1.-smoothstep(.05,.29,min(length(a),length(b)));
+    return (1.-.49*shade)*(1.-.52*contact);
+}
 vec3 terrainNormal(vec3 point,vec3 radial){
     vec3 slope=cross(dFdx(point),dFdy(point));
     float magnitude=length(slope);

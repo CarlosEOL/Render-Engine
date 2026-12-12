@@ -110,6 +110,14 @@ namespace {
                 return CallWindowProcW(previous,control,message,key,detail);
             }
             if (launcher) {
+                if(key==VK_RETURN && id>=3010 && id<=3015){
+                    SendMessageW(control,BM_CLICK,0,0);
+                    return 0;
+                }
+                if((key==VK_LEFT || key==VK_RIGHT) && id>=3010 && id<=3013){
+                    SetFocus(GetDlgItem(parent,id^1));
+                    return 0;
+                }
                 if (key == VK_RETURN && id==3020) {
                     SendMessageW(parent,WM_COMMAND,3014,0);
                     return 0;
@@ -168,10 +176,15 @@ namespace {
         HGDIOBJ oldFont = SelectObject(dc, font);
 
         SIZE textSize = {};
-        GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &textSize);
+        const bool multiline=wide.find(L'\n')!=std::wstring::npos;
+        if(multiline){
+            RECT measured{};
+            DrawTextW(dc,wide.c_str(),-1,&measured,DT_CALCRECT|DT_LEFT|DT_NOPREFIX);
+            textSize={measured.right,measured.bottom};
+        }else GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &textSize);
 
-        const int paddingX = MulDiv(fontPixels<20?14:28, dpi, 96);
-        const int paddingY = MulDiv(fontPixels<20?7:12, dpi, 96);
+        const int paddingX = MulDiv(17, dpi, 96);
+        const int paddingY = MulDiv(10, dpi, 96);
         width = textSize.cx + paddingX * 2;
         height = textSize.cy + paddingY * 2;
         if (width <= 0 || height <= 0) {
@@ -201,7 +214,7 @@ namespace {
         std::memset(bits, 0, static_cast<size_t>(width) * height * 4);
 
         // Dark rounded panel behind the text so it stays readable over the scene.
-        const int radius = std::max(1, std::min(width, height) / 2);
+        const int radius = paddingY;
         const int limitX = std::max(radius, width - 1 - radius);
         const int limitY = std::max(radius, height - 1 - radius);
         std::vector<unsigned char> backgroundAlpha(static_cast<size_t>(width) * height, 0);
@@ -209,16 +222,18 @@ namespace {
             for (int x = 0; x < width; ++x) {
                 const int dx = x - std::clamp(x, radius, limitX);
                 const int dy = y - std::clamp(y, radius, limitY);
-                if (dx * dx + dy * dy <= radius * radius)
-                    backgroundAlpha[static_cast<size_t>(y) * width + x] = 190;
+                const float edge=radius+.5f-std::sqrt(float(dx*dx+dy*dy));
+                backgroundAlpha[static_cast<size_t>(y)*width+x]=static_cast<unsigned char>(
+                    222.f*std::clamp(edge,0.f,1.f));
             }
         }
 
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
         RECT rect = { 0, 0, width, height };
+        if(multiline)rect={paddingX,paddingY,width-paddingX,height-paddingY};
         DrawTextW(dc, wide.c_str(), static_cast<int>(wide.size()), &rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            multiline?(DT_LEFT|DT_NOPREFIX):(DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX));
 
         const auto* source = static_cast<const unsigned char*>(bits);
         pixels.resize(static_cast<size_t>(width) * height * 4);
@@ -227,17 +242,14 @@ namespace {
             const unsigned char g = source[i * 4 + 1];
             const unsigned char r = source[i * 4 + 2];
             const unsigned char luminance = std::max(std::max(r, g), b);
-            if (luminance > 0) {
-                pixels[i * 4 + 0] = 255;
-                pixels[i * 4 + 1] = 255;
-                pixels[i * 4 + 2] = 255;
-                pixels[i * 4 + 3] = luminance;
-            } else {
-                pixels[i * 4 + 0] = 0;
-                pixels[i * 4 + 1] = 0;
-                pixels[i * 4 + 2] = 0;
-                pixels[i * 4 + 3] = backgroundAlpha[i];
-            }
+            // Blend glyph coverage over the panel first so the scene cannot
+            // show through thin strokes or anti-aliased type.
+            const bool heading=multiline && int(i/width)<paddingY+textSize.cy/4;
+            const int ink=luminance,base=255-ink;
+            pixels[i*4]=(10*base+(heading?103:235)*ink)/255;
+            pixels[i*4+1]=(18*base+(heading?229:242)*ink)/255;
+            pixels[i*4+2]=(29*base+(heading?217:250)*ink)/255;
+            pixels[i*4+3]=ink+backgroundAlpha[i]*base/255;
         }
 
         SelectObject(dc, oldBitmap);
@@ -273,6 +285,10 @@ void WindowManager::ScrollCallback(GLFWwindow* window, double, double yOffset) {
         return;
     if(glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS){manager.SetMagnitudeLimit(manager.limitingMagnitude+static_cast<float>(yOffset)*.2f);return;}
     const double factor = std::pow(1.15,glm::clamp(yOffset,-8.0,8.0));
+    if(manager.astronaut.active){
+        manager.astronaut.range=glm::clamp(manager.astronaut.range/float(factor),2.6f,9.f);
+        return;
+    }
     if (manager.inStarSystem) {
         manager.starSystem.speedAu = FlightUnits::Step(manager.starSystem.speedAu,yOffset);
         manager.ShowSpeedToast(manager.starSystem.speedAu, true);
@@ -294,7 +310,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
 #ifdef _WIN32
     if (key == GLFW_KEY_F11) { manager.ToggleFullscreen(); return; }
 #endif
-    if (key == GLFW_KEY_F10 || key == 3030) { manager.OpenMainMenu(); return; }
+    if (key == GLFW_KEY_F10 || key == 3030) { manager.LeaveAstronaut();manager.OpenMainMenu(); return; }
     if (manager.mainMenu.Visible()) return;
     if((key==GLFW_KEY_K && mods==0) || key==FlashlightMenuCommand){
         manager.flashlightEnabled=!manager.flashlightEnabled;
@@ -443,6 +459,14 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.UpdateTitle();
         return;
     }
+    if(key==GLFW_KEY_V){manager.ToggleAstronaut();return;}
+    if(manager.astronaut.active){
+        if(key==GLFW_KEY_J){manager.astronaut.Jump();return;}
+        if(key==GLFW_KEY_F || key==GLFW_KEY_R || key==GLFW_KEY_LEFT_BRACKET || key==GLFW_KEY_RIGHT_BRACKET)return;
+        if(key==GLFW_KEY_L || key==GLFW_KEY_G || key==GLFW_KEY_T || key==GLFW_KEY_HOME ||
+           key==GLFW_KEY_F8 || key==GLFW_KEY_H || key==GLFW_KEY_B || (key>=700 && key<=710))
+            manager.LeaveAstronaut();
+    }
     if(key==GLFW_KEY_F8 || (key>=708 && key<=710)){
         manager.SetVehicleView(key==GLFW_KEY_F8?(manager.interiorVehicle+1)%4:key-707);return;
     }
@@ -490,7 +514,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         bool handled = true;
         if (key==GLFW_KEY_L) {
             manager.starSystem.ToggleLanding(manager.simulationTime,cameraFront,cameraUp);
-            if(manager.starSystem.CanDive())manager.ShowStatusToast("F dive   R rise");
+            if(manager.starSystem.IsLanded())manager.ShowStatusToast(manager.starSystem.CanDive()?"V astronaut   F dive   R rise":"V astronaut");
         }
         else if (key==GLFW_KEY_T) {
             manager.starSystem.ToggleFollow(manager.simulationTime);
@@ -743,6 +767,99 @@ void WindowManager::ApplyVisionProfile(int profile) {
     if (width > 0 && height > 0)
         lensAspect = static_cast<float>(width) / height;
     fieldOfView = LensCalibration::NavigationFieldOfView(profile,lensAspect);
+}
+
+glm::mat3 WindowManager::LandingFrame() const {
+    return glm::mat3(inStarSystem?starSystem.WeatherFrame(starSystem.LandingBody(),simulationTime)
+        :BlackHole::PlanetRotationDouble(simulationTime,landedPlanet));
+}
+
+double WindowManager::LandingWater() const {
+    return inStarSystem?starSystem.LandingWaterDepth():landedPlanet==0?BlackHole::MillerOceanDepthMetres:0.0;
+}
+
+void WindowManager::LeaveAstronaut(){
+    if(!astronaut.active)return;
+    astronaut.active=false;
+    if(visionProfile==0){ApplyVisionProfile(priorLens);fieldOfView=priorField;}
+    sceneCacheValid=false;
+    SyncCameraAngles();
+}
+
+void WindowManager::ToggleAstronaut(){
+    if(astronaut.active){
+        LeaveAstronaut();
+        ShowStatusToast("Surface free camera");
+        return;
+    }
+    if(quantumMode || interiorVehicle || blackHoleJourney.inside || (!inStarSystem && !showBlackHole)){
+        ShowStatusToast("Choose a planet first");return;
+    }
+    if(inStarSystem){
+        if(!starSystem.IsLanded())starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        if(!starSystem.IsLanded()){ShowStatusToast("Select a planet with a solid or liquid surface");return;}
+    }else if(!landed)ToggleLanding();
+    const auto inverse=glm::transpose(LandingFrame());
+    const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
+    const double radiusAu=inStarSystem?starSystem.Planets()[starSystem.LandingBody()].radiusEarth*Astronomy::earthRadiusAu
+        :double(float(InterstellarWorlds::Get(landedPlanet).radiusEarth*Astronomy::earthRadiusAu));
+    if(!astronaut.Begin(inverse*cameraFront,inverse*cameraUp,LandingWater(),anchor.DepthBelowWater(),radiusAu)){
+        ShowStatusToast("Astronaut model could not load");return;
+    }
+    priorLens=visionProfile;priorField=fieldOfView;
+    ApplyVisionProfile(0);fieldOfView=54;
+    const auto flat=cameraFront-cameraUp*glm::dot(cameraFront,cameraUp);
+    if(glm::length(flat)>.001f)cameraFront=glm::normalize(flat-.23f*glm::length(flat)*cameraUp);
+    SyncCameraAngles();
+    MoveAstronaut({},false,0);
+    ShowStatusToast("Astronaut   WASD move   Shift run   J jump   F / R dive / rise   V exit");
+}
+
+void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt){
+    const auto gravity=[](const auto& body){return float(9.80665*body.massEarth/(body.radiusEarth*body.radiusEarth));};
+    const float g=inStarSystem?gravity(starSystem.Planets()[starSystem.LandingBody()]):gravity(InterstellarWorlds::Get(landedPlanet));
+    const auto frame=LandingFrame(),inverse=glm::transpose(frame);
+    const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
+    if(inStarSystem)starSystem.PrepareFooting();
+    const double radius=anchor.radiusAu*Astronomy::metresPerAu;
+    auto sample=[&](glm::dvec3 direction){
+        if(inStarSystem)return starSystem.LandingFloor(direction);
+        return float(InterstellarWorlds::Elevation(glm::vec3(direction),landedPlanet,0)*
+            InterstellarWorlds::Get(landedPlanet).radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
+    };
+    // Sample the terrain at its fine mesh spacing. Interpolate in metres,
+    // avoiding float direction quantization over the length of a boot.
+    const auto up=anchor.direction;
+    const auto east=glm::normalize(glm::cross(std::abs(up.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),up));
+    const auto north=glm::cross(east,up);
+    constexpr double spacing=25./16;
+    float grid[5][5]{};
+    bool valid[5][5]{};
+    auto vertex=[&](int x,int y){
+        auto& h=grid[x+2][y+2];
+        if(!valid[x+2][y+2]){
+            h=sample(glm::normalize(up+(east*double(x)+north*double(y))*(spacing/radius)));
+            valid[x+2][y+2]=true;
+        }
+        return h;
+    };
+    const double water=LandingWater();
+    const bool rockMesh=inStarSystem && starSystem.IsSolarSystem() && starSystem.LandingBody()==3;
+    auto floor=[&](glm::vec3 offset){
+        if(water>=1.48)return 0.f;
+        const glm::dvec3 p(offset);
+        if(rockMesh || glm::length(p)>2*spacing)return sample(glm::normalize(up+p/radius));
+        double x=glm::dot(p,east)/spacing,y=glm::dot(p,north)/spacing;
+        int i=glm::clamp(int(std::floor(x)),-2,1),j=glm::clamp(int(std::floor(y)),-2,1);
+        return glm::mix(glm::mix(vertex(i,j),vertex(i+1,j),float(x-i)),
+                        glm::mix(vertex(i,j+1),vertex(i+1,j+1),float(x-i)),float(y-j));
+    };
+    const auto delta=astronaut.Step(input,running,dt,inverse*cameraFront,inverse*cameraUp,water,g,floor);
+    const auto displacement=glm::dvec3(frame*delta)/Astronomy::metresPerAu;
+    const double target=astronaut.depth>0?astronaut.depth+Astronomy::observerLengthMetres*.5:0;
+    const double descent=target-(inStarSystem?starSystem.LandingAnchor():planetLanding).DescentMetres();
+    if(inStarSystem)starSystem.MoveOnSurface(displacement,descent,cameraFront,cameraUp);
+    else MoveOnPlanetSurface(displacement,descent);
 }
 
 void WindowManager::ToggleLanding() {
@@ -1291,6 +1408,7 @@ void WindowManager::ActivateNavigation(NavigationPanel::Action action,const Navi
     if(action==NavigationPanel::Action::Go){GoToNavigation(entry);navigationPanel.Hide();}
 }
 void WindowManager::GoToNavigation(const NavigationEntry& entry){
+    LeaveAstronaut();
     blackHoleJourney.Reset();horizonReached=observerGravity=false;kerrObserverValid=false;
     using Kind=NavigationEntry::Kind;
     if(entry.kind==Kind::Universe || entry.kind==Kind::Group){navigationScope=entry;return;}
@@ -1572,7 +1690,8 @@ void WindowManager::UpdateTitle() {
           << (followPlanet ? " | Miller flyby" : "")
           << (followSpacecraft ? " | Spacecraft" : "")
           << (followSelected ? (followSelectedRotation?" | Following rotation":" | Following position") : "")
-          << (DepthBelowWater()>0?" | Underwater "+std::to_string(static_cast<int>(std::ceil(DepthBelowWater())))+" m | F dive / R rise":
+          << (astronaut.active?std::string(" | Astronaut / ")+astronaut.Activity()+"  (V exit)":
+              DepthBelowWater()>0?" | Underwater "+std::to_string(static_cast<int>(std::ceil(DepthBelowWater())))+" m | F dive / R rise":
               landed?(landedPlanet==0?" | Surface free-cam | F dive / R rise":" | Surface free-cam"):
               inStarSystem && starSystem.CanDive()?" | F dive / R rise":"")
           << (observerGravity ? " | Falling free-cam" : "")
@@ -1584,13 +1703,13 @@ void WindowManager::UpdateTitle() {
           << (calendar.empty() ? " | Local " : " | Local " + calendar + " | Observer ")
           << ElapsedClock(localTime) << " | World " << ElapsedClock(simulationTime)
           << " | " << timeRates[timeRateIndex] << "x time"
-          << " | Speed " << _UTILITY_::SpeedLabel(InTesseractRoom()?TesseractSpeed()/Astronomy::metresPerAu:
+          << " | Speed " << _UTILITY_::SpeedLabel(astronaut.active?astronaut.Speed()/Astronomy::metresPerAu:InTesseractRoom()?TesseractSpeed()/Astronomy::metresPerAu:
               inStarSystem?starSystem.speedAu:cameraSpeed,inStarSystem || showBlackHole)
           << " | Mag limit "<<std::fixed<<std::setprecision(2)<<EffectiveMagnitudeLimit()
           << (showBlackHole ? std::string(" | Craft ") + blackHole.SpacecraftStatus() : "")
           << (showBlackHole ? " | Light age " + std::to_string(
               blackHole.SpacecraftLightAge(cameraPos, simulationTime)) + " s" : "")
-          << " | Wheel speed | Shift+RMB zoom | MMB reset | Esc cursor";
+          << (astronaut.active?" | Wheel distance | RMB look | Shift run | F dive / R rise":" | Wheel speed | Shift+RMB zoom | MMB reset | Esc cursor");
     SetApplicationTitle(window, title.str());
 }
 
@@ -1836,6 +1955,12 @@ void WindowManager::ProcessCamera(GLFWwindow* window, const float& deltaTime) {
     }
     if(manager.blackHoleJourney.atLimit)return;
     if(manager.interiorVehicle)return; // Seated look-around keeps the cockpit's up axis.
+    if(manager.astronaut.active && grounded){
+        const auto held=[&](int key){return glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
+        manager.MoveAstronaut({held(GLFW_KEY_D)-held(GLFW_KEY_A),held(GLFW_KEY_F)-held(GLFW_KEY_R),
+            held(GLFW_KEY_W)-held(GLFW_KEY_S)},held(GLFW_KEY_LEFT_SHIFT) || held(GLFW_KEY_RIGHT_SHIFT),deltaTime);
+        return;
+    }
     if (manager.inStarSystem) {
         if(!manager.observerGravity)manager.starSystem.Move(window,deltaTime,cameraFront,cameraUp);
         return;
@@ -2126,6 +2251,8 @@ void WindowManager::ReleaseOverlay() {
     if (overlayVao) { glDeleteVertexArrays(1, &overlayVao); overlayVao = 0; }
     if (overlayVbo) { glDeleteBuffers(1, &overlayVbo); overlayVbo = 0; }
     if (overlayTexture) { glDeleteTextures(1, &overlayTexture); overlayTexture = 0; }
+    if(rockTexture){glDeleteTextures(1,&rockTexture);rockTexture=0;}
+    rockKind=-1;
     overlayWidth = overlayHeight = 0;
 }
 
@@ -2145,7 +2272,7 @@ void WindowManager::ShowStatusToast(const std::string& text,bool compact){
         dpi = static_cast<int>(GetDpiForWindow(glfwGetWin32Window(window)));
     int width = 0, height = 0;
     std::vector<unsigned char> pixels;
-    if (!BuildToastTexture(text, dpi, width, height, pixels,compact?15:30))
+    if (!BuildToastTexture(text, dpi, width, height, pixels,compact?15:18))
         return;
     glBindTexture(GL_TEXTURE_2D, overlayTexture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -2175,30 +2302,50 @@ void WindowManager::ShowZoomToast(bool force){
 }
 
 void WindowManager::RenderSpeedToast() {
-    if (!overlayProgram || !overlayTexture || overlayWidth <= 0 || overlayHeight <= 0)
-        return;
+    if (!overlayProgram || !overlayTexture)return;
     const double remaining = speedToastUntil - glfwGetTime();
-    if (remaining <= 0.0)
-        return;
+    const int kind=inStarSystem && !starSystem.IsCore() && CameraMagnification()>=2.0
+        ?starSystem.MartianSurface().Focus():-1;
+    if(remaining<=0 && kind<0)return;
     const float opacity = static_cast<float>(glm::clamp(remaining / 0.2, 0.0, 1.0));
     int viewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, viewport);
     if (viewport[2] <= 0 || viewport[3] <= 0)
         return;
-    const float halfWidth = static_cast<float>(overlayWidth) / viewport[2];
-    const float halfHeight = static_cast<float>(overlayHeight) / viewport[3];
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(overlayProgram);
-    glUniform4f(glGetUniformLocation(overlayProgram, "bounds"), 0.0f, 0.0f, halfWidth, halfHeight);
-    glUniform1f(glGetUniformLocation(overlayProgram, "opacity"), opacity);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, overlayTexture);
     glUniform1i(glGetUniformLocation(overlayProgram, "overlay"), 0);
     glBindVertexArray(overlayVao);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
+    const auto draw=[&](unsigned texture,int width,int height,bool panel){
+        float scale=glm::min(1.f,.94f*viewport[2]/width);
+        float w=width*scale/viewport[2],h=height*scale/viewport[3];
+        glUniform4f(glGetUniformLocation(overlayProgram,"bounds"),panel?w-.96f:0.f,panel?h-.94f:.91f-h,w,h);
+        glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),panel?1.f:opacity);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glDrawArrays(GL_TRIANGLES,0,6);
+    };
+#ifdef _WIN32
+    if(kind>=0){
+        int dpi=GetDpiForWindow(glfwGetWin32Window(window));
+        if(rockKind!=kind || rockDpi!=dpi){
+            std::vector<unsigned char> pixels;
+            if(BuildToastTexture(MarsRocks::Composition(kind),dpi,rockWidth,rockHeight,pixels,16)){
+                if(!rockTexture)glGenTextures(1,&rockTexture);
+                glBindTexture(GL_TEXTURE_2D,rockTexture);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,rockWidth,rockHeight,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                rockKind=kind;rockDpi=dpi;
+            }
+        }
+        if(rockKind==kind)draw(rockTexture,rockWidth,rockHeight,true);
+    }
+#endif
+    if(remaining>0 && overlayWidth>0 && overlayHeight>0)draw(overlayTexture,overlayWidth,overlayHeight,false);
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
@@ -2370,6 +2517,7 @@ void WindowManager::Update(float& dT) {
     const int audioTarget=activeSystemTarget;
     const auto carriedPosition=inStarSystem?starSystem.camera:cameraPos;
     const auto motionOrigin=falling?previousFlightCamera:carriedPosition;
+    if(astronaut.active && !(inStarSystem?starSystem.IsLanded():landed))LeaveAstronaut();
     ProcessCamera(window, dT);
     UpdateBlackHoleJourney(previousFlightCamera,dT);
     UpdateWormholeTransit(previousFlightCamera,previousTime,dT);
@@ -2382,7 +2530,10 @@ void WindowManager::Update(float& dT) {
         UpdateEnvironmentalAudio(dT,previousTime);
     }else{
         const auto motionEnd=inStarSystem?starSystem.camera:cameraPos;
-        UpdateEnvironmentalAudio(dT,previousTime,motionEnd-motionOrigin);
+        auto soundMotion=motionEnd-motionOrigin;
+        if(astronaut.active && dT>0 && glm::length(soundMotion)*Astronomy::metresPerAu>5*dT)
+            soundMotion=glm::normalize(soundMotion)*(astronaut.Speed()*double(dT)/Astronomy::metresPerAu);
+        UpdateEnvironmentalAudio(dT,previousTime,soundMotion);
     }
     if(!falling){
         if(inStarSystem)cameraClockRate=starSystem.ObserverClockRate(simulationTime);
@@ -2418,6 +2569,29 @@ void WindowManager::Update(float& dT) {
         return;
     }
 
+    // Only the view is pulled behind the suit. Keep simulation, orbital
+    // carry and movement on the precise surface anchor between frames.
+    struct RestoreView {
+        glm::dvec3& position;glm::vec3& direction;
+        glm::dvec3 original;glm::vec3 look;
+        ~RestoreView(){position=original;direction=look;}
+    };
+    auto& eye=inStarSystem?starSystem.camera:cameraPos;
+    RestoreView restore{eye,cameraFront,eye,cameraFront};
+    float millerDepth=0;
+    if(astronaut.active){
+        const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
+        auto shift=astronaut.Follow(cameraFront,cameraUp,LandingFrame(),LandingWater(),anchor.DescentMetres(),anchor.radiusAu);
+        if(LandingWater()>.4 && astronaut.depth<1.5){
+            const double wave=inStarSystem?starSystem.LandingWave(simulationTime):
+                (blackHole.PlanetSurfaceRadius(cameraUp,simulationTime,0)-anchor.radiusAu)*Astronomy::metresPerAu
+                    +Astronomy::observerLengthMetres*.5-anchor.DescentMetres();
+            shift+=glm::dvec3(cameraUp)*wave*(1-glm::smoothstep(.25,1.5,astronaut.depth));
+        }
+        eye+=shift/Astronomy::metresPerAu;
+        if(!inStarSystem && landedPlanet==0)
+            millerDepth=float(glm::max(0.,anchor.DescentMetres()-Astronomy::observerLengthMetres*.5-glm::dot(shift,glm::dvec3(cameraUp))));
+    }
     glm::mat4 model = glm::mat4(1.0f);
     if (showingDefaultCube) {
         const float angle = static_cast<float>(glm::radians(std::fmod(GetSimulationTime() * 30.0, 360.0)));
@@ -2513,7 +2687,7 @@ void WindowManager::Update(float& dT) {
         && glfwGetTime()-lastBlackHoleCameraChange>=.25?1.f:blackHoleResolution;
     idleFrame=sceneCacheValid && !simulationPlaying && !observerGravity && (showBlackHole || inStarSystem) && signature==lastSceneSignature;
     if(inStarSystem && (starSystem.CityNeedsFrame() || starSystem.EarthWondersNeedFrame()))idleFrame=false;
-    if(blackHoleJourney.inside)idleFrame=false;
+    if(blackHoleJourney.inside || astronaut.active)idleFrame=false;
     if(blackHoleView && renderedBlackHoleScale!=blackHoleScale)idleFrame=false;
     if(blackHoleReady && blackHole.SkyNeedsFrame(inStarSystem?systemOriginAu+starSystem.camera:cameraPos))idleFrame=false;
 #ifdef RENDER_ENGINE_DX12
@@ -2587,7 +2761,7 @@ void WindowManager::Update(float& dT) {
         }
         else {
             starSystem.Render(fieldOfView,aspectRatio,cameraFront,cameraUp,simulationTime,photonView,
-                blackHoleReady && starSystem.IsSolarSystem()?gargantuaPortalSky:0,reflectionSky);
+                blackHoleReady && starSystem.IsSolarSystem()?gargantuaPortalSky:0,reflectionSky,false,astronaut.active?&astronaut:nullptr);
         }
         if(pendingSystemTarget>=10 && pendingSystemTarget!=activeSystemTarget)
             blackHole.RenderCatalogueSelection(projection*glm::lookAt(glm::vec3(0),cameraFront,cameraUp),
@@ -2605,7 +2779,7 @@ void WindowManager::Update(float& dT) {
         blackHole.Render(projection * view, cameraPos, simulationTime,
             interiorVehicle?glm::vec3(blackHole.CockpitPose(interiorVehicle,simulationTime).velocity)
                 :observerGravity || horizonReached ? glm::vec3(observer.velocity) : glm::vec3(0.0f),trajectories,selectedTarget,interiorVehicle,glm::vec3(physicalBeta),physicalObserver,hdrMode,
-            static_cast<float>(DepthBelowWater()),reflectionSky);
+            astronaut.active?millerDepth:static_cast<float>(DepthBelowWater()),reflectionSky,false,astronaut.active?&astronaut:nullptr);
         optics.SetDiskForegroundTexture(blackHole.DiskForegroundTexture());
         if(interiorVehicle)vehicleInterior.Render(projection*view,glm::mat3(lastCabinRotation),interiorVehicle>=2,
             static_cast<float>(blackHole.SpacecraftFuelSeconds()/InterstellarWorlds::FuelSeconds));
@@ -2830,6 +3004,7 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(navigationMenu,MF_STRING,705,L"Follow position (Shift+F / T)");
     AppendMenuW(navigationMenu,MF_STRING,704,L"Follow rotation (Shift+R)");
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_L,L"Land / lift off (L)");
+    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_V,L"Astronaut mode (V)");
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_H,L"Gravity (H)");
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_LEFT_BRACKET,L"Slower flight [");
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_RIGHT_BRACKET,L"Faster flight ]");
@@ -2983,7 +3158,14 @@ void WindowManager::MakeNewWindow() {
             if(message==WM_DRAWITEM && UiTheme::DrawList(reinterpret_cast<DRAWITEMSTRUCT*>(lParam)))return TRUE;
             if ((message==WM_CTLCOLORSTATIC || message==WM_CTLCOLOREDIT || message==WM_CTLCOLORLISTBOX) && manager) {
                 const int id=GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
-                return reinterpret_cast<LRESULT>(id>=3000?manager->mainMenu.ControlColor(reinterpret_cast<void*>(wParam)):
+                if(id==2100){
+                    auto dc=reinterpret_cast<HDC>(wParam);
+                    SetTextColor(dc,UiTheme::Text);
+                    SetBkColor(dc,UiTheme::Raised);
+                    SetDCBrushColor(dc,UiTheme::Raised);
+                    return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+                }
+                return reinterpret_cast<LRESULT>(id>=3000?manager->mainMenu.ControlColor(reinterpret_cast<void*>(wParam),id):
                     manager->scenePanel.ControlColor(reinterpret_cast<void*>(wParam)));
             }
             if (message==WM_GETMINMAXINFO && manager && !manager->fullscreen) {
@@ -3032,6 +3214,7 @@ void WindowManager::ReleaseGraphics() {
     pendingReflectionEnvironment.Release();
 #endif
     starSystem.Release();
+    astronaut.Release();
     optics.Release();
     ReleaseOverlay();
     blackHole.Release();

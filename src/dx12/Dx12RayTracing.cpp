@@ -56,8 +56,9 @@ struct GpuMaterial {
     unsigned firstVertex;
     float unitScale;
     unsigned kind;
+    float diffusionMetres;
 };
-static_assert(sizeof(GpuMaterial) == 28);
+static_assert(sizeof(GpuMaterial) == 32);
 
 struct GpuView {
     glm::mat4 projection, inverseProjection;
@@ -201,7 +202,7 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
         const std::array<float, 12> matrix{scale,0,0,translation.x, 0,scale,0,translation.y, 0,0,scale,translation.z};
         std::memcpy(transform + i * 12, matrix.data(), sizeof(matrix));
         const auto kind = static_cast<unsigned>(g.material.kind);
-        material[i] = {g.material.color, g.material.reflectivity, g.firstVertex, scale, kind};
+        material[i] = {g.material.color, g.material.reflectivity, g.firstVertex, scale, kind,g.material.diffusionMetres};
         ++tracedKinds[kind];
         auto& geo = triangles[i];
         geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;

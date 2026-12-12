@@ -1,4 +1,5 @@
 #include "StarSystem.h"
+#include "Astronaut.h"
 #include "CameraMotion.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
@@ -500,6 +501,20 @@ double StarSystem::DepthBelowWater() const {
 glm::dvec3 StarSystem::WaterSurfaceNormal() const {
     const auto immersion=WaterAtCamera(lastTime);
     return immersion.planet>=0?glm::normalize(camera-Position(immersion.planet,lastTime)):glm::dvec3(0);
+}
+
+void StarSystem::PrepareFooting(){
+    if(solarSystem && landedPlanet==3)
+        marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
+}
+
+float StarSystem::LandingFloor(glm::dvec3 direction) const {
+    const auto& body=planets[landedPlanet];
+    const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+    if(solarSystem && landedPlanet==3)return marsRocks.ContactHeight(direction,radius);
+    float elevation=PlanetTerrain::SurfaceElevation(glm::vec3(direction),body.seed,0,body.seaLevel,.003f,0,
+        false,nullptr,body.earthPoles,0,!solarSystem);
+    return float(radius*elevation-WaterDepth(landedPlanet,glm::vec3(direction),lastTime));
 }
 
 void StarSystem::UpdateLandingRadius(double seconds,double descentMetres)
@@ -1442,43 +1457,63 @@ void main() {
 )" + R"(
         float latitude=asin(clamp(radial.y,-1.0,1.0));
         float longitude=atan(-radial.z,radial.x);
-        float jetWaves=terrainNoise(vec3(radial.xz*12.0,latitude*27.0));
-        float shear=.035*jetWaves+.022*sin(5.0*longitude+latitude*13.0+giantWeather.x);
-        float lat=latitude+shear;
-        float detail=1.0-smoothstep(.025,.12,fwidth(lat));
-        float bandMix=.5+.5*sin(lat*36.0+.65*sin(lat*17.0));
-        float filaments=terrainNoise(vec3(radial.xz*29.0,lat*116.0));
+        // Let the belts bend around the storm before sampling the smaller
+        // eddies. Use periodic coordinates so the longitude seam stays closed.
+        float jetWaves=terrainNoise(vec3(radial.xz*10.0,latitude*24.0));
+        float shear=.028*jetWaves+.014*cos(latitude)*sin(5.0*longitude+latitude*13.0+giantWeather.x);
+        vec2 ellipse=vec2(0);
+        float vortex=0.0;
         if(giantCloudStyle==1){
-            float belts=.60*bandMix+.40*(.5+.5*sin(lat*14.0-1.9));
-            material=mix(vec3(.46,.265,.155),vec3(.87,.77,.63),belts);
-            material*=.96+.16*filaments*detail;
-            float longitudeFromSpot=atan(sin(longitude-giantWeather.y),cos(longitude-giantWeather.y));
-            vec2 ellipse=vec2(longitudeFromSpot/.125,(latitude+.39)/.058);
-            float vortex=length(ellipse)+.05*jetWaves;
-            float threads=.5+.5*sin(24.0*vortex+1.8*atan(ellipse.y,ellipse.x)+giantWeather.x);
-            vec3 spot=mix(vec3(.52,.18,.095),vec3(.84,.48,.30),threads);
-            material=mix(material,spot,1.0-smoothstep(.69,1.0,vortex));
+            float delta=longitude-giantWeather.y;
+            ellipse=vec2(atan(sin(delta),cos(delta))/.125,(latitude+.39)/.058);
+            vortex=length(ellipse);
+            shear-=.045*ellipse.y*exp(-.76*vortex*vortex);
+        }
+        float lat=latitude+shear;
+        float footprint=fwidth(latitude)+.25*fwidth(shear);
+        float detail=1.0-smoothstep(.004,.024,footprint);
+        float eddies=terrainNoise(vec3(radial.xz*32.0,lat*81.0));
+        float flow=lat+.008*eddies*detail;
+        float filaments=terrainNoise(vec3(radial.xz*59.0,flow*193.0))*detail;
+        float zones=.5+.5*sin(flow*34.0+1.12*sin(flow*15.0)+.44*sin(flow*57.0));
+        float bandMix=mix(.5,zones,1.0-smoothstep(.025,.12,footprint));
+        if(giantCloudStyle==1){
+            float tropicalBelts=exp(-pow(abs(abs(flow)-.25)*11.0,2.0));
+            float equator=exp(-flow*flow*58.0);
+            float belts=.51+.39*bandMix-.47*tropicalBelts+.19*equator-.27*smoothstep(.65,1.4,abs(flow));
+            belts+=.13*jetWaves+.11*eddies*detail+.085*filaments;
+            material=mix(vec3(.34,.147,.072),vec3(.94,.84,.70),smoothstep(-.25,1.13,belts));
+            material*=1.0+.11*filaments;
+            if(vortex<1.65){
+                float turn=3.7*vortex+giantWeather.x;
+                vec2 spiral=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*ellipse;
+                float curl=terrainNoise(vec3(spiral*3.7,vortex*3.0));
+                float rim=vortex+.076*curl+.045*filaments;
+                vec3 spot=mix(vec3(.46,.105,.046),vec3(.91,.51,.28),.53+.34*curl+.13*filaments);
+                material=mix(material,vec3(.98,.86,.69),.55*exp(-42.0*(rim-1.05)*(rim-1.05))*detail);
+                material=mix(material,spot,(1.0-smoothstep(.70,1.0,rim))*detail);
+            }
         }else if(giantCloudStyle==2 || giantCloudStyle==3){
             bool uranus=giantCloudStyle==2;
-            vec3 base=uranus?vec3(.37,.61,.64):vec3(.32,.54,.64);
-            material=base*(.95+(uranus?.050:.095)*bandMix);
+            vec3 base=uranus?vec3(.36,.61,.64):vec3(.25,.46,.63);
+            material=base*(.94+(uranus?.055:.12)*bandMix+.026*filaments);
             vec3 localSun=normalize(transpose(mat3(model))*light);
             float summer=smoothstep(.15,.80,sign(latitude)*localSun.y);
             material=mix(material,vec3(.60,.77,.77),summer*smoothstep(.72,1.12,abs(latitude))*(uranus?.55:.17));
             if(!uranus){
-                float groups=smoothstep(.51,.76,terrainNoise(vec3(radial.xz*8.0,lat*22.0)));
-                float wisps=groups*smoothstep(.45,.83,filaments)*smoothstep(.58,.95,bandMix)*detail;
-                material+=vec3(.18,.22,.24)*wisps;
+                float groups=smoothstep(.29,.70,terrainNoise(vec3(radial.xz*8.0,flow*22.0)));
+                float wisps=groups*smoothstep(.23,.77,filaments)*smoothstep(.48,.95,bandMix)*detail;
+                material+=vec3(.29,.33,.35)*wisps;
             }
         }else{
-            float contrast=giantCloudStyle==4?.36:.15;
-            material=albedo*(.88+contrast*bandMix+.12*filaments*detail);
+            float contrast=giantCloudStyle==4?.46:.20;
+            material=albedo*(1.0+contrast*(bandMix-.5+.24*jetWaves)+.09*filaments);
         }
         normal=normalize(mat3(transpose(inverse(model)))*radial);
         vec3 view=normalize(-relativePosition);
-        float incidence=dot(normal,light),mu=max(0.0,dot(normal,view));
-        float day=pow(max(incidence,0.0),.71)*(.77+.23*sqrt(mu));
-        float limb=pow(1.0-mu,3.0)*smoothstep(-.025,.3,incidence)*.11;
+        float incidence=dot(normal,light),mu=clamp(dot(normal,view),0.0,1.0);
+        float day=pow(max(incidence,0.0),.76)*(.55+.45*sqrt(mu));
+        float limb=pow(1.0-mu,3.0)*smoothstep(-.025,.3,incidence)*.09;
         color=vec4(material*day+mix(material,vec3(.81,.88,.94),.5)*limb,0);
         return;
     }
@@ -1495,6 +1530,7 @@ void main() {
     float waterTag=optics<.002?0.0:optics<.998?.05+.048*optics:.1+.3*specular;
     vec3 flash=lightningIllumination(relativePosition*149597870700.0,normal);
     color=vec4(material*(.012+diffuse*sunlight+flash)+specular*sunlight+heatGlow,waterTag);
+    color.rgb*=explorerShadow(relativePosition,normalize(-model[3].xyz),light);
 #ifdef WRITE_RAY_WATER_NORMAL
     // Keep coverage and the normalized direction. The normal's magnitude
     // also carries the mapped depth when this is an Earth water pixel.
@@ -1542,7 +1578,8 @@ void main() {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     if (!atmosphere.Initialize() || !stellarActivity.Initialize() || !saturnRings.Initialize() || !wormhole.Initialize()
-        || !vegetation.Initialize() || !birds.Initialize() || !fish.Initialize() || !oceanPlants.Initialize()) {
+        || !vegetation.Initialize() || !birds.Initialize() || !fish.Initialize() || !oceanPlants.Initialize()
+        || !marsRocks.Initialize()) {
         Release();
         return false;
     }
@@ -1578,13 +1615,14 @@ void StarSystem::BindEarthMaps() const {
 
 void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front, const glm::vec3 &up, double seconds,
                         bool photonView, unsigned int wormholeSky,
-                        unsigned reflectionSky, bool captureReflectionSky)
+                        unsigned reflectionSky, bool captureReflectionSky,const Astronaut* player)
 {
     if(!captureReflectionSky){
         vegetation.ClearCounts();
         birds.ClearCounts();
         fish.ClearCount();
         oceanPlants.ClearCount();
+        marsRocks.Clear();
         earthWonders.ResetVisibility();
         newYork.ResetVisibility();
     }
@@ -1788,6 +1826,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto localDirection=glm::transpose(RotationDouble(planet,seconds))*cameraRadial;
         double groundClearance=(glm::length(camera-center)-SurfaceRadius(planet,cameraRadial,seconds))*Astronomy::metresPerAu;
         const bool patch = !body.gas && groundClearance<20000.0;
+        Astronaut::BindShadows(program,planet==landedPlanet?player:nullptr);
         if(seabed)groundClearance=WaterDepth(planet,glm::vec3(localDirection),seconds)-waterDepth;
         glUniform1f(glGetUniformLocation(program,"groundClearanceMetres"),static_cast<float>(std::max(0.0,groundClearance)));
         glUniform1i(glGetUniformLocation(program,"earthDetailed"),false);
@@ -1820,8 +1859,10 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             FrozenRayArea(localDirection,radius*Astronomy::metresPerAu,arcticWinter);
         const bool traceWater=!seabed && body.HasSurfaceLiquid() && !frozenRayArea;
         glUniform1i(glGetUniformLocation(program,"rayCaptureLiquid"),rayBody && traceWater);
+        const float transport=frozenRayArea || body.palette==Planet::Palette::Ice?.19f:
+            body.earthPoles?.035f:body.palette==Planet::Palette::Climate && !mars?.024f:.008f;
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,NativeDX12::RaySpace::RelativeAu,
-            body.color,body.earthPoles?0.f:.02f,true,traceWater};
+            body.color,body.earthPoles?0.f:.02f,true,traceWater,transport};
         if(rayBody && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
         glDrawArrays(GL_TRIANGLES, 0, sphereCount);
@@ -1904,6 +1945,12 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         saturnRings.Render(vp,Position(5,seconds)-camera,RotationDouble(5,seconds),-Position(5,seconds),
             Astronomy::solarGravityAu*planets[5].massEarth/332946.0487,seconds);
     }
+    if(solarSystem && !captureReflectionSky && planets.size()>3 && marsReliefTexture && marsColorTexture){
+        const auto center=Position(3,seconds);
+        const auto rotation=RotationDouble(3,seconds);
+        marsRocks.Render(vp,rotation,glm::transpose(rotation)*(camera-center)*Astronomy::metresPerAu,
+            planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu,front,glm::vec3(glm::normalize(-center)));
+    }
     int livingPlanet=divePlanet;double livingClearance=std::numeric_limits<double>::max();
     if(!captureReflectionSky && (vegetationEnabled || birdsEnabled || fishEnabled) && divePlanet<0)for(int planet=0;planet<static_cast<int>(planets.size());++planet){
         const auto& body=planets[planet];if(!body.HasMulticellularLife() || body.gas || body.wormhole)continue;
@@ -1954,6 +2001,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
 #endif
+    if(player && !captureReflectionSky)player->Draw(vp,glm::vec3(glm::normalize(-camera)));
     for (int planet = 0; planet < static_cast<int>(planets.size()); ++planet)
     {
         if(planet==divePlanet)continue;
@@ -2147,6 +2195,7 @@ void StarSystem::Release()
     birds.Release();
     fish.Release();
     oceanPlants.Release();
+    marsRocks.Release();
     wormhole.Release();
     saturnRings.Release();
     stellarActivity.Release();

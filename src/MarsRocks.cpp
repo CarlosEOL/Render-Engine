@@ -1,0 +1,281 @@
+#define GLM_ENABLE_EXPERIMENTAL
+#include "MarsRocks.h"
+#include "PlanetTerrain.h"
+#include "Atmosphere.h"
+#include <string>
+#include <glad/glad.h>
+#include <glm/gtc/type_ptr.hpp>
+#include <glm/gtx/intersect.hpp>
+#include <cmath>
+#include <cstdint>
+#ifdef RENDER_ENGINE_DX12
+#include "dx12/Dx12SceneBridge.h"
+#endif
+
+unsigned int compileShaderProgram(const char*,const char*);
+
+// Representative Gusev APXS compositions from McSween et al. (2008), table 1.
+// The procedural placement makes no claim about the geology at this coordinate.
+const char* MarsRocks::Composition(int kind){
+    static constexpr const char* samples[]={
+        "Mars   /   Adirondack class\nSimulated major oxides (wt %)\nSiO2  45.7     FeO  15.6     Al2O3  10.9\nMgO  10.8     CaO  7.75     Fe2O3  3.55",
+        "Mars   /   Irvine class\nSimulated major oxides (wt %)\nSiO2  47.0     FeO  12.3     Al2O3  8.29\nMgO  10.6     CaO  6.03     Fe2O3  7.68",
+        "Mars   /   Wishstone class\nSimulated major oxides (wt %)\nSiO2  43.8     FeO  6.96     Al2O3  15.0\nMgO  4.50     CaO  8.89     Fe2O3  5.16"
+    };
+    return samples[kind];
+}
+
+namespace {
+    float randomUnit(uint32_t& seed){
+        seed=seed*1664525u+1013904223u;
+        uint32_t n=seed;
+        n=(n^(n>>16))*0x7feb352du;
+        n=(n^(n>>15))*0x846ca68bu;
+        return float(n>>8)*(1.f/16777216.f);
+    }
+    constexpr glm::vec3 pigment[]={{.235f,.143f,.097f},{.116f,.087f,.073f},{.395f,.238f,.157f}};
+}
+
+bool MarsRocks::Initialize(){
+    const std::string vertex=std::string("#version 330 core\n")+Atmosphere::SunlightShaderFunctions()+R"(
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 origin;
+layout(location=3) in vec4 variation;
+uniform mat4 viewProjection;
+uniform mat3 frame;
+uniform vec3 light;
+uniform float elevation;
+// The DX12 translator assigns interpolator slots in declaration order.
+out vec3 relativeMetres,local,worldNormal,sunlight;
+out float tint;
+void main(){
+    vec3 p=position,n=normal;
+    p.y*=variation.z;
+    n.y/=variation.z;
+    mat2 turn=mat2(variation.x,variation.y,-variation.y,variation.x);
+    p.xz=turn*p.xz;
+    n.xz=turn*n.xz;
+    worldNormal=frame*n;
+    sunlight=surfaceSunlight(2,3389.5,elevation,dot(frame[1],light));
+    tint=variation.w;
+    local=position;
+    relativeMetres=origin.xyz+frame*(p*origin.w);
+    gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
+})";
+    program=compileShaderProgram(vertex.c_str(),R"(#version 330 core
+in vec3 relativeMetres,local,worldNormal,sunlight;
+in float tint;
+uniform vec3 albedo,light;
+uniform mat3 frame;
+out vec4 result;
+float hash(vec3 p){
+    p=fract(p*.1031);
+    p+=dot(p,p.yzx+33.33);
+    return fract((p.x+p.y)*p.z);
+}
+float stone(vec3 p){
+    vec3 q=floor(p),f=fract(p);
+    f=f*f*(3.0-2.0*f);
+    vec3 x=vec3(1,0,0),y=x.zxy,z=x.yzx;
+    return mix(mix(mix(hash(q),hash(q+x),f.x),mix(hash(q+y),hash(q+y+x),f.x),f.y),
+               mix(mix(hash(q+z),hash(q+z+x),f.x),mix(hash(q+y+z),hash(q+y+z+x),f.x),f.y),f.z);
+}
+void main(){
+    vec3 n=normalize(worldNormal),up=frame[1];
+    float grain=stone(local*9.0+tint*22.0);
+    float fine=mix(stone(local*69.0),.5,smoothstep(.004,.025,length(fwidth(local))));
+    float dust=smoothstep(.32,1.4,dot(n,up)+grain*.5);
+    float flecks=stone(local*32.0+grain);
+    float veins=smoothstep(.40,.49,abs(flecks-.5));
+    vec3 color=mix(albedo,vec3(.46,.216,.098),dust*.42)*tint*(.55+grain*.47+fine*.37-veins*.32);
+    vec3 irradiance=vec3(.012)+sunlight*(vec3(.22,.16,.13)+max(0.0,dot(n,light)));
+    result=vec4(color*irradiance*smoothstep(-.48,.29,local.y),0);
+    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
+})");
+    int linked=0;
+    glGetProgramiv(program,GL_LINK_STATUS,&linked);
+    if(!linked)return false;
+    // Shared, fractured rings with a shallow, buried base and beveled crests.
+    for(uint32_t kind=0;kind<3;++kind){
+        uint32_t seed=1267+kind;
+        constexpr int sides=9;
+        glm::vec3 rings[3][sides];
+        for(int i=0;i<sides;++i){
+            const float angle=6.2831853f*(i+.33f*randomUnit(seed))/sides;
+            const glm::vec3 side(std::cos(angle),0,.82f*std::sin(angle));
+            for(int j=0;j<3;++j){
+                const float r=(j==2?.59f:j==1?1.f:.8f)*(.73f+.36f*randomUnit(seed));
+                rings[j][i]=side*r+glm::vec3(j*.065f,-.54f+.54f*j+.24f*randomUnit(seed),0);
+            }
+        }
+        const auto face=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c){
+            const auto n=glm::normalize(glm::cross(b-a,c-a));
+            for(auto p:{a,b,c})mesh.push_back({p,glm::normalize(n+.45f*p)});
+        };
+        for(int i=0;i<sides;++i){
+            int k=(i+1)%sides;
+            for(int j=0;j<2;++j){
+                face(rings[j][i],rings[j+1][i],rings[j][k]);
+                face(rings[j][k],rings[j+1][i],rings[j+1][k]);
+            }
+            face(rings[2][i],{.08f,.78f,0},rings[2][k]);
+            face(rings[0][k],{0,-.55f,0},rings[0][i]);
+        }
+    }
+    glGenVertexArrays(1,&vao);
+    glBindVertexArray(vao);
+    glGenBuffers(1,&vertices);
+    glBindBuffer(GL_ARRAY_BUFFER,vertices);
+    glBufferData(GL_ARRAY_BUFFER,mesh.size()*sizeof(Vertex),mesh.data(),GL_STATIC_DRAW);
+    glGenBuffers(1,&instances);
+    for(unsigned i=0;i<4;++i){
+        if(i==2)glBindBuffer(GL_ARRAY_BUFFER,instances);
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i,i<2?3:4,GL_FLOAT,GL_FALSE,i<2?sizeof(Vertex):sizeof(Instance),
+            reinterpret_cast<void*>((i%2)*(i<2?sizeof(glm::vec3):sizeof(glm::vec4))));
+        if(i>=2)glVertexAttribDivisor(i,1);
+    }
+    glBindVertexArray(0);
+    return true;
+}
+
+void MarsRocks::Populate(glm::dvec3 surface,double radius){
+    anchor=surface;
+    field.clear();
+    // Jitter a planet-fixed lattice, retaining only a one-cell-thick shell.
+    // It is continuous across the longitude seam and both poles.
+    for(double spacing:{3.8,.88}){
+        auto center=glm::ivec3(glm::floor(surface/spacing));
+        double range=spacing>1?68:20;
+        int limit=int(range/spacing)+1;
+        for(int z=-limit;z<=limit;++z)for(int y=-limit;y<=limit;++y)for(int x=-limit;x<=limit;++x){
+            auto cell=center+glm::ivec3(x,y,z);
+            glm::dvec3 p=(glm::dvec3(cell)+.5)*spacing;
+            if(std::abs(glm::length(p)-radius)>spacing*1.4)continue;
+            uint32_t seed=cell.x*73856093u^cell.y*19349663u^cell.z*83492791u;
+            for(int i=0;i<3;++i)p[i]+=(randomUnit(seed)-.5)*spacing;
+            if(std::abs(glm::length(p)-radius)>.5*spacing || glm::length(p-surface)>range)continue;
+            auto up=glm::normalize(p);
+            float u=randomUnit(seed),size=spacing>1?.11f+.98f*u*u*u:.023f+.16f*u*u;
+            float turn=randomUnit(seed)*6.2831853f;
+            field.push_back({up*(radius+PlanetTerrain::MarsElevationMetres(up)),size,float(range-4),
+                {std::cos(turn),std::sin(turn),.39f+.84f*randomUnit(seed),.71f+.56f*randomUnit(seed)},
+                int(randomUnit(seed)*3)});
+        }
+    }
+}
+
+void MarsRocks::PrepareContacts(glm::dvec3 direction,double radius){
+    auto p=direction*radius;
+    if(glm::length(p-contactOrigin)<1.5)return;
+    // The render patch follows the chase camera. Keep a separate short list
+    // of colliders around the player even when the camera orbits behind them.
+    if(glm::length(anchor-p)>12)Populate(p,radius);
+    nearby.clear();
+    for(const auto& rock:field){
+        if(glm::length(glm::normalize(rock.center)*radius-p)<3.5+rock.size*1.3)
+            nearby.push_back(rock);
+    }
+    contactOrigin=p;
+}
+
+float MarsRocks::ContactHeight(glm::dvec3 direction,double radius) const {
+    float height=PlanetTerrain::MarsElevationMetres(direction);
+    const auto east=glm::normalize(glm::cross(std::abs(direction.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),direction));
+    const auto north=glm::cross(east,direction);
+    const int count=int(mesh.size()/3);
+    for(const auto& rock:nearby){
+        const auto v=rock.variation;
+        const auto delta=direction*radius-rock.center;
+        float x=float(glm::dot(delta,east))/rock.size,z=float(glm::dot(delta,north))/rock.size;
+        if(x*x+z*z>1.69f)continue;
+        const glm::vec3 origin(v.x*x+v.y*z,2,-v.y*x+v.x*z);
+        // Intersect the very same triangles and instance transform used by Render.
+        for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3){
+            glm::vec2 bary;
+            float hit;
+            if(glm::intersectRayTriangle(origin,glm::vec3(0,-1,0),mesh[i].position,mesh[i+1].position,
+                                        mesh[i+2].position,bary,hit) && hit>0)
+                height=std::max(height,float(glm::length(rock.center)-radius)+(2-hit)*v.z*rock.size);
+        }
+    }
+    return height;
+}
+
+void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm::dvec3& camera,
+                       double radius,const glm::vec3& front,const glm::vec3& light){
+    if(std::abs(glm::length(camera)-radius)>26000)return;
+    const auto up=glm::normalize(camera);
+    if(std::abs(glm::length(camera)-radius-PlanetTerrain::MarsElevationMetres(up))>64)return;
+    if(glm::length(anchor-up*radius)>4)Populate(up*radius,radius);
+    const auto east=glm::normalize(glm::cross(std::abs(up.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),up));
+    const glm::mat3 frame(rotation*glm::dmat3(east,up,glm::cross(east,up)));
+    for(auto& batch:batches)batch.clear();
+    float best=0,nearest=65;
+    const int count=int(mesh.size()/3);
+    for(const auto& rock:field){
+        const glm::vec3 delta(rotation*(rock.center-camera));
+        float distance=glm::length(delta);
+        float limit=rock.range;
+        float size=rock.size*(1-glm::smoothstep(.8f*limit,limit,distance));
+        float along=glm::dot(delta,front);
+        if(size<.002f || along<-size*1.5f)continue;
+        auto v=rock.variation;
+        batches[rock.kind].push_back({glm::vec4(delta,size),v});
+        float score=size*along/glm::max(.1f,distance*distance);
+        if(distance>2 && distance<10 && score>best){
+            best=score;target=delta+frame[1]*(size*v.z*.32f);
+        }
+        if(along>nearest+size*1.5f || glm::length(delta-along*front)>size*1.5f)continue;
+        // Inverse of the instance transform. Keep ray parameter in metres.
+        const glm::mat3 turn({v.x,0,v.y},{0,v.z,0},{-v.y,0,v.x});
+        const auto inverse=glm::inverse(frame*turn*size);
+        for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3){
+            glm::vec2 bary;
+            float hit;
+            if(glm::intersectRayTriangle(inverse*(-delta),inverse*front,mesh[i].position,mesh[i+1].position,
+                mesh[i+2].position,bary,hit) && hit>0 && hit<nearest){
+                nearest=hit;focus=rock.kind;
+            }
+        }
+    }
+    if(focus>=0){
+        auto direction=glm::transpose(rotation)*glm::dvec3(front);
+        for(int i=1;i<=8;++i){
+            auto p=camera+direction*(nearest*i/8.0);
+            if(glm::length(p)<radius+PlanetTerrain::MarsElevationMetres(glm::normalize(p))){
+                focus=-1;break;
+            }
+        }
+    }
+    glUseProgram(program);
+    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix3fv(glGetUniformLocation(program,"frame"),1,GL_FALSE,glm::value_ptr(frame));
+    glUniform3fv(glGetUniformLocation(program,"light"),1,glm::value_ptr(light));
+    glUniform1f(glGetUniformLocation(program,"elevation"),float(PlanetTerrain::MarsElevationMetres(up)/radius));
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER,instances);
+    for(int i=0;i<3;++i){
+        auto& batch=batches[i];
+        if(batch.empty())continue;
+        glUniform3fv(glGetUniformLocation(program,"albedo"),1,glm::value_ptr(pigment[i]));
+        glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
+#ifdef RENDER_ENGINE_DX12
+        NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,pigment[i],.01f});
+#endif
+        glDrawArraysInstanced(GL_TRIANGLES,i*count,count,static_cast<GLsizei>(batch.size()));
+    }
+#ifdef RENDER_ENGINE_DX12
+    NativeDX12::SetRayMaterial({});
+#endif
+    glBindVertexArray(0);
+}
+
+void MarsRocks::Release(){
+    if(program)glDeleteProgram(program);
+    if(vao)glDeleteVertexArrays(1,&vao);
+    if(vertices)glDeleteBuffers(1,&vertices);
+    if(instances)glDeleteBuffers(1,&instances);
+    *this=MarsRocks{};
+}

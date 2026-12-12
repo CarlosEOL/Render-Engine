@@ -263,7 +263,14 @@ vec3 gradedScene(vec2 uv,float lod){
         vec2 beyond=stellarHint.xy+outward*vec2(texel.x/texel.y,1)
             *(stellarHint.z*1.6+texel.y*exp2(lod)*3.0);
         vec3 sky=textureLod(scene,beyond,lod).rgb;
-        value=value*.001+sky*(1.0-coverage)*.999;
+        // The foreground atmosphere is still present across the photosphere.
+        // Preserve the local sky and compress only the stellar excess. A
+        // bounded shoulder keeps a dust-attenuated Sun brighter than its sky.
+        vec3 base=min(sky,value);
+        vec3 excess=value-base;
+        float air=smoothstep(.015,.16,dot(base,vec3(.2126,.7152,.0722)));
+        vec3 disk=base+excess*.001+air*excess/(1.0+excess*.42)*.999;
+        value=mix(value*.001+sky*(1.0-coverage)*.999,disk,air);
     }
     return value;
 }
@@ -302,8 +309,36 @@ uniform vec2 captureSlope;
 uniform float exposureGain;
 uniform float diffractionSigma;
 uniform bool fixedInstrument;
+uniform bool nativeEdges;
 uniform bool webbDiffraction;
 uniform bool geometricVignetting;
+
+// Resolve high-contrast stair steps along a silhouette in linear light.
+// Keep point sources, thin lines, and the photometric pipeline untouched.
+vec3 resolveEdge(vec2 uv,vec3 center){
+    const vec3 weights=vec3(.2126,.7152,.0722);
+    float mid=dot(center,weights);
+    if(mid>1.0)return center;
+    vec2 x=vec2(texel.x,0),y=vec2(0,texel.y);
+    vec4 l=textureLod(scene,uv-x,0),r=textureLod(scene,uv+x,0);
+    vec4 u=textureLod(scene,uv+y,0),d=textureLod(scene,uv-y,0);
+    vec4 lum=vec4(dot(l.rgb,weights),dot(r.rgb,weights),dot(u.rgb,weights),dot(d.rgb,weights));
+    float low=min(min(lum.x,lum.y),min(lum.z,lum.w));
+    float high=max(max(lum.x,lum.y),max(lum.z,lum.w));
+    float span=high-low;
+    if(span<max(.012,high*.16) || high>1.0 || mid<low-.01 || mid>high+.01 ||
+       max(max(l.a,r.a),max(u.a,d.a))>.41)return center;
+    vec2 gradient=vec2(lum.y-lum.x,lum.z-lum.w);
+    float slope=max(abs(gradient.x),abs(gradient.y));
+    if(slope<span*.5)return center;
+    vec2 along=vec2(-gradient.y,gradient.x)*texel*(.72/slope);
+    vec3 a=textureLod(scene,uv+along,0).rgb;
+    vec3 b=textureLod(scene,uv-along,0).rgb;
+    vec3 filtered=(a+b)*.5;
+    float value=dot(filtered,weights);
+    if(value<low || value>high || max(filtered.r,max(filtered.g,filtered.b))>1.2)return center;
+    return mix(center,filtered,.70*smoothstep(.16,.48,span/high));
+}
 
 float undoTca(float distorted, vec3 terms) {
     float radius = distorted;
@@ -345,6 +380,7 @@ void main() {
         return;
     }
     vec3 color=gradedScene(uv,0.0);
+    if(nativeEdges)color=resolveEdge(uv,color);
     if(diffractionSigma>.18){
         // Unit-sum approximation to the instrument's diffraction core.
         vec2 stepSize=texel*diffractionSigma*1.82574;
@@ -441,7 +477,10 @@ void main() {
                 if(profile==5){rays=10.0;rotation=0;reach=.34;sharpness=340.0;ringRadius=.045;coating=vec3(.55,.72,1);ghosts=0;}
                 if(profile==6){rays=18.0;rotation=.33;reach=.14;sharpness=65.0;ringRadius=.145;coating=vec3(.35,1,.42);ghosts=3;}
                 float finiteSource=1.0/(1.0+sourceRadius*150.0);
-                float spikes=pow(abs(cos((sourceAngle+rotation)*rays*.5)),sharpness);
+                // Convolve the angular peak with one pixel, conserving its area.
+                float angularPixel=.5*rays*texel.y/max(r,texel.y);
+                float width=sqrt(1.0+sharpness*angularPixel*angularPixel/12.0);
+                float spikes=pow(abs(cos((sourceAngle+rotation)*rays*.5)),sharpness/(width*width))/width;
                 vec3 tail=exp(-r/(reach*vec3(1.12,1,.86)))*.018/(r+.018);
                 float ring=exp(-pow((r-ringRadius)/(.008+sourceRadius*.25),2.0));
                 opticalLight+=energy*(tint*(halo*.55+tail*spikes*finiteSource*2.5)
@@ -528,6 +567,12 @@ void main() {
     vec3 glare=1.0-exp(-max(opticalLight*exposureGain*adaptedGain,vec3(0)));
     color+=(1.0-color)*glare;
     color = mix(12.92 * color, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
+    // Static sub-code-value dither for smooth skies. No frame noise or
+    // raised black level, including cached views and long exposures.
+    if(!fixedInstrument){
+        float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        color+=(noise-.5)/255.0*smoothstep(vec3(.008),vec3(.055),color);
+    }
     fragColor = vec4(color, 1.0);
 }
 )";
@@ -555,8 +600,39 @@ uniform int systemSourceCount;
 // Rank real stellar continua above a green selection crosshair at every mip.
 float eligibility(vec4 c){return clamp(c.a>1.5?c.a-2.0:c.a,0.0,1.0);}
 float brightness(vec4 c){return max(c.r,c.b)*eligibility(c);}
-float stellarBrightness(vec4 c){
-    return brightness(c)*step(.99,eligibility(c))*(1.0-smoothstep(1.15,1.5,c.g/max(max(c.r,c.b),.0001)));
+float stellarWeight(vec4 c){
+    // Reflections have eligibility <= .405. Keep partial atmospheric transmission.
+    return smoothstep(.41,.99,eligibility(c))*(1.0-smoothstep(1.15,1.5,c.g/max(max(c.r,c.b),.0001)));
+}
+float stellarBrightness(vec4 c){return max(c.r,c.b)*stellarWeight(c);}
+vec3 photosphere(vec3 hint,vec2 dimensions){
+    vec2 p=hint.xy*dimensions;
+    float radius=hint.z*dimensions.y;
+    float resolved=smoothstep(1.5,3.5,radius);
+    vec3 pointFlux=vec3(0),disk=vec3(0);
+    if(resolved<1.0){
+        // Integrate the subpixel footprint instead of selecting the hottest texel.
+        for(int y=-4;y<=4;++y)for(int x=-4;x<=4;++x){
+            ivec2 q=ivec2(floor(p))+ivec2(x,y);
+            if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,ivec2(dimensions))))continue;
+            vec4 c=texelFetch(scene,q,0);
+            float d=length(vec2(q)+.5-p);
+            pointFlux+=c.rgb*stellarWeight(c)*(1.0-smoothstep(max(1.0,radius),max(1.0,radius)+1.0,d));
+        }
+        pointFlux/=max(1.0,3.14159265*radius*radius);
+    }
+    if(resolved>0.0){
+        // Count occulted samples as dark so a transit fades continuously.
+        for(int i=0;i<48;++i){
+            float angle=float(i)*2.39996323;
+            vec2 q=p+radius*.9*sqrt((float(i)+.5)/48.0)*vec2(cos(angle),sin(angle));
+            if(any(lessThan(q,vec2(0))) || any(greaterThanEqual(q,dimensions)))continue;
+            vec4 c=textureLod(scene,q/dimensions,0);
+            disk+=c.rgb*stellarWeight(c)/48.0;
+        }
+    }
+    vec2 edge=min(p,dimensions-p);
+    return mix(pointFlux,disk,resolved)*smoothstep(0.0,3.0,min(edge.x,edge.y));
 }
 float extent(vec2 position,vec2 direction,float threshold,vec2 dimensions) {
     float previous=0;
@@ -581,25 +657,8 @@ void main(){
         if(hint.w>.5){
             // Each member owns a slot, even when two stars share a screen tile.
             // Read real scene radiance at that member, never another sky peak.
-            vec3 sum=vec3(0);float count=0,value=0;
-            if(hint.z*dimensions.y>=2.0){
-                for(int i=0;i<16;++i){
-                    float angle=(float(i)+.37)*6.2831853/16.0;
-                    vec2 uv=hint.xy+vec2(cos(angle)*dimensions.y/dimensions.x,sin(angle))*hint.z*.55;
-                    if(any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))continue;
-                    vec4 sample=textureLod(scene,uv,0);
-                    if(stellarBrightness(sample)>.05){sum+=sample.rgb;count+=1;}
-                }
-                if(count>=3){sum/=count;value=max(sum.r,max(sum.g,sum.b));}
-            }else{
-                vec2 anchor=(floor(hint.xy*dimensions)+.5)/dimensions;
-                for(int y=-3;y<=3;++y)for(int x=-3;x<=3;++x){
-                    vec2 uv=anchor+vec2(x,y)/dimensions;
-                    if(any(lessThan(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))continue;
-                    vec4 sample=textureLod(scene,uv,0);float b=stellarBrightness(sample);
-                    if(b>value){value=b;sum=sample.rgb;}
-                }
-            }
+            vec3 sum=photosphere(hint.xyz,dimensions);
+            float value=max(sum.r,max(sum.g,sum.b));
             float accepted=smoothstep(.70,1.15,value);
             result=pixel%2==0?vec4(hint.xy,value*accepted,hint.z):vec4(sum/max(max(sum.r,sum.g),max(sum.b,.00001)),value);
             return;
@@ -672,17 +731,9 @@ void main(){
         if(tile==hintTile) {
             // One disk, one optical center. Read the visible photosphere rather
             // than the brightest erupting strand or active-region footpoint.
-            vec3 sum=vec3(0);float count=0;
-            for(int i=0;i<16;++i){
-                float angle=(float(i)+.37)*6.2831853/16.0;
-                vec2 uv=stellarHint.xy+vec2(cos(angle)*dimensions.y/dimensions.x,sin(angle))*stellarHint.z*.55;
-                if(any(lessThan(uv,vec2(0))) || any(greaterThan(uv,vec2(1))))continue;
-                vec4 sample=textureLod(scene,uv,0);
-                if(stellarBrightness(sample)>.05){sum+=sample.rgb;count+=1;}
-            }
-            color=count>=3?sum/count:vec3(0);
+            color=photosphere(stellarHint,dimensions);
             value=max(color.r,max(color.g,color.b));
-            accepted=count>=3?smoothstep(.70,1.15,value):0;
+            accepted=smoothstep(.70,1.15,value);
             position=center=stellarHint.xy;radius=stellarHint.z*dimensions.y;
         } else if(distance<stellarHint.z*1.9+4.0/dimensions.y)accepted=0;
     }
@@ -1035,6 +1086,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glUniform2f(glGetUniformLocation(program,"captureSlope"),tangent*aspect,tangent);
     glUniform1i(glGetUniformLocation(program,"geometricVignetting"),instrument && !hubble && lens.vignetting==glm::vec3(0));
     glUniform1i(glGetUniformLocation(program,"fixedInstrument"),instrument);
+    glUniform1i(glGetUniformLocation(program,"nativeEdges"),!instrument && resolvedScene==sceneColor);
     glUniform1i(glGetUniformLocation(program,"webbDiffraction"),webb);
     glUniform1f(glGetUniformLocation(program,"diffractionSigma"),LensCalibration::TelescopeBlurPixels(profile,fieldOfView,resolvedExtent.y));
     glUniform1f(glGetUniformLocation(program, "exposureGain"), LensCalibration::ExposureGain(profile,exposureEv));

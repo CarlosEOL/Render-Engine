@@ -22,7 +22,7 @@ class AppMenu
     }
     int SelectedQuantum() const;
     void SetQuantumInformation(const std::string &text);
-    void *ControlColor(void *dc) const;
+    void *ControlColor(void *dc,int id) const;
     void Release();
 
   private:
@@ -31,8 +31,8 @@ class AppMenu
     void *parent = nullptr;
     void *menu = nullptr;
     void *font = nullptr;
-    void *titleFont = nullptr;
+    void *panelBrush = nullptr;
     void *brush = nullptr;
-    void *artBitmap = nullptr;
+    void *artBitmap[3]{};
     std::vector<void *> controls;
 };

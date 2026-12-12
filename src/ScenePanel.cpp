@@ -30,8 +30,8 @@ void ScenePanel::Create(void *nativeParent)
     };
     add(L"STATIC", L"", 2099, SS_LEFT);
     add(L"STATIC", L"Star browser", 2105, SS_LEFT);
-    add(L"EDIT", L"", 2100, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP);
-    SendDlgItemMessageW(window, 2100, 0x1501, TRUE, reinterpret_cast<LPARAM>(L"Search name or catalogue number"));
+    add(L"EDIT", L"", 2100, ES_AUTOHSCROLL | WS_TABSTOP);
+    UiTheme::SearchField(GetDlgItem(window,2100),L"Search name or catalogue number");
     add(L"LISTBOX", L"", 2101, WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_TABSTOP);
     add(L"EDIT", L"", 2102, ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL);
     add(L"STATIC", L"Planets / objects", 2106, SS_LEFT);

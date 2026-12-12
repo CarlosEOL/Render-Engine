@@ -412,7 +412,8 @@ public:
   void Clear(GLbitfield bits);
   void Link(Program &program);
   void SetUniform(GLint location, const void *value, UINT bytes);
-  void Draw(GLenum mode, GLint first, GLsizei count, GLsizei instances);
+  void Draw(GLenum mode, GLint first, GLsizei count, GLsizei instances,
+            std::span<const VertexRange> remainingPoints={});
   bool StartRays(const RayView& view);
   bool FinishRays(unsigned environment);
   int RayStreamSemantic(Program& program,bool liquid=false);
@@ -1242,7 +1243,7 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
   return pipeline;
 }
 void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
-                       GLsizei instances) {
+                       GLsizei instances, std::span<const VertexRange> remainingPoints) {
   if (count <= 0 || instances <= 0)
     return;
   Begin();
@@ -1325,6 +1326,8 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   gpu.commands->IASetPrimitiveTopology(topology);
   if(streamSemantic>=0)gpu.commands->SOSetTargets(0,1,&stream);
   gpu.commands->DrawInstanced(count,instances,first,0);
+  for(const auto& range:remainingPoints)
+    gpu.commands->DrawInstanced(range.end-range.first,instances,range.first,0);
   if(streamSemantic>=0){
     const D3D12_STREAM_OUTPUT_BUFFER_VIEW unused{};
     gpu.commands->SOSetTargets(0,1,&unused);
@@ -2261,6 +2264,11 @@ void InitializeSceneBridge(void *window) {
       << "Native DX12 shared-scene backend initialized; no OpenGL context\n";
 }
 void PresentScene() { C().Present(); }
+void DrawPointRanges(std::span<const VertexRange> ranges,int instances) {
+  if(ranges.empty())return;
+  const auto first=ranges.front();
+  C().Draw(GL_POINTS,first.first,first.end-first.first,instances,ranges.subspan(1));
+}
 void SetSceneSwapInterval(int interval) { C().vsync = interval != 0; }
 unsigned SceneValidationErrors() {
   C().Flush();

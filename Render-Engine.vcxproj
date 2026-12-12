@@ -185,6 +185,13 @@
     <ClCompile Include="src\CameraOptics.cpp" />
     <ClCompile Include="src\ExposureMeter.cpp" />
     <ClCompile Include="src\GalaxyBackground.cpp" />
+    <ClCompile Include="src\MarsRocks.cpp" />
+    <ClCompile Include="src\Astronaut.cpp" />
+    <ClCompile Include="src\AstronautMesh.cpp" />
+    <ClCompile Include="src\SuitPhysics.cpp" />
+    <ClInclude Include="src\SuitPhysics.h" />
+    <ClInclude Include="src\Astronaut.h" />
+    <ClInclude Include="src\AstronautMesh.h" />
     <ClCompile Include="src\StarSystem.cpp" />
     <ClCompile Include="src\PlanetBirds.cpp" />
     <ClCompile Include="src\StellarActivity.cpp" />
@@ -266,6 +273,8 @@ if not exist "$(TargetDir)assets\stellar" mkdir "$(TargetDir)assets\stellar"
 copy /Y "$(ProjectDir)assets\stellar\corona.png" "$(TargetDir)assets\stellar\corona.png"
 if not exist "$(TargetDir)assets\ui" mkdir "$(TargetDir)assets\ui"
 copy /Y "$(ProjectDir)assets\ui\laboratories.png" "$(TargetDir)assets\ui\laboratories.png"
+copy /Y "$(ProjectDir)assets\screenshots\saturn-rings.png" "$(TargetDir)assets\ui\saturn-rings.png"
+copy /Y "$(ProjectDir)assets\screenshots\gargantua-cinematic-hdr.png" "$(TargetDir)assets\ui\gargantua-cinematic-hdr.png"
 if not exist "$(TargetDir)assets\galactic" mkdir "$(TargetDir)assets\galactic"
 copy /Y "$(ProjectDir)assets\galactic\milky-way-nasa.jpg" "$(TargetDir)assets\galactic\milky-way-nasa.jpg"
 copy /Y "$(ProjectDir)assets\galactic\CREDITS.md" "$(TargetDir)assets\galactic\CREDITS.md"

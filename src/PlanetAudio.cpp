@@ -47,6 +47,7 @@ Environment Sample(Terrain terrain,const PlanetWeather::State& weather,const glm
     result.air=medium.density*(1.f-glm::smoothstep(medium.ceiling*.12f,medium.ceiling,altitudeAboveGround));
     if(result.air<=0)return result;
     result.wind=std::min(apparentSpeed,180.f);
+    result.flight=glm::smoothstep(2.f,40.f,glm::length(listenerVelocity));
     result.windTone=medium.tone;
     result.windPan=-glm::dot(airflow,listenerRight)/std::max(1.f,apparentSpeed);
     result.surf=nearWater*(1.f-glm::smoothstep(15.f,850.f,altitudeAboveGround));
@@ -105,13 +106,15 @@ struct Mixer {
     }
 
     void Render(const Environment& target,std::span<int16_t> samples){
-        const float wind=target.air*glm::smoothstep(0.f,48.f,target.wind);
+        // Soften the rush from camera motion while retaining the local wind at rest.
+        const float wind=target.air*glm::smoothstep(0.f,48.f,target.wind)*(1.f-.46f*target.flight);
         const float surf=target.surf*(.27f+.73f*target.waveSize);
         const float rain=target.rain*target.air;
         const float life=target.wildlife*(1.f-target.rain)*(.28f+.72f*target.daylight);
         const float immersion=glm::smoothstep(0.f,1.25f,target.waterDepth);
         if(!target.stormsAudible || target.air<=0)thunderAge=8;
         if(wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
+            current={};
             std::fill(samples.begin(),samples.end(),0);
             return;
         }
@@ -119,7 +122,9 @@ struct Mixer {
         const float baseMotion=glm::mix(.11f,.055f,target.waveSize);
         const float snowAbsorption=1.f-.62f*target.snow;
         constexpr float dt=1.f/sampleRate;
-        current.wind=glm::mix(current.wind,target.wind,.18f);
+        const float seconds=dt*float(samples.size()/2);
+        const float toneSpeed=glm::mix(target.wind,32.f*std::tanh(target.wind/32.f),target.flight);
+        current.wind=glm::mix(current.wind,toneSpeed,1.f-std::exp(-seconds/.24f));
         // Eddy size divided by apparent wind speed gives the crossing time.
         // Normalize each filter's variance so the crossing rate changes the
         // character of the gust and the separate speed curve sets its level.
@@ -134,12 +139,14 @@ struct Mixer {
         const float buffeting=glm::smoothstep(3.f,32.f,current.wind);
         for(size_t i=0;i<samples.size();i+=2){
             constexpr float response=.00020f;
-            windGain+=response*(wind-windGain);
+            const float windResponse=wind>windGain?.000082f:.00012f;
+            windGain+=windResponse*(wind-windGain);
             surfGain+=response*(surf-surfGain);
             rainGain+=response*(rain-rainGain);
             lifeGain+=response*.4f*(life-lifeGain);
             submerged+=response*(immersion-submerged);
-            current.windPan+=response*(target.windPan-current.windPan);
+            current.flight+=.00009f*(target.flight-current.flight);
+            current.windPan+=.00011f*(target.windPan-current.windPan);
             current.windTone+=response*(target.windTone-current.windTone);
             const float shared=weatherNoise.Noise();
             weatherNoise.Advance(shared);
@@ -198,7 +205,9 @@ struct Mixer {
                     +(.16f+.19f*current.windTone)*snowAbsorption*
                         (voice.windHigh*highGain-voice.windLow*lowGain*.53f)
                     +.16f*buffeting*voice.low;
-                const float airSound=.22f*windGain*windTexture*turbulence*(1.f+.42f*side*current.windPan);
+                const float gustLevel=glm::mix(turbulence,.82f,.48f*current.flight);
+                const float airSound=.22f*windGain*windTexture*gustLevel*
+                    (1.f+(.42f-.22f*current.flight)*side*current.windPan);
                 const float foam=(.29f*voice.high+.71f*voice.mid)*swell;
                 const float ocean=.22f*surfGain*(voice.low*(.46f+1.55f*breaker)+foam);
                 const float dropChance=.0028f*rainGain;
@@ -330,6 +339,11 @@ bool RunChecks(){
     const auto withWind=Sample(Terrain::Ocean,weather,glm::dmat3(1),{1,0,0},0,0,0,1,1,right,0,prevailing);
     const auto againstWind=Sample(Terrain::Ocean,weather,glm::dmat3(1),{1,0,0},0,0,0,1,1,right,0,-prevailing);
     const auto overtake=Sample(Terrain::Ocean,weather,glm::dmat3(1),{1,0,0},0,0,0,1,1,right,0,prevailing*2.f);
+    auto flight=Sample(Terrain::Ocean,weather,glm::dmat3(1),{1,0,0},0,0,0,0,1,right,0,-right*180.f);
+    flight.rain=flight.snow=0; // Measure only the wind channel in the same airflow.
+    auto unshielded=flight;unshielded.flight=0;
+    const auto moving=measure(flight),raw=measure(unshielded);
+    std::cout<<"Fast flight wind RMS="<<moving.first<<" unshielded="<<raw.first<<" peak="<<moving.second<<'\n';
     std::cout<<"Apparent wind m/s with airflow="<<withWind.wind<<" stationary="<<local.wind
         <<" against="<<againstWind.wind<<"; passing the airflow flips pan="<<overtake.windPan<<'\n';
     std::cout<<"Environmental PCM RMS silence="<<silence.first<<" shore="<<calm.first
@@ -341,6 +355,7 @@ bool RunChecks(){
     return playback && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
         && storm.first>calm.first*1.35 && water.first<wind.first*.6
         && nearby.first>distant.first*1.3 && nearby.second<30000
+        && moving.first>100 && moving.first<raw.first*.65 && moving.second<20000
         && withWind.wind<.001f && std::abs(againstWind.wind-local.wind*2)<.001f
         && overtake.windPan>.99f && std::abs(overtake.waveSize-local.waveSize)<.0001f;
 }

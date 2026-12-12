@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetAudio.h"
+#include "VertexRange.h"
 
 #include <glm/mat4x4.hpp>
 #include <array>
@@ -17,6 +18,7 @@
 #include "KerrWormhole.h"
 #include "WormholeSky.h"
 
+class Astronaut;
 class BlackHole {
 public:
     bool Initialize();
@@ -41,7 +43,8 @@ public:
     float GargantuaDiskOuterRadius() const {return HorizonRadius()*diskOuterRadii;}
     float GargantuaDiskBrightness() const {return diskBrightness;}
     float MarineMeteringWeight(const glm::dvec3& camera,double seconds) const;
-    void SetLensingDiagnostic(bool value) { lensingDiagnostic=value; }
+    enum class LensDiagnostic { None, RayStatus, SkyCoordinates };
+    void SetLensingDiagnostic(LensDiagnostic value) { lensingDiagnostic=value; }
     void SetHotFlowDiagnostic(bool value) { hotFlowDiagnostic=value; }
     void SetAccretionCloudsEnabled(bool value) { accretionCloudsEnabled=value; }
     void SetAccretionPlaneEnabled(bool value) { accretionPlaneEnabled=value; }
@@ -58,6 +61,7 @@ public:
         instrumentSky=enabled;telescopeStars=telescope;infraredStars=infrared;skyCubeDirty=true;
     }
     unsigned int LensingSourceDepthTexture() const { return cameraLensCopy.depth; }
+    unsigned int LensingSourceColorTexture() const { return cameraLensCopy.color; }
     unsigned int WormholeSky(double seconds=0) const;
     static glm::dvec3 GargantuaWormholePosition(double seconds);
     void SetWormholeSky(unsigned int texture){solarWormholeSky=texture;}
@@ -69,7 +73,7 @@ public:
     void SetGalaxyMagnitudeLimit(float value){value=glm::clamp(value,-2.f,30.f);if(galaxyMagnitudeLimit!=value){galaxyMagnitudeLimit=value;skyCubeDirty=true;}}
     void RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons=false,
         double seconds=0,const glm::dvec3& detector=glm::dvec3(0),bool includeLocal=true,float starPointSize=7.f,
-        float diffuseSkyScale=1.f) const;
+        float diffuseSkyScale=1.f,bool includeSolarPreset=true) const;
     void RenderCore(const glm::mat4& vp,const glm::dvec3& localCamera,int coreId,double seconds,
         bool physicalObserver=false,const glm::vec3& physicalBeta=glm::vec3(0)) const;
     std::vector<int> NearbyStars(const glm::dvec3& camera) const { return catalogue.Nearby(camera); }
@@ -131,7 +135,7 @@ public:
                 const glm::vec3& observerVelocity = glm::vec3(0.0f), bool trajectories = true, int selected = -1,int interiorVehicle=0,
                 const glm::vec3& physicalObserverBeta=glm::vec3(0),bool physicalObserver=false,
                 bool captureDiskForeground=false,float depthBelowMiller=0,
-                unsigned reflectionSky=0,bool captureReflectionSky=false) const;
+                unsigned reflectionSky=0,bool captureReflectionSky=false,const Astronaut* player=nullptr) const;
 #ifdef RENDER_ENGINE_DX12
     bool HasLocalReflectionReceivers(const glm::dvec3& camera,double seconds) const;
 #endif
@@ -152,7 +156,7 @@ private:
     std::vector<float> starLuminosities;
     int rayBudget=160;
     float diskOuterRadii=8.f,diskBrightness=6.4f;
-    bool lensingDiagnostic=false;
+    LensDiagnostic lensingDiagnostic=LensDiagnostic::None;
     bool hotFlowDiagnostic=false;
     bool accretionCloudsEnabled=true;
     bool accretionPlaneEnabled=true;
@@ -179,6 +183,12 @@ private:
     mutable size_t lastSubmittedStars=0;
     struct StarBatch {glm::dvec3 center;double radius;float maxLuminosity;int first,count;};
     std::vector<StarBatch> starBatches;
+    mutable std::vector<VertexRange> starDrawRanges;
+    mutable glm::dvec3 starDrawCamera{};
+    mutable glm::mat4 starDrawProjection{1};
+    mutable float starDrawMagnitude=0;
+    mutable bool starDrawInfrared=false,starDrawPhotons=false,starDrawValid=false;
+    void UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons) const;
     void BuildSkyCube(const glm::dvec3& origin=glm::dvec3(0),float diffuseSkyScale=1.f) const;
     void RenderLensing(const glm::mat4& viewProjection,const glm::dvec3& camera,double seconds,const glm::vec3& beta,
                        const glm::vec3& physicalBeta,bool physicalObserver,int coreId=-1,bool reflectionCapture=false) const;

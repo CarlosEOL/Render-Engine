@@ -9,6 +9,7 @@
 #include <windows.h>
 #endif
 #include "VehicleInterior.h"
+#include "Astronaut.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
 #include "NavigationPanel.h"
@@ -95,6 +96,14 @@ private:
     void ResetView();
     void ToggleLanding();
     void MoveOnPlanetSurface(const glm::dvec3& displacementAu,double descentMetres);
+    void ToggleAstronaut();
+    void LeaveAstronaut();
+    void MoveAstronaut(glm::vec3 input,bool running,float dt);
+    glm::mat3 LandingFrame() const;
+    double LandingWater() const;
+    Astronaut astronaut;
+    int priorLens=0;
+    float priorField=0;
     double DepthBelowWater() const;
     void UpdateObserver(double previousTime, float realSeconds);
     void UpdateBlackHoleJourney(const glm::dvec3& previousCamera,float realSeconds);
@@ -274,6 +283,8 @@ private:
     unsigned int overlayVao = 0;
     unsigned int overlayVbo = 0;
     unsigned int overlayTexture = 0;
+    unsigned int rockTexture=0;
+    int rockWidth=0,rockHeight=0,rockKind=-1,rockDpi=0;
     int overlayWidth = 0;
     int overlayHeight = 0;
     double speedToastUntil = 0.0;

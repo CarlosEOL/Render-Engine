@@ -20,7 +20,7 @@
 namespace UiTheme {
 inline constexpr COLORREF Background=RGB(8,12,20),Panel=RGB(14,21,32),
     Raised=RGB(20,30,44),Border=RGB(39,54,72),Text=RGB(230,238,248),
-    Muted=RGB(141,159,181),Accent=RGB(91,222,211),Violet=RGB(172,151,245);
+    Muted=RGB(166,184,206),Accent=RGB(102,229,217),Violet=RGB(188,165,255);
 inline int Px(HWND window,int value){return MulDiv(value,GetDpiForWindow(window),96);}
 inline HFONT Font(HWND window,int pixels,int weight=FW_NORMAL){
     struct Cache{
@@ -48,54 +48,118 @@ inline void TextAt(HDC dc,HWND window,const std::wstring& text,RECT rect,int pix
     SelectObject(dc,previous);
 }
 inline std::wstring Label(HWND control){const int n=GetWindowTextLengthW(control);std::wstring text(n+1,L'\0');GetWindowTextW(control,text.data(),n+1);text.resize(n);return text;}
-inline void PaintButton(HWND control,HDC dc){
-    RECT r;GetClientRect(control,&r);const bool compact=r.bottom<Px(control,230);const int pad=Px(control,compact?16:22);
-    const auto id=GetDlgCtrlID(control);const bool card=id>=3010 && id<=3013;
-    const bool enabled=IsWindowEnabled(control),focus=GetFocus()==control,
-        hover=GetPropW(control,L"RenderEngineHover")!=nullptr,
-        pressed=(SendMessageW(control,BM_GETSTATE,0,0)&BST_PUSHED)!=0;
-    const auto accent=id==3011?Violet:Accent;
-    Fill(dc,r,Background);
-    Rounded(dc,r,pressed?RGB(26,57,65):hover?RGB(25,39,55):Raised,
-        focus?accent:hover?RGB(70,102,120):Border,Px(control,14));
-    if(card){
-        const auto art=static_cast<HBITMAP>(GetPropW(control,L"RenderEngineCardArt"));
-        if(art){
-            BITMAP info;GetObjectW(art,sizeof(info),&info);HDC source=CreateCompatibleDC(dc);auto previous=SelectObject(source,art);
-            const int x=r.right*43/100,y=pad/2,w=r.right-x-pad/2,h=r.bottom-Px(control,48);
-            const int half=info.bmWidth/2,offset=id==3011?half:0;
-            const int saved=SaveDC(dc);
-            // Fade into the plain card rather than adding another visible box.
-            for(int i=0;i<20;++i){int left=w*i/20,right=w*(i+1)/20;BLENDFUNCTION blend={AC_SRC_OVER,0,static_cast<BYTE>((hover?125:95)*std::min(1.0,i/8.0)),0};
-                AlphaBlend(dc,x+left,y,right-left,h,source,offset+half*i/20,0,half*(i+1)/20-half*i/20,info.bmHeight,blend);}
-            RestoreDC(dc,saved);SelectObject(source,previous);DeleteDC(source);
-        }
+
+// Use the system edit control for caret, IME and selection while typing.
+// Inactive fields share the panel palette and show the full query from its start.
+inline LRESULT CALLBACK SearchProcedure(HWND control,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
+    if((message==WM_PAINT || message==WM_PRINTCLIENT) && GetFocus()!=control){
+        PAINTSTRUCT paint{};
+        HDC dc=message==WM_PAINT?BeginPaint(control,&paint):reinterpret_cast<HDC>(w);
+        const int saved=SaveDC(dc);
+        RECT box;GetClientRect(control,&box);
+        Fill(dc,box,GetDlgCtrlID(control)==2100?Panel:Background);
+        Rounded(dc,box,Raised,Border,Px(control,10));
+        const auto query=Label(control);
+        InflateRect(&box,-Px(control,10),0);
+        TextAt(dc,control,query.empty()?reinterpret_cast<const wchar_t*>(data):query,
+            box,13,query.empty()?Muted:Text,FW_NORMAL,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        RestoreDC(dc,saved);
+        if(message==WM_PAINT)EndPaint(control,&paint);
+        return 0;
     }
-    auto label=Label(control);
+    const auto result=DefSubclassProc(control,message,w,l);
+    if(message==WM_SETFOCUS || message==WM_KILLFOCUS || message==WM_SETTEXT)
+        InvalidateRect(control,nullptr,TRUE);
+    return result;
+}
+inline void SearchField(HWND control,const wchar_t* hint){
+    const int inset=Px(control,10);
+    SendMessageW(control,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(inset,inset));
+    SetWindowSubclass(control,SearchProcedure,1,reinterpret_cast<DWORD_PTR>(hint));
+}
+// Fit the preview without stretching it. Blend the lower edge into the
+// caption area in one buffered paint, including during keyboard navigation.
+inline void Preview(HWND control,HDC dc,int width,int height,bool active){
+    auto art=static_cast<HBITMAP>(GetPropW(control,L"RenderEngineCardArt"));
+    if(!art || width<2 || height<2)return;
+    BITMAP info{};
+    if(!GetObjectW(art,sizeof(info),&info))return;
+    const int id=GetDlgCtrlID(control);
+    const int sourceW=id<=3011?info.bmWidth/2:info.bmWidth;
+    const int sourceX=id==3011?sourceW:0;
+    const int cropH=std::min<int>(info.bmHeight,MulDiv(sourceW,height,width));
+    const int cropW=std::min<int>(sourceW,MulDiv(info.bmHeight,width,height));
+    auto source=CreateCompatibleDC(dc),scaled=CreateCompatibleDC(dc);
+    auto oldSource=SelectObject(source,art);
+    auto bitmap=CreateCompatibleBitmap(dc,width,height);
+    auto oldBitmap=SelectObject(scaled,bitmap);
+    SetStretchBltMode(scaled,HALFTONE);SetBrushOrgEx(scaled,0,0,nullptr);
+    StretchBlt(scaled,0,0,width,height,source,sourceX+(sourceW-cropW)/2,
+        (info.bmHeight-cropH)/(id<=3011?6:2),cropW,cropH,SRCCOPY);
+    const int fade=height*2/3;
+    BLENDFUNCTION blend={AC_SRC_OVER,0,static_cast<BYTE>(active?255:230),0};
+    AlphaBlend(dc,0,0,width,fade,scaled,0,0,width,fade,blend);
+    for(int y=fade;y<height;++y){
+        double f=double(height-y)/(height-fade);
+        blend.SourceConstantAlpha=static_cast<BYTE>((active?255:230)*f*f*(3-2*f));
+        AlphaBlend(dc,0,y,width,1,scaled,0,y,width,1,blend);
+    }
+    SelectObject(scaled,oldBitmap);DeleteObject(bitmap);DeleteDC(scaled);
+    SelectObject(source,oldSource);DeleteDC(source);
+}
+inline void PaintButton(HWND control,HDC dc){
+    RECT r;GetClientRect(control,&r);
+    const auto px=[&](int n){return Px(control,n);};
+    const int id=GetDlgCtrlID(control);
+    const bool card=id>=3010 && id<=3013;
+    const bool enabled=IsWindowEnabled(control),focus=GetFocus()==control,
+        hover=enabled && GetPropW(control,L"RenderEngineHover")!=nullptr,
+        pressed=(SendMessageW(control,BM_GETSTATE,0,0)&BST_PUSHED)!=0;
+    const auto accent=(id==3011 || id==3014)?Violet:id==3013?RGB(252,199,130):Accent;
+    const bool primary=id==3014 || id==2104 || id==8;
+    Fill(dc,r,id>=2100 && id<3000?Panel:Background);
     if(!card){
-        RECT text=r;InflateRect(&text,-Px(control,8),0);
-        TextAt(dc,control,label,text,13,enabled?Text:Muted,FW_SEMIBOLD,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        const auto fill=enabled && primary?(hover?Text:accent):pressed?RGB(27,62,74):hover?RGB(31,47,65):Raised;
+        Rounded(dc,r,fill,focus?Text:hover?accent:primary && enabled?fill:Border,px(12));
+        RECT text=r;InflateRect(&text,-px(5),0);
+        TextAt(dc,control,Label(control),text,13,!enabled?Muted:primary?Background:Text,
+               FW_SEMIBOLD,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         return;
     }
+    const bool compact=r.bottom<px(286) || r.right<px(400);
+    const int pad=px(compact?15:23);
+    const auto fill=pressed?RGB(22,40,54):hover?Raised:Panel;
+    auto clip=CreateRoundRectRgn(0,0,r.right+1,r.bottom+1,px(22),px(22));
+    const int saved=SaveDC(dc);
+    ExtSelectClipRgn(dc,clip,RGN_AND);
+    DeleteObject(clip);
+    Fill(dc,r,fill);
+    const int details=px(compact?110:137);
+    const int artHeight=std::max(0L,r.bottom-details+px(12));
+    Preview(control,dc,r.right,artHeight,hover || focus);
+    const auto label=Label(control);
     const auto split=label.find(L'\n');
-    const auto title=label.substr(0,split),description=split==std::wstring::npos?L"":label.substr(split+1);
-    const int icon=Px(control,compact?28:40),cx=pad+icon/2,cy=pad+icon/2;
-    auto pen=CreatePen(PS_SOLID,Px(control,1),accent);const auto oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-    if(id==3011){
-        Ellipse(dc,cx-icon/2,cy-icon/5,cx+icon/2,cy+icon/5);
-        Ellipse(dc,cx-icon/5,cy-icon/2,cx+icon/5,cy+icon/2);
-    }else{
-        Ellipse(dc,cx-icon/2,cy-icon/2,cx+icon/2,cy+icon/2);
-        Ellipse(dc,cx-icon/2,cy-icon/5,cx+icon/2,cy+icon/5);
-    }
-    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
-    const int titleY=pad+icon+Px(control,compact?12:18);
-    RECT titleRect{pad,titleY,r.right-pad,titleY+Px(control,32)};
-    TextAt(dc,control,title,titleRect,compact?19:23,Text,FW_SEMIBOLD,DT_SINGLELINE|DT_END_ELLIPSIS);
-    RECT body{pad,titleY+Px(control,compact?31:37),r.right-pad,r.bottom-Px(control,38)};
-    TextAt(dc,control,description,body,compact?12:13,Muted);
-    RECT footer{pad,r.bottom-Px(control,32),r.right-pad,r.bottom-Px(control,10)};
-    TextAt(dc,control,id==3010?L"EXPLORE SYSTEMS  \u2192":id==3011?L"DISCOVER PARTICLE STATES  \u2192":L"ENTER SYSTEM  \u2192",footer,11,accent,FW_SEMIBOLD);
+    const int y=std::max(px(6),artHeight-px(12));
+    const bool narrow=r.right<px(300);
+    TextAt(dc,control,label.substr(0,split),{pad,y,r.right-pad,y+px(35)},narrow?16:compact?20:24,
+        Text,FW_SEMIBOLD,DT_SINGLELINE|DT_END_ELLIPSIS);
+    if(split!=std::wstring::npos && r.bottom-y>px(92))
+        TextAt(dc,control,label.substr(split+1),{pad,y+px(compact?30:37),r.right-pad,r.bottom-px(38)},compact?12:14,Muted);
+    const int foot=r.bottom-px(compact?33:45);
+    const auto action=id==3010?L"Explore systems":id==3011?L"Browse states":L"Enter system";
+    TextAt(dc,control,action,{pad,foot,r.right-pad-px(16),foot+px(22)},13,accent,FW_SEMIBOLD,DT_SINGLELINE|DT_VCENTER);
+    const int arrowX=r.right-pad-(hover?0:px(4)),arrowY=foot+px(11);
+    auto pen=CreatePen(PS_SOLID,px(2),accent);
+    auto oldPen=SelectObject(dc,pen);
+    MoveToEx(dc,arrowX-px(15),arrowY,nullptr);LineTo(dc,arrowX,arrowY);
+    MoveToEx(dc,arrowX-px(6),arrowY-px(6),nullptr);LineTo(dc,arrowX,arrowY);LineTo(dc,arrowX-px(6),arrowY+px(6));
+    SelectObject(dc,oldPen);DeleteObject(pen);
+    RestoreDC(dc,saved);
+    pen=CreatePen(PS_SOLID,focus?px(2):1,focus || hover?accent:Border);
+    oldPen=SelectObject(dc,pen);
+    auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    RoundRect(dc,0,0,r.right,r.bottom,px(22),px(22));
+    SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
 }
 inline void PaintCanvas(HWND control,HDC dc){
     RECT r;GetClientRect(control,&r);Fill(dc,r,Background);
@@ -113,10 +177,21 @@ inline void PaintCanvas(HWND control,HDC dc){
 inline LRESULT CALLBACK Procedure(HWND control,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR kind){
     if(message==WM_PAINT || message==WM_PRINTCLIENT){
         PAINTSTRUCT paint{};const auto dc=message==WM_PAINT?BeginPaint(control,&paint):reinterpret_cast<HDC>(w);
-        if(kind==1)PaintButton(control,dc);else PaintCanvas(control,dc);
+        if(kind==1){
+            RECT bounds;GetClientRect(control,&bounds);
+            auto buffer=CreateCompatibleDC(dc);
+            auto bitmap=CreateCompatibleBitmap(dc,bounds.right,bounds.bottom);
+            auto previous=SelectObject(buffer,bitmap);
+            PaintButton(control,buffer);
+            BitBlt(dc,0,0,bounds.right,bounds.bottom,buffer,0,0,SRCCOPY);
+            SelectObject(buffer,previous);DeleteObject(bitmap);DeleteDC(buffer);
+        }else PaintCanvas(control,dc);
         if(message==WM_PAINT)EndPaint(control,&paint);return 0;
     }
     if(message==WM_ERASEBKGND)return 1;
+    if(kind==1 && message==WM_SETCURSOR && IsWindowEnabled(control)){
+        SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
+    }
     if(kind==1 && message==WM_MOUSEMOVE && !GetPropW(control,L"RenderEngineHover")){
         SetPropW(control,L"RenderEngineHover",reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,control,0};TrackMouseEvent(&tracking);InvalidateRect(control,nullptr,FALSE);

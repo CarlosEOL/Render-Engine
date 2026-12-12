@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetAudio.h"
+#include "Astronomy.h"
 #include "Atmosphere.h"
 #include "GiantAtmosphere.h"
 #include "EarthWonders.h"
@@ -11,6 +12,7 @@
 #include "PlanetBirds.h"
 #include "OceanFish.h"
 #include "OceanPlants.h"
+#include "MarsRocks.h"
 #include "CameraMotion.h"
 #include "WormholeSky.h"
 #include "OrbitalMechanics.h"
@@ -24,6 +26,7 @@
 
 struct GLFWwindow;
 
+class Astronaut;
 class StarSystem
 {
   public:
@@ -97,6 +100,9 @@ class StarSystem
     std::size_t VisibleOceanPlants() const {return oceanPlants.Drawn();}
     unsigned VisibleOceanPlantKinds() const {return oceanPlants.DrawnKinds();}
     std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
+    const MarsRocks& MartianSurface() const {return marsRocks;}
+    void PrepareFooting();
+    float LandingFloor(glm::dvec3 direction) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
@@ -127,6 +133,14 @@ class StarSystem
     bool CityNeedsFrame() const {return newYork.NeedsFrame();}
     std::size_t CityBuildingFootprints() const {return newYork.BuildingFootprints();}
     bool CanDive() const {return landed && landingWaterDepth>.40;}
+    int LandingBody() const {return landed?landedPlanet:-1;}
+    double LandingWaterDepth() const {return landed?landingWaterDepth:0;}
+    double LandingWave(double seconds) const {
+        if(!landed || landingWaterDepth<.4)return 0;
+        const auto radial=RotationDouble(landedPlanet,seconds)*landing.direction;
+        return (SurfaceRadius(landedPlanet,radial,seconds)-SurfaceRadius(landedPlanet,radial,seconds,false))*Astronomy::metresPerAu;
+    }
+    const CameraMotion::SurfaceAnchor& LandingAnchor() const {return landing;}
     size_t VisibleFish() const {return fish.LastDrawn();}
     size_t VisibleSharks() const {return fish.LastSharks();}
     size_t VisibleDolphins() const {return fish.LastDolphins();}
@@ -134,7 +148,7 @@ class StarSystem
     void SetFishEnabled(bool value){fishEnabled=value;}
     void Render(float fieldOfView, float aspect, const glm::vec3 &front, const glm::vec3 &up, double seconds,
                 bool photonView, unsigned int wormholeSky = 0,
-                unsigned reflectionSky = 0, bool captureReflectionSky = false);
+                unsigned reflectionSky = 0, bool captureReflectionSky = false, const Astronaut* player=nullptr);
 #ifdef RENDER_ENGINE_DX12
     bool HasLocalReflectionReceivers(double seconds) const;
 #endif
@@ -279,5 +293,6 @@ class StarSystem
     PlanetVegetation vegetation;
     OceanFish fish;
     OceanPlants oceanPlants;
+    MarsRocks marsRocks;
     PlanetBirds birds;
 };

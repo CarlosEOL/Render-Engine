@@ -7,6 +7,7 @@ struct Material {
     uint firstVertex;
     float unitScale;
     uint kind;
+    float diffusionMetres;
 };
 StructuredBuffer<Material> materials : register(t2);
 Texture2D<float4> rasterColor : register(t3);
@@ -187,6 +188,44 @@ float3 Radiance(Hit hit, float3 origin, float3 direction) {
         }
     }
     return approximate;
+}
+
+// Reverse two short transport paths from a point beneath the receiver.
+// A path must exit the same terrain mesh and see the light at its entry
+// point. Never borrow radiance from a rock, water, or an unrelated mesh.
+float3 DiffuseTerrain(Hit surface, float3 location, float3 n, float3 alit, float3 shaded, float radius) {
+    const float3 sun=lightRange.xyz;
+    const float mu=dot(n,sun);
+    const float nearWeight=1-smoothstep(radius*170,radius*350,surface.distance);
+    if (nearWeight<=0 || mu<=.035 || max(alit.x,max(alit.y,alit.z))<.003) return shaded;
+    const float3 projected=sun-n*mu;
+    const float3 axis=normalize(dot(projected,projected)>.001 ? projected :
+        cross(n,abs(n.y)<.95?float3(0,1,0):float3(1,0,0)));
+    const float3 inside=location-n*(radius*.6);
+    const float ice=smoothstep(.045,.16,radius);
+    const float3 absorption=lerp(float3(.78,1.15,1.55),float3(1.32,.88,.66),ice);
+    float3 scattered=0;
+    [unroll] for(int i=0;i<2;++i){
+        const float3 ray=n*.6+axis*(i==0?.8:-.8);
+        const Hit entry=Trace(inside,ray,2.5*radius,Indirect,radius*.02);
+        if(entry.distance<=0 || entry.geometry!=surface.geometry)continue;
+        const float3 entryNormal=-Normal(entry,ray);
+        const float alignment=smoothstep(.45,.95,dot(entryNormal,n));
+        if(alignment<=0)continue;
+        const float3 entryPoint=inside+ray*entry.distance;
+        const float incidence=saturate(dot(entryNormal,sun));
+        const float bias=max(.0004,.025*radius);
+        float3 incoming=alit*clamp(incidence/mu,0,1.75);
+        if(incidence<=.035 || Trace(entryPoint+entryNormal*bias,sun,lightRange.w,Shadow,bias).distance>=0)
+            incoming*=.38;
+        const float3 weight=exp(-absorption*(entry.distance/radius))*alignment;
+        scattered+=(incoming-shaded)*weight;
+    }
+    return shaded+scattered*(nearWeight*lerp(.055,.42,ice));
+}
+
+float Occlusion(Hit hit,float radius){
+    return hit.distance<0?0:1-smoothstep(0,radius,hit.distance);
 }
 
 float3 ViewDirection(uint2 pixelInRegion) {
@@ -419,19 +458,43 @@ void main(uint3 id : SV_DispatchThreadID) {
                         color *= 1 - .62*shadow*geometryInfluence*(water ? waterCoverage : 1);
                     }
                 }
-                // The clear view over solid pack ice is lit by the sky and
-                // direct sunlight. Keep local emitter and shadow rays active.
-                if (!water && !glass && (lighting.z == 0 || material.kind != Surface)) {
+                if (!water && material.kind==Surface && material.diffusionMetres>0) {
+                    // Bright, near-neutral snow on mixed Earth terrain has a
+                    // longer transport length than the surrounding dry soil.
+                    float radius=material.diffusionMetres;
+                    if(radius>.02 && radius<.045)
+                        radius=lerp(radius,.14,smoothstep(.22,.55,min(original.r,min(original.g,original.b))));
+                    color=DiffuseTerrain(surface,location,geometryNormal,original.rgb,color,radius);
+                }
+                const bool openIce=lighting.z!=0 && material.kind==Surface;
+                const float aoWeight=1-smoothstep(12.0,32.0,surface.distance);
+                if (!water && !glass && (!openIce || aoWeight>0)) {
                     const float3 tangent = normalize(cross(abs(normal.y) < .96 ? float3(0,1,0) : float3(1,0,0), normal));
                     const float3 bitangent = cross(normal, tangent);
                     const float3 first = normalize(normal + tangent * .58 + bitangent * .67);
                     const float3 second = normalize(normal - tangent * .77 - bitangent * .35);
-                    const float bounceRange = (options.x & 1) != 0 ? min(lightRange.w, 160.0) : lightRange.w;
+                    const float aoRadius=2.4;
+                    const float bounceRange = openIce ? aoRadius : (options.x & 1) != 0 ? min(lightRange.w, 160.0) : lightRange.w;
                     const Hit a = Trace(exterior, first, bounceRange, Indirect);
                     const Hit b = Trace(exterior, second, bounceRange, Indirect);
+                    // Reuse the nearest diffuse hits and fill in the two
+                    // grazing quadrants. No screen-space depth sampling.
+                    if (aoWeight>0) {
+                        float ao=.5*(Occlusion(a,aoRadius)+Occlusion(b,aoRadius));
+                        if(!openIce){
+                            const float3 across=tangent*.76-bitangent*.65;
+                            const Hit c=Trace(exterior,normalize(normal*.48+across),aoRadius,Indirect,.003);
+                            const Hit d=Trace(exterior,normalize(normal*.48-across),aoRadius,Indirect,.003);
+                            ao=.5*ao+.25*(Occlusion(c,aoRadius)+Occlusion(d,aoRadius));
+                        }
+                        // The raster buffer is prelit. Protect direct sun and
+                        // add explicit indirect radiance after the occlusion.
+                        const float direct=saturate(dot(normal,lightRange.xyz));
+                        color*=1-ao*aoWeight*lerp(.52,.19,direct);
+                    }
                     float3 bounced = 0;
-                    if (a.distance >= 0) bounced += Radiance(a, exterior, first);
-                    if (b.distance >= 0) bounced += Radiance(b, exterior, second);
+                    if (!openIce && a.distance >= 0) bounced += Radiance(a, exterior, first);
+                    if (!openIce && b.distance >= 0) bounced += Radiance(b, exterior, second);
                     color += bounced * .11 * material.color;
                 }
                 const float f0 = water ? .0204 : glass ? .04 : material.reflectivity;

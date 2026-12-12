@@ -9,7 +9,7 @@ namespace PlanetAudio {
 enum class Terrain { Temperate, ThinAir, Desert, Ice, DenseAir, GasGiant, IceGiant, Ocean };
 
 struct Environment {
-    float air=0,wind=0,windTone=.5f,windPan=0;
+    float air=0,wind=0,windTone=.5f,windPan=0,flight=0;
     float surf=0,waveSize=0,waterDepth=0;
     float rain=0,snow=0,wildlife=0,daylight=1;
     float thunderRange=0,thunderPan=0;

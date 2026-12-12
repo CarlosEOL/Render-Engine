@@ -36,7 +36,11 @@ struct State {
     bool thinPolarClouds=false;
     Profile climate{};
     float stormActivity=0;
+    float dustWind=0;
 };
+inline float Season(double seconds){
+    return float(std::cos(std::remainder(seconds/(365.25*86400.),1.0)*glm::two_pi<double>()));
+}
 inline float Unit(unsigned value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;return (value&0xffffffu)/16777215.f;}
 inline constexpr glm::vec4 rippleFrequencies{8,21,55,144};
 inline bool Ocean(const Profile& p,const glm::vec3& n){
@@ -70,8 +74,10 @@ inline State Make(const Profile& p,double seconds,float windScale=1,float stormS
         s.auroraMotion={static_cast<float>(std::remainder(seconds/240.,glm::two_pi<double>())),
             static_cast<float>(std::remainder(seconds/1100.,glm::two_pi<double>())),Unit(p.seed+797)*37,p.radiusMetres};
     }
-    if(!p.enabled)return s;
     windScale=std::isfinite(windScale)?glm::clamp(windScale,0.f,4.f):1.f;
+    // Dry worlds can lift dust even when the water cycle is disabled.
+    if(p.atmosphere && !p.waterCycle)s.dustWind=glm::clamp(p.wind*windScale,0.f,60.f);
+    if(!p.enabled)return s;
     stormScale=std::isfinite(stormScale)?glm::clamp(stormScale,0.f,2.f):1.f;
     s.stormActivity=stormScale;
     const float wind=glm::clamp(p.wind*windScale,0.f,60.f);
@@ -151,6 +157,7 @@ inline glm::vec3 SurfaceWind(const State& s,const glm::vec3& n){
 
 struct LocalConditions {
     float rain=0,snow=0,flash=0;
+    float humidity=0,dust=0,groundMetres=0;
     float cloudBaseMetres=0;
     glm::vec3 wind{},bolt{};
     double thunderTime=-1;
@@ -170,7 +177,7 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     if(height>3400 || cloudBase>12400)return result;
 
     const float latitude=std::abs(n.y);
-    const float season=float(std::cos(std::remainder(seconds/(365.25*86400.),1.0)*glm::two_pi<double>()));
+    const float season=Season(seconds);
     const float temperature=climate.temperature+(climate.oceanOnly?9.f*(.3f-latitude):
         23.f-52.f*std::pow(latitude,1.65f)-n.y*season*11.f)-.0062f*std::max(0.f,altitude);
     const float seed=s.parameters.z;
@@ -186,6 +193,13 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     float storm=0;
     for(int i=0;i<3;++i)storm+=StormWind(s,i,n)/42.f;
     const float wetness=glm::smoothstep(.73f,1.06f,front+.53f*humidity+.40f*storm);
+    const float boundaryLayer=1-glm::smoothstep(1900.f,3400.f,height);
+    result.groundMetres=ground;
+    result.humidity=glm::clamp(humidity+.29f*wetness,0.f,1.f)*boundaryLayer;
+    if(!climate.oceanOnly && dryBelt>.001f && temperature>275.f && !Ocean(climate,n)){
+        result.dust=dryBelt*glm::smoothstep(275.f,295.f,temperature)*(1-wetness)
+            *glm::smoothstep(3.f,10.f,WindSpeed(s,n))*boundaryLayer;
+    }
     // Seeded weather windows drift across the planet. Blend adjacent draws
     // so storms build and dissipate without jumping across a cell boundary.
     const double window=(seconds+glm::dot(glm::dvec3(n),glm::dvec3(133000,67000,-105000)))/14400.;
@@ -197,7 +211,7 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     const float opportunity=glm::smoothstep(.13f,.48f,glm::mix(eventKey(whole),eventKey(whole+1),
         glm::smoothstep(.12f,.88f,static_cast<float>(window-whole))));
     const float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)*opportunity
-        *(1-glm::smoothstep(1900.f,3400.f,height));
+        *boundaryLayer;
     const float liquid=glm::smoothstep(272.f,275.f,temperature);
     result.rain=amount*liquid;
     result.snow=amount*(1-liquid);

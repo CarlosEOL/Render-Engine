@@ -64,7 +64,9 @@ bool WindowManager::RunSolarPerformanceCheck(){
         }
         std::sort(ms.begin(),ms.end());
         std::cout<<label<<" | "<<ms[1]<<" ms/frame | "<<1000/ms[1]<<" FPS | "
-            <<blackHole.LastSubmittedStars()<<" stars submitted | "<<starSystem.DrawnAsteroidMarkers()<<" belt markers\n";
+            <<blackHole.LastSubmittedStars()<<" stars submitted";
+        if(inStarSystem)std::cout<<" | "<<starSystem.DrawnAsteroidMarkers()<<" belt markers";
+        std::cout<<"\n";
     };
     benchmark("Solar overview paused");
     const auto cachedPaths=starSystem.OrbitPathBuilds();
@@ -112,7 +114,16 @@ bool WindowManager::RunSolarPerformanceCheck(){
     starSystem.SetEarthClouds(true);
 #ifdef RENDER_ENGINE_DX12
     if(NativeDX12::SetHardwareRays(true))benchmark("Earth atmosphere DXR");
+    NativeDX12::SetHardwareRays(false);
 #endif
+    StartGargantua();scenePanel.SetVisible(false);ResizeInterface();
+    simulationPlaying=true;selectedTarget=-1;trajectories=false;
+    const auto diskFrame=InterstellarWorlds::Orientation();
+    for(double radii:{12.,180.}){
+        cameraPos=diskFrame*glm::dvec3(0,.12*radii,radii)*double(BlackHole::HorizonRadius());
+        cameraFront=glm::normalize(glm::vec3(-cameraPos));cameraUp=glm::vec3(diskFrame[1]);
+        benchmark(radii==12.?"Gargantua near":"Gargantua distant");
+    }
     return !isClosed() && glGetError()==GL_NO_ERROR;
 }
 
@@ -173,6 +184,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         },reinterpret_cast<LPARAM>(&children));
         std::stable_sort(children.begin(),children.end(),[](HWND a,HWND b){return (GetDlgCtrlID(a)==3000 || GetDlgCtrlID(a)==2099) && GetDlgCtrlID(b)!=3000 && GetDlgCtrlID(b)!=2099;});
         for(auto child:children){
+            const int id=GetDlgCtrlID(child);
+            if(id>=3010 && id<=3013 && !GetPropW(child,L"RenderEngineCardArt")){
+                std::cerr<<name<<" missing preview for card "<<id<<"\n";fail();
+            }
             if(GetDlgCtrlID(child)==3020){
                 const auto selected=SendMessageW(child,LB_GETCURSEL,0,0);
                 RECT row{},client{};GetClientRect(child,&client);
@@ -185,7 +200,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             if(bounds.left<0 || bounds.top<0 || bounds.right>rect.right || bounds.bottom>rect.bottom){std::cerr<<name<<" control clipped: "<<GetDlgCtrlID(child)<<"\n";fail();}
             const int saved=SaveDC(dc);SetViewportOrgEx(dc,bounds.left,bounds.top,nullptr);
             IntersectClipRect(dc,0,0,bounds.right-bounds.left,bounds.bottom-bounds.top);
-            SendMessageW(child,WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
+            // Single-line edits skip WM_PRINT when the test window is hidden.
+            wchar_t className[32]{};
+            GetClassNameW(child,className,32);
+            const bool edit=lstrcmpiW(className,L"EDIT")==0;
+            SendMessageW(child,edit?WM_PRINTCLIENT:WM_PRINT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT|PRF_ERASEBKGND|PRF_CHILDREN);
             RestoreDC(dc,saved);
         }
         GdiFlush();std::ofstream file(std::filesystem::path(directory)/(std::string(name)+".ppm"),std::ios::binary);
@@ -507,6 +526,173 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             capture(body.name.c_str());
         };
         for(int index=0;index<8;++index)orbit(index);
+        {
+            const auto initialFocus=isFocused;
+            isFocused=false; // Drive motion directly, independent of the physical keyboard.
+            const auto toggle=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,0);};
+            const auto advance=[&](glm::vec3 input,bool run,int frames){
+                for(int i=0;i<frames;++i)MoveAstronaut(input,run,1.f/60);
+            };
+            starSystem.SelectPlanet(4);
+            toggle();
+            if(astronaut.active || starSystem.IsLanded())fail();
+            starSystem.SelectPlanet(3);
+            const auto mars=starSystem.Position(3,0);
+            starSystem.camera=mars+glm::normalize(-mars)*.00003;
+            toggle();
+            if(!astronaut.active || !starSystem.IsLanded() || astronaut.TriangleCount()<50000){fail();return false;}
+            const auto origin=starSystem.camera;
+            advance({0,0,1},false,60);
+            const auto walk=astronaut.Speed();
+            const auto at=starSystem.camera;
+            capture("astronaut-walk");
+            if(glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002 || at==origin)fail();
+            advance({1,0,1},true,75);
+            const auto run=astronaut.Speed();
+            capture("astronaut-run");
+            if(walk<.5 || run<=walk || run>4.4)fail();
+            CameraMotion::Look(cameraFront,cameraUp,2.35f,0,true);
+            capture("astronaut-portrait");
+            KeyCallback(window,GLFW_KEY_J,0,GLFW_PRESS,0);
+            advance({},false,26);
+            if(!astronaut.Airborne())fail();
+            capture("astronaut-jump");
+            advance({},false,120);
+            if(astronaut.Airborne())fail();
+            capture("astronaut-landing");
+            toggle();
+            if(astronaut.active || !starSystem.IsLanded() || visionProfile!=0 || fieldOfView!=48)fail();
+            // Find an actual raised foothold in the generated Mars field.
+            // Check the rendered boot transforms, including the chase-camera offset.
+            starSystem.PrepareFooting();
+            const auto& anchor=starSystem.LandingAnchor();
+            const auto up=anchor.direction;
+            const auto rotation=starSystem.WeatherFrame(3,0);
+            auto x=glm::normalize(glm::cross(up,glm::transpose(rotation)*glm::dvec3(cameraFront)));
+            auto z=glm::cross(x,up);
+            auto ground=[&](glm::dvec3 p){
+                return starSystem.LandingFloor(glm::normalize(up+p/(anchor.radiusAu*Astronomy::metresPerAu)));
+            };
+            glm::dvec3 place(0);
+            float best=1e6f;
+            for(int i=-15;i<=15;++i)for(int j=-15;j<=15;++j){
+                auto p=(x*double(i)+z*double(j))*.14;
+                float left=ground(p+x*.16),right=ground(p-x*.16);
+                float score=std::abs(left-right-.19f);
+                for(double s:{-.16,.16}){
+                    float h=s>0?left:right;
+                    score+=.25f*(std::abs(h-ground(p+x*s+z*.19))+std::abs(h-ground(p+x*s-z*.1)));
+                }
+                if(score<best){place=p;best=score;}
+            }
+            starSystem.MoveOnSurface(rotation*place/Astronomy::metresPerAu,0,cameraFront,cameraUp);
+            toggle();
+            advance({},false,60);
+            CameraMotion::Look(cameraFront,cameraUp,3.05f,0,true);
+            auto oldRange=astronaut.range;
+            astronaut.range=2.42f;
+            capture("astronaut-footing");
+            auto soles=astronaut.Soles();
+            float difference=glm::dot(soles[0]-soles[1],cameraUp);
+            std::cout<<"Mars boot elevation difference="<<difference<<" m\n";
+            if(!(difference>.06f && difference<.4f))fail();
+            astronaut.range=oldRange;
+            toggle();
+            starSystem.ToggleLanding(0,cameraFront,cameraUp);
+            starSystem.SelectPlanet(2);
+            const auto earth=starSystem.Position(2,0);
+            const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),earth));
+            for(int i=0;i<90;++i){
+                auto radial=glm::normalize(glm::normalize(-earth)+east*(i*.03-1.35));
+                starSystem.camera=earth+radial*(Astronomy::earthRadiusAu*1.01);
+                starSystem.ToggleLanding(0,cameraFront,cameraUp);
+                if(LandingWater()>12)break;
+                starSystem.ToggleLanding(0,cameraFront,cameraUp);
+            }
+            if(!starSystem.IsLanded()){fail();return false;}
+            toggle();
+            advance({0,0,1},false,60);
+            capture("astronaut-swim");
+            advance({0,1,0},false,250);
+            const double dive=astronaut.depth;
+            capture("astronaut-dive");
+            advance({0,-1,0},false,310);
+            if(dive<3 || astronaut.depth>.01)fail();
+            std::cout<<"Astronaut triangles="<<astronaut.TriangleCount()<<" walk="<<walk<<" run="<<run<<" dive="<<dive<<"\n";
+            KeyCallback(window,GLFW_KEY_L,0,GLFW_PRESS,0);
+            if(astronaut.active || starSystem.IsLanded())fail();
+            isFocused=initialFocus;
+        }
+        {
+            const auto mars=starSystem.Position(3,0),sun=glm::normalize(-mars);
+            const auto frame=starSystem.WeatherFrame(3,0);
+            const auto side=glm::normalize(glm::cross(frame[1],sun));
+            const auto place=[&](glm::dvec3 radial,double height){
+                const double ground=PlanetTerrain::MarsElevationMetres(glm::transpose(frame)*radial);
+                starSystem.camera=mars+radial*(starSystem.Planets()[3].radiusEarth*Astronomy::earthRadiusAu
+                    +(ground+height)/Astronomy::metresPerAu);
+                cameraUp=glm::vec3(radial);
+                cameraFront=glm::vec3(sun);
+                SyncCameraAngles();sceneCacheValid=false;
+            };
+            place(glm::normalize(side+sun*.26),90);
+            capture("mars-dust-day");
+            place(glm::normalize(side+sun*.035),15);
+            const auto sunset=capture("mars-dust-sunset");
+            int width,height;
+            glfwGetFramebufferSize(window,&width,&height);
+            width=int(sunset.size()/(3*height));
+            const auto brightness=[&](int x){
+                size_t i=3*((height/2)*width+width/2+x);
+                return int(sunset[i])+sunset[i+1]+sunset[i+2];
+            };
+            std::cout<<"Mars sunset disk="<<brightness(0)<<" adjacent sky="<<brightness(width/100)<<"\n";
+            if(brightness(0)<brightness(width/100))fail();
+            place(sun,1.7);
+            cameraFront=glm::vec3(glm::normalize(side-.44*sun));
+            SyncCameraAngles();
+            capture("mars-rock-field");
+            const auto& rocks=starSystem.MartianSurface();
+            if(glm::length(rocks.NearbyTarget())<1)fail();
+            else{
+                cameraFront=glm::normalize(rocks.NearbyTarget());
+                fieldOfView=12;SyncCameraAngles();sceneCacheValid=false;
+                const auto rockImage=capture("mars-rock-inspection");
+                ShowZoomToast(true);
+                capture("mars-rock-zoom-toast",true);
+                if(rocks.Focus()<0 || rocks.Focus()!=rockKind)fail();
+                // The sunlit, dust-coated rock must be warm across the central patch.
+                int warm=0;
+                for(int y=-16;y<16;++y)for(int x=-16;x<16;++x){
+                    size_t p=3*((height/2+y)*width+width/2+x);
+                    if(rockImage[p]>40 && rockImage[p]>rockImage[p+1] && rockImage[p+1]>rockImage[p+2])++warm;
+                }
+                std::cout<<"Sunlit Martian rock warm pixels="<<warm<<"/1024\n";
+                if(warm<900)fail();
+            }
+            fieldOfView=48;
+            visionProfile=2;lensFlareStrength=1;
+            starSystem.camera={0,0,1.65};cameraUp={0,1,0};
+            float last=0,lastCenter=1;
+            for(int i=0;i<5;++i){
+                cameraFront=glm::normalize(glm::vec3(.011f+i*.00035f,0,-1));
+                SyncCameraAngles();sceneCacheValid=false;
+                capture(("solar-flare-pan-"+std::to_string(i)).c_str());
+                if(rocks.Focus()!=-1)fail();
+                glActiveTexture(GL_TEXTURE1);
+                GLint w=0,h=0;
+                glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);
+                glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
+                std::array<float,64> sources{};
+                if(w==16 && h==1)glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,sources.data());
+                glActiveTexture(GL_TEXTURE0);
+                std::cout<<"Solar flare center="<<sources[0]<<" energy="<<sources[2]<<"\n";
+                if(!(sources[0]<lastCenter && sources[2]>0) || (i && std::abs(sources[2]-last)>.25f*last))fail();
+                lastCenter=sources[0];
+                last=sources[2];
+            }
+            visionProfile=0;lensFlareStrength=0;
+        }
         if(!std::filesystem::exists(PlanetTerrain::MercuryAssetPath("messenger-mosaic.jpg")))fail();
         const auto venusCenter=starSystem.Position(1,simulationTime);
         const auto venusDay=glm::normalize(-venusCenter);
@@ -1080,7 +1266,10 @@ void main(){
             cameraFront=glm::vec3(glm::normalize(tangent+.19*up));cameraUp=glm::vec3(up);
             sceneCacheValid=false;
         };
-        const auto tropical=normal(7.3,109.1),alpine=normal(27.9858,86.9239);
+        const auto tropical=normal(7.3,109.1),alpine=normal(27.9858,86.9239),tundra=normal(68.3,-133.7);
+        double humidDate=0,tundraDate=0;
+        float humidity=0;
+        double tundraSun=-1;
         double rainDate=0,snowDate=0,shaftDate=0,boltDate=0,thunderDelay=0;
         float rain=0,snow=0,shaftScore=0;
         for(int step=0;step<1200;++step){
@@ -1092,6 +1281,10 @@ void main(){
             if(warm.rain>rain && warm.snow==0 && solarUp(tropical)>.24){rain=warm.rain;rainDate=time;}
             if(cold.snow>snow && cold.rain==0 && solarUp(alpine)>.24){snow=cold.snow;snowDate=time;}
             const float sun=static_cast<float>(solarUp(tropical));
+            if(warm.rain<.012f && sun>.14f && sun<.36f && warm.humidity>humidity){
+                humidity=warm.humidity;humidDate=time;
+            }
+            if(solarUp(tundra)>tundraSun){tundraSun=solarUp(tundra);tundraDate=time;}
             const float score=warm.rain<.012f && sun>.28f && sun<.65f?1-std::abs(sun-.42f):0.f;
             if(score>shaftScore){shaftScore=score;shaftDate=time;}
         }
@@ -1189,6 +1382,31 @@ void main(){
         setCamera(alpine,snowDate,14600,true);
         cameraFront=glm::normalize(cameraFront-.78f*cameraUp);
         capture("weather-alpine-cloud-tops");
+        if(humidity<.72f)fail();
+        std::cout<<"Tropical humidity without rain="<<humidity<<'\n';
+        setCamera(tropical,humidDate,96,true);
+        capture("weather-humid-sunbeams");
+        setCamera(tundra,tundraDate,5100,true);
+        cameraFront=glm::normalize(cameraFront-.64f*cameraUp);
+        capture("weather-tundra-deck");
+        // Isolate mineral aerosols from water clouds and precipitation.
+        const auto mars=starSystem.Position(3,simulationTime);
+        const auto frame=starSystem.WeatherFrame(3,simulationTime);
+        const auto sun=glm::normalize(-mars);
+        const auto radial=glm::normalize(glm::cross(frame[1],sun)+sun*.26);
+        const double ground=PlanetTerrain::MarsElevationMetres(glm::transpose(frame)*radial);
+        starSystem.camera=mars+radial*((3389500.0+ground+90.0)/Astronomy::metresPerAu);
+        cameraUp=glm::vec3(radial);
+        cameraFront=glm::vec3(sun);
+        SyncCameraAngles();
+        sceneCacheValid=false;
+        const auto dusty=capture("weather-mars-dust-shafts");
+        if(starSystem.WeatherState(3,simulationTime).dustWind<=0)fail();
+        starSystem.SetWeatherEnabled(false);
+        sceneCacheValid=false;
+        const auto clear=capture("weather-mars-clear");
+        if(starSystem.WeatherState(3,simulationTime).dustWind!=0 || dusty==clear)fail();
+        starSystem.SetWeatherEnabled(true);
         std::cout<<"Tropical rain="<<rain<<"; alpine snow="<<snow<<"; thunder delay="<<thunderDelay<<" s\n";
         std::cout<<"Precipitation checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
@@ -1330,7 +1548,8 @@ void main(){relativeMetres=position;gl_Position=vp*vec4(position,1);}
         const char* rayFragment=R"(#version 330 core
 in vec3 relativeMetres;
 out vec4 color;
-void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
+uniform bool dryTerrain;
+void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
 )";
         const auto probe=compileShaderProgram(rayVertex,rayFragment);
         unsigned probeVao,probeData;
@@ -1343,12 +1562,15 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             glClearColor(.02f,direction.z>.5f?.9f:.02f,.02f,0);
             glClear(GL_COLOR_BUFFER_BIT);
         });
-        const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0,bool lighting=false,bool occluded=false){
+        const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0,bool lighting=false,bool occluded=false,
+                             bool dry=false,float transport=0.f,bool sideWall=false,bool shade=false){
             glViewport(0,0,128,128);optics.BeginFrame();
             glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-            if(!BeginRayScene({testProjection,glm::vec3(0),{0,0,-1},65,false,0.f,reflected,transmitted}))fail();
+            const glm::vec3 probeLight=dry?glm::vec3(.6f,0,.8f):glm::vec3(0,0,-1);
+            if(!BeginRayScene({testProjection,glm::vec3(0),probeLight,65,false,0.f,reflected,transmitted}))fail();
             glUseProgram(probe);
+            glUniform1i(glGetUniformLocation(probe,"dryTerrain"),dry);
             glUniformMatrix4fv(glGetUniformLocation(probe,"vp"),1,GL_FALSE,glm::value_ptr(testProjection));
             glBindVertexArray(probeVao);glBindBuffer(GL_ARRAY_BUFFER,probeData);
             const auto panel=[&](float z,RayMaterial material,bool hidden,float center=0,float halfWidth=18){
@@ -1358,8 +1580,14 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
                 SetRayMaterial(material,hidden);
                 glDrawArrays(GL_TRIANGLES,0,6);
             };
-            panel(-4,{RayKind::Surface,RaySpace::RelativeMetres,{.028f,.028f,.028f},0},false);
-            if(!environment)panel(3,{RayKind::Solid,RaySpace::RelativeMetres,{.94f,.04f,.03f},0},true);
+            panel(-4,{RayKind::Surface,RaySpace::RelativeMetres,{.028f,.028f,.028f},0,true,false,transport},false);
+            if(dry){
+                // Ray-only blockers cannot be detected by screen-space effects.
+                const RayMaterial black{RayKind::Solid,RaySpace::RelativeMetres,glm::vec3(0),0};
+                if(sideWall)panel(-3.55f,black,true,-1.6f,1.50f);
+                if(shade)panel(-3.6f,black,true,.32f,.06f);
+            }
+            else if(!environment)panel(3,{RayKind::Solid,RaySpace::RelativeMetres,{.94f,.04f,.03f},0},true);
             panel(-11,{RayKind::Bottom,RaySpace::RelativeMetres,{.03f,.09f,.97f},0},true);
             if(lighting)AddRayAreaLight({{9,0,-1,1},{-1,0,0,25},{18,8,2,16}});
             if(occluded)panel(-2.5f,{RayKind::Solid,RaySpace::RelativeMetres,{.1f,.1f,.1f},0},true,4.5f,1.f);
@@ -1386,6 +1614,19 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
         std::cout<<"DXR offscreen emissive bounce: red gain="<<emissive.r-plain.r
             <<"; with blocker="<<covered.r-plain.r<<"\n";
         if(emissive.r-plain.r<.007f || std::abs(covered.r-plain.r)>.003f)fail();
+        const auto terrainSignal=[&](float transport,bool wall,bool shade){
+            return sample(false,false,0,false,false,true,transport,wall,shade);
+        };
+        const auto open=terrainSignal(0,false,false);
+        const auto enclosed=terrainSignal(0,true,false);
+        const auto shade=terrainSignal(0,false,true);
+        const auto ice=terrainSignal(.19f,false,true);
+        const auto rock=terrainSignal(.008f,false,true);
+        const auto flat=terrainSignal(.19f,false,false);
+        std::cout<<"DXR terrain open="<<open.r<<" occluded="<<enclosed.r<<" shadow="<<shade.r
+            <<" rock="<<rock.r<<" ice="<<ice.r<<" ice blue="<<ice.b<<" flat="<<flat.r<<"\n";
+        if(!(open.r>enclosed.r+.001f && shade.r<open.r*.6f && ice.r>shade.r+.001f && ice.b>ice.r
+            && std::abs(rock.r-shade.r)<.0003f && glm::length(flat-open)<.0003f))fail();
         directionalSky.Release();
         glDeleteProgram(probe);glDeleteBuffers(1,&probeData);glDeleteVertexArrays(1,&probeVao);
 
@@ -1533,7 +1774,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
         std::cout<<name<<": stationary drift="<<drift<<" m; aim error="<<aimError<<"\n";
         if(drift>.005 || aimError>2e-6)fail();
     };
-    const auto readWaterScene=[&](){
+    const auto readSceneInput=[&](){
         glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,optics.SceneInputTexture());GLint w,h;
         glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
         std::vector<float> result(static_cast<size_t>(w)*h*4);glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,result.data());return result;
@@ -1568,16 +1809,16 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             cameraFront=glm::normalize(glm::vec3(acrossEye)-cameraUp*.003f);
             cameraFront=glm::normalize(cameraFront-cameraUp*.12f);fieldOfView=100;visionProfile=0;exposureEv=0;
             starSystem.SetOceanReflections(false);starSystem.SetEarthClouds(false);sceneCacheValid=false;float dt=.016f;Update(dt);
-            const auto water=readWaterScene();size_t receivers=0;
+            const auto water=readSceneInput();size_t receivers=0;
             for(size_t p=0;p<water.size();p+=4)if(water[p+3]>=.049f && water[p+3]<=.405f)++receivers;
             oceanFound=receivers>10000;
         }
         if(!oceanFound){std::cerr<<"No ocean receiver found for weather reflection check\n";fail();}
         else{
-            capture("earth-ocean-clear-ssr-off");const auto clearOff=readWaterScene();
-            starSystem.SetOceanReflections(true);sceneCacheValid=false;capture("earth-ocean-clear-ssr-on");const auto clearOn=readWaterScene();
-            starSystem.SetEarthClouds(true);starSystem.SetOceanReflections(false);sceneCacheValid=false;capture("earth-ocean-clouds-ssr-off");const auto cloudsOff=readWaterScene();
-            starSystem.SetOceanReflections(true);sceneCacheValid=false;capture("earth-ocean-clouds-ssr-on");const auto cloudsOn=readWaterScene();
+            capture("earth-ocean-clear-ssr-off");const auto clearOff=readSceneInput();
+            starSystem.SetOceanReflections(true);sceneCacheValid=false;capture("earth-ocean-clear-ssr-on");const auto clearOn=readSceneInput();
+            starSystem.SetEarthClouds(true);starSystem.SetOceanReflections(false);sceneCacheValid=false;capture("earth-ocean-clouds-ssr-off");const auto cloudsOff=readSceneInput();
+            starSystem.SetOceanReflections(true);sceneCacheValid=false;capture("earth-ocean-clouds-ssr-on");const auto cloudsOn=readSceneInput();
             size_t reflectedWeather=0;
             for(size_t p=0;p<clearOff.size();p+=4)if(clearOff[p+3]>=.049f && clearOff[p+3]<=.405f){
                 float change=0;for(int c=0;c<3;++c)change+=std::abs((cloudsOn[p+c]-cloudsOff[p+c])-(clearOn[p+c]-clearOff[p+c]));
@@ -1597,8 +1838,8 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
     const auto checkLiquidOptics=[&](){
         const auto waterTag=[](float alpha){return alpha>=.049f && alpha<=.405f;};
         const auto compare=[&](const std::string& label,auto toggle,bool onlyWater){
-            toggle(false);sceneCacheValid=false;capture((label+"-off").c_str());const auto before=readWaterScene();
-            toggle(true);sceneCacheValid=false;capture((label+"-on").c_str());const auto after=readWaterScene();
+            toggle(false);sceneCacheValid=false;capture((label+"-off").c_str());const auto before=readSceneInput();
+            toggle(true);sceneCacheValid=false;capture((label+"-on").c_str());const auto after=readSceneInput();
             size_t liquid=0,other=0;
             for(size_t p=0;p<before.size();p+=4){
                 const float difference=std::abs(before[p]-after[p])+std::abs(before[p+1]-after[p+1])+std::abs(before[p+2]-after[p+2]);
@@ -1652,9 +1893,9 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
                 SyncCameraAngles();sceneCacheValid=false;
                 float dt=.016f;Update(dt);fishDrawn=starSystem.VisibleFish();
             }
-            sceneCacheValid=false;capture("earth-underwater-fish");const auto withFish=readWaterScene();
+            sceneCacheValid=false;capture("earth-underwater-fish");const auto withFish=readSceneInput();
             starSystem.SetFishEnabled(false);sceneCacheValid=false;
-            capture("earth-underwater-water-only");const auto waterOnly=readWaterScene();
+            capture("earth-underwater-water-only");const auto waterOnly=readSceneInput();
             const auto fishAt=[](const std::vector<float>& with,const std::vector<float>& without,size_t p){
                 return std::abs(with[p]-without[p])+std::abs(with[p+1]-without[p+1])
                     +std::abs(with[p+2]-without[p+2])>.01f;
@@ -1663,9 +1904,9 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),.22);}
             for(size_t p=0;p<withFish.size();p+=4)fishPixels+=fishAt(withFish,waterOnly,p);
             starSystem.SetFishEnabled(true);
             simulationTime=time+1.25;sceneCacheValid=false;capture("earth-underwater-fish-swimming");
-            const auto swimming=readWaterScene();
+            const auto swimming=readSceneInput();
             starSystem.SetFishEnabled(false);sceneCacheValid=false;
-            float dt=.016f;Update(dt);const auto laterWater=readWaterScene();
+            float dt=.016f;Update(dt);const auto laterWater=readSceneInput();
             starSystem.SetFishEnabled(true);
             size_t movedPixels=0;
             for(size_t p=0;p<withFish.size();p+=4)
@@ -2342,9 +2583,9 @@ void main(){
             const double charge=blackHole.Charge();
             const std::string suffix=(charge>0?"-charged":"")+std::string("-")+std::to_string(budget)
                 +"-spin-"+std::to_string(static_cast<int>(std::round(testSpin*100)));
-            blackHole.SetLensingDiagnostic(false);
+            blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::None);
             capture(("kerr-shadow"+suffix).c_str());
-            blackHole.SetLensingDiagnostic(true);sceneCacheValid=false;
+            blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::RayStatus);sceneCacheValid=false;
             const auto mask=capture(("kerr-ray-status"+suffix).c_str());
             int w,h;glfwGetFramebufferSize(window,&w,&h);
             size_t captured=0,unresolved=0,total=0;
@@ -2377,9 +2618,57 @@ void main(){
             if(mismatches || (budget==384 && unfinished)){std::cerr<<"GPU rays disagree with the independent capture potential\n";fail();}
 
         }
-        blackHole.SetLensingDiagnostic(false);blackHole.SetSpin(0);sceneCacheValid=false;
+        blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::None);blackHole.SetSpin(0);sceneCacheValid=false;
         capture("schwarzschild-shadow-reference");
         blackHole.SetSpin(.8);blackHole.SetRayBudget(160);sceneCacheValid=false;
+        // Compare the real pre/post-lens sky with an independent, small-angle
+        // point-lens prediction on both sides of the Einstein ring.
+        fieldOfView=6.f;
+        for(double lightYears:{1.0,4.0}){
+            const double distance=lightYears*Astronomy::auPerLightYear;
+            const double einstein=std::sqrt(2.0*BlackHole::HorizonRadius()/distance);
+            const double offset=.75*einstein;
+            const auto aim=glm::normalize(MilkyWayModel::CenterAu());
+            const auto right=glm::normalize(glm::cross(aim,MilkyWayModel::Orientation()[1]));
+            cameraPos=glm::normalize(-aim+right*offset)*distance;
+            cameraFront=glm::vec3(aim);cameraUp=glm::vec3(glm::cross(right,aim));sceneCacheValid=false;
+            capture(lightYears==1?"gargantua-galaxy-lensing-1ly":"gargantua-galaxy-lensing-4ly");
+            const auto lensed=readSceneInput();
+            glBindTexture(GL_TEXTURE_2D,blackHole.LensingSourceColorTexture());
+            int w=0,h=0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);
+            glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
+            std::vector<float> source(size_t(w)*h*4);
+            if(source.empty() || source.size()!=lensed.size()){fail();continue;}
+            glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,source.data());
+            const double focal=.5*h/std::tan(glm::radians(double(fieldOfView))*.5);
+            const glm::dvec2 center(.5*w-.5-offset*focal,.5*h-.5);
+            const double ring=focal*einstein;
+            const auto pixel=[w](const auto& image,int x,int y){
+                const auto i=(size_t(y)*w+x)*4;
+                return glm::dvec3(image[i],image[i+1],image[i+2]);
+            };
+            int tested=0,matched=0;
+            for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                const glm::dvec2 delta=glm::dvec2(x,y)-center;
+                const double r2=glm::dot(delta,delta)/(ring*ring);
+                if(r2<.49 || r2>2.56)continue;
+                const auto mapped=glm::dvec2(x,y)-delta/r2;
+                const glm::ivec2 lo(glm::floor(mapped));
+                if(lo.x<0 || lo.y<0 || lo.x+1>=w || lo.y+1>=h)continue;
+                const auto t=glm::fract(mapped);
+                const auto predicted=glm::mix(glm::mix(pixel(source,lo.x,lo.y),pixel(source,lo.x+1,lo.y),t.x),
+                    glm::mix(pixel(source,lo.x,lo.y+1),pixel(source,lo.x+1,lo.y+1),t.x),t.y);
+                const double movement=glm::length(predicted-pixel(source,x,y));
+                if(movement<.0001)continue;
+                ++tested;
+                if(glm::length(predicted-pixel(lensed,x,y))<movement*.20)++matched;
+            }
+            std::cout<<"Gargantua galaxy at "<<lightYears<<" ly: predicted ring "<<ring
+                     <<" px; matched "<<matched<<" of "<<tested<<" sky samples\n";
+            if(tested<100 || matched<tested*.90)fail();
+        }
+        fieldOfView=45;
         std::cout<<"Lensing checks "<<(success?"PASSED":"FAILED")<<"\n";
     };
     const auto checkWormhole=[&](){
@@ -2902,11 +3191,11 @@ void main(){
             if(transmission[p]>.5f && std::abs(transmission[p]-transmission[p+1])<.0001f && std::abs(transmission[p]-transmission[p+2])<.0001f){minimum=std::min(minimum,transmission[p]);++measured;}}
         std::cout<<"Sgr A flow: blue pixels="<<blue<<"; sampled transmission minimum="<<minimum<<"; samples="<<measured<<"\n";
         if(measured<1000 || minimum<.75f){std::cerr<<"Sagittarius flow became optically thick\n";fail();}
-        blackHole.SetHotFlowDiagnostic(false);blackHole.SetLensingDiagnostic(true);sceneCacheValid=false;
+        blackHole.SetHotFlowDiagnostic(false);blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::RayStatus);sceneCacheValid=false;
         const auto status=capture("sgr-a-ray-status");size_t disk=0,unresolved=0;
         for(size_t p=0;p<status.size();p+=3){if(status[p]<30 && status[p+1]>100 && status[p+2]<30)++disk;if(status[p]>100 && status[p+1]<30 && status[p+2]>100)++unresolved;}
         if(disk>50 || unresolved>status.size()/3*.03){std::cerr<<"Sagittarius used an opaque disk or exhausted excessive rays\n";fail();}
-        blackHole.SetLensingDiagnostic(false);sceneCacheValid=false;KeyCallback(window,1201,0,GLFW_PRESS,0);optics.SetAutoExposure(true);
+        blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::None);sceneCacheValid=false;KeyCallback(window,1201,0,GLFW_PRESS,0);optics.SetAutoExposure(true);
         const auto automatic=capture("sgr-a-hot-flow-auto");
         size_t clipped=0;
         for(size_t p=0;p<automatic.size();p+=3)
@@ -2959,6 +3248,50 @@ void main(){
                     if(.2126*distant[p]+.7152*distant[p+1]+.0722*distant[p+2]>42)++distantLit;
                 if(distantLit>=illuminated/2)fail();
             }
+            // Keep the same optics for each distance pair. Check source coordinates
+            // even where the actual sky is too faint to identify individual stars.
+            fieldOfView=6.f;
+            const auto aim=core.hotFlow?glm::normalize(MilkyWayModel::Orientation()[2]):
+                glm::normalize(MilkyWayModel::CenterAu()-core.position);
+            const auto right=glm::normalize(glm::cross(aim,MilkyWayModel::Orientation()[1]));
+            cameraFront=glm::vec3(aim);cameraUp=glm::vec3(glm::cross(right,aim));
+            const double firstDistanceLy=core.quasar?100.0:core.hotFlow?1.0:10.0;
+            for(const double lightYears:{firstDistanceLy,4*firstDistanceLy}){
+                const double distance=lightYears*Astronomy::auPerLightYear;
+                const double einstein=std::sqrt(2*core.RadiusAu()/distance);
+                const double offset=.75*einstein;
+                starSystem.camera=glm::normalize(-aim+right*offset)*distance;
+                sceneCacheValid=false;
+                capture((label+"-galaxy-"+std::to_string(int(lightYears))+"ly").c_str(),false,{},true);
+                blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::SkyCoordinates);
+                sceneCacheValid=false;
+                float dt=.016f;Update(dt);glFinish();
+                const auto coords=readSceneInput();
+                int w,h;
+                glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);
+                glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
+                const double focal=.5*h/std::tan(glm::radians(double(fieldOfView))*.5);
+                const glm::dvec2 center(.5*w-.5-offset*focal,.5*h-.5);
+                const double ring=focal*einstein;
+                double maxError=0;
+                for(double multiple:{.75,1.0,1.5,2.0})for(int i=0;i<16;++i){
+                    const double angle=i*glm::two_pi<double>()/16;
+                    const glm::ivec2 point(glm::round(center+multiple*ring*glm::dvec2(std::cos(angle),std::sin(angle))));
+                    if(point.x<0 || point.x>=w || point.y<0 || point.y>=h){fail();continue;}
+                    const auto delta=glm::dvec2(point)-center;
+                    const auto predicted=glm::dvec2(point)-delta*(ring*ring/glm::dot(delta,delta));
+                    const auto p=(size_t(point.y)*w+point.x)*4;
+                    const glm::dvec2 measured(coords[p]*w-.5,coords[p+1]*h-.5);
+                    const double error=glm::length(measured-predicted);
+                    if(coords[p+2]!=1.f || !std::isfinite(error))fail();
+                    maxError=std::max(maxError,error);
+                }
+                std::cout<<core.name<<" at "<<lightYears<<" ly: Einstein radius "<<ring
+                         <<" px; maximum sky mapping error "<<maxError<<" px\n";
+                if(maxError>1.5)fail();
+                blackHole.SetLensingDiagnostic(BlackHole::LensDiagnostic::None);
+            }
+            fieldOfView=55;sceneCacheValid=false;
         }
         // Sagittarius fills more of the image with thin gas. Compare the
         // brightness of lit pixels instead of penalizing its wider halo.

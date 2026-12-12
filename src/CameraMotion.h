@@ -19,6 +19,7 @@ struct SurfaceAnchor {
     void Walk(const glm::dmat3& rotation,const glm::dvec3& displacement);
     void SetSurfaceRadius(double surfaceRadiusAu,double waterDepthMetres,double descentDeltaMetres=0);
     double DepthBelowWater() const;
+    double DescentMetres() const {return descentMetres;}
     void Place(const glm::dmat3& rotation,const glm::dvec3& centre,
         glm::dvec3& position,glm::vec3& front,glm::vec3& up);
 

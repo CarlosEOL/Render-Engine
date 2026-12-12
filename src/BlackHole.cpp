@@ -1,5 +1,6 @@
 #include "glad/glad.h"
 #include "BlackHole.h"
+#include "Astronaut.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <cstddef>
 #include <iostream>
 #include <random>
@@ -246,6 +248,7 @@ void main() {
             return;
         }
         fragColor=vec4(material*(.035+.965*light)+specular,0);
+        fragColor.rgb*=explorerShadow(relativePosition,normalize(-model[3].xyz),lightDirection);
     } else if (surface == 3) {
         float shift = physicalObserver?1.0:frequencyRatio(length(worldPosition), length(cameraPosition),
             velocityBeta, normalize(-relativePosition));
@@ -366,7 +369,7 @@ uniform sampler2D sourceDepth;
 uniform samplerCube sky;
 uniform float blackHoleSpin,blackHoleCharge;
 uniform int rayStepBudget;
-uniform bool lensingDiagnostic;
+uniform int lensingDiagnostic;
 uniform float captureRadius;
 uniform float captureStopRadius;
 uniform bool physicalObserver;
@@ -460,11 +463,18 @@ void main() {
     }
     float observerRadius = length(cameraPosition);
     bool insideHorizon = (spinning?kerrRadius(kx,.5*horizonRadius*blackHoleSpin):observerRadius) < captureRadius;
-    // Rays whose impact parameters exceed the disk's apparent extent miss the scene.
-    if (!physicalObserver && dot(cameraPosition, direction) > 0.0 && observerRadius > diskRadii.y*1.5)
+    float impact=length(cross(cameraPosition,direction));
+    bool outward=dot(cameraPosition,direction)>0.0;
+    float distantSky=!physicalObserver
+        ?smoothstep(48.0,96.0,observerRadius/horizonRadius):0.0;
+    if (!physicalObserver && distantSky==0.0 &&
+        ((outward && observerRadius>diskRadii.y*1.5) || impact>diskRadii.y*1.5))
         discard;
-    if (!physicalObserver && length(cross(cameraPosition, direction)) > diskRadii.y*1.5)
-        discard;
+    // A distant source can form an Einstein ring well outside the emitting disk.
+    // Use the finite-observer weak-field bend there; retain geodesics near the hole.
+    float weakStart=max(32.0*horizonRadius,1.5*diskRadii.y);
+    float weakWeight=outward?1.0:smoothstep(weakStart,2.0*weakStart,impact);
+    bool weakOnly=distantSky>0.0 && weakWeight==1.0;
 
     vec3 position = cameraPosition;
     vec3 tangent = photonInitialTangent(position, direction);
@@ -473,7 +483,7 @@ void main() {
     float angularMomentumSquared = dot(momentum, momentum);
     float travelled = 0.0;
     bool hit = false;
-    int rayResult=0; // unresolved, captured, disk, escaped
+    int rayResult=weakOnly?3:0; // unresolved, captured, disk, escaped
     vec3 radiance = vec3(0.0);
     float opticalEligibility = 1.0;
     vec3 plasma = vec3(0.0);
@@ -489,7 +499,7 @@ void main() {
     float stopRadius=originalDepth<.99999 && depthDistance(originalDepth)<observerRadius+3.0*horizonRadius
         ?captureRadius*.9999:captureStopRadius;
 
-    for (int step = 0; step < 384; ++step) {
+    for (int step = 0; step < 384 && !weakOnly; ++step) {
         float radius = length(position);
         float metricRadius=spinning?kerrRadius(kx,.5*horizonRadius*blackHoleSpin):radius;
         if(step>=effectiveBudget){
@@ -738,6 +748,17 @@ void main() {
     }
     if(!hit && rayResult==3) {
         vec3 incoming=normalize(tangent);
+        if(distantSky>0.0 && weakWeight>0.0){
+            vec3 toLens=-cameraPosition/observerRadius;
+            vec3 normal=cross(direction,toLens);
+            float sine=length(normal),cosine=clamp(dot(direction,toLens),-1.0,1.0);
+            // alpha = Rs/D * cot(theta/2). Use the well-conditioned half-angle
+            // identity on each hemisphere, including rays directly away from the lens.
+            float bend=(horizonRadius/observerRadius)*(cosine>0.0
+                ?(1.0+cosine)/max(sine,1e-20):sine/(1.0-cosine));
+            vec3 weak=cos(bend)*direction+sin(bend)*cross(normal,direction)/max(sine,1e-20);
+            incoming=weakOnly?weak:normalize(mix(incoming,weak,weakWeight));
+        }
         vec4 skySample=texture(sky,incoming);
         radiance=skySample.rgb;opticalEligibility=skySample.a;
         vec4 mapped=viewProjection*vec4(incoming,0);
@@ -746,14 +767,18 @@ void main() {
             if(min(mappedUv.x,mappedUv.y)>0 && max(mappedUv.x,mappedUv.y)<1) {
                 float mappedDepth=texture(sourceDepth,mappedUv).r;
                 if(mappedDepth>=.99999 || depthDistance(mappedDepth)>backgroundStart) {
-                    vec4 source=texture(sourceScene,mappedUv);
+                    // A coordinate ramp provides a known background for lens
+                    // checks even when a distant quasar faces an empty sky.
+                    vec4 source=lensingDiagnostic==2?vec4(mappedUv,1,0):texture(sourceScene,mappedUv);
                     radiance=source.rgb;
                     opticalEligibility=source.a;
                 }
             }
         }
         if(!physicalObserver){
-            float influence=1.0-smoothstep(diskRadii.y*1.1,diskRadii.y*1.5,length(cross(cameraPosition,direction)));
+            float nearInfluence=outward && observerRadius>diskRadii.y*1.5?0.0:
+                1.0-smoothstep(diskRadii.y*1.1,diskRadii.y*1.5,impact);
+            float influence=mix(nearInfluence,1.0,distantSky);
             vec4 original=texture(sourceScene,originalUv);
             radiance=mix(original.rgb,radiance,influence);
             opticalEligibility=mix(original.a,opticalEligibility,influence);
@@ -796,7 +821,7 @@ void main() {
     }
     fragColor = vec4(clamp(radiance*flowTransmission + plasma,vec3(0),vec3(60000)), opticalEligibility);
     if(hotFlowDiagnostic)fragColor=vec4(vec3(flowTransmission),0);
-    if(lensingDiagnostic)fragColor=vec4(crossedDisk?vec3(0,1,0):rayResult==1?vec3(1,0,0):rayResult==2?vec3(0,1,0):rayResult==3?vec3(0,0,1):vec3(1,0,1),0);
+    if(lensingDiagnostic==1)fragColor=vec4(crossedDisk?vec3(0,1,0):rayResult==1?vec3(1,0,0):rayResult==2?vec3(0,1,0):rayResult==3?vec3(0,0,1):vec3(1,0,1),0);
     // Approximate depth allows the rasterized orbiting bodies to cross the lensed disk.
     // Translucent emission is not an opaque depth occluder. Only capture or an
     // effectively opaque ray writes a finite lens depth, so foreground air is
@@ -915,7 +940,7 @@ bool BlackHole::Initialize() {
     std::cout << "[Startup] Preparing star data for the renderer..." << std::endl;
     std::vector<glm::vec3> stars,residuals;stars.reserve(destinations.size()+1);residuals.reserve(destinations.size()+1);
     std::vector<glm::vec2> properties;properties.reserve(destinations.size()+1);
-    starLuminosities.resize(destinations.size());starBatches.clear();
+    starLuminosities.resize(destinations.size());starBatches.clear();starDrawValid=false;
     constexpr int batchSize=256;
     for(int first=0;first<static_cast<int>(order.size());first+=batchSize){
         const int count=std::min(batchSize,static_cast<int>(order.size())-first);
@@ -1372,7 +1397,7 @@ double BlackHole::PlanetSurfaceRadius(const glm::vec3& worldDirection, double se
 void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition, double seconds,
                       const glm::vec3& observerVelocity, bool trajectories, int selected,int interiorVehicle,
                       const glm::vec3& physicalObserverBeta,bool physicalObserver,bool captureDiskForeground,
-                      float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky) const {
+                      float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky,const Astronaut* player) const {
     atmosphere.ResetDiskForeground();
     if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin)>1))BuildSkyCube();
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -1406,7 +1431,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     const int surfaceLocation = glGetUniformLocation(program, "surface");
     const int colorLocation = glGetUniformLocation(program, "bodyColor");
 
-    RenderBackground(viewProjection,cameraPosition,false,0,glm::dvec3(0),true,captureReflectionSky?2.f:7.f);
+    RenderBackground(viewProjection,cameraPosition,false,0,glm::dvec3(0),true,captureReflectionSky?2.f:7.f,1.f,false);
 
 #ifdef RENDER_ENGINE_DX12
     bool rayScene=false;
@@ -1459,6 +1484,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             groundClearance=(glm::length(cameraPosition-center)-
                 PlanetSurfaceRadius(glm::normalize(glm::vec3(cameraPosition-center)),seconds,planet))*Astronomy::metresPerAu;
         const bool patch=groundClearance<20000.0;
+        Astronaut::BindShadows(program,patch?player:nullptr);
         glUniform1f(glGetUniformLocation(program,"groundClearanceMetres"),static_cast<float>(std::max(0.0,groundClearance)));
         glUniform1i(glGetUniformLocation(program,"patchEnabled"),patch);
         glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
@@ -1485,7 +1511,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         // Miller is entirely ocean. Its wave mesh is a receiver but does not
         // supply opaque mirror hits on neighboring wave facets.
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,
-            NativeDX12::RaySpace::RelativeAu,color,.03f,planet!=0,planet==0 && depthBelowMiller<=0};
+            NativeDX12::RaySpace::RelativeAu,color,.03f,planet!=0,planet==0 && depthBelowMiller<=0,
+            planet==1?.19f:planet==0?0.f:.012f};
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
         glDrawArrays(GL_TRIANGLES, 0, sphere.vertexCount);
@@ -1672,7 +1699,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             appendStream(ResolveTarget(id, seconds).position,
                 id <= 3 ? glm::vec3(0.2f, 0.65f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.65f), false);
         appendStream(glm::vec3(spacecraft.position), glm::vec3(0.2f, 0.9f, 1.0f), true);
-        RenderBackground(viewProjection,cameraPosition,true,seconds,photonDetector);
+        RenderBackground(viewProjection,cameraPosition,true,seconds,photonDetector,true,7.f,1.f,false);
         for (const auto& group : GalaxyBackground::Groups())
             appendStream(group.center, glm::vec3(0.7f, 0.55f, 1.0f), false);
         packetCache.push_back({glm::vec3(photonDetector-cameraPosition), glm::vec3(0.4f, 1.0f, 0.5f)});
@@ -1693,6 +1720,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
 #endif
+    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat));
     for(int planet=0;atmospheresEnabled && planet<3;++planet){
         const auto center=PlanetPosition(seconds,planet)-cameraPosition;
         if(foregroundAtmosphere[planet])
@@ -1774,8 +1802,63 @@ void BlackHole::UploadStream(const glm::dvec3& camera) const {
     glBindVertexArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
 }
 
+void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons) const {
+    if(starDrawValid && starDrawCamera==camera && starDrawProjection==vp && starDrawPhotons==photons &&
+       starDrawMagnitude==magnitudeLimit && starDrawInfrared==infraredStars)return;
+    starDrawCamera=camera;starDrawProjection=vp;starDrawPhotons=photons;
+    starDrawMagnitude=magnitudeLimit;starDrawInfrared=infraredStars;starDrawValid=true;
+    starDrawRanges.clear();
+    const glm::dmat4 precise(vp);
+    const glm::dvec3 rowX(precise[0][0],precise[1][0],precise[2][0]),rowY(precise[0][1],precise[1][1],precise[2][1]),rowW(precise[0][3],precise[1][3],precise[2][3]);
+    const double left=glm::length(rowW+rowX),right=glm::length(rowW-rowX),bottom=glm::length(rowW+rowY),top=glm::length(rowW-rowY);
+    const double solarReach=StellarPhotometry::SolarVisibilityDistanceAu(magnitudeLimit);
+    const double reachSquared=solarReach*solarReach;
+    for(const auto& batch:starBatches){
+        const auto delta=batch.center-camera;
+        if(!photons){
+            const auto clip=precise*glm::dvec4(delta,1);
+            if(clip.w+clip.x < -batch.radius*left || clip.w-clip.x < -batch.radius*right ||
+               clip.w+clip.y < -batch.radius*bottom || clip.w-clip.y < -batch.radius*top)continue;
+        }
+        const double distance=std::max(3.0,glm::length(delta)-batch.radius);
+        const double brightest=std::max(1e-12,batch.maxLuminosity*(infraredStars?4.0:1.0));
+        if(distance*distance>=reachSquared*brightest)continue;
+        const int end=batch.first+batch.count;
+        if(!starDrawRanges.empty() && starDrawRanges.back().end==batch.first)starDrawRanges.back().end=end;
+        else starDrawRanges.push_back({batch.first,end});
+    }
+    constexpr size_t maxDraws=64;
+    const size_t count=starDrawRanges.size();
+    if(count<=maxDraws)return;
+    if(photons){
+        // Moving photon packets use their existing source groupings.
+        const size_t stride=(count+maxDraws-1)/maxDraws;
+        size_t written=0;
+        for(size_t i=0;i<count;i+=stride)
+            starDrawRanges[written++]={starDrawRanges[i].first,starDrawRanges[std::min(count,i+stride)-1].end};
+        starDrawRanges.resize(written);
+        return;
+    }
+    // With a fixed draw budget, leaving the largest gaps out submits the fewest vertices.
+    std::vector<size_t> splits(count-1);
+    std::iota(splits.begin(),splits.end(),size_t{1});
+    const auto gap=[&](size_t i){return starDrawRanges[i].first-starDrawRanges[i-1].end;};
+    std::nth_element(splits.begin(),splits.begin()+maxDraws-1,splits.end(),
+        [&](size_t a,size_t b){return gap(a)>gap(b);});
+    splits.resize(maxDraws-1);
+    std::sort(splits.begin(),splits.end());
+    splits.push_back(count);
+    size_t start=0;
+    for(size_t i=0;i<splits.size();++i){
+        const size_t end=splits[i];
+        starDrawRanges[i]={starDrawRanges[start].first,starDrawRanges[end-1].end};
+        start=end;
+    }
+    starDrawRanges.resize(maxDraws);
+}
+
 void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons,double seconds,const glm::dvec3& detector,
-                                 bool includeLocal,float starPointSize,float diffuseSkyScale) const {
+                                bool includeLocal,float starPointSize,float diffuseSkyScale,bool includeSolarPreset) const {
     if(includeLocal)UploadStream(camera);
     // Local diffuse-sky radiance relative to the scenic free-camera grade.
     // Apply the fixed calibration before shutter gain so long exposures still
@@ -1804,33 +1887,24 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     stellarActivity.BindCorona(program,3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);
-    // Conservative spatial batches: reject entire dim/offscreen regions.
-    // Individual apparent-magnitude decisions remain in the vertex shader.
-    const glm::dmat4 precise(vp);
-    const glm::dvec3 rowX(precise[0][0],precise[1][0],precise[2][0]),rowY(precise[0][1],precise[1][1],precise[2][1]),rowW(precise[0][3],precise[1][3],precise[2][3]);
-    const double left=glm::length(rowW+rowX),right=glm::length(rowW-rowX),bottom=glm::length(rowW+rowY),top=glm::length(rowW-rowY);
-    int runFirst=-1,runCount=0;lastSubmittedStars=0;
-    std::vector<std::pair<int,int>> runs;runs.reserve(starBatches.size()/2);
-    const auto flush=[&](){if(runCount)runs.emplace_back(runFirst,runCount);runFirst=-1;runCount=0;};
-    for(const auto& batch:starBatches){
-        const auto delta=batch.center-camera;const auto clip=precise*glm::dvec4(delta,1);
-        const double distance=std::max(3.0,glm::length(delta)-batch.radius);
-        const bool visible=StellarPhotometry::Visible(batch.maxLuminosity*(infraredStars?4.0:1.0),distance,magnitudeLimit)
-            && (photons || (clip.w+clip.x>=-batch.radius*left && clip.w-clip.x>=-batch.radius*right && clip.w+clip.y>=-batch.radius*bottom && clip.w-clip.y>=-batch.radius*top));
-        if(visible){if(runFirst<0)runFirst=batch.first;runCount+=batch.count;}else flush();
-    }
-    flush();
-    // Bound driver/descriptor work even for a dense galactic view or six
-    // cubemap faces. Coalesced gaps are rejected by the GPU's magnitude test.
-    const size_t stride=std::max<size_t>(1,(runs.size()+63)/64);
-    for(size_t i=0;i<runs.size();i+=stride){
-        const auto& last=runs[std::min(runs.size()-1,i+stride-1)];
-        const int first=runs[i].first,count=last.first+last.second-first;
-        if(photons)glDrawArraysInstanced(GL_POINTS,first,count,4);else glDrawArrays(GL_POINTS,first,count);
+    UpdateStarDrawRanges(vp,camera,photons);
+#ifdef RENDER_ENGINE_DX12
+    NativeDX12::DrawPointRanges(starDrawRanges,photons?4:1);
+#endif
+    lastSubmittedStars=0;
+    for(const auto& range:starDrawRanges){
+        const int count=range.end-range.first;
+#ifndef RENDER_ENGINE_DX12
+        if(photons)glDrawArraysInstanced(GL_POINTS,range.first,count,4);else glDrawArrays(GL_POINTS,range.first,count);
+#endif
         lastSubmittedStars+=count;
     }
-    // The Sun is the final authored entry, outside the procedural batches.
-    if(photons)glDrawArraysInstanced(GL_POINTS,backgroundStars.vertexCount-1,1,4);else glDrawArrays(GL_POINTS,backgroundStars.vertexCount-1,1);
+    // The Solar and Gargantua presets share a coordinate origin. The Sun is
+    // a finite Solar preset emitter; placing it behind Gargantua creates a false ring.
+    if(includeSolarPreset){
+        if(photons)glDrawArraysInstanced(GL_POINTS,backgroundStars.vertexCount-1,1,4);
+        else glDrawArrays(GL_POINTS,backgroundStars.vertexCount-1,1);
+    }
     if(includeLocal){
         glUniform1i(glGetUniformLocation(program,"streamed"),true);
         glBindVertexArray(streamedStars.vao);
@@ -1929,7 +2003,7 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     glUniform1f(glGetUniformLocation(lensProgram,"blackHoleSpin"),static_cast<float>(lensSpin));
     glUniform1f(glGetUniformLocation(lensProgram,"blackHoleCharge"),static_cast<float>(lensCharge));
     glUniform1i(glGetUniformLocation(lensProgram,"rayStepBudget"),core?std::max(256,rayBudget):rayBudget);
-    glUniform1i(glGetUniformLocation(lensProgram,"lensingDiagnostic"),lensingDiagnostic);
+    glUniform1i(glGetUniformLocation(lensProgram,"lensingDiagnostic"),static_cast<int>(lensingDiagnostic));
     const double horizon=KerrSpacetime::Horizon(horizonRadius,lensSpin,lensCharge);
     glUniform1f(glGetUniformLocation(lensProgram,"captureRadius"),static_cast<float>(horizon));
     // Exterior incoming rays below the innermost photon orbit cannot scatter
@@ -1999,7 +2073,7 @@ unsigned int BlackHole::WormholeSky(double seconds) const {
     const unsigned result=wormholeSkyCache.Capture(seconds,[&](const glm::vec3& direction,const glm::vec3& up){
         if(skyCubeDirty || glm::length(skyCubeOrigin)>1.0)BuildSkyCube();
         const auto vp=glm::perspective(glm::half_pi<float>(),1.f,1e-6f,20000.f)*glm::lookAt(glm::vec3(0),direction,up);
-        RenderBackground(vp,mouth,false,seconds,glm::dvec3(0),false);
+        RenderBackground(vp,mouth,false,seconds,glm::dvec3(0),false,7.f,1.f,false);
         RenderLensing(vp,mouth,seconds,glm::vec3(0),glm::vec3(0),false);
     });
     lastSubmittedStars=submissionCount;
