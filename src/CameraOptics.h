@@ -20,6 +20,7 @@ class CameraOptics
     void SetGalacticCore(bool value) { galacticCore = value; }
     void SetReferenceGlare(bool value) { referenceGlare = value; }
     void SetStellarHint(const glm::vec3& value) { stellarHint = value; }
+    void SetStellarAir(float amount){stellarAir=amount;}
     // xy = projected centre, z = angular radius / vertical FOV, w = 1 star,
     // 0 accretion flow. Zero accepts no sources; -1 finds point sources across the image.
     void SetSystemSources(const std::array<glm::vec4,8>& sources,int count);
@@ -64,6 +65,8 @@ class CameraOptics
     bool frameActive = false;
     bool autoExposure = true, referenceGlare = true;
     float atmosphereMetering = 0, marineMetering = 0;
+    float stellarAir=0;
+    mutable float bloomAir=-1;
     bool blackHoleVisibility=true,galacticCore=false;
     ExposureMeter exposureMeter;
     glm::vec3 stellarHint = glm::vec3(-1,-1,0);

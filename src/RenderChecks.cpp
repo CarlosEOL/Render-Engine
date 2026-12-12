@@ -34,6 +34,7 @@
 #include <set>
 #include <source_location>
 #include <chrono>
+#include <thread>
 #include <functional>
 #include <map>
 #include <numeric>
@@ -503,7 +504,51 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         std::cout<<"Edmund atmosphere checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
+    const auto flyUntil=[&](double fraction=1.){
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while(flight.active && flight.elapsed<flight.duration*fraction){
+            if(std::chrono::steady_clock::now()>deadline){
+                std::cerr<<"System flight stalled\n";fail();CancelSystemFlight();break;
+            }
+            const double prior=flight.elapsed;
+            AdvanceSystemFlight(1./60.);
+            if(prior==flight.elapsed)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
     if(planetOnly){
+        StartSolarSystem();
+        scenePanel.SetVisible(false);
+        ResizeInterface();
+        {
+            const auto go=[&](int id){SelectCatalogue(id);KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);};
+            const auto origin=starSystem.camera;
+            go(47);
+            if(!flight.active || activeSystemTarget!=-2 || starSystem.camera!=origin)fail();
+            flyUntil(.28);
+            if(starSystem.camera==origin || activeSystemTarget!=-2 || !flight.active)fail();
+            capture("travel-departure",false,{},true);
+            KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
+            auto stopped=starSystem.camera;
+            AdvanceSystemFlight(.1);
+            if(flight.active || starSystem.camera!=stopped)fail();
+            go(49);
+            go(47);
+            flyUntil(.57);
+            if(!flight.active || activeSystemTarget!=47 || !flight.switched)fail();
+            capture("travel-cruise",false,{},true);
+            flyUntil();
+            auto radius=starSystem.Host().radiusSolar*Astronomy::solarRadiusAu;
+            if(activeSystemTarget!=47 || std::abs(glm::length(starSystem.camera)/radius-5)>.00001 ||
+               starSystem.Host().systemSeed!=Universe::SystemSeed(47))fail();
+            capture("travel-arrival");
+            ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.Object(-2,2,0));
+            if(!flight.active || activeSystemTarget!=47)fail();
+            flyUntil();
+            if(activeSystemTarget!=-2 || starSystem.Selected()!=2 || starSystem.AsteroidCount()!=4096 ||
+               std::abs(glm::length(starSystem.camera-starSystem.Position(2,0))/Astronomy::earthRadiusAu-5)>.001)fail();
+            capture("travel-return-earth");
+            std::cout<<"Flight checks: departure, cancel, retarget, catalogue arrival, return to Earth\n";
+        }
         StartSolarSystem();
         scenePanel.SetVisible(false);
         ResizeInterface();
@@ -512,6 +557,66 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         simulationTime=0;
         visionProfile=0;
         fieldOfView=48;
+        {
+            // The corona must reach the limb and stay behind the photosphere.
+            const auto old=starSystem.Host();
+            const auto flare=lensFlareStrength;
+            lensFlareStrength=0;
+            starSystem.SetStellarActivity(false);
+            starSystem.camera={0,0,6*Astronomy::solarRadiusAu};
+            cameraFront={0,0,-1};cameraUp={0,1,0};
+            const auto corona=[&](float temperature,bool enable,const char* label){
+                auto source=old;source.temperature=temperature;
+                starSystem.SetHost(source);starSystem.SetStellarCorona(enable);sceneCacheValid=false;
+                return capture(label);
+            };
+            auto off=corona(5772,false,"corona-reference");
+            auto on=corona(5772,true,"corona-sun");
+            int width=0,height=0;glfwGetFramebufferSize(window,&width,&height);
+            const double radius=height*.5/(std::tan(glm::radians(24.))*std::sqrt(35.));
+            int samples=0,lit=0,changed=0;
+            for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+                double r=std::hypot(x+.5-width*.5,y+.5-height*.5)/radius;
+                const auto i=3*(size_t(y)*width+x);
+                if(i+2>=on.size() || i+2>=off.size()){fail();break;}
+                if(r>.99 && r<1.02){++samples;if(on[i]>24)++lit;}
+                if(r>1.02 && r<1.20 && int(on[i])>int(off[i])+4)++changed;
+            }
+            std::cout<<"Solar limb continuity "<<lit<<"/"<<samples<<", coronal pixels "<<changed<<"\n";
+            if(!samples || lit<samples*.97 || changed<100)fail();
+            const auto coolOff=corona(3100,false,"corona-cool-reference");
+            const auto cool=corona(3100,true,"corona-cool");
+            int maxDifference=0;
+            for(int y=-int(.45*radius);y<=int(.45*radius);++y)for(int x=-int(.45*radius);x<=int(.45*radius);++x){
+                size_t i=3*((height/2+y)*width+width/2+x);
+                if(i+2>=cool.size() || i+2>=coolOff.size()){fail();break;}
+                for(int c=0;c<3;++c)maxDifference=std::max(maxDifference,std::abs(int(cool[i+c])-coolOff[i+c]));
+            }
+            std::cout<<"Corona effect inside photosphere: "<<maxDifference<<" code values\n";
+            if(maxDifference>2)fail();
+            starSystem.SetStellarActivity(true);
+            corona(3100,true,"corona-cool-active");
+            cameraFront=glm::normalize(glm::vec3(.34,.07,-1));
+            corona(16000,true,"corona-hot");
+            starSystem.SetHost(old);starSystem.SetStellarActivity(true);
+            lensFlareStrength=flare;
+            const auto& moon=starSystem.Planets().at(13);
+            for(double fraction:{0.,.25,.5,.75,1.,365.25}){
+                double seconds=fraction*moon.daySeconds;
+                auto earth=glm::normalize(starSystem.Position(2,seconds)-starSystem.Position(13,seconds));
+                if(glm::dot(earth,starSystem.WeatherFrame(13,seconds)[0])<.98)fail();
+            }
+            for(int side:{1,-1}){
+                simulationTime=(side==1?18.:4.)*Astronomy::secondsPerDay;
+                const auto center=starSystem.Position(13,simulationTime);
+                const auto frame=starSystem.WeatherFrame(13,simulationTime);
+                starSystem.camera=center+frame[0]*(side*moon.radiusEarth*Astronomy::earthRadiusAu*3.1);
+                cameraFront=-float(side)*glm::vec3(frame[0]);cameraUp=glm::vec3(frame[1]);
+                sceneCacheValid=false;
+                capture(side==1?"moon-nearside":"moon-farside");
+            }
+            simulationTime=0;
+        }
         const auto orbit=[&](int index){
             const auto& body=starSystem.Planets()[index];
             const auto center=starSystem.Position(index,simulationTime);
@@ -526,6 +631,126 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             capture(body.name.c_str());
         };
         for(int index=0;index<8;++index)orbit(index);
+        {
+            // Find a shallow marine cell in the Bahamas and survey its horizon.
+            glm::dvec3 site(0);
+            for(double lat=23.;lat<27 && site==glm::dvec3(0);lat+=.075)
+                for(double lon=-80.5;lon<-76;lon+=.075){
+                    double p=glm::radians(lat),t=glm::radians(lon);
+                    glm::dvec3 n(std::cos(p)*std::cos(t),std::sin(p),-std::cos(p)*std::sin(t));
+                    auto map=PlanetTerrain::EarthGeography(n);
+                    if(map.x<-14 && map.x>-22 && map.y>.98){site=n;break;}
+                }
+            if(site==glm::dvec3(0)){fail();return false;}
+            double best=-2;
+            for(int h=0;h<24;++h){
+                const double t=h*3600.;
+                const double light=glm::dot(starSystem.WeatherFrame(2,t)*site,glm::normalize(-starSystem.Position(2,t)));
+                if(light>best){simulationTime=t;best=light;}
+            }
+            auto up=starSystem.WeatherFrame(2,simulationTime)*site;
+            auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),up));
+            starSystem.camera=starSystem.Position(2,simulationTime)+up*(Astronomy::earthRadiusAu-6./Astronomy::metresPerAu);
+            cameraFront=glm::vec3(glm::normalize(glm::cross(up,east)-up*.12));cameraUp=glm::vec3(up);
+            fieldOfView=80;size_t turtles=0,tropical=0;
+            constexpr std::array species{OceanFish::Turtle,OceanFish::Pennant,OceanFish::Clownfish,
+                OceanFish::BlueTang,OceanFish::Shark,OceanFish::Dolphin};
+            constexpr std::array names{"earth-turtle","earth-reef-fish","earth-clownfish",
+                "earth-blue-tang","earth-shark","earth-dolphin"};
+            std::array<OceanFish::Sighting,species.size()> sightings{};
+            const auto diveCamera=starSystem.camera;
+            {
+                auto direction=cameraFront;
+                auto sun=glm::normalize(-starSystem.Position(2,simulationTime));
+                auto tangent=sun-up*glm::dot(sun,up);
+                if(glm::length(tangent)<.001)tangent=east;
+                cameraFront=glm::vec3(glm::normalize(glm::normalize(tangent)+up*.6));
+                sceneCacheValid=false;
+                capture("earth-reef-sun");
+                cameraFront=direction;
+            }
+            for(int heading=0;heading<4;++heading){
+                sceneCacheValid=false;SyncCameraAngles();
+                capture(("earth-reef-"+std::to_string(heading)).c_str());
+                turtles+=starSystem.VisibleSeaTurtles();tropical+=starSystem.VisibleTropicalFish();
+                for(size_t kind=0;kind<species.size();++kind){
+                    const auto animal=starSystem.NearestAnimal(species[kind]);
+                    auto& best=sightings[kind];
+                    if(glm::length(animal.offset)>0 && (glm::length(best.offset)==0 ||
+                        glm::length(animal.offset)<glm::length(best.offset)))best=animal;
+                }
+                CameraMotion::Look(cameraFront,cameraUp,glm::half_pi<float>(),0,true);
+            }
+            std::cout<<"Reef views: turtle draws="<<turtles<<", tropical fish draws="<<tropical<<"\n";
+            if(!turtles || !tropical)fail();
+            for(size_t kind=0;kind<species.size();++kind){
+                const auto& subject=sightings[kind];
+                const bool optional=species[kind]==OceanFish::Dolphin || species[kind]==OceanFish::Shark;
+                if(subject.length<=0){if(!optional)fail();continue;}
+                const auto forward=glm::dvec3(subject.heading);
+                const auto side=glm::normalize(glm::cross(forward,up));
+                const auto offset=(species[kind]==OceanFish::Turtle?side*1.25+forward*.74+up*.92:
+                    optional?side*1.45+forward*.48+up*.16:side*1.93+forward*.42+up*.25)*double(subject.length);
+                const auto target=glm::dvec3(subject.offset)+(species[kind]==OceanFish::Pennant?up*.058*double(subject.length):glm::dvec3(0));
+                starSystem.camera=diveCamera+(target+offset)/Astronomy::metresPerAu;
+                cameraFront=glm::vec3(glm::normalize(-offset));cameraUp=glm::vec3(up);
+                SyncCameraAngles();fieldOfView=kind==0?40.f:kind==1?32.f:28.f;sceneCacheValid=false;
+                capture(names[kind]);
+                if(!optional && starSystem.NearestAnimal(species[kind]).length<=0)fail();
+            }
+            // Exercise the actual renderer's multiplayer subscriptions. Follow a
+            // naturally caught fish in planet-local coordinates through two frames.
+            if(session.Host(0,false,true)){
+                const auto start=simulationTime;
+                const auto anchor=glm::transpose(starSystem.WeatherFrame(2,start))*east;
+                bool framed=false;
+                float dt=.016f;
+                for(int patch=0;patch<12 && !framed;++patch){
+                    const auto local=site*(Astronomy::earthRadiusAu-6./Astronomy::metresPerAu)
+                        +anchor*(patch*45./Astronomy::metresPerAu);
+                    const auto place=[&](){
+                        const auto frame=starSystem.WeatherFrame(2,simulationTime);
+                        starSystem.camera=starSystem.Position(2,simulationTime)+frame*local;
+                        up=frame*site;cameraUp=glm::vec3(up);cameraFront=glm::vec3(frame*anchor);
+                        SyncCameraAngles();sceneCacheValid=false;
+                    };
+                    fieldOfView=75;place();Update(dt);
+                    auto& samples=session.Animals()->samples;
+                    const auto found=[&](bool caught){
+                        return std::any_of(samples.begin(),samples.end(),[&](const auto& sample){
+                            return sample.wanted && sample.group.hasShark && (!caught || sample.group.dead.remaining>0);
+                        });
+                    };
+                    session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    if(!found(false))continue;
+                    for(int step=0;step<80 && !found(true);++step){
+                        simulationTime+=.15;
+                        session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    }
+                    if(!found(true))continue;
+                    for(int shot=0;shot<2;++shot){
+                        for(int step=0;step<(shot?6:2);++step){
+                            simulationTime+=.125;
+                            session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                        }
+                        place();Update(dt);
+                        const auto fish=starSystem.NearestDriftingFish();
+                        if(!fish.length)break;
+                        const auto side=glm::normalize(glm::cross(glm::dvec3(fish.heading),up));
+                        const auto offset=(side*2.45+up*.32)*double(fish.length);
+                        starSystem.camera+=(glm::dvec3(fish.offset)+offset)/Astronomy::metresPerAu;
+                        cameraFront=glm::vec3(glm::normalize(-offset));fieldOfView=32;
+                        SyncCameraAngles();sceneCacheValid=false;
+                        capture(shot?"multiplayer-fish-drift":"multiplayer-fish-catch");
+                        if(!starSystem.DriftingFish())break;
+                        framed=shot==1;
+                    }
+                }
+                if(!framed)fail();
+                session.Leave();
+            }else fail();
+            fieldOfView=48;simulationTime=0;
+        }
         {
             const auto initialFocus=isFocused;
             isFocused=false; // Drive motion directly, independent of the physical keyboard.
@@ -596,9 +821,98 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             float difference=glm::dot(soles[0]-soles[1],cameraUp);
             std::cout<<"Mars boot elevation difference="<<difference<<" m\n";
             if(!(difference>.06f && difference<.4f))fail();
+            const auto savedField=fieldOfView;
+            fieldOfView=24;
+            sceneCacheValid=false;
+            capture("astronaut-weave");
+            fieldOfView=savedField;
+            if(session.Host(0,false,true)){
+                Multiplayer::Session peer;
+                if(!peer.Join("127.0.0.1",session.BoundPort()))fail();
+                astronaut.range=4.1f;
+                float dt=.016f;
+                Update(dt);
+                auto guest=localPlayer;
+                guest.position+=glm::dvec3(guest.axes[0])/Astronomy::metresPerAu;
+                double time=0;int rate=0;bool play=false;
+                for(int i=0;i<180 && (session.Visitors().empty() || !peer.ChatReady());++i){
+                    peer.Tick(guest,time,rate,play);
+                    session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                if(session.Visitors().empty() || guest.mode!=Multiplayer::Pose::Suit)fail();
+                sceneCacheValid=false;
+                capture("astronaut-multiplayer");
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                const bool playingBefore=simulationPlaying;
+                KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+                if(!typingChat || simulationPlaying!=playingBefore)fail();
+                for(char c:std::string("Meet at the ridge"))AppendChat(c);
+                AppendChat(0x1f422);
+                KeyCallback(window,GLFW_KEY_BACKSPACE,0,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                if(typingChat || !peer.SendChat("I see you!"))fail();
+                for(int i=0;i<160 && (session.ChatRevision()<2 || peer.ChatRevision()<2);++i){
+                    peer.Tick(guest,time,rate,play);
+                    session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                if(session.ChatRevision()!=2 || session.ChatHistory()!=peer.ChatHistory())fail();
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                capture("astronaut-multiplayer-chat",true);
+                if(!chatTexture || chatPanel.find("Meet at the ridge")==std::string::npos)fail();
+                KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
+                if(typingChat)fail();
+                session.Leave();
+            }else fail();
+            sceneCacheValid=false;
             astronaut.range=oldRange;
             toggle();
-            starSystem.ToggleLanding(0,cameraFront,cameraUp);
+            auto shipKey=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
+            auto shipOrigin=(starSystem.camera-starSystem.Position(3,simulationTime))*Astronomy::metresPerAu;
+            auto startUp=glm::normalize(shipOrigin);
+            std::cout<<"Ship site altitude "<<glm::length(shipOrigin)-FlightSurface(3,startUp)
+                     <<" m, floor delta "<<FlightSurface(3,glm::normalize(shipOrigin+glm::dvec3(cameraFront)*14.))-FlightSurface(3,startUp)<<" m\n";
+            shipKey(GLFW_KEY_P);
+            std::cout<<"Spawn body "<<pilot.body<<" grounded "<<pilot.grounded<<" walking "<<cabin.walking<<"\n";
+            if(!pilot.Active() || !pilot.grounded || !cabin.walking){fail();return false;}
+            capture("player-ship-parked",true);
+            shipKey(GLFW_KEY_E);
+            for(int i=0;i<80;++i)FlyShip(1.f/60);
+            if(cabin.door!=1)fail();
+            nextFlightStatus=0;
+            capture("player-ship-ramp",true);
+            auto walkTo=[&](float z){
+                for(int i=0;i<1800 && cabin.feet.y<z;++i){
+                    const auto before=cabin.Eye();
+                    WalkShip(1.f/60,{0,1},false);
+                    if(glm::length(cabin.Eye()-before)>.16f){fail();break;}
+                }
+                if(cabin.feet.y<z)fail();
+                nextFlightStatus=0;
+            };
+            walkTo(-3.65f);
+            capture("player-ship-cabin",true);
+            walkTo(1.6f);
+            capture("player-ship-helm",true);
+            shipKey(GLFW_KEY_E);
+            shipKey(GLFW_KEY_O);
+            for(int i=0;i<90;++i)FlyShip(.1f);
+            if(cabin.walking || cabin.door!=0 || pilot.grounded || pilot.Speed()<50)fail();
+            nextFlightStatus=0;
+            capture("player-ship-ascent",true);
+            shipKey(GLFW_KEY_C);
+            if(!pilot.inertial || pilot.assist!=ExplorerFlight::Assist::Manual)fail();
+            double fuel=pilot.fuel;
+            CameraMotion::Look(cameraFront,cameraUp,.45f,.36f,false);
+            FlyShip(.1f);
+            if(pilot.fuel!=fuel || glm::dot(shipAxes[2],cameraFront)<.999f)fail();
+            shipKey(GLFW_KEY_V);
+            const auto from=pilot.position;
+            FlyShip(.1f);
+            if(!cabin.walking || !cabin.Inside() || glm::length(pilot.position-from)<5)fail();
+            shipKey(GLFW_KEY_P);
+            if(pilot.Active())fail();
             starSystem.SelectPlanet(2);
             const auto earth=starSystem.Position(2,0);
             const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),earth));
@@ -1913,7 +2227,9 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
                 movedPixels+=fishAt(withFish,waterOnly,p)!=fishAt(swimming,laterWater,p);
             size_t sharks=0;
             bool huntCaptured=false;
-            for(int tick=0;tick<96 && starSystem.FishCaught()==0;++tick){
+            // An off-camera catch can precede the first view of the shark.
+            // Keep surveying until both independent checks have succeeded.
+            for(int tick=0;tick<96 && (!sharks || starSystem.FishCaught()==0);++tick){
                 simulationTime+=.23;
                 if(tick%12==0)CameraMotion::Look(cameraFront,cameraUp,glm::half_pi<float>(),0,true);
                 sceneCacheValid=false;Update(dt);
@@ -1925,6 +2241,11 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             }
             std::cout<<"Ocean predator trial: sharks="<<sharks<<"; fish caught="<<starSystem.FishCaught()<<"\n";
             if(!sharks || !starSystem.FishCaught())fail();
+            for(int turn=0;turn<4 && !starSystem.DriftingFish();++turn){
+                CameraMotion::Look(cameraFront,cameraUp,glm::half_pi<float>(),0,true);
+                sceneCacheValid=false;Update(dt);
+            }
+            if(starSystem.DriftingFish())capture("earth-fish-ragdoll");
             starSystem.MoveOnSurface({},1000,cameraFront,cameraUp);
             const double floorDepth=starSystem.DepthBelowWater();
             starSystem.MoveOnSurface({},-1000,cameraFront,cameraUp);
@@ -2287,13 +2608,21 @@ void main(){
                 }
             }
             GoToNavigation(site);
-            scenePanel.SetVisible(false);ResizeInterface();sceneCacheValid=false;capture(shot);
+            scenePanel.SetVisible(false);ResizeInterface();sceneCacheValid=false;
             if(site.surfaceView==NavigationEntry::SurfaceView::Seafloor){
+                // At trench depth the seafloor needs artificial light.
+                const bool hadLight=flashlightEnabled;
+                if(hadLight)KeyCallback(window,FlashlightMenuCommand,0,GLFW_PRESS,0);
+                const auto unlit=capture("earth-mariana-trench-unlit",false,{},true);
+                KeyCallback(window,FlashlightMenuCommand,0,GLFW_PRESS,0);
+                if(capture(shot)==unlit)fail();
+                if(!hadLight)KeyCallback(window,FlashlightMenuCommand,0,GLFW_PRESS,0);
                 const double depth=starSystem.DepthBelowWater();
                 std::cout<<"Mariana waypoint: underwater depth="<<depth<<" m\n";
                 if(depth<10000 || depth>10600)fail();
                 if(starSystem.IsLanded())starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
             }else{
+                capture(shot);
                 const auto offset=starSystem.camera-starSystem.Position(site.body,simulationTime);
                 const auto n=glm::vec3(glm::transpose(starSystem.WeatherFrame(site.body,simulationTime))*glm::normalize(offset));
                 const double clearance=(glm::length(offset)-Astronomy::earthRadiusAu)*Astronomy::metresPerAu-PlanetTerrain::EarthGeography(n).x;
@@ -2681,6 +3010,7 @@ void main(){
             std::cerr<<"Paired mouth lookup failed\n";fail();return;
         }
         ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.Object(-2,2,0));
+        flyUntil();
         capture("earth-before-wormhole-go-to");
         if(!inStarSystem || starSystem.Selected()!=2)fail();
         const auto jumpStart=std::chrono::steady_clock::now();
@@ -2704,6 +3034,7 @@ void main(){
             <<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-jumpStart).count()<<" ms\n";
 
         ActivateNavigation(NavigationPanel::Action::Go,navigationCatalog.Object(-2,2,0));
+        flyUntil();
         starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
         if(!inStarSystem || !starSystem.IsLanded())fail();
 #ifdef RENDER_ENGINE_DX12
@@ -4540,9 +4871,12 @@ Connections: {
     }
     capture("visible-star-selected-from-solar");
     KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+    if(!flight.active || starSystem.camera!=clickCamera)fail();
+    flyUntil();
     if(activeSystemTarget!=clickedStar || starSystem.Host().systemSeed!=Universe::SystemSeed(clickedStar))fail();
     const auto clickedPlanets=starSystem.Planets();capture("visible-star-visited-system");
     StartSolarSystem();SelectCatalogue(clickedStar);KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+    flyUntil();
     if(starSystem.Planets().size()!=clickedPlanets.size() || starSystem.Planets()[0].seed!=clickedPlanets[0].seed)fail();
     StartSolarSystem();
     starSystem.SelectPlanet(2);

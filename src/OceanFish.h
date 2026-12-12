@@ -1,8 +1,9 @@
 #pragma once
 
 #include "Astronomy.h"
-#include "FlockSteering.h"
+#include "Wildlife.h"
 #include "MarineAnimalGeometry.h"
+#include "MarineAnimalShaders.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <cmath>
 #include <vector>
 
@@ -20,83 +22,27 @@ unsigned int compileShaderProgram(const char*,const char*);
 
 class OceanFish {
 public:
+    // Keep these indices in sync with the animalKind shader uniform.
+    using Kind=Wildlife::Kind;
+    using enum Wildlife::Kind;
+    static constexpr unsigned BatchCount=2*KindCount;
     bool Initialize(){
-        const char* vertex=R"(#version 330 core
-layout(location=0) in vec3 position;
-layout(location=1) in vec3 normal;
-layout(location=2) in vec3 skin;
-layout(location=3) in vec4 centreScale;
-layout(location=4) in vec4 heading;
-layout(location=5) in vec4 motion;
-uniform mat4 viewProjection;
-uniform vec3 localUp;
-uniform int animalKind;
-out vec3 fishPosition,relativeMetres,surfaceNormal;
-out vec3 skinColor;
-out float tint;
-void main(){
-    vec3 point=position;
-    float flex=max(0.0,-point.x-.08);
-    float undulation=sin(motion.y+point.x*6.0);
-    vec3 bentNormal=normal;
-    if(animalKind==2){
-        point.y+=flex*flex*.48*undulation;
-        bentNormal.x+=normal.y*flex*.72*undulation;
-    }else{
-        point.z+=flex*flex*.52*undulation;
-        bentNormal.x+=normal.z*flex*.72*undulation;
-    }
-    vec3 forward=normalize(heading.xyz);
-    vec3 sideAxis=abs(dot(forward,localUp))>.995?vec3(0,1,0):localUp;
-    if(abs(dot(forward,sideAxis))>.995)sideAxis=vec3(1,0,0);
-    vec3 across=normalize(cross(forward,sideAxis));
-    mat3 swimFrame=mat3(forward,cross(across,forward),across);
-    relativeMetres=centreScale.xyz+swimFrame*(point*centreScale.w);
-    surfaceNormal=swimFrame*bentNormal;
-    fishPosition=position;
-    tint=motion.z;
-    skinColor=skin;
-    gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
-}
-)";
-        const char* fragment=R"(#version 330 core
-in vec3 fishPosition,relativeMetres,surfaceNormal;
-in vec3 skinColor;
-in float tint;
-uniform vec3 lightDirection;
-uniform float daylight;
-uniform int animalKind;
-out vec4 color;
-void main(){
-    vec3 p=fishPosition,n=normalize(surfaceNormal);
-    if(!gl_FrontFacing)n=-n;
-    float back=smoothstep(-.12,.19,p.y);
-    vec3 albedo=mix(vec3(.68,.83,.86),mix(vec3(.037,.15,.21),vec3(.18,.35,.24),tint),back);
-    float stripe=1.0-smoothstep(.012,.040,abs(p.y+.041));
-    albedo*=1.0-.34*stripe;
-    if(p.x<-.42 || p.y>.205)albedo=mix(albedo,vec3(.26,.40,.37),.56);
-    float eye=length((vec3(p.x,p.y,abs(p.z))-vec3(.385,.060,.072))*vec3(1,1,.52));
-    albedo=mix(albedo,vec3(.02,.037,.029),1.0-smoothstep(.031,.039,eye));
-    albedo=mix(albedo,vec3(.48,.51,.30),smoothstep(.022,.029,eye)*(1.0-smoothstep(.031,.037,eye)));
-    if(animalKind>0)albedo=skinColor;
-    float diffuse=max(dot(n,lightDirection),0.0);
-    vec3 view=normalize(-relativeMetres);
-    float glint=pow(max(dot(n,normalize(view+lightDirection)),0.0),34.0)*.28;
-    color=vec4(albedo*(.05+daylight*(.38+.57*diffuse))+daylight*glint,0);
-    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
-}
-)";
-        program=compileShaderProgram(vertex,fragment);
+        program=compileShaderProgram(MarineAnimalShaders::Vertex,MarineAnimalShaders::Fragment);
         GLint linked=0;
         glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
-        auto mesh=MakeMesh();
-        vertexCount[0]=static_cast<int>(mesh.size());
-        for(unsigned i=1;i<vertexCount.size();++i){
-            const auto model=MarineAnimalGeometry::Build(i==2);
+        std::vector<Vertex> mesh;
+        for(unsigned i=0;i<BatchCount;++i){
+            const auto animal=i%KindCount;
+            const bool close=i<KindCount;
+            using namespace MarineAnimalGeometry;
+            const auto model=animal==Turtle?SeaTurtle(close):
+                animal==Fish?FishMesh(FishType::Silver,close):
+                animal>=BlueTang?FishMesh(static_cast<FishType>(animal-BlueTang+1),close):
+                Build(animal==Dolphin,close);
             vertexStart[i]=static_cast<int>(mesh.size());
             vertexCount[i]=static_cast<int>(model.size());
-            for(const auto& v:model)mesh.push_back({v.position,v.normal,v.color});
+            mesh.insert(mesh.end(),model.begin(),model.end());
         }
         glGenVertexArrays(1,&vao);
         glGenBuffers(1,&vertices);
@@ -110,6 +56,8 @@ void main(){
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(2,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,color)));
         glEnableVertexAttribArray(2);
+        glVertexAttribPointer(6,1,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,part)));
+        glEnableVertexAttribArray(6);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
         for(unsigned i=0;i<3;++i){
             glVertexAttribPointer(3+i,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(i*sizeof(glm::vec4)));
@@ -123,13 +71,14 @@ void main(){
     template<class WaterDepth>
     void Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,const glm::dvec3& relativeCameraAu,
         double surfaceRadiusMetres,const glm::vec3& toLight,double seconds,unsigned seed,
-        bool submerged,WaterDepth waterDepth){
+        bool submerged,bool earth,WaterDepth waterDepth,Wildlife::Scope sync={}){
         const auto cameraLocal=glm::transpose(rotation)*relativeCameraAu*Astronomy::metresPerAu;
         const float depth=static_cast<float>(surfaceRadiusMetres-glm::length(cameraLocal));
         if(depth>155.f || depth< -85.f)return;
         const auto up=glm::normalize(cameraLocal);
-        if(haveTime && (seconds<lastTime || seconds-lastTime>10.0))Reset();
-        stepRemainder+=haveTime?std::min(seconds-lastTime,.24):0.0;
+        if(shared!=bool(sync.view) || (!sync.view && haveTime && (seconds<lastTime || seconds-lastTime>10.0)))Reset();
+        shared=sync.view!=nullptr;
+        stepRemainder+=!shared && haveTime?std::min(seconds-lastTime,.24):0.0;
         haveTime=true;
         lastTime=seconds;
 #ifdef RENDER_ENGINE_DX12
@@ -138,41 +87,76 @@ void main(){
         constexpr bool rayAnimals=false;
 #endif
         if(submerged || rayAnimals)
-            Populate(submerged?cameraLocal:up*(surfaceRadiusMetres-5.),surfaceRadiusMetres,seed,waterDepth);
+            Populate(submerged?cameraLocal:up*(surfaceRadiusMetres-5.),surfaceRadiusMetres,seed,earth,waterDepth);
         constexpr double step=.025;
         while(stepRemainder>=step){
-            for(auto& school:schools)Advance(school,static_cast<float>(step));
+            for(auto& school:schools){
+                const auto before=school.caught;
+                Wildlife::Swim(school,static_cast<float>(step));
+                caught+=school.caught-before;
+            }
             stepRemainder-=step;
         }
         for(auto& batch:visible)batch.clear();
-        const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint){
+        // A small fish under a zoom lens needs the same detail as one at arm's length.
+        GLint viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
+        const float focalPixels=.5f*viewport[3]*glm::length(glm::vec3(
+            viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
+        const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,float life=0,float roll=0,float bend=0){
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
+            if(life>0 && (!drift.length || glm::length(relative)<glm::length(drift.offset)))
+                drift={relative,glm::vec3(rotation*glm::dvec3(heading)),scale};
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
-            if(!rayAnimals && (clip.w<=0 || std::abs(clip.x)>clip.w*1.10f || std::abs(clip.y)>clip.w*1.10f))return;
-            visible[animal].push_back({glm::vec4(relative,scale),glm::vec4(glm::vec3(rotation*glm::dvec3(heading)),0),
-                glm::vec4(0,phase,tint,0)});
+            const float size=focalPixels*scale;
+            const float margin=1.7f*size/(std::max(1,viewport[3])*float(Astronomy::metresPerAu));
+            const bool onScreen=clip.w+margin>0 && std::max(std::abs(clip.x),std::abs(clip.y))<=clip.w+margin;
+            if(!rayAnimals && !onScreen)return;
+            if(onScreen && life>0)++drifting;
+            const bool close=onScreen && size>78.f*std::max(0.f,clip.w)*float(Astronomy::metresPerAu);
+            visible[animal+(close?0:KindCount)].push_back({glm::vec4(relative,scale),glm::vec4(glm::vec3(rotation*glm::dvec3(heading)),bend),
+                glm::vec4(life,phase,tint,roll)});
         };
         if(submerged || rayAnimals){
-            for(const auto& school:schools){
+            for(auto& school:schools){
                 if(glm::length(school.origin-cameraLocal)>39)continue;
+                float residual=static_cast<float>(stepRemainder);
+                if(sync.view){
+                    Wildlife::Site site{{sync.system,sync.body,seed,school.cell},school.depth,school.maxDepth,school.tropical};
+                    const auto before=school.caught;
+                    if(!sync.view->Observe(site,seconds,school,residual))continue;
+                    if(school.caught>before)caught+=school.caught-before;
+                }
                 for(std::size_t i=0;i<school.count;++i){
-                    const auto& fish=school.fish[i];
-                    const glm::vec3 p=fish.position+fish.velocity*static_cast<float>(stepRemainder);
+                    const auto& fish=school.members[i];
+                    const glm::vec3 p=fish.position+fish.velocity*residual;
                     const auto location=school.origin+school.frame*glm::dvec3(p);
                     const double water=waterDepth(glm::vec3(glm::normalize(location)));
                     if(surfaceRadiusMetres-glm::length(location)>water-.20 || water<1)continue;
-                    queue(0,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(fish.velocity))),
-                        fish.scale,fish.phase,fish.tint);
+                    queue(fish.kind,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(fish.velocity))),
+                        fish.scale,fish.phase+residual*StrokeRate(fish),fish.tint);
+                }
+                const auto& dead=school.dead;
+                if(dead.remaining>0){
+                    const auto& fish=dead.prey;
+                    const auto location=school.origin+school.frame*glm::dvec3(dead.joint[1]+dead.velocity[1]*residual);
+                    const auto forward=FlockSteering::Direction(dead.joint[0]-dead.joint[1]);
+                    const auto side=FlockSteering::Direction(glm::cross(forward,glm::vec3(0,1,0)));
+                    const auto tail=FlockSteering::Direction(dead.joint[2]-dead.joint[1]);
+                    if(surfaceRadiusMetres-glm::length(location)<waterDepth(glm::vec3(glm::normalize(location)))-.12)
+                        queue(fish.kind,location,glm::vec3(school.frame*glm::dvec3(forward)),fish.scale,
+                            glm::dot(tail,side),fish.tint,dead.remaining,dead.roll,glm::dot(tail,glm::cross(side,forward)));
                 }
                 if(school.hasShark){
                     const auto& shark=school.shark;
-                    const auto location=school.origin+school.frame*glm::dvec3(shark.position);
+                    const auto location=school.origin+school.frame*glm::dvec3(shark.position+shark.velocity*residual);
                     const double water=waterDepth(glm::vec3(glm::normalize(location)));
                     if(surfaceRadiusMetres-glm::length(location)<water-.6 && water>3)
-                        queue(1,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(shark.velocity))),
-                            shark.scale,shark.phase,shark.tint);
+                        queue(Shark,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(shark.velocity))),
+                            shark.scale,shark.phase+residual*StrokeRate(shark),shark.tint);
                 }
             }
+            if(earth && std::abs(up.y)<.57 && depth<52.f)
+                AddTurtles(cameraLocal,surfaceRadiusMetres,seconds,seed,waterDepth,queue);
         }
         AddDolphins(cameraLocal,surfaceRadiusMetres,seconds,seed,submerged || rayAnimals,waterDepth,queue);
         if(std::all_of(visible.begin(),visible.end(),[](const auto& batch){return batch.empty();}))return;
@@ -186,18 +170,20 @@ void main(){
         glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.16f,.25f,glm::dot(worldUp,toLight)));
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
-        for(unsigned animal=0;animal<visible.size();++animal){
-            if(visible[animal].empty())continue;
+        for(unsigned i=0;i<BatchCount;++i){
+            if(visible[i].empty())continue;
+            const unsigned animal=i%KindCount;
             glUniform1i(glGetUniformLocation(program,"animalKind"),animal);
-            glBufferData(GL_ARRAY_BUFFER,visible[animal].size()*sizeof(Instance),visible[animal].data(),GL_DYNAMIC_DRAW);
+            glBufferData(GL_ARRAY_BUFFER,visible[i].size()*sizeof(Instance),visible[i].data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
-            const glm::vec3 colors[]={{.18f,.31f,.31f},{.47f,.49f,.50f},{.25f,.36f,.43f}};
+            constexpr glm::vec3 colors[KindCount]={{.18f,.31f,.31f},{.47f,.49f,.50f},{.25f,.36f,.43f},
+                {.26f,.24f,.09f},{.04f,.22f,.84f},{.98f,.26f,.065f},{.86f,.71f,.25f}};
             if(rayAnimals)NativeDX12::SetRayMaterial(
-                {animal==2?NativeDX12::RayKind::Solid:NativeDX12::RayKind::Submerged,
-                 NativeDX12::RaySpace::RelativeMetres,colors[animal],.06f},animal<2 && !submerged);
+                {animal==Dolphin?NativeDX12::RayKind::Solid:NativeDX12::RayKind::Submerged,
+                 NativeDX12::RaySpace::RelativeMetres,colors[animal],.06f},animal!=Dolphin && !submerged);
 #endif
-            glDrawArraysInstanced(GL_TRIANGLES,vertexStart[animal],vertexCount[animal],static_cast<int>(visible[animal].size()));
-            if(submerged || animal==2)lastDrawn[animal]=visible[animal].size();
+            glDrawArraysInstanced(GL_TRIANGLES,vertexStart[i],vertexCount[i],static_cast<int>(visible[i].size()));
+            if(submerged || animal==Dolphin)lastDrawn[animal]+=visible[i].size();
         }
 #ifdef RENDER_ENGINE_DX12
         if(rayAnimals)NativeDX12::SetRayMaterial({});
@@ -207,11 +193,32 @@ void main(){
         if(cull)glEnable(GL_CULL_FACE);
     }
 
-    size_t LastDrawn() const {return lastDrawn[0];}
-    size_t LastSharks() const {return lastDrawn[1];}
-    size_t LastDolphins() const {return lastDrawn[2];}
+    size_t LastDrawn() const {return lastDrawn[Fish]+LastTropicalFish();}
+    size_t LastDrifting() const {return drifting;}
+    size_t LastSharks() const {return lastDrawn[Shark];}
+    size_t LastDolphins() const {return lastDrawn[Dolphin];}
+    size_t LastSeaTurtles() const {return lastDrawn[Turtle];}
+    size_t LastTropicalFish() const {return lastDrawn[BlueTang]+lastDrawn[Clownfish]+lastDrawn[Pennant];}
+    // Camera-relative metres for framing a real, visible animal in render checks.
+    struct Sighting {glm::vec3 offset{},heading{};float length=0;};
+    Sighting NearestAnimal(Kind species) const {
+        Sighting nearest{};
+        if(species>=KindCount || !lastDrawn[species])return nearest;
+        float distance=std::numeric_limits<float>::max();
+        for(unsigned i=species;i<BatchCount;i+=KindCount){
+            for(const auto& animal:visible[i]){
+                const glm::vec3 offset(animal.centreScale);
+                if(glm::length(offset)<distance){
+                    distance=glm::length(offset);
+                    nearest={offset,glm::vec3(animal.heading),animal.centreScale.w};
+                }
+            }
+        }
+        return nearest;
+    }
     unsigned FishCaught() const {return caught;}
-    void ClearCount(){lastDrawn.fill(0);}
+    Sighting NearestDrifting() const {return drift;}
+    void ClearCount(){lastDrawn.fill(0);drifting=0;drift={};}
     void Reset(){schools.clear();haveTime=haveCell=false;stepRemainder=0;caught=0;ClearCount();}
     void Release(){
         if(program)glDeleteProgram(program);
@@ -223,26 +230,14 @@ void main(){
     }
 
 private:
-    struct Vertex {glm::vec3 position,normal,color{0};};
+    using Vertex=MarineAnimalGeometry::Vertex;
     struct Instance {glm::vec4 centreScale,heading,motion;};
-    struct swimmer {
-        glm::vec3 position{},velocity{};
-        float phase=0,scale=1,tint=0;
-    };
-    struct School {
+    struct School : Wildlife::Group {
         glm::ivec3 cell;
         glm::dvec3 origin;
         glm::dmat3 frame;
-        float depth,maxDepth,age=0,biteCooldown=0;
-        std::array<swimmer,10> fish{};
-        std::size_t count=10;
-        swimmer shark;
-        bool hasShark=false;
+        unsigned tropical=0;
     };
-    static std::uint32_t Key(unsigned seed,const glm::ivec3& cell){
-        return seed^static_cast<std::uint32_t>(cell.x)*374761393u
-            ^static_cast<std::uint32_t>(cell.y)*668265263u^static_cast<std::uint32_t>(cell.z)*2246822519u;
-    }
     static glm::dmat3 Frame(const glm::dvec3& up){
         const auto reference=std::abs(up.y)<.94?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
         const auto across=glm::normalize(glm::cross(reference,up));
@@ -250,21 +245,22 @@ private:
     }
 
     template<class WaterDepth>
-    void Populate(const glm::dvec3& camera,double surfaceRadius,unsigned seed,WaterDepth waterDepth){
+    void Populate(const glm::dvec3& camera,double surfaceRadius,unsigned seed,bool earth,WaterDepth waterDepth){
         constexpr double cellSize=14.0;
         const glm::ivec3 current(glm::floor(camera/cellSize));
         if(haveCell && current==cameraCell)return;
         haveCell=true;
         cameraCell=current;
+        if(shared)schools.clear();
         schools.erase(std::remove_if(schools.begin(),schools.end(),[&](const School& school){
             return glm::length(school.origin-camera)>54;
         }),schools.end());
         for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
-            if(schools.size()>=8)return;
+            if(schools.size()>=(shared?12u:8u))return;
             const auto cell=current+glm::ivec3(x,y,z);
-            const auto key=Key(seed,cell);
-            if(Unit(key)<.33f)continue;
-            const auto centre=(glm::dvec3(cell)+glm::dvec3(.25+.5*Unit(key+1),.25+.5*Unit(key+2),.25+.5*Unit(key+3)))*cellSize;
+            const auto key=Wildlife::Hash(seed,cell);
+            if(Wildlife::Unit(key)<(shared?.82f:.33f))continue;
+            const auto centre=(glm::dvec3(cell)+glm::dvec3(.25+.5*Wildlife::Unit(key+1),.25+.5*Wildlife::Unit(key+2),.25+.5*Wildlife::Unit(key+3)))*cellSize;
             if(glm::length(centre-camera)>36)continue;
             const double depth=surfaceRadius-glm::length(centre);
             if(depth<1.45 || depth>150)continue;
@@ -276,73 +272,49 @@ private:
             school.cell=cell;
             school.origin=centre;
             school.frame=Frame(up);
+            school.tropical=earth && std::abs(up.y)<.50 && depth<35 && (bottom<90 || Wildlife::Unit(key+27)<.20f);
             school.depth=static_cast<float>(depth);
             school.maxDepth=static_cast<float>(bottom);
-            school.hasShark=bottom>7 && depth>2.2 && Unit(key+9)<.32f
-                && std::none_of(schools.begin(),schools.end(),[](const School& s){return s.hasShark;});
-            const float direction=Unit(key+4)*glm::two_pi<float>();
-            for(unsigned i=0;i<school.count;++i){
-                const unsigned member=key+51*i;
-                school.fish[i]={{(Unit(member+6)-.5f)*5.6f,(Unit(member+7)-.5f)*1.15f,(Unit(member+8)-.5f)*5.6f},
-                    {1.4f*std::cos(direction),0,1.4f*std::sin(direction)},Unit(member+12)*6,
-                    .48f+.50f*Unit(member+15),Unit(member+17)};
+            if(!shared){
+                const bool shark=bottom>7 && depth>2.2 && Wildlife::Unit(key+9)<.32f
+                    && std::none_of(schools.begin(),schools.end(),[](const School& s){return s.hasShark;});
+                static_cast<Wildlife::Group&>(school)=Wildlife::School(key,school.depth,school.maxDepth,school.tropical!=0,shark);
             }
-            school.shark={{std::sin(direction)*9.f,0,std::cos(direction)*9.f},
-                {std::cos(direction),0,-std::sin(direction)},Unit(key+11)*6,2.7f+.65f*Unit(key+12),0};
             schools.push_back(school);
         }
     }
 
-    void Advance(School& school,float step){
-        using namespace FlockSteering;
-        school.age+=step;
-        const auto snapshot=school.fish;
-        const float low=school.depth-school.maxDepth+.65f, high=school.depth-.85f;
-        for(std::size_t i=0;i<school.count;++i){
-            const auto& previous=snapshot[i];
-            auto& fish=school.fish[i];
-            const glm::vec3 horizontal(previous.position.x,0,previous.position.z);
-            const float angle=school.age*.53f+snapshot[0].tint*glm::two_pi<float>();
-            glm::vec3 desired=glm::vec3(std::cos(angle),0,std::sin(angle))*1.65f
-                +Neighbors(snapshot.data(),school.count,i,9.f,1.45f,1.7f)-horizontal*.27f;
-            desired.y+=glm::clamp(-previous.position.y*.75f,-1.f,1.f);
-            if(school.hasShark){
-                const auto away=previous.position-school.shark.position;
-                desired+=Direction(away)*(5.1f*(1-glm::smoothstep(1.f,10.f,glm::length(away))));
-            }
-            fish.velocity=previous.velocity+Limit(desired-previous.velocity,6.4f)*step;
-            fish.velocity=Direction(fish.velocity)*glm::clamp(glm::length(fish.velocity),.65f,3.65f);
-            fish.position=previous.position+fish.velocity*step;
-            fish.position.y=glm::clamp(fish.position.y,low,high);
-            fish.phase=std::remainder(fish.phase+step*(8.f+glm::length(fish.velocity)),glm::two_pi<float>());
-        }
-        if(!school.hasShark)return;
-        auto& shark=school.shark;
-        const float angle=school.age*.28f;
-        glm::vec3 target(std::cos(angle)*11.f,0,std::sin(angle)*11.f);
-        std::size_t prey=school.count;
-        float closest=19.f;
-        school.biteCooldown=std::max(0.f,school.biteCooldown-step);
-        if(school.biteCooldown<=0)for(std::size_t i=0;i<school.count;++i){
-            const auto& fish=school.fish[i];
-            const float distance=glm::length(fish.position-shark.position);
-            if(distance>=closest)continue;
-            closest=distance;prey=i;target=fish.position+fish.velocity*.36f;
-        }
-        const float cruise=prey<school.count?4.9f:2.6f;
-        shark.velocity+=Limit(Direction(target-shark.position)*cruise-shark.velocity,7.9f)*step;
-        shark.position+=shark.velocity*step;
-        shark.position.y=glm::clamp(shark.position.y,low,std::max(low,school.depth-1.35f));
-        shark.phase=std::remainder(shark.phase+step*4.1f,glm::two_pi<float>());
-        if(prey<school.count && glm::length(shark.position+Direction(shark.velocity)*1.05f-school.fish[prey].position)<.80f){
-            school.fish[prey]=school.fish[--school.count];
-            school.biteCooldown=3.4f;
-            ++caught;
+    template<class WaterDepth,class Queue>
+    static void AddTurtles(const glm::dvec3& camera,double surfaceRadius,double seconds,unsigned seed,
+        WaterDepth waterDepth,Queue queue){
+        // Anchor each grazing circuit to a fixed patch of ocean, independent of camera motion.
+        constexpr double spacing=24;
+        const auto surface=glm::normalize(camera)*surfaceRadius;
+        const glm::ivec3 current(glm::floor(surface/spacing));
+        for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
+            const auto cell=current+glm::ivec3(x,y,z);
+            const auto sample=(glm::dvec3(cell)+glm::dvec3(.5))*spacing;
+            if(std::abs(glm::length(sample)-surfaceRadius)>spacing*.5 || glm::length(sample-surface)>44.)continue;
+            const unsigned key=Wildlife::Hash(seed+3877,cell);
+            const auto up=glm::normalize(sample);
+            const double bottom=waterDepth(glm::vec3(up));
+            if(bottom<3.5 || (bottom>95 && Wildlife::Unit(key+1)>.10f))continue;
+            const auto frame=Frame(up);
+            const double a=std::remainder(seconds*.095+Wildlife::Unit(key+2)*glm::two_pi<double>(),glm::two_pi<double>());
+            const double radius=6.+3.*Wildlife::Unit(key+3);
+            const auto direction=glm::normalize(up*surfaceRadius+frame*glm::dvec3(radius*std::cos(a),0,radius*.68*std::sin(a)));
+            const double mean=1.8+Wildlife::Unit(key+4)*std::min(bottom-3.4,10.);
+            const double depth=mean+.69*std::sin(2*a);
+            const auto location=direction*(surfaceRadius-depth);
+            if(glm::length(location-camera)>35. || waterDepth(glm::vec3(direction))<depth+1.)continue;
+            const auto travel=frame*glm::dvec3(-radius*std::sin(a),-1.38*std::cos(2*a),radius*.68*std::cos(a));
+            const double phase=std::remainder(seconds*(2.1+.8*Wildlife::Unit(key+5))+6.*Wildlife::Unit(key+6),glm::two_pi<double>());
+            queue(Turtle,location,glm::vec3(glm::normalize(travel)),1.03f+.37f*Wildlife::Unit(key+7),static_cast<float>(phase),Wildlife::Unit(key+8));
         }
     }
 
     template<class WaterDepth,class Queue>
-    static void AddDolphins(const glm::dvec3& camera,double surfaceRadius,double seconds,unsigned seed,
+    void AddDolphins(const glm::dvec3& camera,double surfaceRadius,double seconds,unsigned seed,
         bool submerged,WaterDepth waterDepth,Queue queue){
         if(surfaceRadius-glm::length(camera)>47)return;
         const auto surface=glm::normalize(camera)*surfaceRadius;
@@ -350,11 +322,11 @@ private:
         const glm::ivec3 current(glm::floor(surface/cellSize));
         int pods=0;
         for(int z=-2;z<=2;++z)for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
-            if(pods>=3)return;
+            if(!shared && pods>=3)return;
             const auto cell=current+glm::ivec3(x,y,z);
-            const auto key=Key(seed+1949,cell);
+            const auto key=Wildlife::Hash(seed+1949,cell);
             const auto sample=(glm::dvec3(cell)+glm::dvec3(.5))*cellSize;
-            if(Unit(key)<.63f || std::abs(glm::length(sample)-surfaceRadius)>cellSize*.54
+            if(Wildlife::Unit(key)<.63f || std::abs(glm::length(sample)-surfaceRadius)>cellSize*.54
                 || glm::length(sample-surface)>124)continue;
             const auto up=glm::normalize(sample);
             if(waterDepth(glm::vec3(up))<5.5 || std::abs(up.y)>.93)continue;
@@ -362,11 +334,11 @@ private:
             const auto frame=Frame(up);
             for(unsigned i=0;i<3;++i){
                 const unsigned member=key+37*i;
-                const double period=22+16*Unit(member+4), leap=1.58;
-                double cycle=std::fmod(seconds+period*Unit(member+5),period);
+                const double period=22+16*Wildlife::Unit(member+4), leap=1.58;
+                double cycle=std::fmod(seconds+period*Wildlife::Unit(member+5),period);
                 if(cycle<0)cycle+=period;
-                const double angle=std::remainder(seconds*.27+6.28*Unit(member+6),glm::two_pi<double>());
-                const double r=15+9*Unit(member+7);
+                const double angle=std::remainder(seconds*.27+6.28*Wildlife::Unit(member+6),glm::two_pi<double>());
+                const double r=15+9*Wildlife::Unit(member+7);
                 const bool breach=cycle<leap;
                 const double stage=cycle/leap, swim=(cycle-leap)/(period-leap);
                 const double height=breach?-.79+12.2*stage*(1-stage):-.79-3.7*std::sin(swim*glm::pi<double>());
@@ -376,49 +348,20 @@ private:
                 if(depth<5.4 || (!submerged && height<.05))continue;
                 const auto location=direction*(surfaceRadius+height);
                 const auto velocity=frame*glm::dvec3(-r*.27*std::sin(angle),rise,r*.27*std::cos(angle));
-                queue(2,location,glm::vec3(glm::normalize(velocity)),2.15f+.67f*Unit(member+8),
-                    static_cast<float>(std::remainder(seconds*3.7,glm::two_pi<double>())),0.f);
+                queue(Dolphin,location,glm::vec3(glm::normalize(velocity)),2.15f+.67f*Wildlife::Unit(member+8),
+                    static_cast<float>(std::remainder(seconds*3.7+Wildlife::Unit(member+9)*6.28,glm::two_pi<double>())),Wildlife::Unit(member+10));
             }
         }
     }
 
-    static float Unit(std::uint32_t value){
-        value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;
-        return static_cast<float>(value&0xffffffu)/16777216.f;
-    }
-    static std::vector<Vertex> MakeMesh(){
-        constexpr int rings=14,sides=16;
-        const auto skin=[](int ring,int side){
-            const float theta=glm::pi<float>()*ring/rings,phi=glm::two_pi<float>()*side/sides;
-            const glm::vec3 sphere(-std::cos(theta),std::sin(theta)*std::cos(phi),std::sin(theta)*std::sin(phi));
-            const float taper=.84f+.16f*sphere.x;
-            return Vertex{{.045f+sphere.x*.49f,.204f*taper*sphere.y,.104f*taper*sphere.z},
-                glm::normalize(sphere/glm::vec3(.49f,.204f*taper,.104f*taper))};
-        };
-        std::vector<Vertex> mesh;
-        for(int ring=0;ring<rings;++ring)for(int side=0;side<sides;++side){
-            const auto a=skin(ring,side),b=skin(ring+1,side),c=skin(ring+1,side+1),d=skin(ring,side+1);
-            if(ring>0)mesh.insert(mesh.end(),{a,d,b});
-            if(ring+1<rings)mesh.insert(mesh.end(),{d,c,b});
-        }
-        const auto fin=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c){
-            const auto n=glm::normalize(glm::cross(b-a,c-a));
-            mesh.insert(mesh.end(),{{a,n},{b,n},{c,n}});
-        };
-        fin({-.38f,0,0},{-.68f,.185f,0},{-.59f,0,0});
-        fin({-.38f,0,0},{-.59f,0,0},{-.68f,-.165f,0});
-        fin({.13f,.15f,0},{-.19f,.285f,0},{-.27f,.12f,0});
-        fin({-.01f,-.095f,.07f},{-.235f,-.17f,.19f},{-.17f,-.085f,.09f});
-        fin({-.01f,-.095f,-.07f},{-.17f,-.085f,-.09f},{-.235f,-.17f,-.19f});
-        return mesh;
-    }
     unsigned int program=0,vao=0,vertices=0,instances=0;
-    std::array<int,3> vertexStart{},vertexCount{};
-    std::array<size_t,3> lastDrawn{};
-    std::array<std::vector<Instance>,3> visible;
+    std::array<int,BatchCount> vertexStart{},vertexCount{};
+    std::array<size_t,KindCount> lastDrawn{};
+    std::array<std::vector<Instance>,BatchCount> visible;
     std::vector<School> schools;
     glm::ivec3 cameraCell{};
     double lastTime=0,stepRemainder=0;
-    unsigned caught=0;
-    bool haveTime=false,haveCell=false;
+    unsigned caught=0,drifting=0;
+    Sighting drift{};
+    bool haveTime=false,haveCell=false,shared=false;
 };

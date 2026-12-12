@@ -243,6 +243,7 @@ uniform sampler2D localDepth;
 uniform vec3 stellarHint;
 uniform vec2 texel;
 uniform bool hdrMode;
+uniform float stellarAir;
 vec3 gradedScene(vec2 uv,float lod){
     vec4 source=textureLod(scene,uv,lod);
     vec3 value=source.rgb;
@@ -259,16 +260,33 @@ vec3 gradedScene(vec2 uv,float lod){
         else if(max(value.r,max(value.g,value.b))>128.0)coverage=1.0;
     }
     if(coverage>0.0){
-        vec2 outward=dot(offset,offset)>1e-16?normalize(offset):vec2(1,0);
-        vec2 beyond=stellarHint.xy+outward*vec2(texel.x/texel.y,1)
-            *(stellarHint.z*1.6+texel.y*exp2(lod)*3.0);
-        vec3 sky=textureLod(scene,beyond,lod).rgb;
+        // In vacuum there is no foreground sky to reconstruct. Sampling a
+        // streamer outside the limb otherwise projects it across the disk.
+        if(stellarAir<=0. && coverage>=.999)return value*.001;
+        // Reconstruct a continuous gradient for atmospheric and filtered
+        // edge samples. A radial lookup has a singularity at the centre.
+        float span=stellarHint.z*1.35+texel.y*exp2(lod)*2.2;
+        vec2 stepUV=span*vec2(texel.x/texel.y,1);
+        vec2 t=clamp(.5+.5*offset/span,0.,1.);
+        vec3 sky=vec3(0);
+        float total=0.;
+        for(int i=0;i<4;++i){
+            vec2 corner=vec2(i&1,i>>1);
+            vec2 tap=stellarHint.xy+(corner*2.-1.)*stepUV;
+            if(any(lessThan(tap,vec2(0))) || any(greaterThan(tap,vec2(1))))continue;
+            vec2 w=mix(1.-t,t,corner);
+            vec4 sampleSky=textureLod(scene,tap,lod);
+            float weight=w.x*w.y*(1.-clamp(sampleSky.a,0.,1.));
+            sky+=sampleSky.rgb*weight;
+            total+=weight;
+        }
+        sky/=max(total,.0001);
         // The foreground atmosphere is still present across the photosphere.
         // Preserve the local sky and compress only the stellar excess. A
         // bounded shoulder keeps a dust-attenuated Sun brighter than its sky.
         vec3 base=min(sky,value);
         vec3 excess=value-base;
-        float air=smoothstep(.015,.16,dot(base,vec3(.2126,.7152,.0722)));
+        float air=stellarAir*smoothstep(.015,.16,dot(base,vec3(.2126,.7152,.0722)));
         vec3 disk=base+excess*.001+air*excess/(1.0+excess*.42)*.999;
         value=mix(value*.001+sky*(1.0-coverage)*.999,disk,air);
     }
@@ -928,7 +946,7 @@ void CameraOptics::PrepareHdrDisk() const {
 }
 
 void CameraOptics::PrepareBloom(unsigned source,bool hdrMode) const {
-    if(bloomInput==source && bloomHdr==hdrMode && (!hdrMode || bloomStellarHint==stellarHint))return;
+    if(bloomInput==source && bloomHdr==hdrMode && (!hdrMode || (bloomStellarHint==stellarHint && bloomAir==stellarAir)))return;
     const glm::ivec2 extent=(resolvedExtent+3)/4;
     glActiveTexture(GL_TEXTURE0);
     if(extent!=bloomExtent){
@@ -949,6 +967,8 @@ void CameraOptics::PrepareBloom(unsigned source,bool hdrMode) const {
     glUniform1i(glGetUniformLocation(bloomProgram,"scene"),0);
     glUniform1i(glGetUniformLocation(bloomProgram,"localDepth"),3);
     glUniform1i(glGetUniformLocation(bloomProgram,"hdrMode"),hdrMode);
+    glUniform1f(glGetUniformLocation(bloomProgram,"stellarAir"),stellarAir);
+    bloomAir=stellarAir;
     glUniform3fv(glGetUniformLocation(bloomProgram,"stellarHint"),1,glm::value_ptr(stellarHint));
     glUniform2f(glGetUniformLocation(bloomProgram,"texel"),1.f/resolvedExtent.x,1.f/resolvedExtent.y);
     glDrawArrays(GL_TRIANGLES,0,3);
@@ -1051,6 +1071,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glUseProgram(program);
     const auto gradeHint=instrument?glm::vec3(-1,-1,0):stellarHint;
     glUniform3fv(glGetUniformLocation(program,"stellarHint"),1,glm::value_ptr(gradeHint));
+    glUniform1f(glGetUniformLocation(program,"stellarAir"),stellarAir);
     glUniform1i(glGetUniformLocation(program, "scene"), 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, flareTexture);

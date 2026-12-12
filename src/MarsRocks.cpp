@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "MarsRocks.h"
+#include "Astronaut.h"
 #include "PlanetTerrain.h"
 #include "Atmosphere.h"
 #include <string>
@@ -204,7 +205,7 @@ float MarsRocks::ContactHeight(glm::dvec3 direction,double radius) const {
 }
 
 void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm::dvec3& camera,
-                       double radius,const glm::vec3& front,const glm::vec3& light){
+                       double radius,const glm::vec3& front,const glm::vec3& light,const Astronaut* player){
     if(std::abs(glm::length(camera)-radius)>26000)return;
     const auto up=glm::normalize(camera);
     if(std::abs(glm::length(camera)-radius-PlanetTerrain::MarsElevationMetres(up))>64)return;
@@ -221,6 +222,7 @@ void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm:
         float size=rock.size*(1-glm::smoothstep(.8f*limit,limit,distance));
         float along=glm::dot(delta,front);
         if(size<.002f || along<-size*1.5f)continue;
+        if(player && player->ShipFootprint(delta,size))continue;
         auto v=rock.variation;
         batches[rock.kind].push_back({glm::vec4(delta,size),v});
         float score=size*along/glm::max(.1f,distance*distance);

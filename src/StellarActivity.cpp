@@ -180,9 +180,14 @@ out vec3 relativePosition;
 void main(){
  vec2 corners[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
  vec2 p=corners[gl_VertexID];uv=p*.5+.5;
- vec3 right=normalize(vec3(viewProjection[0][0],viewProjection[1][0],viewProjection[2][0]));
- vec3 up=normalize(vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
- relativePosition=center+(right*p.x+up*p.y)*radius*5.12;
+ // Put the plane normal to the sightline, including off-axis stars. The
+ // projected tangent radius is d*tan(asin(R/d)), not the physical radius.
+ vec3 axis=normalize(center);
+ vec3 up=vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]);
+ vec3 right=normalize(cross(axis,up));
+ up=cross(right,axis);
+ float apparent=radius*inversesqrt(max(.0001,1.-radius*radius/dot(center,center)));
+ relativePosition=center+(right*p.x+up*p.y)*apparent*5.12;
  gl_Position=viewProjection*vec4(relativePosition,1);
 })";
   const auto coronaFragment=std::string("#version 330 core\nconst float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n")
@@ -195,10 +200,21 @@ void main(){
  float angle=seed*2.39996323,c=cos(angle),s=sin(angle);
  vec2 q=mat2(c,-s,s,c)*p;
  float r=length(p)*5.12;
- if(r<1.005 || r>4.9)discard;
- vec4 image=texture(stellarCorona,q*.5+.5);
+ if(r<.96 || r>4.9)discard;
+ // Anchor the same inner emission to the limb. Compress cool, patchy
+ // streamers and stretch the hotter, more polar plumes independently.
+ float cool=1.-smoothstep(3200.,5400.,temperature);
+ float hot=smoothstep(6500.,14000.,temperature);
+ vec2 dir=q/length(q);
+ float sector=dir.x*dir.x-dir.y*dir.y;
+ float scale=1.+cool*(.42+.22*sector)+hot*(.36*sector-.08);
+ float texRadius=1.065+max(0.,r-1.)*scale;
+ vec4 image=texture(stellarCorona,dir*(min(4.99,texRadius)/10.24)+.5);
  float emission=dot(image.rgb,vec3(.2126,.7152,.0722))*image.a;
- emission*=smoothstep(1.005,1.10,r)*(1.0-smoothstep(3.8,4.9,r));
+ float lobes=sector*sector*2.-1.;
+ emission*=1.+cool*(.24*lobes-.12)-hot*.20*sector;
+ emission=max(emission,.65*exp(-9.*max(0.,r-1.)));
+ emission*=1.-smoothstep(3.8,4.9,max(r,texRadius));
  if(emission<.0005)discard;
  vec3 tint=blackbody(temperature);tint/=max(max(tint.r,tint.g),max(tint.b,.0001));
  if(warmColor)tint=mix(tint,vec3(1.0,.78,.46),smoothstep(3800.0,5000.0,temperature)*(1.0-smoothstep(6500.0,8500.0,temperature)));
@@ -227,7 +243,8 @@ void StellarActivity::BindCorona(unsigned target,int unit) const{
 }
 
 void StellarActivity::RenderCorona(const glm::mat4& vp,const glm::mat4& model,float temperature,int seed) const{
-  if(!coronaProgram || !coronaTexture)return;
+  if(!coronaEnabled || !coronaProgram || !coronaTexture || !Resolved(vp,model) ||
+      glm::length(glm::vec3(model[3]))<=glm::length(glm::vec3(model[0])))return;
   GLint oldProgram,oldVao,active,texture,src,dst,srcA,dstA;GLboolean mask;
   glGetIntegerv(GL_CURRENT_PROGRAM,&oldProgram);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&oldVao);
   glGetIntegerv(GL_ACTIVE_TEXTURE,&active);glActiveTexture(GL_TEXTURE0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
@@ -266,11 +283,7 @@ void StellarActivity::BindSurface(unsigned int target, int seed,
   BindTime(target, seed, seconds);
 }
 
-void StellarActivity::Render(const glm::mat4 &vp, const glm::mat4 &model,
-                             float temperature, int seed,
-                             double seconds) const {
-  if (!program)
-    return;
+bool StellarActivity::Resolved(const glm::mat4 &vp,const glm::mat4 &model) const {
   const float radius = glm::length(glm::vec3(model[0]));
   const auto center = glm::vec3(model[3]);
   GLint viewport[4];
@@ -280,12 +293,15 @@ void StellarActivity::Render(const glm::mat4 &vp, const glm::mat4 &model,
   if (radius * projectionScale * viewport[3] /
           glm::max(glm::length(center), radius) <
       8)
-    return;
+    return false;
   const auto clip = vp * glm::vec4(center, 1);
-  if (clip.w < -radius * 1.7f)
-    return;
-  if(coronaEnabled)RenderCorona(vp,model,temperature,seed);
-  if(!enabled)return;
+  return clip.w >= -radius * 1.7f;
+}
+
+void StellarActivity::Render(const glm::mat4 &vp, const glm::mat4 &model,
+                             float temperature, int seed,
+                             double seconds) const {
+  if(!enabled || !program || !Resolved(vp,model))return;
   GLint oldProgram, oldVao, srcRgb, dstRgb, srcAlpha, dstAlpha;
   GLboolean depthMask;
   const bool blend = glIsEnabled(GL_BLEND) != 0,

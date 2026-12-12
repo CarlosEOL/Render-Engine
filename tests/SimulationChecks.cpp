@@ -1,7 +1,10 @@
 #include "Astronomy.h"
+#include "ExplorerFlight.h"
+#include "ExplorerCabin.h"
 #include "CameraMotion.h"
 #include "QuantumStates.h"
 #include "StarSystem.h"
+#include "SystemFlight.h"
 #include "UniverseCatalog.h"
 #include "PlanetTerrain.h"
 #include "InterstellarWorlds.h"
@@ -38,6 +41,163 @@ void Require(bool result, const char *message)
     if (!result)
         throw std::runtime_error(message);
 }
+void CheckExplorerFlight(){
+    ExplorerCabin cabin;
+    cabin.walking=true;
+    auto march=[&](float goal,float direction){
+        for(int i=0;i<1000 && (goal-cabin.feet.y)*direction>0;++i){
+            auto before=cabin.Eye();
+            cabin.Walk(1.f/60,{0,direction},{0,1},false,9.81f,[](glm::vec2){return -2.25f;});
+            if(i>0)Require(glm::distance(before,cabin.Eye())<.09f,"Continuous boarding");
+        }
+    };
+    Require(!cabin.CanStand({0,-4.85f}) && !cabin.ToggleDoor(false),"Hatch interlock");
+    Require(cabin.ToggleDoor(true),"Hatch opens");
+    cabin.Animate(2);
+    march(-7,1);
+    Require(cabin.OnRamp() && !cabin.ToggleDoor(true),"Ramp interlock");
+    march(1.8f,1);
+    Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
+    march(-3.65f,-1);
+    Require(cabin.ToggleDoor(true),"Hatch closes inside");
+    cabin.Animate(2);
+    march(-12,-1);
+    Require(cabin.Inside() && cabin.ToggleDoor(true),"Closed hatch blocks exit");
+    cabin.Animate(2);
+    march(-12,-1);
+    Require(!cabin.Inside() && cabin.feet.y<=-12,"Walk back onto terrain");
+    constexpr double earth=6371000;
+    auto sea=[](glm::dvec3){return 6371000.;};
+    ExplorerFlight ship;
+    Require(ship.Spawn(2,1,1,1,{0,earth,0},earth) && ship.grounded,"Ship launch pad");
+    Require(!ship.Spawn(3,.5,.1,.006,{0,earth,0},earth) && ship.body==2,"Duplicate ship");
+    Require(std::abs(ship.EscapeSpeed()-11186)<10,"Earth escape speed");
+    auto escape=ship;
+    auto manual=ship;
+    auto fly=[&](int frames,bool thrust,bool brake,bool boost){
+        for(int i=0;i<frames;++i){
+            manual.Controls(1./60,{0,0,1},thrust,brake,boost,0);
+            manual.Advance(1./60,{},sea);
+        }
+    };
+    fly(150,true,false,false);
+    Require(!manual.grounded && manual.Altitude()>12,"Powered takeoff");
+    double initialSpeed=manual.Speed();
+    fly(90,true,false,true);
+    Require(manual.Speed()>initialSpeed+75,"Boost");
+    fly(1000,false,true,false);
+    Require(manual.Speed()<.1 && manual.Altitude()>12,"Brake and hover");
+    manual.Toggle(ExplorerFlight::Assist::Landing,{});
+    fly(900,false,false,false);
+    Require(manual.grounded && manual.Speed()==0,"Assisted landing");
+    auto drift=manual;
+    drift.ToggleInertial();
+    drift.density=0;
+    drift.Advance(2,{0,1,0},sea);
+    drift.Advance(1,{1,0,0},sea);
+    auto lateral=drift.velocity.x;
+    auto remaining=drift.fuel;
+    drift.Advance(1,{},sea);
+    Require(drift.inertial && lateral>60 && std::abs(drift.velocity.x-lateral)<.01 &&
+        drift.fuel==remaining,"Independent lateral drift");
+    ship.Toggle(ExplorerFlight::Assist::Orbit,{0,0,1});
+    for(int i=0;i<900 && ship.assist!=ExplorerFlight::Assist::Manual;++i)
+        ship.Advance(1,{},sea);
+    Require(ship.assist==ExplorerFlight::Assist::Manual && !ship.grounded &&
+            std::abs(ship.Altitude()-ship.OrbitHeight())<15 && !ship.Escaping(),"Orbit insertion");
+    auto vacuum=ship;
+    vacuum.density=0;
+    auto air=ship;
+    air.Advance(10,{},sea);
+    vacuum.Advance(10,{},sea);
+    Require(air.Speed()<vacuum.Speed(),"Atmospheric drag");
+    ship.density=0;
+    double fuel=ship.fuel,initial=ship.Speed()*ship.Speed()*.5-ship.mu/glm::length(ship.position);
+    for(int i=0;i<600;++i)ship.Advance(1,{},sea);
+    double energy=ship.Speed()*ship.Speed()*.5-ship.mu/glm::length(ship.position);
+    Require(std::abs(energy/initial-1)<1e-8 && ship.fuel==fuel,"Ballistic coast");
+    for(auto* craft:{&escape,&ship}){
+        craft->Toggle(ExplorerFlight::Assist::Escape,{0,0,1});
+        for(int i=0;i<900 && craft->assist!=ExplorerFlight::Assist::Manual;++i)
+            craft->Advance(1,{},sea);
+        Require(craft->Escaping() && craft->fuel>0 && craft->fuel<ExplorerFlight::capacityKg &&
+                craft->throttle==0,"Escape and engine cutoff");
+    }
+    ship.Toggle(ExplorerFlight::Assist::Orbit,{0,1,0});
+    ship.fuel=.001;
+    ship.Advance(1,{0,1,0},sea);
+    Require(ship.fuel==0 && ship.throttle==0 && ship.assist==ExplorerFlight::Assist::Manual,"Propellant exhausted");
+    ExplorerFlight moon;
+    moon.Spawn(0,.2727,.0123,0,{0,earth*.2727+100,0},earth*.2727);
+    auto rock=[](glm::dvec3){return 6371000.*.2727;};
+    moon.Advance(1,{},rock);
+    Require(std::abs(moon.Speed()-1.62)<.02,"Moon gravity");
+    moon.Advance(12,{},rock);
+    Require(moon.grounded && moon.Speed()==0,"Landing");
+    std::cout<<"Explorer ship orbit, escape, thrust cutoff and landing passed\n";
+}
+void CheckSystemFlight(){
+    for(double range:{1.,1e8,1e15}){
+        SystemFlight trip;
+        trip.start={0,.00005,0};
+        trip.fromAnchor={1e15,0,0};
+        trip.toAnchor=trip.fromAnchor+glm::dvec3(0,range,0);
+        trip.initialFocus={0,0,0};
+        trip.offset={0,-.0001,0};
+        trip.Plan({0,0,-1},{0,1,0},.00004);
+        double previous=range;
+        for(int i=0;i<=1000;++i){
+            const double f=i/1000.;
+            const auto p=trip.Evaluate(f,i>=500,trip.initialFocus);
+            Require(p.remainingAu<=previous && p.remainingAu>=0,"Flight overshot or reversed");
+            Require(std::abs(glm::dot(p.front,p.up))<1e-5f && std::abs(glm::length(p.front)-1)<1e-5f,
+                "Flight lost its camera frame on a polar approach");
+            if(i==0)Require(p.local==trip.start,"Flight moved the camera before takeoff");
+            if(i==500){
+                const auto outgoing=trip.Evaluate(f,false,trip.initialFocus);
+                Require(glm::length((trip.fromAnchor-trip.toAnchor)+outgoing.local-p.local)<1e-14*range,
+                    "Changing systems displaced the camera");
+            }
+            if(i==1000)Require(p.local==trip.offset && p.remainingAu==0,"Lost local arrival precision");
+            previous=p.remainingAu;
+        }
+    }
+    std::cout<<"System flights: continuous departure, handoff and local arrival through 1e15 AU passed\n";
+}
+void CheckMarineModels(){
+    using namespace MarineAnimalGeometry;
+    const auto check=[](const auto& build,const char* label){
+        size_t distant=0;
+        for(bool close:{false,true}){
+            const auto mesh=build(close);
+            Require(!mesh.empty() && mesh.size()%3==0,"Incomplete marine mesh");
+            if(!close)distant=mesh.size();
+            else Require(mesh.size()>2*distant,"Marine detail tiers are indistinguishable");
+            for(size_t i=0;i<mesh.size();i+=3){
+                for(size_t j=i;j<i+3;++j){
+                    const auto& v=mesh[j];
+                    Require(glm::length(v.position)<1 && std::abs(glm::length(v.normal)-1)<.001f,
+                        "Invalid marine vertex or normal");
+                    Require(v.part==mesh[i].part && v.part>=0 && v.part<=static_cast<float>(Pectoral),
+                        "Marine triangle crosses a material boundary");
+                }
+                auto n=glm::cross(mesh[i+1].position-mesh[i].position,mesh[i+2].position-mesh[i].position);
+                Require(glm::dot(n,n)>0,"Degenerate marine triangle");
+            }
+            if(close)std::cout<<label<<" triangles: "<<mesh.size()/3<<" near, "<<distant/3<<" far\n";
+        }
+    };
+    check(SeaTurtle,"Turtle");
+    check([](bool close){return Build(true,close);},"Dolphin");
+    check([](bool close){return Build(false,close);},"Shark");
+    const auto fish=[&](FishType kind,const char* name){
+        check([kind](bool close){return FishMesh(kind,close);},name);
+    };
+    fish(FishType::Silver,"Silver fish");
+    fish(FishType::BlueTang,"Blue tang");
+    fish(FishType::Clownfish,"Clownfish");
+    fish(FishType::Pennant,"Pennant bannerfish");
+}
 void CheckSuitPhysics();
 int main()
 {
@@ -49,6 +209,9 @@ int main()
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
     try {
+    CheckExplorerFlight();
+    CheckSystemFlight();
+    CheckMarineModels();
     CheckSuitPhysics();
     Require(Astronomy::gargantuaHorizonAu>1.97 && Astronomy::gargantuaHorizonAu<1.98,"Black hole mass-to-horizon scale incorrect");
     Require(Astronomy::millerOrbitAu>Astronomy::gargantuaHorizonAu*3,"Miller model orbit is inside Schwarzschild ISCO");

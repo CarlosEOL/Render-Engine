@@ -74,7 +74,11 @@ void main(){
     float wear=.27*smoothstep(.72,1.0,leafUv.y)+.14*smoothstep(.72,1.0,edge);
     vec3 pigment=mix(leafColor,leafColor*vec3(1.18,.67,.54)+vec3(.018,.007,0),wear);
     pigment*=.94+detail*(.12*vein+.085*mottling);
-    result=vec4(pigment*light,0);
+    float rim=1.-abs(dot(normal,normalize(relativeMetres)));
+    float tip=smoothstep(.23,.98,leafUv.y);
+    vec3 transmitted=daylight*(.18+.82*tip)*(.25+.75*max(-incidence,0.))*
+        (vec3(.082,.17,.046)+vec3(.035,.13,.072)*rim*rim);
+    result=vec4(pigment*light*vec3(1.25,1.38,1.07)+transmitted,0);
 }
 )";
         program=compileShaderProgram(vertex,fragment);

@@ -1,0 +1,312 @@
+#pragma once
+
+namespace MarineAnimalShaders {
+inline constexpr char Vertex[]=R"(#version 330 core
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 skin;
+layout(location=3) in vec4 centreScale;
+layout(location=4) in vec4 heading;
+layout(location=5) in vec4 motion;
+layout(location=6) in float part;
+uniform mat4 viewProjection;
+uniform vec3 localUp;
+uniform int animalKind;
+out vec3 fishPosition,relativeMetres,surfaceNormal,modelNormal,skinColor;
+out float tint;
+flat out int bodyPart;
+mat2 rotation(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
+void main(){
+    vec3 point=position;
+    vec3 n=normal;
+    float phase=motion.y;
+    bodyPart=int(part+.5);
+    if(motion.x>0.){
+        // The dead fish is skinned to the trunk and trailing joint, with no swim cycle.
+        mat2 roll=rotation(motion.w);
+        point.yz=roll*point.yz;n.yz=roll*n.yz;
+        vec2 bend=vec2(heading.w,motion.y);
+        float tail=max(0.,-point.x);
+        point.yz+=bend*tail*smoothstep(0.,.26,tail);
+        n.x+=dot(n.yz,bend)*smoothstep(0.,.26,tail);
+    }else if(animalKind==3){
+        if(bodyPart==2 || bodyPart==3){
+            bool front=bodyPart==2;
+            float side=sign(point.z);
+            vec2 joint=vec2(-.020,(front?.123:.100)*side);
+            float span=abs(point.z-joint.y);
+            float beat=phase-span*1.58+motion.z*.38;
+            // Ease into the glide and feather the leading edge on recovery.
+            float lift=front?.72*sin(beat)-.11*cos(2.*beat):.22*sin(beat+1.4);
+            float twist=(front?.32:.12)*cos(beat)*smoothstep(.025,.32,span);
+            vec2 pivot=vec2(front?.227:-.31,joint.x);
+            point.xy=pivot+rotation(twist)*(point.xy-pivot);
+            n.xy=rotation(twist)*n.xy;
+            mat2 stroke=rotation(side*lift);
+            point.yz=joint+stroke*(point.yz-joint);
+            n.yz=stroke*n.yz;
+        }
+        mat2 pitch=rotation(.041*sin(phase-.34));
+        point.xy=pitch*point.xy;n.xy=pitch*n.xy;
+        mat2 roll=rotation(.057*sin(phase+motion.z*6.28));
+        point.yz=roll*point.yz;n.yz=roll*n.yz;
+    }else{
+        bool dolphin=animalKind==2;
+        bool large=dolphin || animalKind==1;
+        if(bodyPart==9){
+            float side=sign(point.z);
+            float fan=large?.07:.29;
+            mat2 stroke=rotation(side*fan*sin(phase+side*.45));
+            vec2 hinge=vec2(large?.16:.114,side*.066);
+            point.xz=hinge+stroke*(point.xz-hinge);
+            n.xz=stroke*n.xz;
+        }
+        // The wave travels towards the tail. Transform normals by the
+        // inverse transpose of the same local shear as the spine.
+        float u=max(0.,.19-point.x);
+        float k=large?5.8:7.4;
+        float amplitude=large?.238:.205;
+        float wave=phase+k*point.x;
+        float shift=amplitude*u*u*sin(wave);
+        float slope=amplitude*u*(k*u*cos(wave)-2.*sin(wave));
+        if(dolphin){point.y+=shift;n.x-=n.y*slope;}
+        else{point.z+=shift;n.x-=n.z*slope;}
+        if(animalKind==6 && bodyPart==5){
+            float pennant=max(0.,point.y-.28);
+            point.z+=pennant*.18*sin(wave-.9);
+            n.y-=n.z*.18*sin(wave-.9)*step(.28,point.y);
+        }
+        mat2 roll=rotation((large?.033:.067)*sin(phase+motion.z));
+        point.yz=roll*point.yz;n.yz=roll*n.yz;
+    }
+    vec3 forward=normalize(heading.xyz);
+    vec3 sideAxis=abs(dot(forward,localUp))>.995?vec3(0,1,0):localUp;
+    if(abs(dot(forward,sideAxis))>.995)sideAxis=vec3(1,0,0);
+    vec3 across=normalize(cross(forward,sideAxis));
+    mat3 swimFrame=mat3(forward,cross(across,forward),across);
+    relativeMetres=centreScale.xyz+swimFrame*(point*centreScale.w);
+    surfaceNormal=swimFrame*n;
+    modelNormal=normal;
+    fishPosition=position;
+    tint=motion.z;
+    skinColor=skin;
+    gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
+}
+)";
+inline constexpr char Fragment[]=R"(#version 330 core
+in vec3 fishPosition,relativeMetres,surfaceNormal,modelNormal,skinColor;
+in float tint;
+flat in int bodyPart;
+uniform vec3 lightDirection,localUp;
+uniform float daylight;
+uniform int animalKind;
+out vec4 color;
+float hash(vec2 p){
+    vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+}
+float noise2(vec2 uv){
+    vec2 p=floor(uv),t=fract(uv);t=t*t*(3.-2.*t);
+    return mix(mix(hash(p),hash(p+vec2(1,0)),t.x),
+               mix(hash(p+vec2(0,1)),hash(p+vec2(1)),t.x),t.y);
+}
+// Distance to the two nearest cells. The gap controls seam relief and
+// the local vector provides a separate grain direction for every plate.
+vec4 cells(vec2 uv){
+    vec2 cell=floor(uv),f=fract(uv),best=vec2(0);
+    float first=8.,next=8.;
+    for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+        vec2 p=vec2(x,y);
+        vec2 delta=f-p-.18-.64*vec2(hash(cell+p),hash(cell+p+31.43));
+        float d=dot(delta,delta);
+        if(d<first){next=first;first=d;best=delta;}
+        else next=min(next,d);
+    }
+    return vec4(best,sqrt(first),sqrt(next)-sqrt(first));
+}
+float band(float distance,float width,float aa){
+    return 1.-smoothstep(width-aa,width+aa,abs(distance));
+}
+vec3 shell(vec3 p,float footprint,out float relief){
+    vec2 uv=vec2((p.x+.065)/.395,p.z/.31);
+    uv.y/=1.+.19*uv.x;
+    float r=length(uv);
+    float aa=max(.001,footprint*2.2);
+    vec2 panel=vec2(uv.x,abs(uv.y));
+    float marble=noise2(uv*9.+tint*20.)+.48*noise2(uv*25.);
+    panel+=.013*(marble-.68);
+    // Five central scutes with four offset pairs along the ribs.
+    float span=sqrt(max(.04,1.-panel.x*panel.x));
+    float v=panel.y/span;
+    float u=2.8*panel.x+.52;
+    float rib=abs(fract(u)-.5);
+    float line=.237+.18*rib;
+    float row=v<line?u:2.48*panel.x+.065+.31*(v-.44);
+    float endDist=.5-abs(fract(row)-.5);
+    float seam=min(endDist*.39,abs(v-line)*span);
+    vec2 q=vec2((fract(row)-.5)*1.67,(v-(v<line?.0:.58))*(v<line?2.76:2.52));
+    float rim=smoothstep(.918-aa,.926+aa,r);
+    float theta=atan(uv.y,uv.x);
+    float margin=abs(fract(theta*3.81972+.5)-.5);
+    seam=mix(seam,margin*.23,rim);
+    seam=min(seam,abs(r-.922));
+    float growth=length(q)+.18*marble;
+    float rings=sin(growth*51.)*.5+.5;
+    float fibers=sin(atan(q.y,q.x)*20.+7.*marble+2.7*growth)*.5+.5;
+    float fine=1.-smoothstep(.003,.014,footprint);
+    float vein=noise2(uv*vec2(32.,21.)+marble);
+    float honey=clamp(.23*marble+.29*vein+.18*tint+fine*(.12*rings+.16*fibers),0.,1.);
+    vec3 base=mix(vec3(.047,.026,.011),vec3(.74,.46,.125),honey*honey);
+    base=mix(base,mix(base,vec3(.56,.37,.119)*(.35+.75*vein),.65),rim);
+    float groove=band(seam,.010,aa);
+    float lip=band(seam-.019,.005,aa);
+    relief=.005*lip-.008*groove+fine*(.0006*rings+.0014*vein);
+    base*=1.+.26*lip-.82*groove;
+    return mix(base,vec3(.68,.48,.18),smoothstep(.978,1.026,r));
+}
+vec3 turtle(vec3 p,float footprint,out float relief){
+    relief=0.;
+    if(bodyPart==1){
+        if(p.y<.006){
+            float s=band(p.z,.003,.004)+band(fract((p.x+.09)*6.+.9*abs(p.z))-.5,.015,.02);
+            return vec3(.71,.55,.26)*(1.-.23*s)*(.76+.27*noise2(p.xz*29.));
+        }
+        return shell(p,footprint,relief);
+    }
+    if(bodyPart<2 || bodyPart>4)return skinColor;
+    bool head=bodyPart==4;
+    vec2 uv=head?vec2(p.x,p.y-.47*abs(p.z)):vec2(p.x,abs(p.z));
+    // A constant UV density keeps the scale rows from collapsing into
+    // stripes halfway along the flipper.
+    float scale=head?35.:29.;
+    uv=uv*scale+tint*11.;
+    float grain=noise2(uv*2.85);
+    vec4 tile=cells(uv+.14*grain);
+    float aa=clamp(footprint*scale,.012,.35);
+    float gap=1.-smoothstep(.019-aa,.094+aa,tile.w);
+    float patch=noise2((uv-tile.xy)*1.3);
+    vec3 body=mix(vec3(.042,.046,.019),vec3(.40,.36,.119),.57*patch+.31*grain);
+    vec3 plate=mix(body,vec3(.84,.67,.36)*(.61+.39*grain),gap);
+    relief=.0016*(1.-gap)+.00038*grain;
+    float top=head?smoothstep(-.043,.013,p.y):smoothstep(-.42,.34,modelNormal.y);
+    return mix(vec3(.74,.62,.36),plate,top);
+}
+vec3 fish(vec3 p,float footprint,out float relief){
+    vec3 ink=vec3(.004,.008,.015),white=vec3(1.,.96,.82),gold=vec3(1.32,.79,.018);
+    float aa=max(.0016,.68*footprint);
+    vec3 pigment;
+    bool fin=bodyPart==5 || bodyPart==6 || bodyPart==9;
+    float noise=noise2(p.xy*vec2(18.,28.)+tint*17.);
+    float x=p.x+.006*(noise-.5);
+    if(animalKind==4){
+        float saddle=length((p.xy-vec2(-.052,.058))*vec2(3.39,8.74));
+        float spot=length((p.xy-vec2(-.090,.047))*vec2(8.3,17.));
+        pigment=mix(vec3(.009,.039,.66),vec3(.012,.42,1.27),.51*tint+.22+noise*.25);
+        float stripe=1.-smoothstep(.034,.042,abs(p.y+.011+.09*x));
+        float mark=(1.-smoothstep(.94,1.05,saddle))*smoothstep(.92,1.04,spot);
+        mark=max(mark,stripe*(1.-smoothstep(-.13,-.025,x)));
+        pigment=mix(pigment,ink,max(mark,smoothstep(.154,.177,p.y)));
+        float yellow=1.-smoothstep(-.266-aa,-.266+aa,x+abs(p.y)*.68);
+        if(bodyPart==9)yellow=smoothstep(.105,.126,abs(p.z));
+        if(bodyPart==6)yellow=1.-smoothstep(.10,.152,abs(p.y));
+        pigment=mix(pigment,gold,yellow);
+    }else if(animalKind==5){
+        float stripe=min(abs(x-.185+.21*p.y+.40*p.y*p.y),min(abs(x+.052-.029*cos(21.*p.y)),abs(x+.275)));
+        pigment=mix(vec3(.86,.046,.003),vec3(1.39,.33,.009),.33+.28*tint+.26*noise-.48*p.y);
+        pigment=mix(pigment,ink,max(band(stripe,.053,aa),smoothstep(.152,.177,abs(p.y))));
+        pigment=mix(pigment,white,band(stripe,.037,aa)*(1.-smoothstep(.140,.169,abs(p.y))));
+        if(bodyPart==6)pigment=mix(pigment,ink,smoothstep(.467,.495,-x+abs(p.y)*.37));
+    }else if(animalKind==6){
+        float s=x-.51*p.y+.46*p.y*p.y;
+        pigment=mix(white,ink,max(band(s-.206,.056,aa),band(s+.047,.084,aa)));
+        float yellow=(1.-smoothstep(-.22-aa,-.22+aa,s))*(1.-smoothstep(.226,.31,p.y));
+        pigment=mix(pigment,gold,yellow);
+        if(bodyPart==6 || bodyPart==9)pigment=gold;
+        if(p.y>.25)pigment=mix(pigment,white,smoothstep(.25,.338,p.y));
+    }else{
+        float back=smoothstep(-.072,.116,p.y);
+        pigment=mix(vec3(.75,.85,.85),mix(vec3(.015,.127,.19),vec3(.065,.238,.153),tint),back);
+        pigment=mix(pigment,vec3(.58,.78,.77),.83*band(p.y+.025-.046*x,.008,aa));
+        if(fin)pigment*=vec3(.41,.62,.74);
+    }
+    relief=0.;
+    if(fin){
+        vec2 root=bodyPart==6?vec2(-.29,0):bodyPart==9?vec2(.14,.01):vec2(.12,0);
+        float ray=atan(p.y-root.y,p.x-root.x)*44.;
+        float vane=.5+.5*cos(ray);
+        float detail=1.-smoothstep(.002,.009,footprint);
+        relief=.00075*vane*detail;
+        return pigment*(.88+.19*vane*detail)*(.88+.2*noise);
+    }
+    // Interlocking rows of scale arcs and a curved gill cover.
+    vec2 uv=vec2(33.*x,52.*(p.y-.14*x*x));
+    uv.x+=.5*mod(floor(uv.y),2.);
+    vec2 tile=fract(uv)-.5;
+    float arc=length(vec2(tile.x+.34,tile.y*.82));
+    float detail=(1.-smoothstep(.003,.014,footprint))*(1.-smoothstep(.131,.196,x));
+    float edge=band(arc-.54,.044,.027+footprint*9.)*detail;
+    float gill=band(x-.157-3.2*p.y*p.y,.004,aa)*(1.-smoothstep(.041,.095,abs(p.y)));
+    float mouth=band(p.y+(animalKind==6?.064:animalKind==5?0.:.013)+(.394-x)*.22,.003,aa)*smoothstep(.333,.381,x);
+    relief=.0009*edge-.0017*gill;
+    pigment*=.94+.12*noise+.15*edge-.44*gill-.63*mouth;
+    return pigment;
+}
+void main(){
+    vec3 p=fishPosition,n=normalize(surfaceNormal);
+    vec3 view=normalize(-relativeMetres);
+    if(dot(n,view)<0.)n=-n;
+    float footprint=length(fwidth(p));
+    float relief=0.;
+    bool swimmer=animalKind==1 || animalKind==2;
+    bool fishScales=animalKind==0 || animalKind>=4;
+    bool eye=bodyPart==7;
+    vec3 albedo=skinColor;
+    if(eye){
+        vec2 uv=modelNormal.xy;
+        float r=length(uv);
+        float iris=.54+.46*noise2(vec2(atan(uv.y,uv.x)*17.,r*3.));
+        vec3 rim=fishScales?vec3(.88,.405,.068):vec3(.25,.119,.036);
+        albedo=mix(vec3(.002,.003,.006),rim*iris,smoothstep(.41,.52,r)*(1.-smoothstep(.78,.94,r)));
+    }else if(bodyPart!=8){
+        if(animalKind==3)albedo=turtle(p,footprint,relief);
+        if(fishScales)albedo=fish(p,footprint,relief);
+        if(swimmer){
+            vec2 q=vec2(p.x,p.y+.65*abs(p.z));
+            float mottling=noise2(q*vec2(14.,43.)+tint*2.);
+            float pores=noise2(q*vec2(195.,360.));
+            float fine=1.-smoothstep(.001,.004,footprint);
+            float crease=band(p.y+.013+.024*p.x,.0015,max(.0005,footprint))*(1.-smoothstep(.18,.27,p.x));
+            albedo*=.89+.22*mottling+fine*(pores-.5)*.18-.20*crease;
+            relief=.00019*pores*fine-.00035*crease;
+        }
+    }
+    // Screen-space gradient of material height, in units of body length.
+    // Evaluate derivatives before the distance fade so fine scales don't shimmer.
+    vec3 dx=dFdx(relativeMetres),dy=dFdy(relativeMetres);
+    vec3 s=cross(dy,n),t=cross(n,dx);
+    float det=dot(dx,s);
+    vec3 grad=(dFdx(relief)*s+dFdy(relief)*t)*sign(det)/max(1e-12,abs(det));
+    float gain=(1.-smoothstep(.007,.026,footprint))*(fishScales?.13:.67);
+    n=normalize(n-grad*min(gain,.46/max(.001,length(grad))));
+    vec3 light=normalize(lightDirection);
+    float incidence=dot(n,light);
+    float sky=.5+.5*dot(n,localUp);
+    float cosine=max(0.,dot(n,view));
+    float grazing=pow(1.-min(1.,cosine),4.);
+    vec3 halfVec=normalize(view+light);
+    float nh=clamp(dot(n,halfVec),0.,1.);
+    float gloss=eye?2.55*pow(nh,108.)+.18*pow(nh,22.):.18*pow(nh,swimmer?57.:34.);
+    float membrane=fishScales && (bodyPart==5 || bodyPart==6 || bodyPart==9)?1.:0.;
+    float diffuse=max(0.,incidence*.85+.15)+membrane*.36*max(0.,-incidence);
+    vec3 ambient=mix(vec3(.084,.12,.126),vec3(.34,.46,.53),sky);
+    vec3 reflected=mix(vec3(.019,.076,.093),vec3(.43,.71,.92),sky);
+    float rim=eye?.56:swimmer?.19:.125;
+    vec3 lit=albedo*(ambient+diffuse*vec3(.94,.83,.73))+gloss*vec3(.91,.97,1.);
+    lit+=reflected*(rim*grazing+(eye?.073:.0)*sky);
+    if(fishScales)lit+=vec3(.070,.133,.163)*pow(1.-min(1.,cosine),1.8)*sky;
+    color=vec4(albedo*.036+daylight*lit,0);
+    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
+}
+)";
+}

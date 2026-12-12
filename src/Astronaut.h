@@ -2,6 +2,7 @@
 #include <array>
 #include <glm/glm.hpp>
 #include "SuitPhysics.h"
+#include "Multiplayer.h"
 
 class Astronaut {
 public:
@@ -15,6 +16,11 @@ public:
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu);
     void Draw(const glm::mat4& viewProjection,glm::vec3 light) const;
+    bool HasModels()const{return active || !visitors.empty() || !ships.empty();}
+    void ClearVisitors(){visitors.clear();ships.clear();}
+    void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false);
+    bool ShipFootprint(glm::vec3 delta,float radius)const;
+    void Export(Multiplayer::Pose& target)const;
     float Speed() const;
     std::array<glm::vec3,2> Soles() const;
     static void BindShadows(unsigned shader,const Astronaut* player);
@@ -24,8 +30,13 @@ public:
     double depth=0;
     int TriangleCount() const {return starts.back()/3;}
 private:
+    struct Guest {glm::mat4 transform;SuitPhysics::Pose joints;};
+    std::vector<Guest> visitors;
+    struct Ship {glm::mat4 transform;glm::vec3 radial;float throttle,hatch,rampFoot;};
+    std::vector<Ship> ships;
+    int doors=0,ramp=0,shipEnd=0;
     bool Upload();
-    unsigned vao=0,vbo=0,program=0;
+    unsigned vao=0,vbo=0,program=0,weaveMap=0;
     std::array<int,AstronautMesh::JointCount+1> starts{};
     SuitPhysics physics;
     SuitPhysics::Pose pose{};

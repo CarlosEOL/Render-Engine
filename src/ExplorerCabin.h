@@ -1,0 +1,63 @@
+#pragma once
+#include "SuitPhysics.h"
+#include <algorithm>
+#include <cmath>
+
+// Door, deck and ramp use the same metre coordinates as the hull. The
+// player's feet stay in this frame, even while the parent ship is moving.
+struct ExplorerCabin {
+    static constexpr float sill=-4.8f, deck=-1.05f, edge=-10.8f, halfDoor=.94f;
+    static constexpr float belly=2.25f, helmsman=1.85f;
+    glm::vec2 feet{0,-14};
+    SuitPhysics suit;
+    float door=0, gait=0, rampFoot=-belly;
+    bool walking=false,open=false;
+
+    bool Inside()const{return feet.y>sill && feet.y<3 && std::abs(feet.x)<1.65f;}
+    bool AtControls()const{return Inside() && feet.y>1.1f;}
+    bool AtDoor()const{return std::abs(feet.x)<2.8f && feet.y>=-15 && feet.y<-2;}
+    bool OnRamp()const{return door>0 && std::abs(feet.x)<1.26f && feet.y>edge-.38f && feet.y<sill+.28f;}
+    bool ToggleDoor(bool grounded){
+        if(!walking || !grounded || !AtDoor() || OnRamp())return false;
+        open=!open;
+        return true;
+    }
+    void Animate(float seconds){
+        door=glm::clamp(door+(open?seconds:-seconds)*.85f,0.f,1.f);
+    }
+    bool CanStand(glm::vec2 p)const{
+        float x=std::abs(p.x),z=p.y;
+        if(Inside()){
+            if(z>2.18f || x>(z>.55f?.71f:1.02f))return false;
+            if(z>sill+.32f)return true;
+        }else if(z>sill-.33f){
+            // Permit walking around the nose and wings, never through them.
+            if(z>6.9f || x>6.94f)return true;
+            if(z>5.25f-1.12f*x && x>1.86f && (x>3.48f || z>3.3f))return true;
+            if(z>sill+.32f)return false;
+        }else if(z<-5.8f)return true;
+        if(x>1.03f && x<3.42f && z>-5.8f)return false;
+        if(z<sill-.33f)return true;
+        return door>=.999f && x<halfDoor-.23f;
+    }
+    float Floor(glm::vec2 p,float ground)const{
+        if(std::abs(p.x)<1.4f && p.y>=sill && p.y<=3.1f)return deck;
+        if(door>.999f && std::abs(p.x)<1.05f && p.y>=edge && p.y<sill)
+            return glm::mix(rampFoot,deck,(p.y-edge)/(sill-edge));
+        return ground;
+    }
+    template<class Terrain>
+    void Walk(float seconds,glm::vec2 input,glm::vec2 forward,bool run,float gravity,Terrain terrain){
+        auto floor=[&](glm::vec2 delta){
+            auto p=feet+delta;
+            if(std::abs(p.x)<1.4f && p.y>=sill && p.y<=3.1f)return deck;
+            return Floor(p,terrain(p));
+        };
+        auto delta=suit.Advance(seconds,input,forward,run,gravity,0,floor);
+        if(CanStand({feet.x+delta.x,feet.y}))feet.x+=delta.x;
+        if(CanStand({feet.x,feet.y+delta.y}))feet.y+=delta.y;
+        gait=std::fmod(gait+glm::length(delta)*4.f,6.2831853f);
+    }
+    glm::vec3 Pelvis()const{return {feet.x,suit.Height(),feet.y};}
+    glm::vec3 Eye()const{return Pelvis()+glm::vec3(0,.78f,0);}
+};

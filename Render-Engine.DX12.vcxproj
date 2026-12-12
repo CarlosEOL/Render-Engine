@@ -19,7 +19,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)..\External_Lib\include;$(ProjectDir)src</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IntDir);$(ProjectDir)..\External_Lib\include;$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>RENDER_ENGINE_DX12;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">OldStyle</DebugInformationFormat>
       <DebugInformationFormat Condition="'$(Configuration)'=='Release'">ProgramDatabase</DebugInformationFormat>
@@ -56,6 +56,10 @@ if not exist "$(OutDir)assets\mars" mkdir "$(OutDir)assets\mars"
 copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(OutDir)assets\mars\viking-color.jpg" &gt;nul
 copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(OutDir)assets\mars\mola-elevation.png" &gt;nul
 copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(OutDir)assets\mars\CREDITS.md" &gt;nul
+if not exist "$(OutDir)assets\moon" mkdir "$(OutDir)assets\moon"
+copy /Y "$(ProjectDir)assets\moon\lroc.jpg" "$(OutDir)assets\moon\" &gt;nul
+copy /Y "$(ProjectDir)assets\moon\lola.png" "$(OutDir)assets\moon\" &gt;nul
+copy /Y "$(ProjectDir)assets\moon\CREDITS.md" "$(OutDir)assets\moon\" &gt;nul
 if not exist "$(OutDir)assets\mercury" mkdir "$(OutDir)assets\mercury"
 copy /Y "$(ProjectDir)assets\mercury\messenger-mosaic.jpg" "$(OutDir)assets\mercury\messenger-mosaic.jpg" &gt;nul
 copy /Y "$(ProjectDir)assets\mercury\CREDITS.md" "$(OutDir)assets\mercury\CREDITS.md" &gt;nul

@@ -1,4 +1,5 @@
 #pragma once
+#include "Wildlife.h"
 
 #include <glm/glm.hpp>
 #include <array>
@@ -25,25 +26,17 @@ public:
 
     void Render(const Habitat& habitat, const glm::dmat3& rotation,
                 const glm::dvec3& cameraFromPlanetAu, const glm::mat4& viewProjection,
-                const glm::vec3& light, double seconds, const PlanetWeather::State& weather);
+                const glm::vec3& light, double seconds, const PlanetWeather::State& weather, Wildlife::Scope sync={});
 
 private:
     enum class Species : unsigned { Gull, Swallow, Goose, Count };
     static constexpr auto speciesCount = static_cast<unsigned>(Species::Count);
-    static constexpr std::size_t maxFlocks = 8, maxFlockSize = 14;
-    struct Flight {
-        glm::vec3 position, velocity;
-        float phase, scale, bank = 0;
-    };
-    struct Flock {
+    static constexpr std::size_t maxFlocks = 8;
+    struct Flock : Wildlife::Group {
         glm::ivec3 cell;
         glm::dvec3 origin;
         glm::dmat3 frame;
         Species species;
-        std::size_t count;
-        double age = 0;
-        float course, flightHeight;
-        std::array<Flight, maxFlockSize> birds{};
     };
     struct Vertex {
         glm::vec3 position, normal, color;
@@ -56,14 +49,14 @@ private:
     static std::vector<Vertex> BuildMesh(Species species);
     static float GroundElevation(const Habitat& habitat, const glm::vec3& normal);
     void UpdateFlocks(const Habitat& habitat, const glm::dvec3& cameraLocal);
-    void Simulate(const Habitat& habitat, float step, const PlanetWeather::State& weather);
+    static Wildlife::Site Sample(const Flock&,const Habitat&,const PlanetWeather::State&,Wildlife::Scope);
 
     unsigned program = 0, vao = 0, vertices = 0, instances = 0;
     std::array<int, speciesCount> vertexStart{}, vertexCount{};
     std::array<std::vector<Instance>, speciesCount> visible;
     std::vector<Flock> flocks;
     glm::ivec3 cameraCell{};
-    bool haveCell = false, haveTime = false;
+    bool haveCell = false, haveTime = false, shared = false;
     double lastTime = 0, stepRemainder = 0;
     std::size_t visibleCount = 0;
     unsigned visibleSpecies = 0;

@@ -62,6 +62,7 @@ class StarSystem
         glm::vec3 color;
         int parent = -1;
         Palette palette = Palette::Climate;
+        bool earthMoon=false;
         bool wormhole = false;
         bool metalCore = true,magneticField = false;
         Life life = Life::None;
@@ -80,8 +81,12 @@ class StarSystem
 
     static Star DescribeStar(int id, const std::string &name);
     void Generate(int id, const std::string &name);
-    void LoadSolarSystem();
+    void LoadSolarSystem(bool includeBelt=true);
     void LoadCore(int id);
+    // CPU-only staging, followed by adoption into the live renderer.
+    void PrepareArrival(double seconds);
+    void AdoptArrival(StarSystem&& prepared);
+    void ReleaseCamera();
     void SetHost(Star updated);
     bool IsCore() const {return coreId>=0;}
     bool Initialize();
@@ -110,6 +115,9 @@ class StarSystem
     PlanetAudio::Environment LocalAudio(double seconds,const glm::vec3& listenerRight,
         const glm::vec3& listenerVelocity={}) const;
     glm::dmat3 WeatherFrame(int planet,double seconds) const {return RotationDouble(planet,seconds);}
+    double FlightSurface(int planet,glm::dvec3 direction,double seconds)const{
+        return SurfaceRadius(planet,direction,seconds,false)*Astronomy::metresPerAu;
+    }
     void SetWormholeEnabled(bool enabled){wormhole.SetEnabled(enabled);}
     void SetWormholeDiagnostic(bool enabled){wormhole.SetDiagnostic(enabled);}
     static glm::dvec3 SaturnWormholePosition(double seconds);
@@ -142,13 +150,19 @@ class StarSystem
     }
     const CameraMotion::SurfaceAnchor& LandingAnchor() const {return landing;}
     size_t VisibleFish() const {return fish.LastDrawn();}
+    size_t VisibleSeaTurtles() const {return fish.LastSeaTurtles();}
+    size_t VisibleTropicalFish() const {return fish.LastTropicalFish();}
+    auto NearestAnimal(OceanFish::Kind kind) const {return fish.NearestAnimal(kind);}
     size_t VisibleSharks() const {return fish.LastSharks();}
     size_t VisibleDolphins() const {return fish.LastDolphins();}
     unsigned FishCaught() const {return fish.FishCaught();}
+    unsigned DriftingFish() const {return static_cast<unsigned>(fish.LastDrifting());}
+    auto NearestDriftingFish() const {return fish.NearestDrifting();}
     void SetFishEnabled(bool value){fishEnabled=value;}
     void Render(float fieldOfView, float aspect, const glm::vec3 &front, const glm::vec3 &up, double seconds,
                 bool photonView, unsigned int wormholeSky = 0,
-                unsigned reflectionSky = 0, bool captureReflectionSky = false, const Astronaut* player=nullptr);
+                unsigned reflectionSky = 0, bool captureReflectionSky = false, const Astronaut* player=nullptr,
+                Wildlife::Scope sync={});
 #ifdef RENDER_ENGINE_DX12
     bool HasLocalReflectionReceivers(double seconds) const;
 #endif
@@ -234,6 +248,8 @@ class StarSystem
     unsigned earthReliefTexture=0,earthColorTexture=0;
     unsigned marsReliefTexture=0,marsColorTexture=0;
     unsigned mercuryColorTexture=0;
+    unsigned lunarColorTexture=0,lunarReliefTexture=0;
+    bool lunarMapsLoaded=false;
     bool mercuryMapLoaded=false;
     bool marsMapsLoaded=false;
     unsigned earthDetailTexture=0,cityReliefTexture=0;
@@ -249,6 +265,8 @@ class StarSystem
     double GravityFor(int planet) const;
     glm::dvec3 RelativePosition(int planet, double seconds) const;
     void InvalidateCaches();
+    void CacheAsteroids(double seconds);
+    void PrepareOrbitPaths();
     void BuildOrbitPaths();
     mutable double cachedPositionTime = std::numeric_limits<double>::quiet_NaN();
     mutable size_t positionEvaluations=0;
@@ -256,9 +274,11 @@ class StarSystem
     static constexpr int orbitParentsPerDraw=32;
     struct OrbitPathVertex {glm::vec3 high, low;float parentSlot;};
     struct OrbitPathRange {int parent, first, count;};
+    std::vector<OrbitPathVertex> pendingOrbitVertices;
     std::vector<OrbitPathRange> orbitPathRanges;
     size_t orbitPathBuilds=0;
     std::vector<glm::dvec3> cachedAsteroids;
+    bool beltDirty=true;
     size_t drawnAsteroidMarkers=0;
     double cachedAsteroidTime = std::numeric_limits<double>::quiet_NaN();
     int selected = -1;
@@ -279,6 +299,7 @@ class StarSystem
     unsigned int sphereVao = 0, sphereBuffer = 0;
     unsigned int lineVao = 0, lineBuffer = 0;
     unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
+    unsigned int beltVao=0,beltBuffer=0;
     unsigned int patchVao = 0, patchBuffer = 0;
     int sphereCount = 0, patchCount = 0;
     glm::dvec3 patchDirection = glm::dvec3(0);

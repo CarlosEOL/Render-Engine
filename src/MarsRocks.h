@@ -3,13 +3,14 @@
 #include <array>
 #include <vector>
 
+class Astronaut;
 class MarsRocks {
 public:
     bool Initialize();
     void Release();
     void Clear(){focus=-1;target={};}
     void Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm::dvec3& camera,
-                double radius,const glm::vec3& front,const glm::vec3& light);
+                double radius,const glm::vec3& front,const glm::vec3& light,const Astronaut* player=nullptr);
     int Focus() const {return focus;}
     glm::vec3 NearbyTarget() const {return target;}
     void PrepareContacts(glm::dvec3 direction,double radius);

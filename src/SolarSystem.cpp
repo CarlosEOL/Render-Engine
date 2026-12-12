@@ -8,7 +8,7 @@
 
 // Sources and accuracy boundaries are documented in docs/SIMULATION_CHANGES.md.
 // J2000 elements are held fixed; this is a Keplerian model, not a live ephemeris.
-void StarSystem::LoadSolarSystem()
+void StarSystem::LoadSolarSystem(bool includeBelt)
 {
     coreId=-1;
     InvalidateCaches();
@@ -225,9 +225,16 @@ void StarSystem::LoadSolarSystem()
         body.parent = parent;
         planets.push_back(body);
     };
-    moon("Moon", 2, 1737.4, .0123, 384400, .0549, 27.3217, 0);
-    planets.back().palette=Planet::Palette::Lunar;
-    planets.back().color={.47f,.47f,.46f};
+    moon("Moon", 2, 1737.4, .012300, 384400, .0549, 27.321661, glm::radians(134.9633964));
+    auto& luna=planets.back();
+    luna.earthMoon=true;
+    luna.orbit.inclination=glm::radians(5.145);
+    luna.orbit.ascendingNode=glm::radians(125.0445479);
+    luna.orbit.argumentOfPeriapsis=glm::radians(218.3164477)-luna.orbit.ascendingNode-luna.orbit.initialMeanAnomaly;
+    luna.tilt=glm::radians(6.68f);
+    luna.temperature=250;
+    luna.palette=Planet::Palette::Lunar;
+    luna.color={.47f,.47f,.46f};
     moon("Io", 4, 1821.6, .01495, 421700, .0041, 1.769, .3);
     moon("Europa", 4, 1560.8, .00804, 671100, .0094, 3.551, 1);
     moon("Ganymede", 4, 2634.1, .0248, 1070400, .0013, 7.155, 2);
@@ -253,7 +260,7 @@ void StarSystem::LoadSolarSystem()
     const auto rand = [&](double low, double high) {
         return std::uniform_real_distribution<double>(low, high)(random);
     };
-    for (int index = 0; index < 4096; ++index)
+    for (int index = 0; includeBelt && index < 4096; ++index)
     {
         const bool kuiper = index >= 3072;
         asteroids.push_back({rand(kuiper ? 32 : 2.1, kuiper ? 48 : 3.3), rand(.01, kuiper ? .18 : .14), rand(-.18, .18),

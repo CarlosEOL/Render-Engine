@@ -14,6 +14,9 @@ public:
   void SetWarmColor(bool value) { warmColor = value; }
   void Trigger(double seconds) { eruptionStart = seconds; }
   void BindSurface(unsigned int surfaceProgram, int seed, double seconds) const;
+  // Draw behind the opaque photosphere, before drawing prominences.
+  void RenderCorona(const glm::mat4 &vp, const glm::mat4 &model,
+                    float temperature, int seed) const;
   void Render(const glm::mat4 &vp, const glm::mat4 &model, float temperature,
               int seed, double seconds) const;
   void BindCorona(unsigned int target, int unit) const;
@@ -26,8 +29,7 @@ private:
   double eruptionStart = -std::numeric_limits<double>::infinity();
   unsigned int program = 0, vao = 0, buffer = 0;
   unsigned int coronaProgram = 0, coronaVao = 0, coronaTexture = 0;
-  void RenderCorona(const glm::mat4 &vp, const glm::mat4 &model,
-                    float temperature, int seed) const;
+  bool Resolved(const glm::mat4 &vp, const glm::mat4 &model) const;
   int vertices = 0;
   void BindTime(unsigned int target, int seed, double seconds) const;
 };

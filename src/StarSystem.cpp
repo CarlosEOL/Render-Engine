@@ -326,6 +326,7 @@ void StarSystem::SetHost(Star updated) {
     star=std::move(updated);
     ++hostRevision;
     orbitPathRanges.clear();
+    pendingOrbitVertices.clear();
     if(massChanged)
         cachedPositionTime=cachedAsteroidTime=std::numeric_limits<double>::quiet_NaN();
 }
@@ -336,6 +337,42 @@ void StarSystem::InvalidateCaches() {
     wildlifePlanet=-1;
     cachedPositionTime=cachedAsteroidTime=std::numeric_limits<double>::quiet_NaN();
     cachedPositions.clear();orbitPathRanges.clear();cachedAsteroids.clear();
+    beltDirty=true;
+    pendingOrbitVertices.clear();
+}
+
+void StarSystem::ReleaseCamera(){
+    landed=following=followingRotation=false;
+    landedPlanet=-1;
+    landingWaterDepth=0;
+    landing={};
+}
+
+void StarSystem::PrepareArrival(double seconds){
+    if(planets.empty())return;
+    Position(0,seconds); // Solves the entire planet and satellite hierarchy.
+    CacheAsteroids(seconds);
+    PrepareOrbitPaths();
+}
+
+void StarSystem::AdoptArrival(StarSystem&& prepared){
+    // Preserve renderer-owned buffers, maps, quality settings and counters.
+    // Only the catalogue and the derived CPU caches travel between threads.
+    InvalidateCaches();
+    ReleaseCamera();
+    SetHost(std::move(prepared.star));
+    solarSystem=prepared.solarSystem;
+    coreId=prepared.coreId;
+    planets=std::move(prepared.planets);
+    asteroids=std::move(prepared.asteroids);
+    cachedPositions=std::move(prepared.cachedPositions);
+    cachedPositionTime=prepared.cachedPositionTime;
+    cachedAsteroids=std::move(prepared.cachedAsteroids);
+    cachedAsteroidTime=prepared.cachedAsteroidTime;
+    orbitPathRanges=std::move(prepared.orbitPathRanges);
+    pendingOrbitVertices=std::move(prepared.pendingOrbitVertices);
+    drawnAsteroidMarkers=0;
+    selected=-1;
 }
 
 double StarSystem::DetailRadiusAu() const {
@@ -347,6 +384,13 @@ double StarSystem::DetailRadiusAu() const {
 
 double StarSystem::GravityFor(int planet) const
 {
+    // Fit the observed lunar sidereal period in the fixed-element orbit.
+    // The Earth-only two-body rate slowly drifts out of sync with lunar spin.
+    const auto& body=planets[planet];
+    if(body.earthMoon){
+        const double n=glm::two_pi<double>()/body.daySeconds,a=body.orbit.semiMajorAxis;
+        return n*n*a*a*a;
+    }
     return Astronomy::solarGravityAu * (planets[planet].parent < 0
                                             ? star.massSolar
                                             : planets[planets[planet].parent].massEarth * 5.97217e24 / 1.98847e30);
@@ -366,6 +410,17 @@ glm::mat4 StarSystem::Rotation(int planet, double seconds) const
 glm::dmat3 StarSystem::RotationDouble(int planet,double seconds) const {
     if(planet>=0 && planets[planet].wormhole)return glm::dmat3(1); // Stationary axisymmetric throat, no material surface spin.
     if(solarSystem && planet==WormholePhysics::SaturnIndex)return SaturnRings::Orientation(seconds);
+    if(planet>=0 && planets[planet].earthMoon){
+        const auto& body=planets[planet];
+        const auto& orbit=body.orbit;
+        const glm::dvec3 north(0,1,0);
+        auto frame=glm::rotate(glm::dmat4(1),orbit.ascendingNode,north);
+        frame=glm::rotate(frame,orbit.inclination-body.tilt,glm::dvec3(1,0,0));
+        // Zero longitude faces Earth at mean anomaly, allowing optical libration.
+        double phase=orbit.initialMeanAnomaly+orbit.argumentOfPeriapsis+glm::pi<double>()
+            +glm::two_pi<double>()*std::remainder(seconds/body.daySeconds,1.);
+        return glm::dmat3(glm::rotate(frame,phase,north));
+    }
     const double period=planet<0?25.38*Astronomy::secondsPerDay:planets[planet].daySeconds;
     const double tilt=planet<0?0:planets[planet].tilt;
     auto rotation=glm::rotate(glm::dmat4(1),tilt,glm::dvec3(1,0,0));
@@ -450,6 +505,8 @@ double StarSystem::SurfaceRadius(int planet, const glm::dvec3 &direction, double
         return radius;
     if(solarSystem && planet==3)
         return radius+PlanetTerrain::MarsElevationMetres(glm::dvec3(local))/Astronomy::metresPerAu;
+    if(body.earthMoon)
+        return radius+PlanetTerrain::MoonElevationMetres(local)/Astronomy::metresPerAu;
     const auto weather=waves?WeatherState(planet,seconds):PlanetWeather::State{};
     return radius * (1.0+PlanetTerrain::SurfaceElevation(
                         local, body.seed, static_cast<float>(std::remainder(seconds, glm::two_pi<double>())),
@@ -512,6 +569,7 @@ float StarSystem::LandingFloor(glm::dvec3 direction) const {
     const auto& body=planets[landedPlanet];
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
     if(solarSystem && landedPlanet==3)return marsRocks.ContactHeight(direction,radius);
+    if(body.earthMoon)return PlanetTerrain::MoonElevationMetres(direction);
     float elevation=PlanetTerrain::SurfaceElevation(glm::vec3(direction),body.seed,0,body.seaLevel,.003f,0,
         false,nullptr,body.earthPoles,0,!solarSystem);
     return float(radius*elevation-WaterDepth(landedPlanet,glm::vec3(direction),lastTime));
@@ -525,7 +583,8 @@ void StarSystem::UpdateLandingRadius(double seconds,double descentMetres)
         false,nullptr,body.earthPoles,0,!solarSystem);
     landingWaterDepth=WaterDepth(landedPlanet,direction,seconds);
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu;
-    const double ground=solarSystem && landedPlanet==3
+    const double ground=body.earthMoon?radius+PlanetTerrain::MoonElevationMetres(landing.direction)/Astronomy::metresPerAu
+        :solarSystem && landedPlanet==3
         ?radius+PlanetTerrain::MarsElevationMetres(landing.direction)/Astronomy::metresPerAu
         :radius*(1.0+elevation);
     landing.SetSurfaceRadius(ground,landingWaterDepth,descentMetres);
@@ -901,13 +960,14 @@ std::string StarSystem::Information(double seconds) const
 bool StarSystem::Initialize()
 {
     const std::string marsMaps=R"(
-uniform bool marsMapped;
+uniform bool marsMapped,lunarMapped;
 uniform sampler2D marsReliefMap,rockyPlanetPhotoMap;
 float marsHeightMetres(vec3 n){
     ivec2 size=textureSize(marsReliefMap,0);
     vec2 coordinate=earthMapUv(n)*vec2(size)-.5;
     vec2 encoded=samplePackedRelief(marsReliefMap,ivec2(floor(coordinate)),fract(coordinate),size).rg;
-    return dot(encoded,vec2(65280.0,255.0))-32768.0;
+    float sampleValue=dot(encoded,vec2(65280.0,255.0));
+    return lunarMapped?sampleValue*.5-10000.:sampleValue-32768.;
 }
 )";
     const std::string vertex = std::string("#version 330 core\n#define RENDER_EARTH_CITY\n"
@@ -1004,7 +1064,7 @@ void main() {
                     *smoothstep(0.0,3.0,-distance)*(1.0-smoothstep(18.0,40.0,-distance));
                 elevation+=heightMetres/patchRadiusMetres;
             }
-        }else if(marsMapped){
+        }else if(marsMapped || lunarMapped){
             elevation=marsHeightMetres(localPosition)/patchRadiusMetres;
         }else{
             float height=terrainHeight(localPosition);
@@ -1036,7 +1096,7 @@ void main() {
             }else rayLiquid=temperateWater(radial,surfaceWaterCoverage(radial,height));
         }
 #endif
-        displaced=marsMapped?radial*(1.0+marsHeightMetres(radial)/(bodyRadiusKm*1000.0))
+        displaced=(marsMapped || lunarMapped)?radial*(1.0+marsHeightMetres(radial)/(bodyRadiusKm*1000.0))
             :seabedRendering?radial*(1.0+seabedElevation(radial,height,bodyRadiusKm*1000.0))
             :planetSurface(radial,height,phase);
     }
@@ -1085,6 +1145,7 @@ uniform bool earthShoreDetail;
 uniform bool seabedRendering;
 uniform sampler2D earthColorMap;
 uniform bool mercuryMapped;
+uniform vec3 earthFromMoon;
 uniform int giantCloudStyle;
 uniform vec2 giantWeather;
 uniform vec3 surfPhase;
@@ -1239,16 +1300,38 @@ void main() {
 #ifdef WRITE_RAY_WATER_NORMAL
     float rayBathymetry=0.0;
 #endif
-    if (bodyKind == 1 && marsMapped) {
-        material=pow(texture(rockyPlanetPhotoMap,earthMapUv(radial)).rgb,vec3(2.2));
-        // MOLA supplies large-scale slopes even when the orbital mesh is coarse.
+    if (bodyKind == 1 && (marsMapped || lunarMapped)) {
+        vec2 uv=earthMapUv(radial);
+        vec2 dx=dFdx(uv),dy=dFdy(uv);
+        dx.x-=round(dx.x);dy.x-=round(dy.x);
+        material=pow(textureGrad(rockyPlanetPhotoMap,uv,dx,dy).rgb,vec3(2.2));
+        // MOLA and LOLA slopes at their respective native horizontal spacings.
         vec3 basis=abs(radial.y)<.98?vec3(0,1,0):vec3(1,0,0);
         vec3 east=normalize(cross(basis,radial)),north=cross(radial,east);
-        float spacing=3300.0/(bodyRadiusKm*1000.0);
-        float slopeEast=(marsHeightMetres(normalize(radial+east*spacing))-marsHeightMetres(normalize(radial-east*spacing)))/6600.0;
-        float slopeNorth=(marsHeightMetres(normalize(radial+north*spacing))-marsHeightMetres(normalize(radial-north*spacing)))/6600.0;
+        float stepM=lunarMapped?1895.:3300.;
+        float spacing=stepM/(bodyRadiusKm*1000.0);
+        float slopeEast=(marsHeightMetres(normalize(radial+east*spacing))-marsHeightMetres(normalize(radial-east*spacing)))/(2.*stepM);
+        float slopeNorth=(marsHeightMetres(normalize(radial+north*spacing))-marsHeightMetres(normalize(radial-north*spacing)))/(2.*stepM);
         normal=normalize(radial-east*slopeEast-north*slopeNorth);
         groundDetail(material,normal,patchDeltaMetres,0.0,length(relativePosition)*149597870700.0,phase);
+        if(lunarMapped){
+            // A particulate surface brightens toward opposition. Use a
+            // Lommel-Seeliger term with a small diffuse component.
+            vec3 n=normalize(mat3(model)*normal),v=normalize(-relativePosition);
+            float mu=max(0.,dot(n,v)),incidence=max(0.,dot(n,light));
+            float phaseCos=clamp(dot(v,light),-1.,1.);
+            float retro=.62+.23*max(0.,phaseCos)+.15*exp(-30.*length(v-light));
+            float day=mix(incidence,2.*incidence/max(.015,mu+incidence),.80);
+            day*=smoothstep(-.0047,.0047,dot(normalize(mat3(model)*radial),light));
+            vec3 earth=earthFromMoon-(relativePosition-model[3].xyz);
+            float earthAngle=4.25875e-5/length(earth);
+            float sunAngle=.00465047/length(starPosition-relativePosition);
+            float shadow=smoothstep(earthAngle-sunAngle,earthAngle+sunAngle,length(normalize(earth)-light));
+            float earthshine=.001*max(0.,dot(n,normalize(earth)))*max(0.,-dot(normalize(earth),light));
+            material=mix(vec3(dot(material,vec3(.213,.715,.072))),material,.17);
+            color=vec4(material*(day*retro*shadow+earthshine)*explorerShadow(relativePosition,normalize(-model[3].xyz),light),0);
+            return;
+        }
     } else if (bodyKind == 1) {
         vec4 geography=vec4(0);
         float height,depth,sampled=0.0,terrainOcean,cityCoverage=0.0,fieldElevation;
@@ -1326,6 +1409,7 @@ void main() {
             float daylight=max(0.0,dot(worldNormal,refractedLight))*smoothstep(-.04,.18,elevation);
             color=vec4(floorColor*(.07+.62*daylight*sunlight),0);return;
         }
+)"+R"(
         if(mercuryMapped){
             vec2 uv=earthMapUv(radial);
             vec2 dx=dFdx(uv),dy=dFdy(uv);
@@ -1559,16 +1643,21 @@ void main() {
     sphereCount = static_cast<int>(sphere.size());
     upload(sphereVao, sphereBuffer, sphere);
     upload(lineVao, lineBuffer, {{0, 0, 0}});
-    glGenVertexArrays(1,&orbitPathVao);
-    glGenBuffers(1,&orbitPathBuffer);
-    glBindVertexArray(orbitPathVao);
-    glBindBuffer(GL_ARRAY_BUFFER,orbitPathBuffer);
+    const auto createGuide=[](unsigned& vao,unsigned& buffer){
+    glGenVertexArrays(1,&vao);
+    glGenBuffers(1,&buffer);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER,buffer);
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),nullptr);
     glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),reinterpret_cast<void*>(offsetof(OrbitPathVertex,low)));
     glVertexAttribPointer(2,1,GL_FLOAT,GL_FALSE,sizeof(OrbitPathVertex),reinterpret_cast<void*>(offsetof(OrbitPathVertex,parentSlot)));
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
+    };
+    createGuide(orbitPathVao,orbitPathBuffer);
+    createGuide(beltVao,beltBuffer);
+    beltDirty=true;
     glGenVertexArrays(1,&patchVao);
     glGenBuffers(1,&patchBuffer);
     glBindVertexArray(patchVao);
@@ -1615,7 +1704,7 @@ void StarSystem::BindEarthMaps() const {
 
 void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front, const glm::vec3 &up, double seconds,
                         bool photonView, unsigned int wormholeSky,
-                        unsigned reflectionSky, bool captureReflectionSky,const Astronaut* player)
+                        unsigned reflectionSky, bool captureReflectionSky,const Astronaut* player,Wildlife::Scope sync)
 {
     if(!captureReflectionSky){
         vegetation.ClearCounts();
@@ -1656,6 +1745,10 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto delta = camera - Position(planet, seconds);
         const double distance = glm::length(delta);
         if (distance <= 0 || planet==descentPlanet) continue;
+        // A distant body cannot set a tighter near plane. Avoid loading maps
+        // and evaluating terrain noise for every object on every cube face.
+        const double bound=planets[planet].radiusEarth*Astronomy::earthRadiusAu*1.15+50000./Astronomy::metresPerAu;
+        if(distance-bound>=std::min(clearance,.1))continue;
         const double altitude=distance-SurfaceRadius(planet,delta/distance,seconds);
         if (altitude >= clearance) continue;
         clearance=altitude;
@@ -1711,6 +1804,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     glUniform1i(glGetUniformLocation(program, "patchDrawing"), false);
     glUniform1f(glGetUniformLocation(program, "terrainSeed"), static_cast<float>(star.id % 10000));
     glUniform1f(glGetUniformLocation(program, "temperature"), static_cast<float>(star.temperature));
+    stellarActivity.RenderCorona(vp,model,static_cast<float>(star.temperature),star.id);
     stellarActivity.BindSurface(program,star.id,seconds);
     glBindVertexArray(sphereVao);
     glDrawArrays(GL_TRIANGLES, 0, sphereCount);
@@ -1755,6 +1849,23 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             BindEarthMaps();
         }
         glUniform1i(glGetUniformLocation(program,"marsMapped"),mars && marsReliefTexture && marsColorTexture);
+        if(body.earthMoon && !lunarMapsLoaded){
+            lunarMapsLoaded=true;
+            lunarReliefTexture=PlanetTerrain::LoadMoonReliefTexture();
+            lunarColorTexture=AssetManager::LoadTexture(PlanetTerrain::MoonAssetPath("lroc.jpg").string().c_str());
+            if(lunarColorTexture){
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+            }
+            BindEarthMaps();
+        }
+        const bool lunar=body.earthMoon && lunarReliefTexture && lunarColorTexture;
+        glUniform1i(glGetUniformLocation(program,"lunarMapped"),lunar);
+        if(lunar){
+            const glm::vec3 earthOffset(Position(body.parent,seconds)-center);
+            glUniform3fv(glGetUniformLocation(program,"earthFromMoon"),1,glm::value_ptr(earthOffset));
+        }
         const bool mercury=solarSystem && planet==0;
         if(mercury && !mercuryMapLoaded){
             mercuryMapLoaded=true;
@@ -1839,6 +1950,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             const double metres=radius*Astronomy::metresPerAu;
             UpdatePatch(localDirection,metres);
             float elevation=mars?static_cast<float>(PlanetTerrain::MarsElevationMetres(patchDirection)/metres)
+                :lunar?static_cast<float>(PlanetTerrain::MoonElevationMetres(patchDirection)/metres)
                 :PlanetTerrain::SurfaceElevation(glm::vec3(patchDirection),body.seed,
                 static_cast<float>(std::remainder(seconds,glm::two_pi<double>())),body.seaLevel,.003f,static_cast<float>(2/metres),
                 false,seabed?nullptr:&weather,body.earthPoles,arcticWinter,!solarSystem);
@@ -1846,8 +1958,11 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             PlanetTerrain::ConfigureSurfacePatch(program,patchDirection,RotationDouble(planet,seconds),center-camera,metres,elevation,
                 body.earthPoles && earthReliefTexture!=0);
         }
-        if(mercury && mercuryColorTexture){
-            // Mercury and Mars share a sampler slot because each draw uses a single planet map.
+        if(lunar){
+            glActiveTexture(GL_TEXTURE0+10);glBindTexture(GL_TEXTURE_2D,lunarReliefTexture);
+            glActiveTexture(GL_TEXTURE0+11);glBindTexture(GL_TEXTURE_2D,lunarColorTexture);
+            glActiveTexture(GL_TEXTURE0);
+        }else if(mercury && mercuryColorTexture){
             glActiveTexture(GL_TEXTURE0+11);
             glBindTexture(GL_TEXTURE_2D,mercuryColorTexture);
             glActiveTexture(GL_TEXTURE0);
@@ -1888,7 +2003,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
 #endif
             glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
         }
-        if(mercury && mercuryColorTexture){
+        if(lunar || (mercury && mercuryColorTexture)){
+            glActiveTexture(GL_TEXTURE0+10);glBindTexture(GL_TEXTURE_2D,marsReliefTexture);
             glActiveTexture(GL_TEXTURE0+11);
             glBindTexture(GL_TEXTURE_2D,marsColorTexture);
             glActiveTexture(GL_TEXTURE0);
@@ -1906,18 +2022,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         glPointSize(size);
         glDrawArrays(mode, 0, static_cast<int>(vertices.size()));
     };
-    if (!captureReflectionSky && !asteroids.empty())
-    {
-        if(cachedAsteroids.size()!=asteroids.size() || !std::isfinite(cachedAsteroidTime)
-            || std::abs(seconds-cachedAsteroidTime)>=300) {
-            cachedAsteroids.clear();cachedAsteroids.reserve(asteroids.size());
-            for(const auto& orbit:asteroids) {
-                const auto p=OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::solarGravityAu*star.massSolar,seconds);
-                cachedAsteroids.push_back({p.x,p.z,-p.y});
-            }
-            cachedAsteroidTime=seconds;
-        }
-    }
+    if(!captureReflectionSky)CacheAsteroids(seconds);
     if (photonView)
     {
         std::vector<glm::vec3> packets;
@@ -1949,7 +2054,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto center=Position(3,seconds);
         const auto rotation=RotationDouble(3,seconds);
         marsRocks.Render(vp,rotation,glm::transpose(rotation)*(camera-center)*Astronomy::metresPerAu,
-            planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu,front,glm::vec3(glm::normalize(-center)));
+            planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu,front,glm::vec3(glm::normalize(-center)),player);
     }
     int livingPlanet=divePlanet;double livingClearance=std::numeric_limits<double>::max();
     if(!captureReflectionSky && (vegetationEnabled || birdsEnabled || fishEnabled) && divePlanet<0)for(int planet=0;planet<static_cast<int>(planets.size());++planet){
@@ -1958,6 +2063,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if(clearance<livingClearance){livingClearance=clearance;livingPlanet=planet;}
     }
     if(!captureReflectionSky && livingPlanet>=0 && planets[livingPlanet].HasMulticellularLife()){
+        sync.body=livingPlanet;
         if(livingPlanet!=wildlifePlanet){birds.Reset();fish.Reset();wildlifePlanet=livingPlanet;}
         const auto& body=planets[livingPlanet];
         const auto centre=Position(livingPlanet,seconds);
@@ -1977,7 +2083,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         }
         if(birdsEnabled && body.atmosphere && divePlanet<0)
             birds.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.earthPoles,!solarSystem},
-                rotation,camera-centre,vp,light,seconds,weather);
+                rotation,camera-centre,vp,light,seconds,weather,sync);
         if(fishEnabled && body.HasSurfaceLiquid() && (divePlanet>=0 || livingClearance*Astronomy::metresPerAu<7300)){
             const auto delta=camera-centre;
             const auto radial=glm::normalize(delta);
@@ -1986,8 +2092,12 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             if(divePlanet>=0)waterRadius=glm::length(delta)*Astronomy::metresPerAu+waterDepth;
             else if(WaterDepth(livingPlanet,local,seconds)>0)
                 waterRadius=SurfaceRadius(livingPlanet,radial,seconds)*Astronomy::metresPerAu;
-            fish.Render(vp,rotation,delta,waterRadius,light,seconds,body.seed,divePlanet>=0,
-                [&](const glm::vec3& direction){return WaterDepth(livingPlanet,direction,seconds);});
+            const bool earthOcean=body.earthPoles && PlanetTerrain::EarthGeography(local,false).y>.5f;
+            // Use mean sea level for a shared cell, independent of the wave under each camera.
+            if(sync.view && !body.earthPoles)waterRadius=radiusMetres*(1+body.seaLevel*.003);
+            if(sync.view && earthOcean)waterRadius=radiusMetres;
+            fish.Render(vp,rotation,delta,waterRadius,light,seconds,body.seed,divePlanet>=0,earthOcean,
+                [&](const glm::vec3& direction){return WaterDepth(livingPlanet,direction,seconds);},sync);
         }
     }
     if(solarSystem && !captureReflectionSky && planets.size()>2 && planets[2].earthPoles){
@@ -2001,7 +2111,13 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
 #endif
-    if(player && !captureReflectionSky)player->Draw(vp,glm::vec3(glm::normalize(-camera)));
+    if(player && !captureReflectionSky){
+        // Keep nearby explorers inside the frustum even in deep space, where
+        // the planetary near plane may be thousands of kilometres away.
+        const auto suitProjection=glm::perspective(glm::radians(fieldOfView),aspect,
+            float(.04/Astronomy::metresPerAu),20000.f);
+        player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)));
+    }
     for (int planet = 0; planet < static_cast<int>(planets.size()); ++planet)
     {
         if(planet==divePlanet)continue;
@@ -2062,9 +2178,23 @@ bool StarSystem::HasLocalReflectionReceivers(double seconds) const {
 }
 #endif
 
-void StarSystem::BuildOrbitPaths(){
+void StarSystem::CacheAsteroids(double seconds){
+    if(asteroids.empty() || (cachedAsteroids.size()==asteroids.size() && std::isfinite(cachedAsteroidTime)
+        && std::abs(seconds-cachedAsteroidTime)<300))return;
+    cachedAsteroids.clear();cachedAsteroids.reserve(asteroids.size());
+    beltDirty=true;
+    for(const auto& orbit:asteroids) {
+        const auto p=OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::solarGravityAu*star.massSolar,seconds);
+        cachedAsteroids.push_back({p.x,p.z,-p.y});
+    }
+    cachedAsteroidTime=seconds;
+}
+
+void StarSystem::PrepareOrbitPaths(){
     constexpr int segments=256;
-    std::vector<OrbitPathVertex> vertices;
+    auto& vertices=pendingOrbitVertices;
+    vertices.clear();
+    orbitPathRanges.clear();
     vertices.reserve(planets.size()*segments*2);
     const auto append=[&](const glm::dvec3& point,float parentSlot){
         const glm::vec3 high(point);
@@ -2087,8 +2217,13 @@ void StarSystem::BuildOrbitPaths(){
         const int count=static_cast<int>(vertices.size())-first;
         if(count)orbitPathRanges.push_back({parent,first,count});
     }
+}
+
+void StarSystem::BuildOrbitPaths(){
+    if(pendingOrbitVertices.empty())PrepareOrbitPaths();
     glBindBuffer(GL_ARRAY_BUFFER,orbitPathBuffer);
-    glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(OrbitPathVertex),vertices.data(),GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER,pendingOrbitVertices.size()*sizeof(OrbitPathVertex),pendingOrbitVertices.data(),GL_STATIC_DRAW);
+    pendingOrbitVertices.clear();
     ++orbitPathBuilds;
 }
 
@@ -2128,13 +2263,31 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
         if(!planets[planet].wormhole)markers.push_back(glm::vec3(Position(planet,seconds)-camera));
     drawLines(markers,GL_POINTS,glm::vec3(.15f,.45f,.65f),3);
     if(!cachedAsteroids.empty()){
-        std::vector<glm::vec3> points;points.reserve(cachedAsteroids.size());
-        for(const auto& p:cachedAsteroids)points.push_back(glm::vec3(p-camera));
-        drawLines(points,GL_POINTS,glm::vec3(.13f,.10f,.07f),1);
-        drawnAsteroidMarkers=points.size();
+        // The belt moves only on its orbital update. Reuse GPU positions
+        // between updates and subtract a split-precision camera in the shader.
+        glBindVertexArray(beltVao);
+        if(beltDirty){
+            std::vector<OrbitPathVertex> points;points.reserve(cachedAsteroids.size());
+            for(const auto& p:cachedAsteroids){
+                glm::vec3 high(p);
+                points.push_back({high,glm::vec3(p-glm::dvec3(high)),0});
+            }
+            glBindBuffer(GL_ARRAY_BUFFER,beltBuffer);
+            glBufferData(GL_ARRAY_BUFFER,points.size()*sizeof(OrbitPathVertex),points.data(),GL_STATIC_DRAW);
+            beltDirty=false;
+        }
+        const glm::vec3 high(-camera),low(-camera-glm::dvec3(high));
+        glUniform3fv(glGetUniformLocation(program,"orbitOriginHigh"),1,glm::value_ptr(high));
+        glUniform3fv(glGetUniformLocation(program,"orbitOriginLow"),1,glm::value_ptr(low));
+        glUniform1i(glGetUniformLocation(program,"orbitPath"),true);
+        glUniform3f(glGetUniformLocation(program,"albedo"),.13f,.10f,.07f);
+        glPointSize(1);
+        glDrawArrays(GL_POINTS,0,static_cast<int>(cachedAsteroids.size()));
+        glUniform1i(glGetUniformLocation(program,"orbitPath"),false);
+        drawnAsteroidMarkers=cachedAsteroids.size();
     }
     if(trajectories){
-        if(orbitPathRanges.empty())BuildOrbitPaths();
+        if(orbitPathRanges.empty() || !pendingOrbitVertices.empty())BuildOrbitPaths();
         glUniform1i(glGetUniformLocation(program,"orbitPath"),true);
         glUniform3f(glGetUniformLocation(program,"albedo"),.035f,.12f,.18f);
         const auto highLocation=glGetUniformLocation(program,"orbitOriginHigh");
@@ -2184,6 +2337,9 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
 void StarSystem::Release()
 {
     for(auto texture:{earthReliefTexture,earthColorTexture,earthDetailTexture,cityReliefTexture,marsReliefTexture,marsColorTexture,mercuryColorTexture})if(texture)glDeleteTextures(1,&texture);
+    if(lunarColorTexture)glDeleteTextures(1,&lunarColorTexture);
+    if(lunarReliefTexture)glDeleteTextures(1,&lunarReliefTexture);
+    lunarColorTexture=lunarReliefTexture=0;lunarMapsLoaded=false;
     mercuryColorTexture=0;mercuryMapLoaded=false;
     earthReliefTexture=earthColorTexture=earthDetailTexture=cityReliefTexture=0;
     earthMapsLoaded=marsMapsLoaded=false;
@@ -2202,14 +2358,14 @@ void StarSystem::Release()
     atmosphere.Release();
     if (program)
         glDeleteProgram(program);
-    for (auto vao : {sphereVao, lineVao, orbitPathVao, patchVao})
+    for (auto vao : {sphereVao, lineVao, orbitPathVao, beltVao, patchVao})
         if (vao)
             glDeleteVertexArrays(1, &vao);
-    for (auto buffer : {sphereBuffer, lineBuffer, orbitPathBuffer, patchBuffer})
+    for (auto buffer : {sphereBuffer, lineBuffer, orbitPathBuffer, beltBuffer, patchBuffer})
         if (buffer)
             glDeleteBuffers(1, &buffer);
     program = sphereVao = sphereBuffer = lineVao = lineBuffer = patchVao = patchBuffer = 0;
-    orbitPathVao=orbitPathBuffer=0;orbitPathRanges.clear();
+    orbitPathVao=orbitPathBuffer=beltVao=beltBuffer=0;orbitPathRanges.clear();
 }
 
 glm::dvec3 StarSystem::SaturnWormholePosition(double seconds) {

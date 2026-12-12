@@ -292,31 +292,36 @@ std::filesystem::path PlanetTerrain::MarsAssetPath(const char* filename){
     return PlanetAssetPath(std::filesystem::path("assets/mars")/filename);
 }
 
+std::filesystem::path PlanetTerrain::MoonAssetPath(const char* filename){
+    return PlanetAssetPath(std::filesystem::path("assets/moon")/filename);
+}
+
 std::filesystem::path PlanetTerrain::MercuryAssetPath(const char* filename){
     return PlanetAssetPath(std::filesystem::path("assets/mercury")/filename);
 }
 
 namespace {
-struct MarsRelief {
+struct MappedRelief {
     int width=0,height=0;
     std::unique_ptr<stbi_us,decltype(&stbi_image_free)> samples{nullptr,stbi_image_free};
 
-    MarsRelief(){
-        const auto path=PlanetTerrain::MarsAssetPath("mola-elevation.png");
+    explicit MappedRelief(const std::filesystem::path& path){
         stbi_set_flip_vertically_on_load(true);
         int channels=0;
         samples.reset(stbi_load_16(path.string().c_str(),&width,&height,&channels,1));
     }
 };
 
-const MarsRelief& MarsMap(){
-    static const MarsRelief relief;
+const MappedRelief& MarsMap(){
+    static const MappedRelief relief(PlanetTerrain::MarsAssetPath("mola-elevation.png"));
     return relief;
 }
+const MappedRelief& MoonMap(){
+    static const MappedRelief relief(PlanetTerrain::MoonAssetPath("lola.png"));
+    return relief;
 }
 
-float PlanetTerrain::MarsElevationMetres(const glm::dvec3& direction){
-    const auto& relief=MarsMap();
+float Elevation(const MappedRelief& relief,const glm::dvec3& direction,float scale,float offset){
     if(!relief.samples)return 0.f;
     const double longitude=std::atan2(-direction.z,direction.x)/glm::two_pi<double>()+.5;
     const double latitude=std::asin(glm::clamp(direction.y,-1.,1.))/glm::pi<double>()+.5;
@@ -324,7 +329,7 @@ float PlanetTerrain::MarsElevationMetres(const glm::dvec3& direction){
     const double y=glm::clamp(latitude*relief.height-.5,0.,static_cast<double>(relief.height-1));
     const int column=static_cast<int>(std::floor(x)),row=static_cast<int>(y);
     const auto sample=[&](int i,int j){
-        return static_cast<float>(relief.samples.get()[j*relief.width+(i+relief.width)%relief.width])-32768.f;
+        return relief.samples.get()[j*relief.width+(i+relief.width)%relief.width]*scale-offset;
     };
     const int nextRow=std::min(row+1,relief.height-1);
     const float u=static_cast<float>(x-column),v=static_cast<float>(y-row);
@@ -332,8 +337,7 @@ float PlanetTerrain::MarsElevationMetres(const glm::dvec3& direction){
         glm::mix(sample(column,nextRow),sample(column+1,nextRow),u),v);
 }
 
-unsigned PlanetTerrain::LoadMarsReliefTexture(){
-    const auto& relief=MarsMap();
+unsigned UploadRelief(const MappedRelief& relief){
     if(!relief.samples)return 0;
     // The two channels retain the signed metre samples across both graphics
     // backends. Decode after interpolation since the encoding is linear.
@@ -354,6 +358,12 @@ unsigned PlanetTerrain::LoadMarsReliefTexture(){
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     return texture;
 }
+
+}
+float PlanetTerrain::MarsElevationMetres(const glm::dvec3& direction){return Elevation(MarsMap(),direction,1,32768);}
+float PlanetTerrain::MoonElevationMetres(const glm::dvec3& direction){return Elevation(MoonMap(),direction,.5f,10000);}
+unsigned PlanetTerrain::LoadMarsReliefTexture(){return UploadRelief(MarsMap());}
+unsigned PlanetTerrain::LoadMoonReliefTexture(){return UploadRelief(MoonMap());}
 
 bool PlanetTerrain::HasEarthMap(){return bool(Geography().pixels);}
 

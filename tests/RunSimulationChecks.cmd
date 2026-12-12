@@ -7,7 +7,7 @@ if not exist "build\current\checks" mkdir "build\current\checks"
 cl /nologo /EHsc /std:c++20 /MDd /I src /I "..\External_Lib\include" ^
     tests\SimulationChecks.cpp tests\SuitPhysicsChecks.cpp src\SuitPhysics.cpp ^
     src\Astronaut.cpp src\AstronautMesh.cpp src\MarsRocks.cpp ^
-    src\QuantumStates.cpp src\CameraMotion.cpp src\StarSystem.cpp src\SolarSystem.cpp ^
+    src\QuantumStates.cpp src\CameraMotion.cpp src\StarSystem.cpp src\SolarSystem.cpp src\SystemFlight.cpp ^
     src\StellarActivity.cpp src\AssetManager.cpp src\UniverseCatalog.cpp src\NavigationCatalog.cpp src\MilkyWayModel.cpp ^
     src\GalacticCore.cpp src\CelestialPhenomena.cpp src\InterstellarWorlds.cpp src\KerrSpacetime.cpp src\OrbitalMechanics.cpp ^
     src\PlanetTerrain.cpp src\Atmosphere.cpp src\SaturnRings.cpp src\WormholePhysics.cpp src\KerrWormhole.cpp ^

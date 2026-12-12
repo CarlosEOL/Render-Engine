@@ -1474,7 +1474,10 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(model));
         glUniform1i(surfaceLocation, surface);
         glUniform3fv(colorLocation, 1, glm::value_ptr(color));
-        if(surface==Star) stellarActivity.BindSurface(program,seed,seconds);
+        if(surface==Star){
+            stellarActivity.RenderCorona(viewProjection,model,temperature,seed);
+            stellarActivity.BindSurface(program,seed,seconds);
+        }
         const int planet=seed-1;
         PlanetWeather::Upload(program,surface==Planet && planet==0?weather:PlanetWeather::State{});
         glUniform1i(glGetUniformLocation(program,"interstellarPlanet"),glm::clamp(planet,0,2));

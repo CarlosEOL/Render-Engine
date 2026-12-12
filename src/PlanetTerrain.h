@@ -11,6 +11,9 @@ namespace PlanetTerrain {
     const char* SurfaceDetailShaderFunctions();
     std::filesystem::path EarthAssetPath(const char* filename);
     std::filesystem::path MarsAssetPath(const char* filename);
+    std::filesystem::path MoonAssetPath(const char* filename);
+    float MoonElevationMetres(const glm::dvec3& direction);
+    unsigned LoadMoonReliefTexture();
     std::filesystem::path MercuryAssetPath(const char* filename);
     float MarsElevationMetres(const glm::dvec3& direction);
     unsigned LoadMarsReliefTexture();

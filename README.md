@@ -50,7 +50,33 @@ Distant Gargantua now uses consistent HDR disk/glow grading and native disk mete
 
 Explore Earth's mapped mountains and ocean trenches, sandy and rocky shores, wind-driven surf, and landmarks lit at night. Generated worlds have layered mountains, ridges, and foothills. Living worlds feature wind-driven vegetation. [Earth map credits](assets/earth/CREDITS.md)
 
-Gulls, swallows, and geese flock over eligible worlds. In oceans with multicellular life, fish form schools, sharks hunt them, and dolphins sometimes leap above the water. Seagrass, kelp, and seaweed grow in Earth's shallows. Land with **L** and press **Space** to advance time. **F** dives and **R** rises at the same speed as horizontal movement.
+Gulls, swallows, and geese flock over eligible worlds. In oceans with multicellular life, fish form schools, sharks hunt them, and dolphins sometimes leap above the water. In Earth's warm shallows, look for sea turtles, blue tangs, clownfish, and pennant bannerfish among the seagrass and kelp. The Bahamas are a good place to dive. Land with **L** and press **Space** to advance time. **F** dives and **R** rises at the same speed as horizontal movement.
+
+Underwater, moving sunlight casts rippled patterns across the seabed. Look toward the surface to see light shafts and drifting particles, or use **K** to light the way on deeper dives.
+
+The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbit and synchronous rotation approximate how the near side faces Earth. [Lunar data and credits](assets/moon/CREDITS.md)
+
+## Explorer ships
+
+Press **P** on level ground to spawn your ship just ahead of you. Press **E** at the rear hatch and wait for the ramp to extend. Walk up it with **WASD** and use **E** at the front console to take the controls. The hatch seals before the engines start. Press **V** to walk around during flight. On the ground you can reopen the hatch from inside and walk out. Press **P** to dismiss the ship. Near a planet or moon in space, **P** puts you directly at the controls.
+
+**Assisted flight** starts with **W** for takeoff and thrust. Toggle mouse steering with **RMB**, bank with **A / D**, hold **Shift + W** to boost and brake with **S** to hover. **R / F** add lift or descent. **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the command or apply manual thrust to cancel. Hold **Shift** during an automated manoeuvre to run flight physics at 20×. The ship uses its own flight clock even when the planetary clock is paused.
+
+**C** switches between assisted and inertial flight. In inertial flight, **W / S** thrust forward or backward, **A / D** strafe, **R / F** move along the ship's vertical axis and **Q / E** roll. Release thrust to coast while steering independently. Use **V** in either flight mode to leave the controls and walk in the cabin.
+
+The experimental drive spends propellant against local gravity and atmospheric drag. Its thrust and exhaust speed are fictional. Orbit and escape use a two-body approximation that ignores planetary spin forces and the gravity of other bodies. Escape means the ship is unbound from its parent planet or moon.
+
+## Multiplayer
+
+Use the same build on each computer. Choose **Multiplayer → Host LAN / direct IP** on one, then copy its IPv4 address on another and choose **Join IP address from clipboard**. Press **Ctrl+J** to meet the next player. Each explorer can spawn one ship. Other players see the ship, hatch and astronaut. The free camera is invisible.
+
+The host runs the clock, nearby bird flocks, fish schools and shark hunts. When a shark catches a fish, everyone watching sees the same articulated body drift away. Dolphins and turtles follow the shared clock. World edits stay local.
+
+For LAN and direct IP games, press **Enter** to open chat and **Enter** again to send. **Esc** cancels. Messages travel over TCP and can contain up to 256 bytes of UTF-8. Steam-only sessions do not provide TCP chat.
+
+Both launchers support `--host`, `--join 192.168.1.10` and `--server` for a dedicated server without a graphics window. Use the host's address in place of the example. The host uses port 27840 for both UDP and TCP. Use `--port N` on both ends to change it. Use direct IP on trusted networks because it has no account authentication or encryption. Run `--multiplayer-check` to test both hosting modes with two local clients.
+
+Steam friend invites require a build with the Steamworks SDK and a configured Steam App ID. Set the MSBuild property `SteamworksRoot` to the SDK's `sdk` directory, launch through Steam with the overlay enabled, then use `--steam-host` or the Steam host menu and invite friends. Standard builds work without Steam.
 
 ## Startup laboratories
 
@@ -106,7 +132,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
 - **V / Astronaut mode** lands on the selected solid or ocean world and follows a suited explorer in third person. You can also press **V** after landing with **L**. Use **WASD** to walk, hold **Shift** to run, press **J** to jump, and use **right mouse** to look around. Each boot plants independently on uneven ground. Local gravity affects traction, stride, airtime, and landing compression. The **wheel** changes camera distance. The astronaut wades in the shallows and swims in deeper water. Hold **F** to dive or **R** to rise. Press **V** again for the surface camera or **L** to lift off.
-- **Left-click** with the cursor released selects a planet, star, spacecraft, or black hole. Its name appears in the title. **G / Go to selection** jumps close to its current position. Free-cam remains active after arrival.
+- **Left-click** with the cursor released selects a planet, star, spacecraft, or black hole. Its name appears in the title. **G / Go to selection** flies to a star system or a planet in another system. The destination loads in the background as the camera accelerates, cruises and slows down. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. Local planet shortcuts and wormhole views retain direct positioning. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
 - **F6 / Photon view** toggles illustrative photon packets. Gold packets originate in the accretion disk, cyan packets originate at the spacecraft, and a green point marks a detector fixed at the camera position when enabled. Fly sideways to inspect the streams. Toggle off and on to reposition the detector. Packet motion pauses with playback.
 

@@ -281,13 +281,16 @@ float cloudDensity(vec3 p,vec3 layers){
         humidBank*=1.0-smoothstep(11000.0,32000.0,range);
     }
     if(deck+column+ice+localWeight+humidBank<=0.0)return 0.0;
+    // Cirrus-only rays never use the three cumulus erosion octaves.
     vec3 local=cloudCoordinates(normalize(cloudFrame*p))*radius*auToKm;
+    if(deck+column+localWeight+humidBank<=0.)
+        return .25*ice*smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
     float shape=cloudNoise(local*.23+weatherParameters.z);
     float detail=cloudNoise(local*.74);
     // Break the broad coverage map into individual banks. Use the same
     // erosion for camera and sunlight rays so holes cast matching shafts.
     float billow=.56*shape+.29*detail+.15*cloudNoise(local*2.27+17.0);
-    humidBank*=1.55*smoothstep(.46,.65,.40*billow+.35*cloudNoise(local*.58+31.0)
+    if(humidBank>0.)humidBank*=1.55*smoothstep(.46,.65,.40*billow+.35*cloudNoise(local*.58+31.0)
         +.25*cloudNoise(local*1.84+73.0));
     deck*=layers.x*smoothstep(.38,.64,billow+.38*(layers.x-.5));
     column*=smoothstep(.39,.62,billow+.42*(layers.y-.46));
@@ -353,9 +356,10 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float dept
         vec3 localLayers=mix(layers[index],layers[index+1],clamp(knot-float(index),0.0,1.0));
         float density=cloudDensity(p,localLayers);if(density<=0.0)continue;
         vec3 sun=normalize(lightPosition-planetCenter-p);
-        float shadow=cloudDensity(p+sun*(.64/auToKm),localLayers)*1.35
-            +cloudDensity(p+sun*(2.4/auToKm),localLayers)*3.4;
         float daylight=smoothstep(-.12,.10,dot(normalize(p),sun));
+        float shadow=0.;
+        if(daylight>0.)shadow=cloudDensity(p+sun*(.64/auToKm),localLayers)*1.35
+            +cloudDensity(p+sun*(2.4/auToKm),localLayers)*3.4;
         float phase=.25+.65*pow(max(dot(direction,sun),0.0),8.0);
         vec3 lighting=vec3(.12,.17,.25)*(.08+.92*daylight)
             +vec3(1.0,.96,.88)*daylight*exp(-shadow)*(.55+phase);
@@ -535,10 +539,23 @@ float underwaterCaustic(vec3 point,float blur){
     const float tileFrequency=6.28318530718/4096.0;
     vec3 phase=vec3(dot(point,vec3(658,201,477)),dot(point,vec3(-431,549,632)),
         dot(point,vec3(347,653,-546)))*tileFrequency;
-    phase+=.78*sin(phase.yzx+vec3(waveTime,-waveTime,2.0*waveTime));
-    vec3 crest=pow(max(vec3(0),1.0-abs(sin(phase))),vec3(6));
-    float network=max(crest.x,max(crest.y,crest.z));
-    return mix(network,.23,smoothstep(.08,.9,blur));
+    phase+=.84*sin(phase.yzx+vec3(waveTime,-waveTime,2.0*waveTime));
+    phase+=.41*cos(phase.zxy*2.0-waveTime);
+    // Folds in the wavefront collect light in branching, soft-edged ribbons.
+    vec3 fold=abs(sin(phase)+.46*cos(phase.zxy));
+    float seam=min(fold.x,min(fold.y,fold.z));
+    float network=.65*exp(-seam*seam*85.)+.35*exp(-seam*seam*9.);
+    return mix(network,.24,smoothstep(.12,1.0,blur));
+}
+
+// Sample broad patches of moving surface light separately from the fine
+// caustics. Integer wave counts make the 4096 m origin wrap invisible.
+float waterCanopy(vec3 p){
+    vec3 phase=vec3(dot(p,vec3(83,-67,134)),dot(p,vec3(-172,53,77)),
+        dot(p,vec3(113,167,-43)))*(6.28318530718/4096.);
+    vec3 swell=sin(phase+.61*sin(phase.yzx+vec3(0,1.5,-1.1)+waveTime)*.6);
+    float pattern=dot(swell,vec3(.46,.32,.22));
+    return .28*smoothstep(-.48,.5,pattern)+.72*smoothstep(.18,.56,pattern);
 }
 
 float marineSnow(vec3 direction,float travel,float pixelCone){
@@ -554,17 +571,18 @@ float marineSnow(vec3 direction,float travel,float pixelCone){
     for(int index=0;index<10;++index){
         ivec3 key=ivec3(mod(cell,2048.0));
         float seed=cloudCellHash(key);
-        if(seed>.49){
+        if(seed>.31){
             vec3 offset=.12+.76*vec3(cloudCellHash(key+ivec3(47,19,5)),
                 cloudCellHash(key+ivec3(11,53,17)),cloudCellHash(key+ivec3(7,31,59)));
             vec3 relative=(cell-origin+offset)*cellSize;
             float distance=dot(relative,direction);
             if(distance>.20 && distance<limit){
-                float size=mix(.004,.022,seed*seed);
+                float size=mix(.002,.012,seed*seed);
                 float footprint=max(size,pixelCone*distance*.66);
                 vec3 miss=relative-direction*distance;
                 float coverage=1.0-smoothstep(.12,1.0,dot(miss,miss)/(footprint*footprint));
-                brightness+=coverage*(size*size)/(footprint*footprint)*exp(-.14*distance)
+                float glint=.77+.23*sin(2.*waveTime+seed*53.);
+                brightness+=glint*coverage*(size*size)/(footprint*footprint)*exp(-.14*distance)
                     *smoothstep(.2,.65,distance)*(1.0-smoothstep(6.0,10.0,distance));
             }
         }
@@ -606,7 +624,7 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
     vec3 submergedSun=-refract(-light,radial,1.0/waterIor);
     vec3 localSun=cloudFrame*submergedSun;
     float sunVertical=max(.36,dot(submergedSun,radial));
-    vec3 extinction=vec3(.155,.057,.034);
+    vec3 extinction=vec3(.135,.052,.036);
     vec3 transmission=exp(-travel*extinction);
     float ambientLight=daylight*exp(-depthBelowWater*.026);
     vec3 radiance=source.rgb;
@@ -652,48 +670,70 @@ vec4 underwaterScene(vec4 source,vec3 origin,vec3 direction,float sceneZ){
             }
             float reflectedUp=dot(reflect(direction,normal),radial);
             float foam=weatherFilteredOceanFoam(point,localUp,rayDx*exitDistance,rayDy*exitDistance);
-            vec3 underside=vec3(.023,.105,.13)*daylight*mix(.36,1.0,smoothstep(-1.0,.26,reflectedUp));
+            vec3 underside=mix(vec3(.004,.032,.099),vec3(.024,.30,.33),
+                smoothstep(-1.0,.21,reflectedUp))*daylight;
             float sheen=underwaterCaustic(point,pixelCone*exitDistance);
-            underside*=1.0+(sheen-.23)*.42*surfaceRoughness;
+            underside*=1.0+(sheen-.23)*(.46+.53*surfaceRoughness);
+            underside+=sunlight*vec3(.14,.32,.26)*sheen*sheen*waterCanopy(point);
             radiance=mix(mix(sky,underside,reflected),vec3(.24,.32,.33)*daylight,.48*foam)
                 *(1.0-smoothstep(100.0,145.0,exitDistance));
         }
     }else{
         float objectDepth=max(0.0,depthBelowWater-up*sceneDistance);
-        vec3 illumination=exp(-extinction*objectDepth*.65);
+        vec3 illumination=exp(-extinction*objectDepth*.56);
         radiance*=illumination;
         if(sceneDistance<145.0 && objectDepth<95.0){
             vec3 projected=waterOriginMetres+localRay*sceneDistance+localSun*(objectDepth/sunVertical);
             float caustic=underwaterCaustic(projected,pixelCone*sceneDistance+objectDepth*.009);
-            float focus=smoothstep(.01,.22,elevation)*exp(-objectDepth*.062)*surfaceRoughness
+            float focus=smoothstep(.01,.22,elevation)*exp(-objectDepth*.041)*(.72+.28*surfaceRoughness)
                 *(1.0-smoothstep(60.0,95.0,objectDepth))*(1.0-smoothstep(100.0,145.0,sceneDistance));
-            radiance*=1.0+sunlight*(caustic-.19)*(.90*focus);
+            float pool=waterCanopy(projected);
+            vec3 sparkle=vec3(1.55,1.38,.92)*(caustic*caustic*3.6+.76*pool-.18);
+            radiance*=max(vec3(.32),1.0+sunlight*focus*sparkle);
         }
     }
     float diffuseDepth=max(0.0,depthBelowWater-up*min(travel*.45,22.0));
     float diffuseLight=daylight*exp(-diffuseDepth*.027);
-    vec3 waterLight=vec3(.00026,.0011,.0026)+vec3(.020,.102,.145)*diffuseLight*(.63+.50*smoothstep(-.55,.62,up));
+    float facing=clamp(dot(direction,submergedSun),0.,1.);
+    float shallows=exp(-diffuseDepth*.048);
+    float glow=smoothstep(-.53,.86,up+.22*facing);
+    vec3 lagoon=mix(vec3(.002,.023,.104),vec3(.005,.17,.235),shallows);
+    lagoon=mix(lagoon,vec3(.042,.48,.44),glow*shallows);
+    vec3 waterLight=vec3(.00016,.00072,.0028)+lagoon*diffuseLight*(.48+.78*glow);
     vec3 color=radiance*transmission+waterLight*(1.0-transmission);
     if(sunlight.g>.003 && depthBelowWater<105.0){
         // Integrate forward scatter along the visible segment. Projecting
         // each sample toward the refracted Sun carries wave patterns into shafts.
         float phase=.3825/pow(max(.12,1.0+.64*.64-1.28*dot(direction,submergedSun)),1.5);
-        float stepSize=min(travel,82.0)*.25;
+        float stepSize=min(travel,74.0)/7.;
         vec3 passed=exp(-extinction*stepSize*.5),stepTransmission=passed*passed;
         vec3 beam=vec3(0);
-        for(int sampleIndex=0;sampleIndex<4;++sampleIndex){
+        for(int sampleIndex=0;sampleIndex<7;++sampleIndex){
             float distance=stepSize*(float(sampleIndex)+.5);
             float depth=max(0.0,depthBelowWater-up*distance);
             vec3 projected=waterOriginMetres+localRay*distance+localSun*(depth/sunVertical);
-            float shaft=underwaterCaustic(projected,pixelCone*distance+depth*.012);
-            beam+=passed*exp(-extinction*depth/sunVertical)*(.85+.9*(shaft-.23)*surfaceRoughness);
+            float shaft=waterCanopy(projected);
+            beam+=passed*exp(-extinction*depth/sunVertical)*(.045+shaft*shaft);
             passed*=stepTransmission;
         }
-        color+=sunlight*beam*vec3(.0013,.0030,.0046)*(phase*stepSize);
+        // Fine crepuscular rays fan out from the refracted sun. Use a
+        // planet-fixed basis so they rotate with the view without sliding.
+        vec3 axis=normalize(cross(localSun,abs(localSun.y)<.95?vec3(0,1,0):vec3(1,0,0)));
+        vec2 plane=vec2(dot(localRay,axis),dot(localRay,cross(localSun,axis)));
+        float spread=length(plane);
+        vec2 fan=plane/max(.0001,spread);
+        float flicker=sin(13.*fan.x+7.*fan.y+.38*sin(waveTime));
+        float veil=sin(33.*fan.y-21.*fan.x+2.*flicker+.31*cos(waveTime));
+        float split=sin(61.*fan.x+49.*fan.y+3.*veil+.62*sin(waveTime));
+        float rays=smoothstep(-.14,.98,.63*veil+.37*split)*smoothstep(.04,.31,spread)
+            *smoothstep(-.15,.76,facing)*(.68+.32*flicker);
+        color+=sunlight*beam*vec3(.014,.022,.017)*((.47+.61*phase)*stepSize);
+        color+=sunlight*vec3(.23,.31,.19)*rays*exp(-depthBelowWater*.065)
+            *(1.-exp(-min(60.,travel)*.11))*(.48+.52*glow);
     }
     if(ambientLight>.025 && travel>.3){
         float particles=marineSnow(localRay,travel,pixelCone);
-        color+=vec3(.12,.24,.26)*particles*ambientLight;
+        color+=vec3(.48,.81,.75)*particles*ambientLight*(.55+.85*facing);
     }
     return vec4(color,0);
 }

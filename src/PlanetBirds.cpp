@@ -16,13 +16,8 @@ unsigned int compileShaderProgram(const char*, const char*);
 
 namespace {
 constexpr double cellSize = 210, viewRange = 585, fixedStep = 1.0 / 60.0;
-constexpr std::array<float, 3> speeds{13.f, 11.f, 17.f};
 constexpr std::array<float, 3> spans{1.55f, .49f, 1.86f};
 
-std::uint32_t CellKey(unsigned seed, const glm::ivec3& cell) {
-    return seed ^ std::uint32_t(cell.x) * 374761393u
-        ^ std::uint32_t(cell.y) * 668265263u ^ std::uint32_t(cell.z) * 2246822519u;
-}
 }
 
 bool PlanetBirds::Initialize() {
@@ -220,14 +215,15 @@ void PlanetBirds::UpdateFlocks(const Habitat& h, const glm::dvec3& cameraLocal) 
     if (haveCell && current==cameraCell) return;
     cameraCell=current;
     haveCell=true;
+    if(shared)flocks.clear();
     flocks.erase(std::remove_if(flocks.begin(),flocks.end(),[&](const Flock& flock){
         return glm::length(glm::normalize(flock.origin)*h.radiusMetres-surface)>viewRange+110;
     }),flocks.end());
     for (int z=-3; z<=3; ++z) for (int y=-3; y<=3; ++y) for (int x=-3; x<=3; ++x) {
-        if(flocks.size()>=maxFlocks) return;
+        if(flocks.size()>=(shared?12:maxFlocks)) return;
         const auto cell=current+glm::ivec3(x,y,z);
-        const auto key=CellKey(h.seed,cell);
-        if(PlanetWeather::Unit(key)<.36f) continue;
+        const auto key=Wildlife::Hash(h.seed,cell);
+        if(PlanetWeather::Unit(key)<(shared?.59f:.36f)) continue;
         const glm::dvec3 sample=(glm::dvec3(cell)+glm::dvec3(.5))*cellSize;
         if(std::abs(glm::length(sample)-h.radiusMetres)>cellSize*.51 || glm::length(sample-surface)>viewRange-70)continue;
         if(std::any_of(flocks.begin(),flocks.end(),[&](const Flock& flock){return flock.cell==cell;}))continue;
@@ -246,61 +242,27 @@ void PlanetBirds::UpdateFlocks(const Habitat& h, const glm::dvec3& cameraLocal) 
         flock.origin=up*(h.radiusMetres+elevation);
         flock.frame=glm::dmat3(east,up,glm::cross(east,up));
         flock.species=species;
-        flock.count=species==Species::Swallow?12:7;
-        flock.course=glm::two_pi<float>()*PlanetWeather::Unit(key+2);
-        flock.flightHeight=(species==Species::Swallow?19.f:33.f)+18.f*PlanetWeather::Unit(key+3);
-        const float speed=speeds[static_cast<unsigned>(species)];
-        for(std::size_t i=0;i<flock.count;++i){
-            const unsigned bird=key+59*static_cast<unsigned>(i);
-            const auto heading=flock.course+.55f*(PlanetWeather::Unit(bird+4)-.5f);
-            flock.birds[i]={
-                {(PlanetWeather::Unit(bird+5)-.5f)*26,flock.flightHeight+(PlanetWeather::Unit(bird+6)-.5f)*7,
-                    (PlanetWeather::Unit(bird+7)-.5f)*26},
-                speed*glm::vec3(std::cos(heading),0,std::sin(heading)),
-                glm::two_pi<float>()*PlanetWeather::Unit(bird+8),.88f+.24f*PlanetWeather::Unit(bird+9)};
-        }
+        static_cast<Wildlife::Group&>(flock)=Wildlife::Flock(key,1+static_cast<unsigned>(species));
         flocks.push_back(flock);
     }
 }
 
-void PlanetBirds::Simulate(const Habitat& h, float step, const PlanetWeather::State& weather) {
-    using namespace FlockSteering;
-    for(auto& flock:flocks){
-        const auto species=static_cast<unsigned>(flock.species);
-        const float cruise=speeds[species], sight=flock.species==Species::Swallow?23.f:40.f;
-        const float spacing=flock.species==Species::Swallow?2.3f:5.7f;
-        const auto previous=flock.birds;
-        flock.age+=step;
-        const float age=static_cast<float>(flock.age);
-        const float course=flock.course+age*(flock.species==Species::Goose?.105f:.22f);
-        const glm::vec3 heading(std::cos(course),0,std::sin(course));
-        const auto radial=glm::vec3(flock.frame[1]);
-        const auto wind=Limit(glm::vec3(glm::transpose(flock.frame)*glm::dvec3(PlanetWeather::SurfaceWind(weather,radial)))*.15f,3.f);
-        const float originAltitude=static_cast<float>(glm::length(flock.origin)-h.radiusMetres);
-        for(std::size_t i=0;i<flock.count;++i){
-            const auto& old=previous[i];
-            auto& bird=flock.birds[i];
-            const glm::vec3 horizontal(old.position.x,0,old.position.z);
-            const auto projected=flock.origin+flock.frame*glm::dvec3(horizontal);
-            const float ground=GroundElevation(h,glm::vec3(glm::normalize(projected)))-originAltitude;
-            const float tether=glm::smoothstep(36.f,120.f,glm::length(horizontal));
-            const auto goal=Direction(heading*(1-tether)-Direction(horizontal)*tether);
-            glm::vec3 desired=goal*cruise+Neighbors(previous.data(),flock.count,i,sight,spacing,cruise)+wind;
-            desired.y+=glm::clamp((ground+flock.flightHeight+2.2f*std::sin(age*.6f+bird.phase)-old.position.y)*.7f,-5.f,5.f);
-            glm::vec3 velocity=old.velocity+Limit(desired-old.velocity,flock.species==Species::Goose?8.f:12.f)*step;
-            velocity=Direction(velocity)*glm::clamp(glm::length(velocity),cruise*.55f,cruise*1.35f);
-            bird.position=old.position+velocity*step;
-            bird.position.y=std::max(bird.position.y,ground+8.f);
-            bird.velocity=velocity;
-            const float turn=glm::cross(Direction(old.velocity),Direction(velocity)).y/step;
-            bird.bank=glm::mix(bird.bank,glm::clamp(turn*.60f,-.65f,.65f),step*4.f);
-        }
+Wildlife::Site PlanetBirds::Sample(const Flock& flock,const Habitat& h,const PlanetWeather::State& weather,Wildlife::Scope sync){
+    Wildlife::Site site{{sync.system,sync.body,h.seed,flock.cell,1+static_cast<unsigned>(flock.species)}};
+    const auto wind=PlanetWeather::SurfaceWind(weather,glm::vec3(flock.frame[1]));
+    site.wind=FlockSteering::Limit(glm::vec3(glm::transpose(flock.frame)*glm::dvec3(wind))*.15f,3.f);
+    const float altitude=static_cast<float>(glm::length(flock.origin)-h.radiusMetres);
+    for(unsigned i=0;i<flock.count;++i){
+        const auto p=flock.members[i].position;
+        const auto projected=flock.origin+flock.frame*glm::dvec3(p.x,0,p.z);
+        site.floor[i]=GroundElevation(h,glm::vec3(glm::normalize(projected)))-altitude;
     }
+    return site;
 }
 
 void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
     const glm::dvec3& cameraFromPlanetAu,const glm::mat4& viewProjection,
-    const glm::vec3& light,double seconds,const PlanetWeather::State& weather) {
+    const glm::vec3& light,double seconds,const PlanetWeather::State& weather,Wildlife::Scope sync) {
     const auto cameraLocal=glm::transpose(rotation)*cameraFromPlanetAu*Astronomy::metresPerAu;
     const double radius=glm::length(cameraLocal);
     if(radius<h.radiusMetres-550 || radius>h.radiusMetres+5300) return;
@@ -308,13 +270,14 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
     if(radius-h.radiusMetres-GroundElevation(h,localUp)>viewRange) return;
     const auto up=glm::vec3(rotation*glm::dvec3(localUp));
     if(glm::dot(up,light)<-.16f) return;
-    if(haveTime && (seconds<lastTime || seconds-lastTime>10)) Reset();
+    if(shared!=bool(sync.view) || (!sync.view && haveTime && (seconds<lastTime || seconds-lastTime>10)))Reset();
+    shared=sync.view!=nullptr;
     UpdateFlocks(h,cameraLocal);
-    stepRemainder+=haveTime?std::min(seconds-lastTime,.25):0;
+    stepRemainder+=!shared && haveTime?std::min(seconds-lastTime,.25):0;
     haveTime=true;
     lastTime=seconds;
     while(stepRemainder>=fixedStep){
-        Simulate(h,static_cast<float>(fixedStep),weather);
+        for(auto& flock:flocks)Wildlife::Fly(flock,Sample(flock,h,weather,{}),static_cast<float>(fixedStep));
         stepRemainder-=fixedStep;
     }
     for(auto& batch:visible)batch.clear();
@@ -323,14 +286,16 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
 #else
     constexpr bool rayBirds=false;
 #endif
-    for(const auto& flock:flocks){
+    for(auto& flock:flocks){
+        float residual=static_cast<float>(stepRemainder);
+        if(sync.view && !sync.view->Observe(Sample(flock,h,weather,sync),seconds,flock,residual))continue;
         const auto index=static_cast<unsigned>(flock.species);
         const glm::dmat3 orientation=rotation*flock.frame;
         const auto centre=rotation*(flock.origin-cameraLocal);
-        const float birdTime=static_cast<float>(flock.age+stepRemainder);
+        const float birdTime=flock.age+residual;
         for(std::size_t i=0;i<flock.count;++i){
-            const auto& bird=flock.birds[i];
-            const auto relative=glm::vec3(centre+orientation*glm::dvec3(bird.position+bird.velocity*static_cast<float>(stepRemainder)));
+            const auto& bird=flock.members[i];
+            const auto relative=glm::vec3(centre+orientation*glm::dvec3(bird.position+bird.velocity*residual));
             if(glm::dot(relative,relative)>viewRange*viewRange)continue;
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
             if(!rayBirds && (clip.w<=0 || std::abs(clip.x)>clip.w*1.06f || std::abs(clip.y)>clip.w*1.06f))continue;

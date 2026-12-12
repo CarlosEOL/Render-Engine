@@ -190,6 +190,16 @@
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
     <ClInclude Include="src\SuitPhysics.h" />
+    <ClCompile Include="src\SystemFlight.cpp" />
+    <ClCompile Include="src\Multiplayer.cpp" />
+    <ClInclude Include="src\Multiplayer.h" />
+    <ClInclude Include="src\TcpChat.h" />
+    <ClInclude Include="src\Wildlife.h" />
+    <ClInclude Include="src\WildlifeServer.h" />
+    <ClInclude Include="src\ExplorerFlight.h" />
+    <ClInclude Include="src\ExplorerCabin.h" />
+    <ClInclude Include="src\ExplorerMesh.h" />
+    <ClInclude Include="src\SystemFlight.h" />
     <ClInclude Include="src\Astronaut.h" />
     <ClInclude Include="src\AstronautMesh.h" />
     <ClCompile Include="src\StarSystem.cpp" />
@@ -291,6 +301,10 @@ if not exist "$(TargetDir)assets\mars" mkdir "$(TargetDir)assets\mars"
 copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(TargetDir)assets\mars\viking-color.jpg"
 copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(TargetDir)assets\mars\mola-elevation.png"
 copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(TargetDir)assets\mars\CREDITS.md"
+if not exist "$(TargetDir)assets\moon" mkdir "$(TargetDir)assets\moon"
+copy /Y "$(ProjectDir)assets\moon\lroc.jpg" "$(TargetDir)assets\moon\" &gt;nul
+copy /Y "$(ProjectDir)assets\moon\lola.png" "$(TargetDir)assets\moon\" &gt;nul
+copy /Y "$(ProjectDir)assets\moon\CREDITS.md" "$(TargetDir)assets\moon\" &gt;nul
 if not exist "$(TargetDir)assets\mercury" mkdir "$(TargetDir)assets\mercury"
 copy /Y "$(ProjectDir)assets\mercury\messenger-mosaic.jpg" "$(TargetDir)assets\mercury\messenger-mosaic.jpg"
 copy /Y "$(ProjectDir)assets\mercury\CREDITS.md" "$(TargetDir)assets\mercury\CREDITS.md"
@@ -315,6 +329,7 @@ copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(TargetDir)ass
       <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
   </ItemDefinitionGroup>
+  <Import Project="Steamworks.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="GenerateReleaseVersion" BeforeTargets="ClCompile;ResourceCompile">
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)tools\WriteReleaseVersion.ps1&quot; -Repository &quot;$(MSBuildProjectDirectory)&quot; -OutputFile &quot;$(IntDir)ReleaseVersion.generated.h&quot;"

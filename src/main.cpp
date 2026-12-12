@@ -18,6 +18,8 @@ int RunEngine(int argc,char** argv) {
         return 0;
     }
     if(argc>1 && std::string(argv[1])=="--audio-check")return PlanetAudio::RunChecks()?0:1;
+    if(argc>1 && std::string(argv[1])=="--server")return Multiplayer::Session::Server(argc,argv);
+    if(argc>1 && std::string(argv[1])=="--multiplayer-check")return Multiplayer::Session::Check();
 
     std::cout << "[Startup] Initializing the window system..." << std::endl;
     WindowManager window;
@@ -62,6 +64,14 @@ int RunEngine(int argc,char** argv) {
         glfwTerminate();return success?0:1;
     }
 
+    if(!window.ConfigureMultiplayer(argc,argv)){
+        std::cerr<<"Unable to start multiplayer. Check the IPv4 address, UDP port or Steam configuration.\n";
+        window.ReleaseGraphics();
+#ifdef RENDER_ENGINE_DX12
+        NativeDX12::ReleaseSceneBridge();
+#endif
+        glfwTerminate();return 1;
+    }
     window.StartEnvironmentalAudio();
     // Main application loop
     auto lastTime = clock::now();

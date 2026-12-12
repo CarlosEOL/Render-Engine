@@ -10,6 +10,8 @@
 #endif
 #include "VehicleInterior.h"
 #include "Astronaut.h"
+#include "ExplorerFlight.h"
+#include "ExplorerCabin.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
 #include "NavigationPanel.h"
@@ -21,6 +23,7 @@
 #include "CameraOptics.h"
 #include "CameraMotion.h"
 #include "StarSystem.h"
+#include "SystemFlight.h"
 #include "ScenePanel.h"
 #include "AppMenu.h"
 #include "QuantumSimulation.h"
@@ -54,6 +57,7 @@ public:
     bool isClosed();
     void ReleaseGraphics();
     void StartEnvironmentalAudio() { environmentAudio.Start(); }
+    bool ConfigureMultiplayer(int argc,char** argv);
     double GetSimulationTime() const { return simulationTime; }
     int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
     bool RunSolarPerformanceCheck();
@@ -102,6 +106,31 @@ private:
     glm::mat3 LandingFrame() const;
     double LandingWater() const;
     Astronaut astronaut;
+    ExplorerFlight pilot;
+    ExplorerCabin cabin;
+    glm::dmat3 heading{1};
+    void InteractShip();
+    void WalkShip(float dt,glm::vec2 input,bool run);
+    glm::mat3 shipAxes{1};
+    glm::dmat3 shipFrame{1};
+    double nextFlightStatus=0;
+    float chaseRange=21,shipBank=0;
+    void ToggleShip();
+    void FlyShip(float dt);
+    double FlightSurface(int body,glm::dvec3 up)const;
+    Multiplayer::Session session;
+    bool typingChat=false;
+    std::string chatDraft,chatPanel;
+    unsigned chatTexture=0,chatRevision=0;
+    int chatWidth=0,chatHeight=0,chatDpi=0;
+    double chatUntil=0;
+    void AppendChat(unsigned codepoint);
+    void DrawChat();
+    Multiplayer::Pose localPlayer{};
+    unsigned lastVisitor=0;
+    void ShareView(const glm::dvec3& eye);
+    bool ResolveVisitor(Multiplayer::Pose& pose) const;
+    void MeetPlayer(unsigned playerNumber=0);
     int priorLens=0;
     float priorField=0;
     double DepthBelowWater() const;
@@ -135,6 +164,9 @@ private:
     void StartQuantum(int index);
     void SelectCatalogue(int id);
     void EnterSelectedSystem(bool overview,bool continuousFlight=false);
+    bool BeginSystemFlight();
+    void AdvanceSystemFlight(double seconds);
+    void CancelSystemFlight();
     void RefreshPanel();
     void RefreshObjectEditor();
     void ResizeInterface();
@@ -185,6 +217,9 @@ private:
     ScenePanel scenePanel;
     StarSystem starSystem;
     StarSystem previewSystem;
+    SystemFlight flight;
+    SystemLoader systemLoader;
+    std::unique_ptr<StarSystem> arrivingSystem;
     float wormholeCooldown=0;
     unsigned gargantuaPortalSky=0,solarPortalSky=0;
     QuantumSimulation quantum;
