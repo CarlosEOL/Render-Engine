@@ -9,7 +9,7 @@ namespace AstronautMesh {
 // proximal/distal joints, starting on the positive X side.
 enum Joint { Body, Head, ArmX, ForearmX, ArmNegX, ForearmNegX,
              ThighX, ShinX, ThighNegX, ShinNegX, BootX, BootNegX, JointCount };
-enum Material { Matte, Visor, Metal, Lamp, Fabric };
+enum Material { Matte, Visor, Metal, Lamp, Fabric, Headlamp=7 }; // Ship uses 5 and 6.
 
 struct Vertex {
     glm::vec3 position,normal,color;
@@ -21,6 +21,6 @@ struct Mesh {
     std::vector<unsigned> indices;
 };
 
-Mesh Build();
+Mesh Build(bool detailed=true);
 
 }

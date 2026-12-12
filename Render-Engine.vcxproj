@@ -190,6 +190,11 @@
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
     <ClInclude Include="src\SuitPhysics.h" />
+    <ClInclude Include="src\BodyPhysics.h" />
+    <ClInclude Include="src\ModelPhysics.h" />
+    <ClInclude Include="src\SurfaceCollision.h" />
+    <ClInclude Include="src\EnduranceEva.h" />
+    <ClInclude Include="src\EnduranceModel.h" />
     <ClCompile Include="src\SystemFlight.cpp" />
     <ClCompile Include="src\Multiplayer.cpp" />
     <ClInclude Include="src\Multiplayer.h" />
@@ -213,6 +218,7 @@
     <ClCompile Include="src\ScenePanel.cpp" />
     <ClCompile Include="src\ObjectEditor.cpp" />
     <ClCompile Include="src\AppMenu.cpp" />
+    <ClCompile Include="src\StartupScreen.cpp" />
     <ClCompile Include="src\QuantumStates.cpp" />
     <ClCompile Include="src\QuantumSimulation.cpp" />
     <ClCompile Include="src\QuantumParticleView.cpp" />
@@ -265,6 +271,7 @@
     <ClInclude Include="src\UiTheme.h" />
     <ClInclude Include="src\ObjectEditor.h" />
     <ClInclude Include="src\AppMenu.h" />
+    <ClInclude Include="src\StartupScreen.h" />
     <ClInclude Include="src\QuantumStates.h" />
     <ClInclude Include="src\QuantumSimulation.h" />
     <ClInclude Include="src\QuantumParticleView.h" />

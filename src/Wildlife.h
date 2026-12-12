@@ -61,6 +61,16 @@ inline float StrokeRate(const Agent& animal){
     const float cruise=animal.kind==Fish?6.f:11.f;
     return cruise*(.88f+.24f*animal.tint)+2.1f*glm::length(animal.velocity);
 }
+// Keep the existing clearance margins and damp only the inward normal speed.
+inline void ConstrainHeight(Agent& animal,float low,float high){
+    if(animal.position.y<low){
+        animal.position.y=low;
+        if(animal.velocity.y<0)animal.velocity.y*=-.12f;
+    }else if(animal.position.y>high){
+        animal.position.y=high;
+        if(animal.velocity.y>0)animal.velocity.y*=-.12f;
+    }
+}
 inline void Collapse(Group& group,const Agent& fish){
     auto& dead=group.dead;
     dead={};
@@ -143,7 +153,12 @@ inline void Swim(Group& school,float step){
         fish.velocity=previous.velocity+Limit(desired-previous.velocity,6.4f)*step;
         fish.velocity=Direction(fish.velocity)*glm::clamp(glm::length(fish.velocity),tropical?.31f:.65f,3.65f);
         fish.position=previous.position+fish.velocity*step;
-        fish.position.y=glm::clamp(fish.position.y,low,high);
+    }
+    // The shark's mouth uses the capture test below, not a repulsive contact.
+    ResolveContacts(school.members,snapshot,school.count,.21f);
+    for(std::size_t i=0;i<school.count;++i){
+        auto& fish=school.members[i];
+        ConstrainHeight(fish,low,high);
         fish.phase=std::remainder(fish.phase+step*StrokeRate(fish),glm::two_pi<float>());
     }
     if(!school.hasShark)return;
@@ -162,7 +177,7 @@ inline void Swim(Group& school,float step){
     const float cruise=prey<school.count?4.9f:2.6f;
     shark.velocity+=Limit(Direction(target-shark.position)*cruise-shark.velocity,7.9f)*step;
     shark.position+=shark.velocity*step;
-    shark.position.y=glm::clamp(shark.position.y,low,std::max(low,school.depth-1.35f));
+    ConstrainHeight(shark,low,std::max(low,school.depth-1.35f));
     shark.phase=std::remainder(shark.phase+step*StrokeRate(shark),glm::two_pi<float>());
     if(prey<school.count && glm::length(shark.position+Direction(shark.velocity)*1.05f-school.members[prey].position)<.80f){
         Collapse(school,school.members[prey]);
@@ -174,6 +189,7 @@ inline void Swim(Group& school,float step){
 
 
 inline constexpr std::array<float,3> speeds{13.f,11.f,17.f};
+inline constexpr std::array<float,3> bodyRadii{.24f,.085f,.36f};
 inline Group Flock(unsigned key,unsigned species){
     Group flock{};
     flock.count=species==Swallow?12:7;
@@ -216,9 +232,13 @@ inline void Fly(Group& flock,const Site& site,float step){
         glm::vec3 velocity=old.velocity+Limit(desired-old.velocity,site.key.type==Goose?8.f:12.f)*step;
         velocity=Direction(velocity)*glm::clamp(glm::length(velocity),cruise*.55f,cruise*1.35f);
         bird.position=old.position+velocity*step;
-        bird.position.y=std::max(bird.position.y,ground+8.f);
         bird.velocity=velocity;
-        const float turn=glm::cross(directions[i],Direction(velocity)).y/step;
+    }
+    ResolveContacts(flock.members,previous,flock.count,bodyRadii[species]);
+    for(std::size_t i=0;i<flock.count;++i){
+        auto& bird=flock.members[i];
+        ConstrainHeight(bird,site.floor[i]+8.f,INFINITY);
+        const float turn=glm::cross(directions[i],Direction(bird.velocity)).y/step;
         bird.bank=glm::mix(bird.bank,glm::clamp(turn*.60f,-.65f,.65f),step*4.f);
     }
 }

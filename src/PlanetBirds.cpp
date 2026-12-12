@@ -32,7 +32,13 @@ layout(location=6) in vec4 wingPose;
 uniform mat4 viewProjection;
 uniform vec3 localUp;
 out vec3 normal, material, relativeMetres;
+out float ambientVisibility;
 void main(){
+    // Model-space recesses follow the shoulders and throat through each bank.
+    vec3 shoulder=(vec3(point.xy,abs(point.z))-vec3(-.035,.010,.058))*vec3(6.,19.,13.);
+    vec3 throat=(point-vec3(.110,.018,0.))*vec3(15.,25.,21.);
+    ambientVisibility=1.-.44*max(1.-dot(shoulder,shoulder),0.)
+                        -.28*max(1.-dot(throat,throat),0.);
     vec3 p=point,n=pointNormal;
     if(abs(wing)>.001){
         float side=sign(wing), root=side*.065;
@@ -52,14 +58,19 @@ void main(){
 )";
     const char* fragment = R"(#version 330 core
 in vec3 normal,material,relativeMetres;
+in float ambientVisibility;
 uniform vec3 light,localUp;
 out vec4 color;
 void main(){
     vec3 n=normalize(normal);
     if(!gl_FrontFacing)n=-n;
-    float day=smoothstep(-.16,.20,dot(light,localUp));
-    float diffuse=max(0.0,dot(n,light));
-    color=vec4(material*(.019+day*(.28+.71*diffuse)),0);
+    float elevation=dot(light,localUp);
+    float day=smoothstep(-.16,.20,elevation);
+    float sky=.5+.5*dot(n,localUp);
+    vec3 indirect=mix(vec3(.18,.155,.127),vec3(.26,.31,.38),sky);
+    vec3 sun=mix(vec3(1.,.59,.34),vec3(1.,.98,.93),smoothstep(.0,.39,elevation));
+    vec3 direct=sun*(.73*max(0.,dot(n,light))*smoothstep(-.025,.095,elevation));
+    color=vec4(material*(direct+ambientVisibility*(.019+day*indirect)),0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";
@@ -68,8 +79,8 @@ void main(){
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
     if (!linked) { Release(); return false; }
     std::vector<Vertex> mesh;
-    for (unsigned i = 0; i < speciesCount; ++i) {
-        const auto part = BuildMesh(static_cast<Species>(i));
+    for (unsigned i = 0; i < batchCount; ++i) {
+        const auto part = BuildMesh(static_cast<Species>(i%speciesCount),i<speciesCount);
         vertexStart[i] = static_cast<int>(mesh.size());
         vertexCount[i] = static_cast<int>(part.size());
         mesh.insert(mesh.end(), part.begin(), part.end());
@@ -98,7 +109,7 @@ void main(){
     return true;
 }
 
-std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species) {
+std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool close) {
     const bool gull = species == Species::Gull;
     const bool goose = species == Species::Goose;
     const glm::vec3 breast = gull ? glm::vec3(.91f,.91f,.85f)
@@ -107,9 +118,13 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species) {
         : goose ? glm::vec3(.28f,.23f,.17f) : glm::vec3(.028f,.055f,.092f);
     const glm::vec3 dark = {.021f,.026f,.031f};
     std::vector<Vertex> mesh;
-    mesh.reserve(1500);
+    mesh.reserve(close ? (goose ? 2200 : 1700) : 400);
     const auto ellipsoid = [&](glm::vec3 centre, glm::vec3 size, glm::vec3 upper, glm::vec3 lower,
         int rings, int sides) {
+        if (!close) {
+            rings=std::max(2,rings/2);
+            sides=std::max(4,sides/2);
+        }
         const auto point = [&](int ring, int side) {
             const float theta = glm::pi<float>() * ring / rings, phi = glm::two_pi<float>() * side / sides;
             const glm::vec3 v(-std::cos(theta), std::sin(theta)*std::cos(phi), std::sin(theta)*std::sin(phi));
@@ -131,25 +146,27 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species) {
     const float billLength = gull ? .057f : goose ? .040f : .020f;
     ellipsoid({head+.040f+billLength*.35f,headY-.012f,0},{billLength,.013f,.015f},
         gull?glm::vec3(.82f,.54f,.089f):dark,gull?glm::vec3(.60f,.32f,.049f):dark,4,8);
-    for (float side : {-1.f,1.f}) {
+    if (close) for (float side : {-1.f,1.f}) {
         if (goose) ellipsoid({head-.010f,headY-.013f,side*.033f},{.029f,.019f,.008f},
             glm::vec3(.80f,.81f,.73f),glm::vec3(.64f,.67f,.61f),4,8);
         ellipsoid({head+.019f,headY+.013f,side*.034f},{.009f,.008f,.007f},dark,dark,3,7);
     }
 
+    // Bury the stationary shoulder in the breast. The moving span pivots
+    // around z = +/- .065, so starting the mesh there left a gap on upstrokes.
     struct WingSection {float span, leading, trailing, rise, camber;};
     const std::array<WingSection,6> gullWing{{
-        {.065f,.066f,-.140f,.005f,.024f}, {.17f,.095f,-.146f,.021f,.025f},
+        {.026f,.066f,-.135f,.005f,.024f}, {.17f,.095f,-.146f,.021f,.025f},
         {.29f,.055f,-.131f,.034f,.021f}, {.40f,-.009f,-.140f,.029f,.013f},
-        {.475f,-.095f,-.182f,.018f,.007f}, {.50f,-.168f,-.183f,.010f,.002f}}};
+        {.455f,-.073f,-.170f,.018f,.007f}, {.481f,-.116f,-.190f,.010f,0}}};
     const std::array<WingSection,6> swallowWing{{
-        {.065f,.066f,-.112f,.004f,.019f}, {.16f,.071f,-.118f,.021f,.023f},
+        {.026f,.066f,-.112f,.004f,.019f}, {.16f,.071f,-.118f,.021f,.023f},
         {.265f,.018f,-.123f,.033f,.018f}, {.385f,-.074f,-.175f,.029f,.012f},
-        {.46f,-.179f,-.248f,.020f,.006f}, {.50f,-.273f,-.288f,.015f,.002f}}};
+        {.46f,-.179f,-.248f,.020f,.006f}, {.50f,-.275f,-.283f,.015f,0}}};
     const std::array<WingSection,6> gooseWing{{
-        {.065f,.068f,-.154f,.007f,.031f}, {.171f,.095f,-.177f,.025f,.032f},
+        {.026f,.068f,-.154f,.007f,.031f}, {.171f,.095f,-.177f,.025f,.032f},
         {.286f,.079f,-.181f,.034f,.027f}, {.390f,.018f,-.190f,.031f,.022f},
-        {.466f,-.047f,-.182f,.020f,.014f}, {.50f,-.113f,-.153f,.008f,.004f}}};
+        {.435f,-.014f,-.185f,.020f,.014f}, {.467f,-.049f,-.188f,.010f,0}}};
     const auto& sections = gull ? gullWing : goose ? gooseWing : swallowWing;
     constexpr std::array<float,5> chord{0.f,.24f,.52f,.81f,1.f};
     const auto triangle = [&](Vertex a, Vertex b, Vertex c, float surfaceSide) {
@@ -160,13 +177,17 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species) {
         mesh.insert(mesh.end(),{a,b,c});
     };
 
+    // A distant wing uses one two-sided skin and half the chord strips.
+    // Keep every span station so that its animated silhouette still matches.
+    const int step=close ? 1 : 2;
     for (float side : {-1.f,1.f}) {
         for (float skin : {-1.f,1.f}) {
+            if (!close && skin<0) continue;
             const auto wing = [&](std::size_t station, std::size_t strip) {
                 const auto& section=sections[station];
                 const float t=chord[strip];
                 const float arch=4.f*t*(1.f-t)*section.camber;
-                const float sweep=(section.span-.065f)/.435f;
+                const float sweep=std::max(0.f,(section.span-.065f)/.435f);
                 const float primary=glm::smoothstep(goose?.53f:.65f,.91f,sweep);
                 const glm::vec3 coverts=skin>0?back:gull?breast:glm::mix(breast,back,.64f);
                 const glm::vec3 flight=glm::mix(back,dark,gull?.65f:.47f);
@@ -174,25 +195,55 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species) {
                 plumage=glm::mix(plumage,dark,primary);
                 if (gull && station==4 && strip==2) plumage=glm::mix(plumage,breast,.64f);
                 return Vertex{{glm::mix(section.leading,section.trailing,t),
-                    section.rise+arch*(skin>0?1.f:-.45f),side*section.span},{},plumage,side*(.12f+.88f*sweep)};
+                    section.rise+arch*(skin>0?1.f:-.45f),side*section.span},{},plumage,
+                    station==0 ? 0.f : side*(.12f+.88f*sweep)};
             };
             for (std::size_t station=0; station+1<sections.size(); ++station) {
-                for (std::size_t strip=0; strip+1<chord.size(); ++strip) {
+                for (std::size_t strip=0; strip+step<chord.size(); strip+=step) {
                     const auto a=wing(station,strip), b=wing(station+1,strip);
-                    const auto c=wing(station+1,strip+1), d=wing(station,strip+1);
+                    const auto c=wing(station+1,strip+step), d=wing(station,strip+step);
+                    // Both skins meet on one scalloped edge. Geese spread
+                    // their outer primaries, swallows keep a continuous blade.
+                    if ((goose || gull) && station+2==sections.size()) {
+                        constexpr float gooseTips[]={.488f,.500f,.497f,.482f};
+                        constexpr float gullTips[]={.494f,.500f,.494f,.486f};
+                        const auto feather=(!close && strip==0) ? 1 : strip;
+                        const float span=goose?gooseTips[feather]:gullTips[feather];
+                        const float reach=(span-sections[station+1].span)/
+                            (sections[station+1].span-sections[station].span);
+                        const float x=glm::mix(.5f*(a.position.x+d.position.x),
+                            .5f*(b.position.x+c.position.x),1.f+reach);
+                        const Vertex tip{{x,goose?.016f:.006f,side*span},{},
+                            gull && strip<2 ? breast : dark,side*(.12f+.88f*(span-.065f)/.435f)};
+                        // At the leading and trailing edges all three vertices
+                        // are shared, so emit those two-sided faces just once.
+                        if (strip!=0 || skin>0) triangle(a,b,tip,skin);
+                        triangle(a,tip,d,skin);
+                        if (strip+2<chord.size() || skin>0) triangle(d,tip,c,skin);
+                        continue;
+                    }
                     triangle(a,b,d,skin);
-                    triangle(d,b,c,skin);
+                    if (station+2<sections.size() || strip+2<chord.size() || skin>0)
+                        triangle(d,b,c,skin);
                 }
             }
         }
-        const auto feather = [&](glm::vec3 p,glm::vec3 color) {return Vertex{p,{},color,0};};
-        const glm::vec3 tail=gull?breast:dark;
-        const float streamer=gull?-.27f:goose?-.30f:-.385f;
-        const float notch=gull?-.265f:goose?-.281f:-.221f;
-        triangle(feather({-.102f,.006f,0},back),feather({-.159f,-.002f,side*.049f},back),
-            feather({streamer,-.020f,side*(goose?.078f:.083f)},tail),1);
-        triangle(feather({-.102f,.006f,0},back),feather({streamer,-.020f,side*(goose?.078f:.083f)},tail),
-            feather({notch,-.012f,0},tail),1);
+        // A shallow cupped fan with narrow outer streamers on the swallow.
+        constexpr float gullTail[]={.273f,.272f,.269f,.261f,.248f};
+        constexpr float gooseTail[]={.300f,.298f,.293f,.284f,.269f};
+        constexpr float swallowTail[]={.221f,.229f,.249f,.288f,.385f};
+        const auto& length=gull?gullTail:goose?gooseTail:swallowTail;
+        const auto tail = [&](int i, bool tip) {
+            const float t=.25f*i;
+            const glm::vec3 root{-.117f,.006f-.011f*t*t,side*.038f*t};
+            const glm::vec3 end{-length[i],-.010f-.017f*t*t,side*(goose?.078f:.088f)*t};
+            const glm::vec3 rump=goose ? glm::vec3(.78f,.76f,.68f) : back;
+            return Vertex{tip?end:root,{},tip?(gull?breast:dark):rump,0};
+        };
+        for (int i=0;i<4;i+=step) {
+            triangle(tail(i,false),tail(i,true),tail(i+step,true),1);
+            triangle(tail(i,false),tail(i+step,true),tail(i+step,false),1);
+        }
     }
     return mesh;
 }
@@ -281,6 +332,8 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
         stepRemainder-=fixedStep;
     }
     for(auto& batch:visible)batch.clear();
+    // Approximately 30 pixels of wingspan at 1080p. Include lens zoom.
+    const float focal=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
 #ifdef RENDER_ENGINE_DX12
     const bool rayBirds=NativeDX12::CapturingRayScene();
 #else
@@ -302,7 +355,10 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
             const float flutter=index==1?8.f:index==2?3.1f:3.7f;
             const float glide=index==1?.9f:glm::smoothstep(-.60f,.4f,std::sin(birdTime*1.05f+bird.phase));
             const float stroke=std::sin(birdTime*flutter*glm::two_pi<float>()+bird.phase);
-            visible[index].push_back({glm::vec4(relative,spans[index]*bird.scale),
+            const float span=spans[index]*bird.scale;
+            const float nearRange=focal*span/.055f;
+            const bool close=glm::dot(relative,relative)<nearRange*nearRange;
+            visible[index+(close?0:speciesCount)].push_back({glm::vec4(relative,span),
                 glm::vec4(glm::vec3(orientation*glm::dvec3(FlockSteering::Direction(bird.velocity))),bird.bank),
                 {stroke*.46f*glide+.08f,stroke*.30f*glide,.86f+.14f*bird.scale,0}});
         }
@@ -316,16 +372,16 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
     glUniform3fv(glGetUniformLocation(program,"localUp"),1,glm::value_ptr(up));
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER,instances);
-    for(unsigned i=0;i<speciesCount;++i){
+    for(unsigned i=0;i<batchCount;++i){
         if(visible[i].empty())continue;
 #ifdef RENDER_ENGINE_DX12
         const glm::vec3 colors[]={{.58f,.63f,.69f},{.11f,.15f,.21f},{.39f,.32f,.24f}};
-        if(rayBirds)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,colors[i],.025f});
+        if(rayBirds)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,colors[i%speciesCount],.025f});
 #endif
         glBufferData(GL_ARRAY_BUFFER,visible[i].size()*sizeof(Instance),visible[i].data(),GL_DYNAMIC_DRAW);
         glDrawArraysInstanced(GL_TRIANGLES,vertexStart[i],vertexCount[i],static_cast<int>(visible[i].size()));
         visibleCount+=visible[i].size();
-        visibleSpecies|=1u<<i;
+        visibleSpecies|=1u<<(i%speciesCount);
     }
 #ifdef RENDER_ENGINE_DX12
     if(rayBirds)NativeDX12::SetRayMaterial({});

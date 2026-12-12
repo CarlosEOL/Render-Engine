@@ -679,10 +679,23 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
     }
 }
 
+void Renderer::WallContacts(SurfaceCollision& contacts,double radius,bool underwater) const {
+    const auto collect=[&](const Mesh& mesh,const glm::dmat3& frame){
+        const auto origin=frame[1]*(radius+mesh.elevation);
+        if(glm::length(contacts.centre-origin)<3000)mesh.walls.Collect(contacts,frame,origin);
+    };
+    for(std::size_t i=0;i<sites.size();++i)
+        if(meshes[i].vertices && sites[i].submerged==underwater)collect(meshes[i],sites[i].Frame());
+    if(underwater)return;
+    if(landmarkIndex>=0)collect(landmarkMesh,landmarks[landmarkIndex].site.Frame());
+    for(const auto& entry:wallMeshes)collect(entry.mesh,entry.frame);
+}
+
 void Renderer::Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation,bool lighting) {
     if(!count)return;
     mesh.elevation=elevation;
     mesh.vertices=static_cast<int>(count);
+    mesh.walls.Build(static_cast<const Vertex*>(vertices),count);
 #ifdef RENDER_ENGINE_DX12
     if(lighting){
         const auto* data=static_cast<const Vertex*>(vertices);

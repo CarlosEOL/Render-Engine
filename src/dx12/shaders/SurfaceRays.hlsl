@@ -34,7 +34,7 @@ cbuffer View : register(b0) {
     uint4 region;        // Left, top, width, height
     uint4 options;       // Depth/sky flags, underwater, reflection, refraction
     float4 sky;          // Local zenith and atmospheric contribution
-    uint4 lighting;      // Area emitter count, weather flash, dry pack ice
+    uint4 lighting;      // Area emitter count, weather flash, dry pack ice, visor range (m)
     AreaLight emitters[12];
     AreaLight weatherLight;
 };
@@ -47,7 +47,10 @@ static const uint Shadow = 8;
 static const uint Indirect = 16;
 static const uint Surface = 1;
 static const uint Bottom = 2;
+static const uint Solid = 3;
+static const uint Submerged = 4;
 static const uint Glass = 5;
+static const uint Helmet = 6;
 
 struct Hit {
     float distance;
@@ -190,6 +193,30 @@ float3 Radiance(Hit hit, float3 origin, float3 direction) {
     return approximate;
 }
 
+// The visor is small and highly curved. Trace one ray per reflective
+// pixel so the checkerboard filter cannot borrow from the metal rim.
+float3 VisorReflection(float3 base, float3 location, float3 direction, float4 coating, float distance) {
+    const float limit = min(lightRange.w, float(lighting.w));
+    if (options.z == 0 || distance >= limit || coating.w > -.03) return base;
+    const float3 normal = normalize(coating.xyz);
+    const float3 reflected = reflect(direction, normal);
+    const float3 start = location + normal * .002;
+    const Hit mirror = Trace(start, reflected, limit, Reflective, .002);
+    float weight = -coating.w * (1-smoothstep(.8*limit,limit,distance));
+    float3 incoming;
+    if (mirror.distance >= 0) {
+        incoming = Radiance(mirror,start,reflected);
+        weight *= 1-smoothstep(.8*limit,limit,mirror.distance);
+    } else if ((options.x & 2) != 0) {
+        incoming = Environment(reflected);
+    } else {
+        return base;
+    }
+    const float3 gold = lerp(float3(1,.69,.34),1.0.xxx,pow(1-saturate(dot(normal,-direction)),4));
+    // Preserve high-intensity solar and flashlight glints from the coating.
+    return lerp(base, incoming*gold + max(base-1,0),weight);
+}
+
 // Reverse two short transport paths from a point beneath the receiver.
 // A path must exit the same terrain mesh and see the light at its entry
 // point. Never borrow radiance from a rock, water, or an unrelated mesh.
@@ -226,6 +253,37 @@ float3 DiffuseTerrain(Hit surface, float3 location, float3 n, float3 alit, float
 
 float Occlusion(Hit hit,float radius){
     return hit.distance<0?0:1-smoothstep(0,radius,hit.distance);
+}
+
+// Local contact shading for opaque objects. The diffuse bounce originates
+// centimetres away to avoid terrain acne. Start these rays much closer so
+// recessed panels, suit seams and the gap under a boot can occlude the sky.
+float ObjectOcclusion(float3 location,float3 normal,float range,bool fineDetail){
+    const float fade=1-smoothstep(32.0,72.0,range);
+    if(fade<=0)return 0;
+    const float3 tangent=normalize(cross(abs(normal.y)<.96?float3(0,1,0):float3(1,0,0),normal));
+    const float3 bitangent=cross(normal,tangent);
+    const float bias=max(.0015,range*.00012);
+    const float3 origin=location+normal*bias;
+    const float radius=clamp(.20*range,.38,1.65);
+    // Opposed pairs keep a flat plane unoccluded. The same directions on
+    // successive frames keep small moving objects free of temporal noise.
+    float blocked=0;
+    const int pairs=fineDetail && range<12 ? 3 : 2;
+    [loop] for(int i=0;i<pairs;++i){
+        const float3 axis=i==0?tangent:i==1?bitangent:(tangent+bitangent)*.70710678;
+        const float elevation=i==2?.98:.53;
+        [unroll] for(int side=-1;side<=1;side+=2){
+            const float3 ray=normalize(normal*elevation+axis*side);
+            const Hit h=Trace(origin,ray,radius,Indirect,bias*.5);
+            blocked+=.68*Occlusion(h,radius)+.32*Occlusion(h,.18);
+        }
+    }
+    return fade*blocked/(2*pairs);
+}
+
+float3 ShadeAmbient(float3 base,float occlusion,float direct){
+    return base-min(base,.28)*occlusion*lerp(.60,.23,saturate(direct));
 }
 
 float3 ViewDirection(uint2 pixelInRegion) {
@@ -279,6 +337,9 @@ float SubmergedSunVisibility(float3 start, float depth, float3 sun) {
 }
 
 float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 normal) {
+    const bool animal=materials[surface.geometry].kind==Submerged;
+    if(animal)base=ShadeAmbient(base,ObjectOcclusion(location,normal,surface.distance,true),
+                                dot(normal,submergedSunDepth.xyz));
     const float receiverDepth = submergedSunDepth.w - dot(location,sky.xyz);
     const float day = smoothstep(-.035,.22,dot(sky.xyz,lightRange.xyz));
     const float strength = day * smoothstep(0,.18,receiverDepth)
@@ -310,7 +371,7 @@ float3 SubmergedLighting(float3 base, Hit surface, float3 location, float3 norma
     }
     const Material receiver = materials[surface.geometry];
     const float3 albedo = receiver.kind==Surface ? float3(.40,.35,.25) : receiver.color;
-    return base * (1-.29*enclosed*strength) + albedo * indirect * (.16*strength);
+    return base * (animal?1:1-.29*enclosed*strength) + albedo * indirect * (.16*strength);
 }
 
 float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 surfaceNormal, bool hasSurfaceNormal) {
@@ -438,6 +499,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float influence = agreement * (rasterWater ? 1 : geometryInfluence);
             if (influence > 0) {
                 const Material material = materials[surface.geometry];
+                if (!rasterWater && material.kind == Helmet) {
+                    const float4 coating = waterNormal[pixel];
+                    if (coating.w < 0) {
+                        const float3 mirror = VisorReflection(color,location,direction,coating,surface.distance);
+                        result[pixel] = float4(clamp(lerp(color,mirror,influence),0,65000),original.a);
+                        return;
+                    }
+                }
                 const bool water = rasterWater || (material.kind == Surface && waterTag);
                 const bool glass = !water && material.kind == Glass;
                 const float3 geometryNormal = rasterWater ?
@@ -479,7 +548,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                     const Hit b = Trace(exterior, second, bounceRange, Indirect);
                     // Reuse the nearest diffuse hits and fill in the two
                     // grazing quadrants. No screen-space depth sampling.
-                    if (aoWeight>0) {
+                    if(material.kind==Solid || material.kind==Submerged){
+                        color=ShadeAmbient(color,ObjectOcclusion(location,geometryNormal,surface.distance,true),
+                                           dot(normal,lightRange.xyz));
+                    }else if (aoWeight>0) {
                         float ao=.5*(Occlusion(a,aoRadius)+Occlusion(b,aoRadius));
                         if(!openIce){
                             const float3 across=tangent*.76-bitangent*.65;
@@ -552,6 +624,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                 }
                 color = lerp(original.rgb,color,influence);
             }
+        }
+        // Cutout vegetation is rasterized to preserve individual gaps. Its
+        // visible fragments receive occlusion from actual scene geometry.
+        if(!waterTag && options.y==0 && rasterRange>.015 && rasterRange<32 &&
+           (surface.distance<0 || abs(surface.distance-rasterRange)>primarySlack)){
+            const float3 location=direction*rasterRange;
+            const float3 n=ReceiverNormal(id.xy,location,direction);
+            const float fade=1-smoothstep(20.,32.,rasterRange);
+            color=ShadeAmbient(color,fade*ObjectOcclusion(location,n,rasterRange,false),dot(n,lightRange.xyz));
         }
         if(lighting.x+lighting.y != 0 && options.y == 0){
             const float distance = rasterRange;

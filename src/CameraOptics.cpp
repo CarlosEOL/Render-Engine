@@ -76,15 +76,17 @@ void main() {
 in vec2 screenPosition;
 uniform sampler2D scene, sceneDepth;
 uniform mat4 projection, inverseViewProjection;
-uniform bool logarithmicDepth, adaptiveBeam;
-uniform float candela;
+uniform bool logarithmicDepth;
+uniform bool screenOcclusion;
+uniform int lampCount;
+uniform vec4 lampMounts[8],lampAxes[8];
 uniform vec4 water;
 out vec4 result;
 
 // Aim the offset mount slightly down and inward with the camera.
-const vec3 lampAxis=vec3(-.0613,-.1736,-.9829);
+const vec3 cameraAxis=vec3(-.0613,-.1736,-.9829);
 const vec3 fixedMount=vec3(.48,.22,-.10);
-float beamIntensity(vec3 direction){
+float beamIntensity(vec3 direction,vec3 lampAxis,float candela,bool adaptiveBeam){
     float angleCos=dot(direction,lampAxis);
     if(!adaptiveBeam)
         return candela*smoothstep(cos(radians(38.0)),cos(radians(16.0)),angleCos);
@@ -110,7 +112,7 @@ float flashlightClearance(vec2 uv,ivec2 extent){
 vec3 flashlightMount(ivec2 extent){
     // Close surfaces can fall outside an offset projector's cone. Bring the
     // light toward the lens to keep the beam on the surface as we approach.
-    vec4 aim=projection*vec4(lampAxis,0);
+    vec4 aim=projection*vec4(cameraAxis,0);
     vec2 aimUv=aim.xy/aim.w*.5+.5;
     float clearance=flashlightClearance(vec2(.5),extent);
     if(all(greaterThan(aimUv,vec2(0))) && all(lessThan(aimUv,vec2(1))))
@@ -132,6 +134,33 @@ vec3 surfaceNormal(ivec2 pixel,ivec2 extent,vec3 position,vec3 ray){
     if(area<1e-20)return -ray;
     return normal*(dot(normal,ray)>0.0?-inversesqrt(area):inversesqrt(area));
 }
+// Sample nearby geometry in metres. Skip missing neighbours so empty sky
+// and a distant background cannot cast a halo onto a silhouette.
+float ambientVisibility(ivec2 pixel,ivec2 extent,vec3 p,vec3 n,float distanceToHit){
+    float radius=clamp(distanceToHit*.14,.20,1.65);
+    float projected=clamp(.5*float(extent.y)*abs(projection[1][1])*radius/max(.01,-p.z),2.,72.);
+    float bias=max(.002,distanceToHit*.00028);
+    float blocked=0.;
+    vec2 axis=vec2(.966,.259);
+    for(int i=0;i<6;++i){
+        // Paired offsets on opposite sides of the receiver prevent a
+        // preferred lighting direction. Interleave short and long probes.
+        float ring=(i==0 || i==3)?.12:((i==1 || i==4)?.34:.70);
+        ivec2 offset=ivec2(round(axis*max(1.25,projected*ring)));
+        for(int side=-1;side<=1;side+=2){
+            ivec2 q=pixel+offset*side;
+            if(any(lessThan(q,ivec2(0))) || any(greaterThanEqual(q,extent)))continue;
+            float z=texelFetch(sceneDepth,q,0).r;
+            if(z>=.9999985)continue;
+            vec3 delta=positionAt(q,extent,z)-p;
+            float d=length(delta);
+            float rise=max(0.,(dot(n,delta)-bias)/max(.0001,d)-.075);
+            blocked+=rise*(1.-smoothstep(.08*radius,radius,d));
+        }
+        axis=mat2(.8660254,.5,-.5,.8660254)*axis;
+    }
+    return 1.-min(.48,blocked*(.95/12.))*(1.-smoothstep(32.,72.,distanceToHit));
+}
 float flashlightVisibility(vec3 receiver,vec3 normal,vec3 lampPosition,float metres,ivec2 extent){
     // Project the segment to the lamp, clip it to the viewport, and compare
     // reciprocal depths along the projected line for perspective correctness.
@@ -140,6 +169,8 @@ float flashlightVisibility(vec3 receiver,vec3 normal,vec3 lampPosition,float met
     vec3 start=receiver+normal*bias;
     vec3 finish=mix(start,lampPosition,min(1.0,maxTraceMetres/metres));
     if(start.z>=-.12)return 1.0;
+    // A different player's lamp may be behind the camera.
+    if(finish.z>-.01)finish=mix(start,finish,(-.01-start.z)/(finish.z-start.z));
     vec4 a=projection*vec4(start,1);
     vec4 b=projection*vec4(finish,1);
     vec2 uv=a.xy/a.w*.5+.5;
@@ -183,6 +214,16 @@ void main(){
     bool hit=depth<.9999985;
     vec3 position=hit?positionAt(pixel,extent,depth):vec3(0);
     float distanceToHit=hit?length(position):1e8;
+    bool liquid=logarithmicDepth && source.a>=.049 && source.a<=.405;
+    if(screenOcclusion && distanceToHit<72. && !liquid){
+        vec3 n=surfaceNormal(pixel,extent,position,ray);
+        float visibility=ambientVisibility(pixel,extent,position,n,distanceToHit);
+        // Limit the prelit diffuse contribution. Preserve HDR highlights,
+        // material tags and light added by the beam below.
+        source.rgb-=min(source.rgb,vec3(.28))*(1.-visibility);
+        result=source;
+    }
+    if(lampCount==0)return;
     bool wet=water.w>0.0;
     if(!hit && !wet)return;
     float towardSurface=dot(water.xyz,ray);
@@ -191,42 +232,51 @@ void main(){
     const vec3 lampColor=vec3(1.0,.967,.905);
     // Convert lux to the engine's scene-linear scale, then apply Lambert's law.
     const float scenePerLux=.005;
-    vec3 lampPosition=adaptiveBeam?flashlightMount(extent):fixedMount;
-    vec3 fromLamp=position-lampPosition;
-    float lampDistance=length(fromLamp);
-    vec3 lightDirection=fromLamp/max(.001,lampDistance);
-    float illuminance=beamIntensity(lightDirection)/max(.09,lampDistance*lampDistance);
     vec3 light=vec3(0);
-    if(hit && illuminance>.002 && distanceToHit<waterExit){
-        vec3 normal=surfaceNormal(pixel,extent,position,ray);
-        float cosine=max(0.0,dot(normal,-lightDirection));
-        // The shared scene retains prelit RGB, so estimate the diffuse tint.
-        vec3 tint=clamp(source.rgb/(.15+dot(source.rgb,vec3(.2126,.7152,.0722))),vec3(0),vec3(1.6));
-        vec3 reflectance=vec3(.24)+.24*tint;
-        vec3 transmission=wet?exp(-extinction*(distanceToHit+lampDistance)):vec3(1);
-        if(cosine>.0){
-            float visibility=flashlightVisibility(position,normal,lampPosition,lampDistance,extent);
-            light=lampColor*reflectance*transmission*(scenePerLux*.318309886*illuminance*cosine*visibility);
+    for(int lamp=0;lamp<lampCount;++lamp){
+        vec3 lampPosition=lampMounts[lamp].xyz;
+        float candela=lampMounts[lamp].w;
+        vec3 lampAxis=lampAxes[lamp].xyz;
+        bool adaptiveBeam=lampAxes[lamp].w>.5;
+        if(dot(lampAxis,lampAxis)<.5){
+            lampAxis=cameraAxis;
+            lampPosition=adaptiveBeam?flashlightMount(extent):fixedMount;
         }
-    }
-    if(wet){
-        float end=min(min(distanceToHit,waterExit),100.0);
-        const float start=.65;
-        if(end>start){
-            // Integrate water backscatter between the lens and the first hit
-            // or water surface. Reciprocal-distance samples account for 1/r^2.
-            float span=1.0/start-1.0/end;
-            vec3 integral=vec3(0);
-            for(int i=0;i<4;++i){
-                float metres=1.0/(1.0/start-(float(i)+.5)*span*.25);
-                vec3 delta=ray*metres-lampPosition;
-                float lightPath=length(delta);
-                float intensity=beamIntensity(delta/max(.001,lightPath));
-                if(intensity>.001)
-                    integral+=exp(-extinction*(metres+lightPath))*
-                        (intensity*metres*metres/max(.09,lightPath*lightPath));
+        vec3 fromLamp=position-lampPosition;
+        float lampDistance=length(fromLamp);
+        vec3 lightDirection=fromLamp/max(.001,lampDistance);
+        float illuminance=beamIntensity(lightDirection,lampAxis,candela,adaptiveBeam)/max(.09,lampDistance*lampDistance);
+        if(hit && illuminance>.002 && distanceToHit<waterExit){
+            vec3 normal=surfaceNormal(pixel,extent,position,ray);
+            float cosine=max(0.0,dot(normal,-lightDirection));
+            // The shared scene retains prelit RGB, so estimate the diffuse tint.
+            vec3 tint=clamp(source.rgb/(.15+dot(source.rgb,vec3(.2126,.7152,.0722))),vec3(0),vec3(1.6));
+            vec3 reflectance=vec3(.24)+.24*tint;
+            vec3 transmission=wet?exp(-extinction*(distanceToHit+lampDistance)):vec3(1);
+            if(cosine>.0){
+                float visibility=flashlightVisibility(position,normal,lampPosition,lampDistance,extent);
+                light+=lampColor*reflectance*transmission*(scenePerLux*.318309886*illuminance*cosine*visibility);
             }
-            light+=lampColor*vec3(.0014,.0022,.0028)*integral*(scenePerLux*span*.25);
+        }
+        if(wet){
+            float end=min(min(distanceToHit,waterExit),100.0);
+            float start=max(.65,length(lampPosition)-.3);
+            if(end>start){
+                // Integrate water backscatter between the lens and the first hit
+                // or water surface. Reciprocal-distance samples account for 1/r^2.
+                float span=1.0/start-1.0/end;
+                vec3 integral=vec3(0);
+                for(int i=0;i<4;++i){
+                    float metres=1.0/(1.0/start-(float(i)+.5)*span*.25);
+                    vec3 delta=ray*metres-lampPosition;
+                    float lightPath=length(delta);
+                    float intensity=beamIntensity(delta/max(.001,lightPath),lampAxis,candela,adaptiveBeam);
+                    if(intensity>.001)
+                        integral+=exp(-extinction*(metres+lightPath))*
+                            (intensity*metres*metres/max(.09,lightPath*lightPath));
+                }
+                light+=lampColor*vec3(.0014,.0022,.0028)*integral*(scenePerLux*span*.25);
+            }
         }
     }
     result=vec4(min(source.rgb+light,vec3(65000.0)),source.a);
@@ -830,7 +880,8 @@ void main(){
 void CameraOptics::BeginFrame()
 {
     frameActive = false;
-    flashlightCandela=0;
+    lampCount=0;
+    screenOcclusion=false;
     diskForegroundTexture=0;
     if (!program)
         return;
@@ -868,14 +919,16 @@ void CameraOptics::BeginFrame()
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 }
 
-void CameraOptics::SetFlashlight(float outputScale,float nominalReach,const glm::mat4& projection,
-                               bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool adaptive) {
-    // Reach is rated at a quarter lux on axis, for the 100% power setting.
-    // Selecting more reach adds light across the beam without refocusing it.
-    flashlightCandela=.25f*nominalReach*nominalReach*outputScale;
+void CameraOptics::SetFlashlights(std::span<const Flashlight> lights,const glm::mat4& projection,
+                                 bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool screenAO) {
+    screenOcclusion=screenAO;
+    lampCount=static_cast<int>(std::min(lights.size(),lampMounts.size()));
+    for(int i=0;i<lampCount;++i){
+        lampMounts[i]={lights[i].mount,lights[i].candela};
+        lampAxes[i]={lights[i].axis,lights[i].adaptive?1.f:0.f};
+    }
     flashlightProjection=projection;
     flashlightLogarithmic=logarithmic;
-    flashlightAdaptive=adaptive;
     flashlightWater=glm::vec4(waterUp,depthBelowWater);
 }
 
@@ -903,8 +956,10 @@ void CameraOptics::IlluminateScene() const {
     glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"projection"),1,GL_FALSE,glm::value_ptr(flashlightProjection));
     glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverseProjection));
     glUniform1i(glGetUniformLocation(flashlightProgram,"logarithmicDepth"),flashlightLogarithmic);
-    glUniform1i(glGetUniformLocation(flashlightProgram,"adaptiveBeam"),flashlightAdaptive);
-    glUniform1f(glGetUniformLocation(flashlightProgram,"candela"),flashlightCandela);
+    glUniform1i(glGetUniformLocation(flashlightProgram,"screenOcclusion"),screenOcclusion);
+    glUniform1i(glGetUniformLocation(flashlightProgram,"lampCount"),lampCount);
+    glUniform4fv(glGetUniformLocation(flashlightProgram,"lampMounts"),lampCount,glm::value_ptr(lampMounts[0]));
+    glUniform4fv(glGetUniformLocation(flashlightProgram,"lampAxes"),lampCount,glm::value_ptr(lampAxes[0]));
     glUniform4fv(glGetUniformLocation(flashlightProgram,"water"),1,glm::value_ptr(flashlightWater));
     glDrawArrays(GL_TRIANGLES,0,3);
     glActiveTexture(GL_TEXTURE0);
@@ -1000,7 +1055,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     if (!reuseScene || !resolvedScene)
     {
         glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
-        if(flashlightCandela>0){
+        if(lampCount>0 || screenOcclusion){
             // The flashlight samples depth while writing the scene color.
             glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
             IlluminateScene();

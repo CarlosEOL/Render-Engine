@@ -1,4 +1,5 @@
 #include "StarSystem.h"
+#include "SurfaceCollision.h"
 #include "Astronaut.h"
 #include "CameraMotion.h"
 #include "Astronomy.h"
@@ -563,6 +564,60 @@ glm::dvec3 StarSystem::WaterSurfaceNormal() const {
 void StarSystem::PrepareFooting(){
     if(solarSystem && landedPlanet==3)
         marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
+}
+
+glm::vec3 StarSystem::ConstrainAstronaut(glm::vec3 deltaMetres) const {
+    if(!landed || glm::dot(deltaMetres,deltaMetres)<1e-12f)return deltaMetres;
+    const auto& body=planets[landedPlanet];
+    if(!body.earthPoles && !(vegetationEnabled && body.HasMulticellularLife()))return deltaMetres;
+    const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+    const double surface=landing.radiusAu*Astronomy::metresPerAu+landing.DescentMetres()-Astronomy::observerLengthMetres*.5;
+    const bool swimming=landingWaterDepth>=1.48;
+    const double waist=surface+(swimming?-landing.DepthBelowWater():.88-landingWaterDepth);
+    SurfaceCollision contacts(landing.direction*waist,deltaMetres);
+    const bool urban=body.earthPoles && cityReliefTexture &&
+        glm::length(contacts.centre-NewYorkCity::Frame()[1]*radius)<14500;
+    if(vegetationEnabled && body.HasMulticellularLife() && !swimming && !urban)
+        vegetation.TrunkContacts(contacts,body.seed,radius);
+    if(solarSystem && body.earthPoles){
+        newYork.WallContacts(contacts,radius);
+        earthWonders.WallContacts(contacts,radius,landing.DepthBelowWater()>0);
+    }
+    return contacts.Slide();
+}
+
+bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const {
+    const auto& body=planets[planet];
+    const bool earth=solarSystem && body.earthPoles;
+    const bool woods=vegetationEnabled && body.HasMulticellularLife();
+    if(!earth && !woods)return false;
+    const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+    const double altitude=glm::length(start)-radius;
+    if(altitude>std::max(10000.,radius*.003+100.))return false;
+    const bool city=earth && cityReliefTexture && glm::length(start-NewYorkCity::Frame()[1]*radius)<14500;
+    const auto up=glm::normalize(start);
+    const auto displacement=hull.position-start;
+    const auto travel=displacement-up*glm::dot(displacement,up);
+    if(glm::dot(travel,travel)<1e-12)return false;
+    // A swept disc spans the Explorer's wings and nose. The flight integrator
+    // handles the vertical terrain contact separately.
+    constexpr double extent=6.6;
+    SurfaceCollision contacts(start,travel,extent);
+    if(woods && !city)vegetation.TrunkContacts(contacts,body.seed,radius);
+    if(earth){
+        newYork.WallContacts(contacts,radius);
+        earthWonders.WallContacts(contacts,radius,false);
+    }
+    const auto corrected=contacts.SlideMetres();
+    const auto push=corrected-travel;
+    if(glm::dot(push,push)<1e-12)return false;
+    hull.position+=push;
+    const auto normal=glm::normalize(push);
+    const auto local=glm::transpose(axes)*normal;
+    const auto point=hull.position-axes*(local*glm::dvec3(extent,1.4,extent));
+    BodyPhysics::Body obstacle;
+    BodyPhysics::Resolve(hull,obstacle,point,normal,0.,.04,.28);
+    return true;
 }
 
 float StarSystem::LandingFloor(glm::dvec3 direction) const {
@@ -1776,7 +1831,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     const auto vp = projection * view;
 #ifdef RENDER_ENGINE_DX12
     if(divePlanet>=0)raySky=glm::vec4(glm::vec3(glm::normalize(camera-Position(divePlanet,seconds))),raySky.w);
-    const bool rayScene=!captureReflectionSky && closeRays && NativeDX12::BeginRayScene(
+    const bool rayScene=!captureReflectionSky && (closeRays || player) && NativeDX12::BeginRayScene(
         {vp,glm::vec3(0),glm::normalize(glm::vec3(-camera)),surfaceRayRangeMetres,true,waterDepth,
             oceanReflectionsEnabled,waterRefractionEnabled,raySky,false,localPackIce});
 #endif
@@ -2082,7 +2137,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if(vegetationEnabled && divePlanet<0 && !urban){
             vegetation.SetSunlight(light);
             vegetation.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.HasMulticellularLife(),body.earthPoles},
-                rotation,centre-camera,vp,front,seconds,weather);
+                rotation,centre-camera,vp,front,seconds,weather,body.earthPoles?earthFlash:glm::vec4(0),
+                body.AtmosphericDensity(solarSystem));
         }
         if(birdsEnabled && body.atmosphere && divePlanet<0)
             birds.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.earthPoles,!solarSystem},
@@ -2111,9 +2167,6 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         newYork.Render(vp,RotationDouble(earth,seconds),centre-camera,
             planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
     }
-#ifdef RENDER_ENGINE_DX12
-    if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
-#endif
     if(player && !captureReflectionSky){
         // Keep nearby explorers inside the frustum even in deep space, where
         // the planetary near plane may be thousands of kilometres away.
@@ -2121,6 +2174,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             float(.04/Astronomy::metresPerAu),20000.f);
         player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)));
     }
+#ifdef RENDER_ENGINE_DX12
+    if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
+#endif
     for (int planet = 0; planet < static_cast<int>(planets.size()); ++planet)
     {
         if(planet==divePlanet)continue;

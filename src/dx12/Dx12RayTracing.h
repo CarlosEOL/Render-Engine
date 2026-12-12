@@ -62,7 +62,7 @@ private:
     std::array<RayAreaLight,maxAreaLights> lights{};
     RayAreaLight weatherLight{};
     UINT lightCount = 0;
-    std::array<unsigned, 6> tracedKinds{};
+    std::array<unsigned, static_cast<unsigned>(RayKind::Count)> tracedKinds{};
     UINT vertexCount = 0;
     unsigned long long passes = 0,packIcePasses = 0;
     bool capturing = false;

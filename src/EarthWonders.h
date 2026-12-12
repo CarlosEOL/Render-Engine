@@ -1,4 +1,5 @@
 #pragma once
+#include "SurfaceCollision.h"
 
 #include <algorithm>
 #include <array>
@@ -93,6 +94,7 @@ public:
     unsigned VisibleLandmarks() const { return visibleLandmarks; }
     unsigned VisibleWallTiles() const { return visibleWallTiles; }
     bool NeedsFrame() const { return pendingWallTiles; }
+    void WallContacts(SurfaceCollision& contacts,double radius,bool underwater) const;
     void ResetVisibility() { visibleSites = visibleLandmarks = visibleWallTiles = 0; pendingWallTiles=false; }
     void Release();
 
@@ -101,6 +103,7 @@ private:
         unsigned vao=0, buffer=0;
         int vertices=0;
         double elevation=0;
+        SurfaceWalls walls;
 #ifdef RENDER_ENGINE_DX12
         glm::vec2 low{},high{};
         // Area-weighted window position and total area for each façade.

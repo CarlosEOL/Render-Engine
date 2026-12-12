@@ -97,6 +97,32 @@ inline void Face(std::vector<Vertex>& mesh, const Vertex& a,const Vertex& b,cons
         mesh.insert(mesh.end(),{a,c,b});
 }
 
+// Revolve the varying elliptical sections, carrying the spine slope into the normals.
+template<std::size_t Count>
+void Loft(std::vector<Vertex>& mesh,const std::array<Section,Count>& sections,
+          int steps,int sides,Part part,glm::vec3 color) {
+    const auto ring=[&](int i){
+        const float x=glm::mix(sections.front().x,sections.back().x,float(i)/steps);
+        const auto shape=CrossSection(sections,x);
+        const auto slope=(CrossSection(sections,x+.002f)-CrossSection(sections,x-.002f))
+            / (i==0||i==steps?.002f:.004f);
+        return [=](int j){
+            const float angle=glm::two_pi<float>()*(j%sides)/sides,c=std::cos(angle),s=std::sin(angle);
+            const auto around=glm::vec3(0,-std::max(.001f,shape.y)*s,std::max(.001f,shape.z)*c);
+            const auto along=glm::vec3(1,slope.x+slope.y*c,slope.z*s);
+            return Vertex{{x,shape.x+shape.y*c,shape.z*s},glm::normalize(glm::cross(around,along)),color,float(part)};
+        };
+    };
+    for(int i=0;i<steps;++i){
+        const auto left=ring(i),right=ring(i+1);
+        for(int j=0;j<sides;++j){
+            const auto a=left(j),b=right(j),c=right(j+1),d=left(j+1);
+            Face(mesh,a,b,d);
+            Face(mesh,d,b,c);
+        }
+    }
+}
+
 inline void Body(std::vector<Vertex>& mesh, bool dolphin,bool close) {
     const int steps=close?88:36, sides=close?36:14;
     const float minimum=dolphin?dolphinBody.front().x:sharkBody.front().x;
@@ -122,11 +148,12 @@ inline void Body(std::vector<Vertex>& mesh, bool dolphin,bool close) {
 
 // A foil section tapers towards both edges, keeping the fins readable at grazing angles.
 struct FinSection { float y,z, leading,trailing, halfThickness; };
+enum class Back { None, Shark, Dolphin };
 
 template<std::size_t Count>
 void Fin(std::vector<Vertex>& mesh, const std::array<FinSection,Count>& sections,
          const glm::vec3& thicknessAxis, const glm::vec3& upper, const glm::vec3& lower,
-         bool close,Part part=FinSkin) {
+         bool close,Part part=FinSkin,Back back=Back::None) {
     const int sides=close?16:6;
     const int subdivisions=close?3:1;
     const int rows=int(Count-1)*subdivisions;
@@ -152,7 +179,17 @@ void Fin(std::vector<Vertex>& mesh, const std::array<FinSection,Count>& sections
         const auto& foil=profiles[index];
         const float along=std::cos(angle);
         const float thickness=std::sin(angle)*(1+.32f*along)*foil.halfThickness;
-        return glm::vec3(glm::mix(foil.trailing,foil.leading,.5f+.5f*along),foil.y,foil.z)+thicknessAxis*thickness;
+        auto p=glm::vec3(glm::mix(foil.trailing,foil.leading,.5f+.5f*along),foil.y,foil.z)+thicknessAxis*thickness;
+        if(back!=Back::None && index<size_t(subdivisions)){
+            // Fit the entire root to the back. Bury the open ring beneath the
+            // coarse facets and fade the adjustment before the second section.
+            const auto s=Shape(back==Back::Dolphin,p.x);
+            const float z=p.z/s.z;
+            const float surface=s.x+s.y*std::sqrt(std::max(0.f,1.f-z*z));
+            const float blend=1.f-glm::smoothstep(0.f,1.f,float(index)/subdivisions);
+            p.y+=std::min(0.f,surface-.008f-sections.front().y)*blend;
+        }
+        return p;
     };
     const auto vertex=[&](int row,int side){
         const float angle=glm::two_pi<float>()*static_cast<float>(side%sides)/sides;
@@ -184,7 +221,7 @@ inline void Fins(std::vector<Vertex>& mesh, bool dolphin,bool close) {
         FinSection{.084f,0,.066f,-.173f,.020f},FinSection{.129f,0,.021f,-.145f,.013f},
         FinSection{.188f,0,-.016f,-.094f,.008f},FinSection{.227f,0,-.057f,-.082f,.003f},
         FinSection{.236f,0,-.080f,-.080f,0}};
-    Fin(mesh,dorsal,{0,0,1},upper,upper,close);
+    Fin(mesh,dorsal,{0,0,1},upper,upper,close,FinSkin,dolphin?Back::Dolphin:Back::Shark);
     for(float side:{-1.f,1.f}){
         const auto pectoral=dolphin?std::array{
             FinSection{-.034f,side*.051f,.213f,.087f,.016f},FinSection{-.066f,side*.095f,.154f,.045f,.012f},
@@ -221,7 +258,7 @@ inline void Fins(std::vector<Vertex>& mesh, bool dolphin,bool close) {
         const std::array dorsalRear{
             FinSection{.026f,0,-.259f,-.334f,.009f},FinSection{.063f,0,-.306f,-.340f,.005f},
             FinSection{.078f,0,-.341f,-.341f,0}};
-        Fin(mesh,dorsalRear,{0,0,1},upper,upper,close);
+        Fin(mesh,dorsalRear,{0,0,1},upper,upper,close,FinSkin,Back::Shark);
     }
 }
 
@@ -304,7 +341,7 @@ inline std::vector<Vertex> Build(bool dolphin,bool close=true) {
 inline std::vector<Vertex> SeaTurtle(bool close=true) {
     using namespace Detail;
     std::vector<Vertex> mesh;
-    mesh.reserve(9500);
+    mesh.reserve(close?31500:3200);
     const glm::vec3 olive(.22f,.30f,.096f),cream(.78f,.65f,.36f),dark(.014f,.019f,.013f);
     // A broad shoulder and tapered stern, with a domed carapace above a flat plastron.
     const int rings=close?36:14,sides=close?72:22;
@@ -323,17 +360,29 @@ inline std::vector<Vertex> SeaTurtle(bool close=true) {
         if(i)Face(mesh,a,b,d);
         if(i+1<rings)Face(mesh,d,b,c);
     }
-    Oval(mesh,{.312f,-.012f,0},{.128f,.060f,.070f},olive,TurtleSkin,close?12:5);
-    Oval(mesh,{.432f,.014f,0},{.109f,.083f,.086f},olive,TurtleSkin,close?16:6);
-    Oval(mesh,{.478f,-.025f,0},{.065f,.041f,.064f},cream,Feature,close?10:4);
-    if(close)Oval(mesh,{.513f,-.014f,0},{.036f,.005f,.057f},dark);
-    Oval(mesh,{.506f,.006f,0},{.046f,.023f,.060f},{.47f,.39f,.19f},Feature,close?10:4);
+    // A single sweep from the collar to the brow avoids a seam across the throat.
+    Loft(mesh,std::array{
+        Section{.210f,{0,.034f,.052f}},Section{.284f,{-.013f,.055f,.073f}},
+        Section{.350f,{-.009f,.053f,.062f}},Section{.402f,{.007f,.073f,.081f}},
+        Section{.445f,{.015f,.080f,.087f}},Section{.478f,{.016f,.074f,.078f}},
+        Section{.508f,{.018f,.047f,.060f}},Section{.531f,{.018f,.024f,.039f}},
+        Section{.542f,{.014f,0,0}}},close?26:6,close?26:10,TurtleSkin,olive);
+    // Flatten the lower jaw and curl the keratin upper bill over its tip.
+    Loft(mesh,std::array{
+        Section{.436f,{-.029f,.022f,.048f}},Section{.482f,{-.033f,.032f,.066f}},
+        Section{.520f,{-.032f,.024f,.055f}},Section{.539f,{-.026f,.015f,.038f}},
+        Section{.549f,{-.022f,0,0}}},close?10:3,close?16:8,Feature,cream);
+    if(close)Oval(mesh,{.513f,-.013f,0},{.038f,.005f,.059f},dark,Feature,6);
+    Loft(mesh,std::array{
+        Section{.465f,{.004f,.017f,.057f}},Section{.503f,{.010f,.024f,.066f}},
+        Section{.532f,{.009f,.024f,.049f}},Section{.549f,{-.002f,.018f,.028f}},
+        Section{.558f,{-.017f,0,0}}},close?11:4,close?16:8,Feature,{.47f,.39f,.19f});
     Oval(mesh,{-.416f,-.023f,0},{.073f,.024f,.022f},olive,TurtleSkin,close?9:4);
     for(float side:{-1.f,1.f}){
         if(close){
             Oval(mesh,{.475f,.035f,side*.074f},{.022f,.020f,.010f},{.26f,.19f,.086f});
             Oval(mesh,{.478f,.036f,side*.080f},{.016f,.015f,.009f},dark,Eye,10);
-            Oval(mesh,{.537f,.021f,side*.019f},{.005f,.004f,.004f},dark);
+            Oval(mesh,{.537f,.026f,side*.019f},{.005f,.004f,.004f},dark,Feature,5);
         }
         Fin(mesh,std::array{
             FinSection{-.020f,side*.123f,.292f,.135f,.042f},
@@ -371,22 +420,8 @@ inline std::vector<Vertex> FishMesh(FishType species,bool close) {
         Section{.271f,{snout*.25f,h*.646f,w*.79f}},Section{.341f,{snout*.66f,h*.33f,w*.52f}},
         Section{.391f,{snout,h*.139f,w*.258f}},Section{.406f,{snout-.002f,0,0}}};
     std::vector<Vertex> mesh;
-    const int steps=close?40:14,sides=close?22:10;
-    mesh.reserve(close?17500:2200);
-    const auto body=[&](int i,int j){
-        const float x=glm::mix(sections.front().x,sections.back().x,float(i)/steps);
-        const float angle=glm::two_pi<float>()*(j%sides)/sides,c=std::cos(angle),s=std::sin(angle);
-        const auto shape=CrossSection(sections,x);
-        const auto slope=(CrossSection(sections,x+.002f)-CrossSection(sections,x-.002f))*250.f;
-        const auto around=glm::vec3(0,-std::max(.001f,shape.y)*s,std::max(.001f,shape.z)*c);
-        const auto along=glm::vec3(1,slope.x+slope.y*c,slope.z*s);
-        return Vertex{{x,shape.x+shape.y*c,shape.z*s},glm::normalize(glm::cross(around,along))};
-    };
-    for(int i=0;i<steps;++i)for(int j=0;j<sides;++j){
-        const auto a=body(i,j),b=body(i+1,j),c=body(i+1,j+1),d=body(i,j+1);
-        Face(mesh,a,b,d);
-        Face(mesh,d,b,c);
-    }
+    mesh.reserve(close?18000:1800);
+    Loft(mesh,sections,close?40:14,close?22:10,BodySkin,glm::vec3(0));
     // Split tail lobes let the outer rays trail the narrow wrist. Clownfish
     // have a round paddle, while the silver schooling fish have a deep fork.
     const glm::vec3 white(1),axis(0,0,1);
@@ -401,14 +436,18 @@ inline std::vector<Vertex> FishMesh(FishType species,bool close) {
             FinSection{sign*span*.86f,0,reach+.046f,reach-.024f,.005f},
             FinSection{sign*span,0,reach,reach,0}},axis,white,white,close,Tail);
         const bool dorsal=sign>0;
-        const float lead=silver?.082f:dorsal?.197f:.087f;
-        const float aft=silver?-.154f:-.252f;
+        // Keep the anal fin aft of the pelvic pair. A short triangular
+        // dorsal distinguishes the schooling fish from the broad reef fins.
+        const float lead=silver?(dorsal?.082f:-.034f):(dorsal?.207f:.021f);
+        const float aft=silver?(dorsal?-.148f:-.223f):-.243f;
+        const float peak=silver?(dorsal?1.51f:1.03f):(clown && dorsal?1.24f:1.16f);
+        const float tip=silver?(dorsal?-.060f:-.161f):(dorsal?.033f:-.116f);
         Fin(mesh,std::array{
-            FinSection{sign*h*.46f,0,lead,aft,.013f},
-            FinSection{sign*h*.78f,0,lead-.011f,aft+.004f,.011f},
-            FinSection{sign*h*1.02f,0,lead-.044f,aft+.041f,.007f},
-            FinSection{sign*h*(silver?1.41f:1.16f),0,lead-.094f,aft+.093f,.004f},
-            FinSection{sign*h*(silver?1.57f:1.24f),0,-.047f,-.047f,0}},axis,white,white,close);
+            FinSection{sign*h*.31f,0,lead,aft,.012f},
+            FinSection{sign*h*.65f,0,lead-.008f,aft+.004f,.010f},
+            FinSection{sign*h*peak*.85f,0,lead-.043f,aft+.041f,.007f},
+            FinSection{sign*h*peak*.96f,0,glm::mix(lead,tip,.62f),glm::mix(aft,tip,.55f),.004f},
+            FinSection{sign*h*peak,0,tip,tip,0}},axis,white,white,close);
         Fin(mesh,std::array{
             FinSection{-.014f,sign*w*.81f,.145f,.084f,.014f},
             FinSection{-.031f,sign*w*1.19f,.117f,.044f,.013f},
@@ -416,13 +455,18 @@ inline std::vector<Vertex> FishMesh(FishType species,bool close) {
             FinSection{-.070f,sign*w*1.86f,.005f,-.060f,.005f},
             FinSection{-.063f,sign*w*1.98f,-.069f,-.069f,0}},{0,1,0},white,white,close,Pectoral);
         if(!close)continue;
+        const float root=silver?.034f:.128f;
+        Fin(mesh,std::array{
+            FinSection{-h*.75f,sign*w*.29f,root,root-.078f,.009f},
+            FinSection{-h*1.04f,sign*w*.53f,root-.033f,root-.115f,.006f},
+            FinSection{-h*1.24f,sign*w*.72f,root-.140f,root-.140f,0}},axis,white,white,close);
         // Set the rim into the cheek instead of painting a dot on both sides.
         const float eyeX=.272f,eyeY=h*.31f+snout*.25f,r=clown?.035f:silver?.025f:.031f;
         const auto shape=CrossSection(sections,eyeX);
         const float eyeZ=shape.z*std::sqrt(1-std::pow((eyeY-shape.x)/shape.y,2.f));
         const glm::vec3 eye(eyeX,eyeY,sign*eyeZ);
-        Oval(mesh,eye,{r*1.14f,r*1.12f,r*.49f},{.045f,.034f,.015f},Feature,7);
-        Oval(mesh,eye+glm::vec3(.002f,0,sign*r*.23f),{r,r,r*.65f},{.018f,.014f,.008f},Eye,10);
+        Oval(mesh,eye,{r*1.14f,r*1.12f,r*.49f},{.045f,.034f,.015f},Feature,6);
+        Oval(mesh,eye+glm::vec3(.002f,0,sign*r*.23f),{r,r,r*.65f},{.018f,.014f,.008f},Eye,9);
         Oval(mesh,{.354f,snout*.72f+.018f,sign*w*.438f},{.007f,.005f,.004f},{.036f,.024f,.012f},Feature,4);
     }
     if(pennant){
@@ -434,9 +478,9 @@ inline std::vector<Vertex> FishMesh(FishType species,bool close) {
     }
     if(close){
         const glm::vec3 lip=clown?glm::vec3(.63f,.145f,.035f):glm::vec3(.40f,.37f,.27f);
-        Oval(mesh,{.392f,snout-.008f,0},{.016f,.008f,.022f},lip,Feature,6);
-        Oval(mesh,{.397f,snout,0},{.012f,.0025f,.023f},{.018f,.011f,.009f},Feature,6);
-        Oval(mesh,{.392f,snout+.006f,0},{.019f,.007f,.023f},lip,Feature,6);
+        Oval(mesh,{.392f,snout-.008f,0},{.016f,.008f,.022f},lip,Feature,5);
+        Oval(mesh,{.397f,snout,0},{.012f,.0025f,.023f},{.018f,.011f,.009f},Feature,5);
+        Oval(mesh,{.392f,snout+.006f,0},{.019f,.007f,.023f},lip,Feature,5);
     }
     return mesh;
 }

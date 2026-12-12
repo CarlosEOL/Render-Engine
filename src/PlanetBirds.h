@@ -31,6 +31,7 @@ public:
 private:
     enum class Species : unsigned { Gull, Swallow, Goose, Count };
     static constexpr auto speciesCount = static_cast<unsigned>(Species::Count);
+    static constexpr auto batchCount = 2 * speciesCount;
     static constexpr std::size_t maxFlocks = 8;
     struct Flock : Wildlife::Group {
         glm::ivec3 cell;
@@ -46,14 +47,14 @@ private:
         glm::vec4 positionScale, headingBank, wingPose;
     };
 
-    static std::vector<Vertex> BuildMesh(Species species);
+    static std::vector<Vertex> BuildMesh(Species species, bool close);
     static float GroundElevation(const Habitat& habitat, const glm::vec3& normal);
     void UpdateFlocks(const Habitat& habitat, const glm::dvec3& cameraLocal);
     static Wildlife::Site Sample(const Flock&,const Habitat&,const PlanetWeather::State&,Wildlife::Scope);
 
     unsigned program = 0, vao = 0, vertices = 0, instances = 0;
-    std::array<int, speciesCount> vertexStart{}, vertexCount{};
-    std::array<std::vector<Instance>, speciesCount> visible;
+    std::array<int, batchCount> vertexStart{}, vertexCount{};
+    std::array<std::vector<Instance>, batchCount> visible;
     std::vector<Flock> flocks;
     glm::ivec3 cameraCell{};
     bool haveCell = false, haveTime = false, shared = false;

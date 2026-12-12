@@ -54,6 +54,9 @@ struct StreamStar {int index;glm::dvec3 position;float temperature,luminosity,ra
 // integration.
 class Catalog {
 public:
+  // A view filter. Keep identities, positions and resident cells intact for instant restoration.
+  void SetGeneratedHidden(bool hidden) { generatedHidden=hidden; }
+  bool GeneratedHidden() const { return generatedHidden; }
   void Generate(std::uint64_t seed = WorldSeed);
   const std::vector<glm::dvec3> &Positions() const { return positions; }
   std::vector<int> Nearby(const glm::dvec3 &camera, double radiusAu = 3) const;
@@ -70,6 +73,7 @@ public:
   size_t ResidentCells() const {return streamCells.size();}
 
 private:
+  bool generatedHidden=false;
   std::vector<glm::dvec3> positions;
   std::vector<int> drawOrder;
   struct Bounds {glm::dvec3 low,high;};

@@ -9,6 +9,12 @@ Use the same build on every computer. Direct IP sessions have no account authent
 | [Host and play](../README.md#host-or-join-from-the-menu) | The host and up to seven guests | The host can pause or change the time scale. |
 | Dedicated server | Up to seven players, including anyone who joins from the server computer | The server runs in real time without a graphics window. |
 
+## Graphics on each computer
+
+Each player controls their own **View** and **Performance** settings, including the host. Changing the frame cap, black hole resolution, ray budget, HDR, weather effects, or DX12 ray tracing and DLSS only affects your window. The dots in **Performance** show your selected frame cap, resolution and ray budget.
+
+The host controls the world clock. You can see another player's flashlight beam without changing your own flashlight settings.
+
 ## Start a dedicated server
 
 Open PowerShell in the repository root and run **one** command for your [build](../README.md#native-dx12-and-opengl-builds).

@@ -1,6 +1,7 @@
 #pragma once
 #include "SuitPhysics.h"
 #include "Wildlife.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,7 +19,10 @@ struct Pose {
     glm::vec3 radial{0,1,0};
     float throttle=0;
     float hatch=0,rampFoot=-2.25f;
-    int walking=0;
+    // Keep the original 32-bit walking slot and packet layout. Ships use
+    // only its low byte, cameras and suits use the other three for light.
+    std::uint8_t walking=0,adaptiveLamp=0;
+    std::uint16_t candela=0;
     glm::vec3 crew{};
 };
 struct Visitor {

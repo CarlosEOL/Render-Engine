@@ -5,6 +5,7 @@
 #include <glm/mat4x4.hpp>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include <string>
 #include "OrbitalMechanics.h"
@@ -56,6 +57,11 @@ public:
     PlanetAudio::Environment LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
         const glm::vec3& listenerRight,const glm::vec3& listenerVelocity={}) const;
     void SetGalaxyAutoExposure(bool enabled){if(galaxies.SetAutoExposure(enabled))skyCubeDirty=true;}
+    void SetGeneratedHidden(bool hidden){
+        catalogue.SetGeneratedHidden(hidden);
+        skyCubeDirty=true;
+        wormholeSkyCache.Invalidate();
+    }
     void SetInstrumentSky(bool enabled,bool telescope,bool infrared){
         if(instrumentSky==enabled && telescopeStars==telescope && infraredStars==infrared)return;
         instrumentSky=enabled;telescopeStars=telescope;infraredStars=infrared;skyCubeDirty=true;
@@ -113,8 +119,13 @@ public:
     static constexpr double MillerOceanDepthMetres=700.0;
     static double GravityParameter() { return Astronomy::gargantuaGravityAu; }
     static float HorizonRadius() { return static_cast<float>(Astronomy::gargantuaHorizonAu); }
-    void Update(double seconds);
+    void Update(double seconds,glm::dvec3 thrustAxis={});
     void BoostSpacecraft();
+    bool ToggleSpacecraftBurn(){
+        if(boosterFiring){boosterFiring=false;manualBoost=true;}
+        else BoostSpacecraft();
+        return boosterFiring;
+    }
     void ResetSpacecraft(double seconds);
     void RegenerateTerrain() { terrainSeed = (terrainSeed + 1) % 10000; }
     glm::dvec3 SpacecraftPosition() const { return spacecraft.position; }
@@ -135,7 +146,8 @@ public:
                 const glm::vec3& observerVelocity = glm::vec3(0.0f), bool trajectories = true, int selected = -1,int interiorVehicle=0,
                 const glm::vec3& physicalObserverBeta=glm::vec3(0),bool physicalObserver=false,
                 bool captureDiskForeground=false,float depthBelowMiller=0,
-                unsigned reflectionSky=0,bool captureReflectionSky=false,const Astronaut* player=nullptr) const;
+                unsigned reflectionSky=0,bool captureReflectionSky=false,const Astronaut* player=nullptr,
+                const std::function<void()>& drawCabin={}) const;
 #ifdef RENDER_ENGINE_DX12
     bool HasLocalReflectionReceivers(const glm::dvec3& camera,double seconds) const;
 #endif
@@ -198,6 +210,7 @@ private:
     mutable unsigned uploadedStreamRevision=0;
     void UploadStream(const glm::dvec3& camera) const;
     Mesh craftRing;
+    Mesh craftRingFar;
     Mesh rangerMesh;
     Mesh craftTrail;
     Mesh photonPackets;
@@ -219,6 +232,7 @@ private:
     double fuelSeconds = 1.2;
     double trailSampleTime = 0.0;
     bool boosterFiring = false;
+    glm::dvec3 lastThrustAxis{};
     bool manualBoost = false;
     bool spacecraftCaptured = false;
     double spacecraftProperTime=0;

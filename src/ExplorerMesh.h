@@ -5,8 +5,9 @@
 
 namespace ExplorerMesh {
 // Static sections run from the engine deck (-Z) to the bow (+Z), in metres.
-// Append to the suit buffer once so every pilot shares a single mesh.
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp){
+// Bake each level into the shared suit buffer once. The distant exterior
+// keeps the same moving ranges but strips out the walkable cabin fittings.
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true){
     using namespace AstronautMesh;
     using V=glm::vec3;
     const V ivory(.84,.87,.9),titanium(.31,.37,.45),carbon(.038,.057,.085);
@@ -27,9 +28,6 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 for(auto v:{p,q,b})batch.push_back({v,n,tint,0,float(material)});
             }else face(p,q,point(b,bx,by,j+1),point(b,bx,by,j),tint,material);
         }
-    };
-    auto body=[&](float z,float w,float h,float end,float w2,float h2,V color){
-        pod({0,0,z},{0,0,end},w,h,w2,h2,color,8);
     };
     // Walkable pressure shell. The cockpit windscreen and the stern
     // hatch are actual openings in the geometry.
@@ -69,7 +67,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     const float deck=ExplorerCabin::deck;
     box({0,deck-.13f,-.9f},{1.53f,.13f,3.9f},dark,cabin);
     box({0,1.39f,-.93f},{1.38f,.12f,3.87f},titanium,cabin);
-    for(int j=0;j<10;++j){
+    if(detailed)for(int j=0;j<10;++j){
         float z=-4.405f+j*.77f;
         box({0,deck+.013f,z},{.75f,.013f,.372f},lining,cabin);
         // Stamped tread and inlaid edge markers only need their visible faces.
@@ -84,9 +82,14 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     }
     for(float s:{-1.f,1.f}){
         // Chamfered shoulders, split maintenance panels and deck lighting.
-        for(int j=0;j<6;++j){
-            float a=-4.78f+1.30f*j,b=a+1.28f;
+        for(int j=0;j<(detailed?6:2);++j){
+            float a=-4.78f+1.30f*j,b=(!detailed && j==1)?3.f:a+1.28f;
             face({1.64f*s,.88f,a},{1.36f*s,1.52f,a},{1.36f*s,1.52f,b},{1.64f*s,.88f,b},j==0?orange:ivory);
+            if(!detailed){
+                face({0,1.55f,a},{s*1.36f,1.55f,a},{s*1.36f,1.55f,b},{0,1.55f,b},j==0?orange:ivory);
+                face({s*1.63f,-1.19f,a},{s*1.63f,1.09f,a},{s*1.63f,1.09f,b},{s*1.63f,-1.19f,b},titanium,cabin);
+                continue;
+            }
             box({s*.69f,1.53f,(a+b)/2},{.669f,.022f,.634f},j==0?orange:ivory);
             box({s*1.46f,-.05f,(a+b)/2},{.17f,1.14f,.65f},titanium,cabin);
             box({s*1.277f,.06f,(a+b)/2},{.022f,.97f,.62f},lining,cabin);
@@ -117,6 +120,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         box({1.277f*s,.09f,-4.8f},{.337f,1.29f,.091f},ivory);
         box({1.058f*s,.02f,-4.91f},{.045f,1.09f,.021f},carbon);
         box({1.058f*s,.06f,-4.94f},{.021f,.95f,.022f},ice,Lamp);
+        if(!detailed)continue;
         box({1.18f*s,.29f,-4.685f},{.038f,.127f,.056f},titanium,cabin);
         keypad(s,true);
         // Recessed side banks with paired tactile keys and lit indicators.
@@ -146,7 +150,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         box({s*.544f,.57f,2.89f},{.025f,.79f,.045f},carbon);
     }
     box({0,1.315f,-4.8f},{1.4f,.195f,.099f},titanium);
-    for(int j=0;j<6;++j){
+    if(detailed)for(int j=0;j<6;++j){
         float z=-4.1f+j*1.27f;
         box({0,1.254f,z},{.61f,.03f,.61f},dark,cabin);
         box({0,1.216f,z},{.56f,.022f,.57f},titanium,cabin);
@@ -162,7 +166,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     // The three canted displays share the hull draw. Use thin face markings
     // in panel space so the scales stay aligned on the angled glass.
     using P=glm::vec2;
-    for(int panel=-1;panel<=1;++panel){
+    if(detailed)for(int panel=-1;panel<=1;++panel){
         auto point=[&](P p,float depth){
             return V(panel*.625f+p.x,.216f+p.y,2.566f+.44f*p.y-panel*.16f*p.x-depth);
         };
@@ -233,14 +237,6 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             plate({.029f,-.066f},P(.004f),.012f,cyan);
         }
     }
-    face({-1.4f,1.54f,2.88f},{1.4f,1.54f,2.88f},{.89f,1.15f,3.88f},{-.89f,1.15f,3.88f},ivory);
-    for(float s:{-1.f,1.f}){
-        face({1.54f*s,-1.15f,2.9f},{1.4f*s,1.54f,2.88f},{.89f*s,1.15f,3.88f},{.65f*s,-.36f,5.76f},glass,Visor);
-        face({.89f*s,1.15f,3.88f},{.83f*s,1.15f,3.88f},{.61f*s,-.36f,5.76f},{.65f*s,-.36f,5.76f},carbon);
-    }
-    body(2.9f,1.48f,.28f,5.8f,.61f,.36f,ivory);
-    body(5.8f,.61f,.36f,6.5f,.12f,.11f,carbon);
-    body(6.5f,.12f,.11f,6.51f,0,0,titanium);
     const V ceramic(.61f,.69f,.75f),steel(.16f,.22f,.29f);
     // The landing shocks and diagonal stays lie in the transverse plane.
     auto strut=[&](V a,V b,float radius,V tint){
@@ -256,10 +252,48 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     };
     for(float sign:{-1.f,1.f}){
         auto pt=[&](float x,float y,float z){return V(sign*x,y,z);};
+        // Continuous chines tie the canopy to the heat shield. Leave the
+        // forward pane open, with the coaming below the pilot's sightline.
+        struct Bow { V roof,sill,chine,keel; };
+        const Bow cabinFront{pt(1.36f,1.51f,2.94f),pt(1.63f,.27f,3.f),
+                             pt(1.63f,-1.19f,3.f),pt(1.53f,-1.31f,3.f)};
+        const Bow brow{pt(.89f,1.15f,3.88f),pt(1.3f,.21f,3.88f),
+                       pt(1.26f,-.63f,3.88f),pt(.94f,-.99f,3.88f)};
+        const Bow nose{pt(.61f,.14f,5.76f),pt(.71f,.02f,5.76f),
+                       pt(.65f,-.26f,5.76f),pt(.45f,-.4f,5.76f)};
+        const Bow cap{pt(.14f,.02f,6.51f),pt(.18f,-.045f,6.51f),
+                      pt(.16f,-.14f,6.51f),pt(.11f,-.18f,6.51f)};
+        auto center=[](V p){return V(0,p.y,p.z);};
+        enum class Panel { Roof, Window, Radome };
+        auto bow=[&](const Bow& a,const Bow& b,Panel panel){
+            const bool radome=panel==Panel::Radome;
+            const V lowA=glm::mix(a.sill,a.chine,.16f),lowB=glm::mix(b.sill,b.chine,.16f);
+            face(a.sill,b.sill,lowB,lowA,radome?steel:orange);
+            face(lowA,lowB,b.chine,a.chine,radome?carbon:ivory);
+            face(a.chine,b.chine,b.keel,a.keel,steel);
+            face(a.keel,b.keel,center(b.keel),center(a.keel),carbon);
+            face(a.roof,b.roof,b.sill,a.sill,radome?steel:glass,radome?Metal:Visor);
+            if(panel==Panel::Window)
+                face(a.roof,b.roof,b.roof-pt(.05f,0,0),a.roof-pt(.07f,0,0),carbon);
+            else
+                face(a.roof,b.roof,center(b.roof),center(a.roof),radome?carbon:ivory);
+        };
+        bow(cabinFront,brow,Panel::Roof);
+        bow(brow,nose,Panel::Window);
+        bow(nose,cap,Panel::Radome);
+        face(cap.roof,cap.sill,center(cap.sill),center(cap.roof),titanium);
+        face(cap.sill,cap.chine,center(cap.chine),center(cap.sill),carbon);
+        face(cap.chine,cap.keel,center(cap.keel),center(cap.chine),titanium);
         // A wide aft track keeps the deployed ramp clear of the feet.
         auto gear=[&](float x,float y,float z,float track){
             const float ground=-ExplorerCabin::belly;
-            V mount=pt(x,y,z),axle=pt(track,ground+.28f,z);
+            V mount=pt(x,y,z),axle=pt(track,ground+(detailed?.28f:.15f),z);
+            if(!detailed){
+                strut(mount,axle,.15f,titanium);
+                strut(pt(1.24f,-1.21f,z),axle,.073f,steel);
+                box(pt(track,ground+.11f,z),{.45f,.11f,.69f},steel);
+                return;
+            }
             auto shock=[&](float t){return glm::mix(mount,axle,t);};
             box(mount,{.26f,.145f,.34f},steel);
             strut(mount,shock(.56f),.16f,titanium);
@@ -302,6 +336,13 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             auto strip=[&](float a,float h,float b,float k,V tint){
                 face(section(start,a,h),section(end,a,h),section(end,b,k),section(start,b,k),tint);
             };
+            if(!detailed){
+                strip(0,0,.33f,.72f,color);
+                strip(.33f,.72f,1,-.11f,color);
+                strip(1,-.11f,.33f,-.71f,steel);
+                strip(.33f,-.71f,0,0,titanium);
+                return;
+            }
             strip(0,0,.06f,.48f,titanium);
             strip(.06f,.48f,.33f,.72f,color);
             strip(.33f,.72f,.765f,.39f,color);
@@ -331,6 +372,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                     face(side+glm::mix(a,d,u),side+glm::mix(b,c,u),
                          side+glm::mix(b,c,v),side+glm::mix(a,d,v),tint);
                 };
+                if(!detailed){panel(0,1,color);continue;}
                 panel(0,.1f,steel); panel(.1f,.74f,color);
                 panel(.74f,.78f,carbon); panel(.78f,1,s<1?ceramic:color);
             }
@@ -342,24 +384,40 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         // Keep the throat axis in sync with the throttle falloff in Astronaut.
         constexpr int exhaust=5;
         auto engine=[&](float z,float r,float end,float q,V color,int material=Metal){
-            pod(pt(2.52f,.03f,z),pt(2.52f,.03f,end),r,r,q,q,color,36,material);
+            pod(pt(2.52f,.03f,z),pt(2.52f,.03f,end),r,r,q,q,color,detailed?36:12,material);
         };
-        engine(2.91f,.12f,3.08f,0,carbon);
-        engine(2.91f,.12f,2.29f,.58f,steel);
-        engine(2.29f,.58f,2.16f,.65f,carbon);
+        // Rounded intake lip, recessed stators and a central spinner.
+        if(detailed){
+            engine(2.91f,.12f,3.08f,0,carbon);
+            engine(2.91f,.12f,2.31f,.226f,steel);
+            engine(2.31f,.226f,2.28f,.514f,carbon);
+            engine(2.28f,.514f,2.53f,.49f,steel);
+            engine(2.53f,.49f,2.59f,.54f,titanium);
+            engine(2.59f,.54f,2.52f,.59f,ceramic);
+        }else{
+            engine(2.52f,.59f,2.53f,.21f,carbon);
+            engine(2.53f,.21f,3.08f,0,steel);
+        }
+        engine(2.52f,.59f,2.16f,.65f,carbon);
         engine(2.16f,.65f,.85f,.93f,ceramic);engine(.85f,.93f,.57f,.98f,orange);
         engine(.57f,.98f,-.97f,1.075f,ivory);
         engine(-.97f,1.075f,-1.04f,1.075f,steel);
         engine(-1.04f,1.075f,-2.85f,1.12f,ivory);engine(-2.85f,1.12f,-3.17f,1.12f,carbon);
         engine(-3.17f,1.12f,-4.12f,1.04f,ivory);engine(-4.12f,1.04f,-4.29f,.94f,orange);
         engine(-4.29f,.94f,-4.85f,.82f,carbon);
-        engine(-4.36f,.96f,-4.47f,.945f,titanium);
-        engine(-4.62f,.91f,-4.73f,.895f,titanium);
-        engine(-4.85f,.82f,-5.46f,1.01f,dark);
-        engine(-5.46f,1.01f,-5.49f,.78f,carbon);
-        // Individually stepped ceramic petals wrap the flared nozzle lip.
-        // Short vanes continue inside the throat, leaving the core exposed.
-        for(int i=0;i<18;++i){
+        if(detailed){
+            engine(-4.36f,.96f,-4.47f,.945f,titanium);
+            engine(-4.62f,.91f,-4.73f,.895f,titanium);
+            engine(-4.85f,.82f,-5.46f,1.01f,dark);
+            engine(-5.46f,1.01f,-5.49f,.78f,carbon);
+        }else{
+            engine(-4.85f,.82f,-5.46f,1.055f,steel);
+            engine(-5.46f,1.055f,-5.56f,.98f,ceramic);
+            engine(-5.56f,.98f,-5.49f,.78f,steel);
+        }
+        // The intake vanes and stepped ceramic nozzle petals share the
+        // same rotational spacing. Keep the exhaust core exposed.
+        if(detailed)for(int i=0;i<18;++i){
             auto radial=[&](float u,float r,float z){
                 float a=6.2831853f*(i+u)/18;
                 return pt(2.52f+r*std::cos(a),.03f+r*std::sin(a),z);
@@ -368,6 +426,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 face(radial(.09f,r,z),radial(.91f,r,z),
                      radial(.91f,q,end),radial(.09f,q,end),tint);
             };
+            face(radial(0,.20f,2.32f),radial(.56f,.20f,2.42f),
+                 radial(.98f,.515f,2.42f),radial(.42f,.515f,2.32f),titanium);
             petal(.874f,-4.88f,1.055f,-5.43f,i%2?steel:titanium);
             petal(1.055f,-5.43f,.979f,-5.56f,i%3?ceramic:ivory);
             petal(.979f,-5.56f,.856f,-5.54f,i%3?steel:orange);
@@ -381,13 +441,31 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         engine(-5.13f,.465f,-5.16f,.412f,titanium);
         engine(-5.16f,.412f,-5.12f,.341f,carbon);
         engine(-5.12f,.341f,-5.07f,0,ice,exhaust);
+        // Raised cooling ducts break up the long nacelles in chase view.
+        // The lower edges bury into the casing at both tapered ends.
+        auto ductPanel=[&](float z,float width,float h,float end,float w,float y,V color){
+            auto front=[&](float offset){return pt(2.52f+offset*width,h,z);};
+            auto back=[&](float offset){return pt(2.52f+offset*w,y,end);};
+            face(front(-1),front(1),back(1),back(-1),color);
+            for(float side:{-1.f,1.f})
+                face(front(side),back(side),pt(2.52f+side*(w+.082f),.88f,end),
+                     pt(2.52f+side*(width+.082f),.88f,z),ceramic);
+        };
+        ductPanel(.44f,.13f,.94f,-.98f,.27f,1.19f,steel);
+        ductPanel(-.98f,.27f,1.19f,-3.17f,.27f,1.19f,carbon);
+        ductPanel(-3.17f,.27f,1.19f,-3.97f,.19f,.98f,titanium);
+        for(int i=0;i<7;++i){
+            float z=-1.05f-.3f*i;
+            face(pt(2.27f,1.19f,z),pt(2.77f,1.19f,z),
+                 pt(2.77f,1.28f,z-.19f),pt(2.27f,1.28f,z-.19f),i==6?orange:titanium);
+        }
         // Paired dorsal radiators and recessed louvers. The fairings return
         // flush with the roof well aft of the pilot's field of view.
         pod(pt(.53f,1.51f,-4.69f),pt(.53f,1.51f,-4.15f),.32f,.06f,.5f,.24f,steel,8);
         pod(pt(.53f,1.51f,-4.15f),pt(.53f,1.51f,-1.53f),.5f,.24f,.5f,.24f,ceramic,8);
         pod(pt(.53f,1.51f,-1.53f),pt(.53f,1.51f,-.54f),.5f,.24f,.23f,.04f,ivory,8);
         box(pt(.53f,1.729f,-2.84f),{.192f,.017f,1.19f},dark);
-        for(int j=0;j<9;++j){
+        if(detailed)for(int j=0;j<9;++j){
             float z=-3.89f+j*.26f;
             box(pt(.53f,1.753f,z),{.173f,.023f,.063f},steel);
         }
@@ -396,7 +474,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         box(pt(1.34f,.67f,-4.933f),{.138f,.375f,.017f},ceramic);
         box(pt(1.34f,-.69f,-4.933f),{.138f,.264f,.017f},titanium);
         box(pt(1.315f,-.155f,-4.94f),{.133f,.163f,.022f},carbon);
-        keypad(sign,false);
+        if(detailed)keypad(sign,false);
         box(pt(1.34f,.936f,-4.959f),{.092f,.036f,.012f},ice,Lamp);
         box(pt(1.34f,-.817f,-4.96f),{.136f,.055f,.015f},orange);
         face(pt(1.1f,1.126f,-4.943f),pt(1.56f,1.126f,-4.943f),
@@ -415,11 +493,18 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     ramp=int(batch.size());
     // Telescoping ramp is transformed about the sill at draw time.
     box({0,-.057f,-3},{1.04f,.057f,3},titanium,cabin);
-    for(int j=0;j<24;++j)
-        box({0,.006f,-.13f-.25f*j},{.85f,.007f,.071f},dark,cabin);
+    if(detailed){
+        for(int j=0;j<24;++j)
+            box({0,.006f,-.13f-.25f*j},{.85f,.007f,.071f},dark,cabin);
+    }else face({-.85f,.013f,0},{.85f,.013f,0},{.85f,.013f,-6},{-.85f,.013f,-6},steel,cabin);
     for(float s:{-1.f,1.f}){
         box({s*.989f,.037f,-3},{.054f,.054f,3},orange,cabin);
-        for(int j=0;j<8;++j)box({s*.904f,.02f,-.34f-j*.75f},{.02f,.017f,.22f},ice,Lamp);
+        for(int j=0;j<8;++j){
+            const float z=-.34f-j*.75f;
+            if(detailed)box({s*.904f,.02f,z},{.02f,.017f,.22f},ice,Lamp);
+            else face({s*.884f,.037f,z-.22f},{s*.924f,.037f,z-.22f},
+                      {s*.924f,.037f,z+.22f},{s*.884f,.037f,z+.22f},ice,Lamp);
+        }
     }
 }
 }

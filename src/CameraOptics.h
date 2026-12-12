@@ -1,6 +1,7 @@
 #pragma once
 #include <glm/glm.hpp>
 #include <array>
+#include <span>
 #include "ExposureMeter.h"
 #include "LensCalibration.h"
 
@@ -27,11 +28,18 @@ class CameraOptics
     void SetBlackHoleHint(const glm::vec3& value) { blackHoleHint=value; }
     void SetDiskForegroundTexture(unsigned int texture) { diskForegroundTexture=texture; }
     void SetBlackHoleVisibility(bool value) { blackHoleVisibility=value;exposureMeter.Reset(); }
-    void SetFlashlight(float outputScale, float nominalReach, const glm::mat4& projection,
-                       bool logarithmic, float depthBelowWater, const glm::vec3& waterUp, bool adaptive);
+    struct Flashlight {
+        // View-space metres. A zero axis selects the local free-camera mount.
+        glm::vec3 mount,axis;
+        float candela;
+        bool adaptive;
+    };
+    void SetFlashlights(std::span<const Flashlight> lights,const glm::mat4& projection,
+                        bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool screenAO=false);
     void Release();
     unsigned int SceneTexture() const { return resolvedScene; }
     unsigned int SceneInputTexture() const { return sceneColor; }
+    bool UsesScreenOcclusion() const { return screenOcclusion; }
     unsigned int HdrDiskTexture() const { return hdrDiskTexture; }
     static const char *Name(int profile);
     static float FieldOfView(int profile, float aspect);
@@ -51,8 +59,9 @@ class CameraOptics
     mutable glm::ivec2 flashlightExtent{0};
     glm::mat4 flashlightProjection{1};
     glm::vec4 flashlightWater{0};
-    float flashlightCandela=0;
-    bool flashlightLogarithmic=false, flashlightAdaptive=true;
+    std::array<glm::vec4,8> lampMounts{},lampAxes{};
+    int lampCount=0;
+    bool flashlightLogarithmic=false,screenOcclusion=false;
     unsigned int hdrDiskProgram=0,hdrDiskFramebuffer=0,hdrDiskTexture=0;
     unsigned int bloomProgram=0,bloomFramebuffer=0,bloomTexture=0;
     unsigned int diskForegroundTexture=0;

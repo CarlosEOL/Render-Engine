@@ -45,9 +45,15 @@ public:
             const auto axis=glm::normalize(curve(std::min(1.f,t+.002f))-curve(std::max(0.f,t-.002f)));
             const auto right=glm::normalize(glm::cross(axis,reference));
             const auto normal=std::cos(angle)*right+std::sin(angle)*glm::cross(axis,right);
-            const float ridge=.93f+.07f*std::cos(5*angle+t*.7f);
+            const float phase=5*angle+t*.7f;
+            const float ridge=.93f+.07f*std::cos(phase);
             const float radius=glm::mix(tip,base,std::pow(1-t,1.34f))*ridge;
-            return Vertex{curve(t)+normal*radius,bark*(.87f+.13f*ridge),{u,t*length},0,normal};
+            // Tilt the lighting normal along the taper and around the flutes.
+            // Coarse branches cannot resolve all five ridges.
+            const float slope=1.34f*(base-tip)*std::pow(1-t,.34f)*ridge/std::max(length,.001f);
+            const float groove=sides>=10?.35f*std::sin(phase)/ridge:0.f;
+            const auto surface=glm::normalize(normal+glm::cross(axis,normal)*groove+axis*slope);
+            return Vertex{curve(t)+normal*radius,bark*(.87f+.13f*ridge),{u,t*length},0,surface};
         };
         for(int row=0;row<sections;++row)for(int side=0;side<sides;++side){
             const auto a=point(row,side),b=point(row,side+1),c=point(row+1,side+1),d=point(row+1,side);

@@ -9,6 +9,8 @@
 #include <windows.h>
 #endif
 #include "VehicleInterior.h"
+#include "EnduranceEva.h"
+#include "ModelPhysics.h"
 #include "Astronaut.h"
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
@@ -50,10 +52,8 @@ using namespace std;
 class WindowManager
 {
 public:
-    inline static bool showWireframe = true;
-    
     void InitializeGLFW();
-    void MakeNewWindow();
+    void MakeNewWindow(bool visible);
     void Update(float&);
     bool isClosed();
     void ReleaseGraphics();
@@ -62,6 +62,7 @@ public:
     double GetSimulationTime() const { return simulationTime; }
     int GetFrameLimit() const { return !isFocused || mainMenu.Visible() || idleFrame ? glm::min(frameLimit,30) : frameLimit; }
     bool RunSolarPerformanceCheck();
+    bool RunAstronautPerformanceCheck();
     bool RunRenderChecks(const std::string& directory, bool uiOnly = false, bool galaxyOnly = false, bool lensingOnly = false, bool wormholeOnly = false,
         bool weatherOnly=false,bool rayOnly=false,bool wondersOnly=false,bool precipitationOnly=false,bool shorelineOnly=false,bool cityOnly=false,
         bool earthAtmosphereOnly=false,bool exposureOnly=false,bool planetOnly=false,bool edmundAtmosphereOnly=false);
@@ -104,6 +105,10 @@ private:
     void ToggleLanding();
     void MoveOnPlanetSurface(const glm::dvec3& displacementAu,double descentMetres);
     void ToggleAstronaut();
+    void BeginEnduranceEva(bool atHatch);
+    void InteractEndurance();
+    void WalkEndurance(glm::vec2 input,float dt,bool run);
+    void UpdatePlaybackControls();
     void LeaveAstronaut();
     void MoveAstronaut(glm::vec3 input,bool running,float dt);
     glm::mat3 LandingFrame() const;
@@ -135,6 +140,8 @@ private:
     ShipAction ShipControls(bool draw,bool quick=false);
     void ToggleShip();
     void FlyShip(float dt);
+    bool ResolvePlayerContacts(int body,BodyPhysics::Body& actor,const glm::dmat3& axes,
+                               bool ship,glm::dvec3 start) const;
     double FlightSurface(int body,glm::dvec3 up)const;
     Multiplayer::Session session;
     bool typingChat=false;
@@ -145,6 +152,7 @@ private:
     void AppendChat(unsigned codepoint);
     void DrawChat();
     Multiplayer::Pose localPlayer{};
+    std::vector<CameraOptics::Flashlight> flashlights;
     unsigned lastVisitor=0;
     void ShareView(const glm::dvec3& eye,bool showCrew);
     bool ResolveVisitor(Multiplayer::Pose& pose) const;
@@ -180,6 +188,8 @@ private:
     void StartSolarSystem();
     void StartGargantua();
     void StartQuantum(int index);
+    void RefreshSystemCatalogue();
+    void ToggleGeneratedObjects();
     void SelectCatalogue(int id);
     void EnterSelectedSystem(bool overview,bool continuousFlight=false);
     bool BeginSystemFlight();
@@ -191,6 +201,7 @@ private:
 #ifdef _WIN32
     void ToggleFullscreen();
     void UpdateNativeMenu();
+    void UpdatePerformanceMenu();
     bool fullscreen = false;
     WINDOWPLACEMENT windowedPlacement{};
     LONG_PTR windowedStyle = 0;
@@ -203,6 +214,7 @@ private:
     void ActivateNavigation(NavigationPanel::Action action,const NavigationEntry& entry);
     void GoToNavigation(const NavigationEntry& entry);
     void UpdateNavigationAnchor();
+    bool showWireframe = true;
     int frameLimit = 60;
     float blackHoleResolution = .5f;
     bool adaptiveBlackHoleQuality=true;
@@ -251,6 +263,14 @@ private:
     glm::dvec3 systemOriginAu = glm::dvec3(0);
     double cameraClockRate=1;
     VehicleInterior vehicleInterior;
+    EnduranceEva eva;
+    EnduranceCabin stationCabin;
+    enum class StationMode { Off, Walking, Helm, Chase };
+    bool AtStationHelm() const {return stationMode==StationMode::Helm || stationMode==StationMode::Chase;}
+    StationMode stationMode=StationMode::Off;
+    glm::mat3 evaFrame{1};
+    ModelPhysics modelPhysics;
+    unsigned floorVao=0,floorVbo=0;
     ObjectEditor objectEditor;
     int interiorVehicle=0;
     glm::dmat3 lastCabinRotation=glm::dmat3(1);
@@ -268,6 +288,7 @@ private:
     static constexpr int FlashlightReachCommand = 1388;
     static constexpr int FlashlightAdaptiveCommand = 1392;
     static constexpr int FlashlightStaticCommand = 1393;
+    static constexpr int HideGeneratedCommand = 1394;
     void* nativeFlashlightMenu = nullptr;
     void* nativeFlashlightBrightnessMenu = nullptr;
     void* nativeFlashlightReachMenu = nullptr;

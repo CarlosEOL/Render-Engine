@@ -10,11 +10,14 @@ void ConfigureSceneBridge(bool validation, bool warp = false);
 // No OpenGL context, driver, frame capture or interop copy is involved.
 void InitializeSceneBridge(void *window);
 void PresentScene();
+// With the mesh VAO bound, prepare the opaque HDR pipeline before its first frame.
+void PrepareOpaqueMesh(unsigned program);
 void DrawPointRanges(std::span<const VertexRange> ranges,int instances);
 void SetSceneSwapInterval(int interval);
 void ReleaseSceneBridge();
 unsigned SceneValidationErrors();
-enum class RayKind : unsigned { None, Surface, Bottom, Solid, Submerged, Glass };
+enum class RayKind : unsigned { None, Surface, Bottom, Solid, Submerged, Glass, Helmet, Count };
+inline constexpr unsigned visorRangeMetres = 25;
 enum class RaySpace { RelativeAu, RelativeMetres, World };
 struct RayMaterial {
     RayKind kind = RayKind::None;

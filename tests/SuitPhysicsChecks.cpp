@@ -55,6 +55,50 @@ void Contacts(int hz,bool run){
     Check(suit.Boot(0).planted && suit.Boot(1).planted && !suit.Airborne(),"Did not settle after stopping");
 }
 
+void Stride(bool run){
+    using namespace AstronautMesh;
+    SuitPhysics suit;
+    constexpr float dt=1.f/120;
+    int plants=0;
+    bool toeDown=false,toeUp=false;
+    float maxTravel=0;
+    for(int frame=0;frame<360;++frame){
+        const auto a=suit.Boot(0),b=suit.Boot(1);
+        const auto motion=suit.Advance(dt,forward,forward,run,9.81f,0,Flat);
+        if(frame<120)continue;
+        const auto pose=suit.Bones(0,0,1,0);
+        for(int i=0;i<2;++i){
+            const auto& before=i?b:a;
+            const auto& foot=suit.Boot(i);
+            maxTravel=std::max(maxTravel,glm::length(foot.offset+motion-before.offset));
+            if(!foot.planted){
+                toeDown|=pose[BootX+i][2].y<-.05f;
+                toeUp|=pose[BootX+i][2].y>.02f;
+            }else if(!before.planted){
+                ++plants;
+                Check(suit.Boot(1-i).offset.y<-.15f,"Support boot never passed behind the hips");
+                float left=(pose[ForearmX]*glm::vec4(.355f,.932f,.016f,1)).z;
+                float right=(pose[ForearmNegX]*glm::vec4(-.355f,.932f,.016f,1)).z;
+                Check((i?left-right:right-left)>.2f,"Arms did not oppose the leading leg");
+            }
+        }
+    }
+    std::cout<<(run?"Run":"Walk")<<" plants in 2 s="<<plants<<" max boot travel per tick="<<maxTravel<<" m\n";
+    Check(plants>=4 && plants<=14,"Unexpected step cadence");
+    Check(maxTravel<(run?.13f:.05f),"Swing boot skipped part of the stride");
+    Check(toeDown && toeUp,"Missing ankle roll during swing");
+
+    const auto before=suit.Bones(0,0,1,0);
+    suit.Jump();
+    suit.Advance(dt,forward,forward,run,9.81f,0,Flat);
+    const auto after=suit.Bones(0,0,1,0);
+    Check(suit.Airborne(),"Failed to jump mid-stride");
+    for(int i=0;i<2;++i){
+        glm::vec4 ankle(i?-.145f:.145f,.13f,0,1);
+        Check(glm::length(after[BootX+i]*ankle-before[BootX+i]*ankle)<.025f,"Boot snapped at takeoff");
+    }
+}
+
 void Transitions(){
     SuitPhysics suit;
     constexpr float dt=1.f/60;
@@ -116,6 +160,7 @@ void Jump(float g){
 
 void CheckSuitPhysics(){
     for(int hz:{30,60,120})for(bool run:{false,true})Contacts(hz,run);
+    for(bool run:{false,true})Stride(run);
     for(float g:{1.62f,3.71f,9.81f,19.6f})Jump(g);
     Transitions();
 }

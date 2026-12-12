@@ -18,6 +18,7 @@ unsigned Channels(RayKind kind) {
     switch (kind) {
     case RayKind::Surface: return primary | reflection | shadow | indirect;
     case RayKind::Bottom: return transmission;
+    case RayKind::Helmet:
     case RayKind::Solid: return primary | reflection | transmission | shadow | indirect;
     case RayKind::Submerged: return primary | transmission | shadow | indirect;
     case RayKind::Glass: return primary | reflection;
@@ -318,7 +319,7 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
         glm::vec4(view.light, submerged?std::min(view.range,60.f):view.range), glm::vec4(submergedSun,view.waterDepth), viewport,
         glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u) |
             (sky && view.marineWater ? 4u : 0u), submerged, reflections, view.refraction),view.sky,
-        glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,packIce?1:0,0),lights,weatherLight};
+        glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,packIce?1:0,visorRangeMetres),lights,weatherLight};
     const auto constants = allocateUpload(sizeof(config));
     std::memcpy(constants.data, &config, sizeof(config));
     commands->SetDescriptorHeaps(1, &heap);

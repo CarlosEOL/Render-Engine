@@ -72,14 +72,17 @@ The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbi
 
 ## Playable astronaut
 
+See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. In Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. **F** boards the station and takes the helm at the console. [Full Endurance controls](docs/ENDURANCE_MODEL.md).
+
 Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose **Go to**. Press **V** to land and follow your astronaut in third person. This also works on other solid or ocean worlds, including the Moon. If you already landed with **L**, press **V** to start walking.
 
 | Action | Controls |
 | --- | --- |
-| Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **J** to jump. |
+| Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
 | Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. |
-| Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. **K** toggles the flashlight. |
+| Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
+| Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. |
 | Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
 
 Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
@@ -222,7 +225,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 **F5 / View > Object editor** opens a compact, modeless editor for the selected object. Select Gargantua to adjust signed spin with a live slider, a numeric value, ±0.01 buttons or Reset. Numeric edits apply with Enter/Apply; slider arrows change spin by 0.0001. The supported range is -0.98…+0.98. Horizon and disk-inner-orbit distances update alongside it. Other object types are read-only. Editing does not move the camera or restart the simulation.
 
 - **Mouse wheel** changes flight speed gradually by 15% per notch; fractional wheel input is preserved. Scroll down to slow down. Physical flight speeds display in m/s, km/s, c, AU/s and ly/s. **Ctrl+wheel** adjusts the stellar magnitude limit by 0.20; larger values admit fainter stars.
-- **Space** or **Play / Pause** starts and pauses playback. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
+- **Space** or **Play / Pause** starts and pauses playback. In Astronaut mode, playback controls are disabled and **Space** jumps. **Shift + V** returns to the surface camera and restores playback controls. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
 - **< / >** (comma / period) selects seconds, minutes, hours, days, 30-day months or Julian years of simulated time per real second. Use day/month rates to watch the physically scaled Mann transfer. The title distinguishes camera-local elapsed time from distant/world coordinate time.
 - **Black hole / Model** switches the legacy scenes and resets the view.
 - **Miller flyby** moves close to the ocean planet and follows its orbital translation. You can fly around it while following.

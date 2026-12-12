@@ -144,7 +144,7 @@ double OrbitalMechanics::SchwarzschildEnergy(const ParticleState& state,double h
     return (1-horizon/glm::length(state.position))/rate;
 }
 
-glm::dvec3 OrbitalMechanics::SchwarzschildAcceleration(const ParticleState& state,double mu,double c,double thrust){
+glm::dvec3 OrbitalMechanics::SchwarzschildAcceleration(const ParticleState& state,double mu,double c,double thrust,glm::dvec3 thrustAxis){
     const double r=glm::length(state.position),rs=2*mu/(c*c),f=1-rs/r;
     if(f<=0 || !std::isfinite(r))throw std::invalid_argument("Schwarzschild dynamics require exterior coordinates");
     const auto er=state.position/r;
@@ -157,9 +157,16 @@ glm::dvec3 OrbitalMechanics::SchwarzschildAcceleration(const ParticleState& stat
     if(thrust>0){
         const auto localVelocity=er*(vr/f)+tangent/std::sqrt(f);
         const double v=glm::length(localVelocity);
-        if(v>0){
+        const double length=glm::length(thrustAxis);
+        if(v>0 || length>0){
             const double inverseGamma=std::sqrt(glm::max(0.0,1-v*v/(c*c)));
-            const auto localAcceleration=localVelocity/v*(thrust*inverseGamma*inverseGamma*inverseGamma);
+            // Resolve the requested proper acceleration into longitudinal and
+            // transverse components in the local static observer's frame.
+            const auto along=v>0?localVelocity/v:glm::dvec3(0);
+            const auto direction=length>0?thrustAxis/length:along;
+            const auto parallel=along*glm::dot(along,direction);
+            const auto localAcceleration=(length>0?direction-parallel+parallel*inverseGamma:along*inverseGamma)
+                *(thrust*inverseGamma*inverseGamma);
             const auto ar=er*glm::dot(localAcceleration,er);
             acceleration+=ar*(f*std::sqrt(f))+(localAcceleration-ar)*f;
         }
@@ -167,11 +174,11 @@ glm::dvec3 OrbitalMechanics::SchwarzschildAcceleration(const ParticleState& stat
     return acceleration;
 }
 
-double OrbitalMechanics::AdvanceSchwarzschild(ParticleState& state,double mu,double c,double thrust,double dt){
+double OrbitalMechanics::AdvanceSchwarzschild(ParticleState& state,double mu,double c,double thrust,double dt,glm::dvec3 thrustAxis){
     if(!std::isfinite(dt) || dt<0 || mu<=0 || c<=0 || thrust<0)
         throw std::invalid_argument("Invalid relativistic step");
     const double horizon=2*mu/(c*c);
-    const auto derivative=[&](const ParticleState& p){return ParticleState{p.velocity,SchwarzschildAcceleration(p,mu,c,thrust)};};
+    const auto derivative=[&](const ParticleState& p){return ParticleState{p.velocity,SchwarzschildAcceleration(p,mu,c,thrust,thrustAxis)};};
     const auto offset=[](const ParticleState& p,const ParticleState& k,double t){return ParticleState{p.position+k.position*t,p.velocity+k.velocity*t};};
     const auto k1=derivative(state),s2=offset(state,k1,dt*.5),k2=derivative(s2);
     const auto s3=offset(state,k2,dt*.5),k3=derivative(s3),s4=offset(state,k3,dt),k4=derivative(s4);

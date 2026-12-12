@@ -325,7 +325,23 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail) {
         mesh.vertices=static_cast<int>(data.size());
     };
     if(!onlyDetail){upload(meshes.block,block.vertices);upload(meshes.roads,roads.vertices);}
-    if(detail)upload(meshes.detail,fine.vertices);
+    if(detail){
+        upload(meshes.detail,fine.vertices);
+        meshes.walls.Build(fine.vertices.data(),fine.vertices.size());
+    }
+}
+
+void Renderer::WallContacts(SurfaceCollision& contacts,double radius) const {
+    if(resident.empty())return;
+    const auto basis=Frame();
+    const auto origin=basis[1]*radius;
+    if(glm::length(contacts.centre-origin)>48000)return;
+    for(const auto& [index,mesh]:resident){
+        if(!mesh.nearReady)continue;
+        const auto& tile=tiles[index];
+        const auto offset=glm::dvec3(tile.column,0,tile.row)*double(tileMetres);
+        mesh.walls.Collect(contacts,basis,origin+basis*offset);
+    }
 }
 
 void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,

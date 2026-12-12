@@ -26,6 +26,8 @@ struct NavigationEntry {
 class NavigationCatalog {
 public:
     void Initialize(const Universe::Catalog& catalog);
+    bool SystemVisible(int id) const;
+    bool Visible(const NavigationEntry& entry) const;
     std::vector<NavigationEntry> Find(const std::string& query,double seconds);
     std::vector<NavigationEntry> Nearby(const glm::dvec3& anchor,const glm::dvec3& local,double radiusLy,double seconds);
     std::vector<NavigationEntry> Children(const NavigationEntry& parent,double seconds);

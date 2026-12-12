@@ -28,9 +28,9 @@ namespace OrbitalMechanics {
     double SchwarzschildClockRate(const ParticleState& state,double horizonRadius,double lightSpeed);
     double SchwarzschildEnergy(const ParticleState& state,double horizonRadius,double lightSpeed);
     glm::dvec3 SchwarzschildAcceleration(const ParticleState& state,double gravitationalParameter,
-        double lightSpeed,double properThrust=0);
+        double lightSpeed,double properThrust=0,glm::dvec3 thrustAxis={});
     double AdvanceSchwarzschild(ParticleState& state,double gravitationalParameter,double lightSpeed,
-        double properThrust,double coordinateSeconds);
+        double properThrust,double coordinateSeconds,glm::dvec3 thrustAxis={});
     double LightTravelDelay(const glm::dvec3& emitter, const glm::dvec3& observer,
                            double gravitationalParameter, double horizonRadius);
     const char* RelativityShaderFunctions();

@@ -63,6 +63,7 @@ public:
         if(texture)bucket=next;
         return texture;
     }
+    void Invalidate(){bucket=std::numeric_limits<double>::quiet_NaN();}
     void Release(){cube.Release();texture=0;}
 private:
     SkyCubeCapture<512> cube;

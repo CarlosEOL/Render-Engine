@@ -1,5 +1,6 @@
 #pragma once
 #include "Astronomy.h"
+#include "BodyPhysics.h"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,7 @@ struct ExplorerFlight {
     static constexpr double clearance=2.25;
     int body=-1;
     double radius=0,mu=0,density=0,fuel=capacityKg;
-    glm::dvec3 position{},velocity{},orbitNormal{};
+    glm::dvec3 position{},velocity{},orbitNormal{},angularVelocity{};
     Assist assist=Assist::Manual;
     float throttle=0;
     bool grounded=false;
@@ -27,6 +28,31 @@ struct ExplorerFlight {
     double EscapeSpeed()const{return std::sqrt(2*mu/glm::length(position));}
     double OrbitHeight()const{return std::max(radius*.03,density>0?160000.:25000.);}
     bool Escaping()const{return Speed()>=EscapeSpeed() && glm::dot(velocity,position)>0;}
+
+    BodyPhysics::Body RigidBody()const{
+        auto result=BodyPhysics::Ship(position,velocity,dryKg+fuel);
+        result.angularVelocity=angularVelocity;
+        return result;
+    }
+    void ApplyContact(const BodyPhysics::Body& result){
+        position=result.position;
+        velocity=result.velocity;
+        // Flight control damps impact rotation and limits camera slew.
+        angularVelocity=result.angularVelocity/std::max(1.,glm::length(result.angularVelocity)/1.5);
+    }
+    void RotateFromContact(double dt,glm::dvec3& front,glm::dvec3& up){
+        const double rate=glm::length(angularVelocity);
+        if(grounded || rate<1e-5){angularVelocity={};return;}
+        const auto axis=angularVelocity/rate;
+        const double damping=std::exp(-3.*dt),angle=rate*(1.-damping)/3.;
+        auto rotate=[&](glm::dvec3 v){
+            return v*std::cos(angle)+glm::cross(axis,v)*std::sin(angle)
+                 +axis*glm::dot(axis,v)*(1.-std::cos(angle));
+        };
+        front=rotate(front);
+        up=rotate(up);
+        angularVelocity*=damping;
+    }
 
     void ToggleInertial(){
         inertial=!inertial;
@@ -165,13 +191,22 @@ struct ExplorerFlight {
             if(next-radius<30000){
                 double floor=surface(position/next)+clearance;
                 if(next<=floor){
-                    position*=floor/next;
-                    velocity={};
-                    grounded=true;
-                    if(assist==Assist::Landing)assist=Assist::Manual;
-                    stabilizing=boost=braking=false;
-                    cruise=throttle=0;
-                    break;
+                    // The four suspended feet support a level deck. Resolve
+                    // their resultant through the centre, retaining lateral
+                    // momentum until friction has brought the craft to rest.
+                    const auto normal=position/next;
+                    auto hull=RigidBody();
+                    BodyPhysics::Body terrain;
+                    BodyPhysics::Resolve(hull,terrain,position,normal,floor-next,0.,.72);
+                    ApplyContact(hull);
+                    if(Speed()<.12){
+                        velocity=angularVelocity={};
+                        grounded=true;
+                        if(assist==Assist::Landing)assist=Assist::Manual;
+                        stabilizing=boost=braking=false;
+                        cruise=throttle=0;
+                        break;
+                    }
                 }
             }
         }

@@ -58,9 +58,12 @@ struct ExplorerCabin {
             return Floor(p,terrain(p));
         };
         auto delta=suit.Advance(seconds,input,forward,run,gravity,0,floor);
-        if(CanStand({feet.x+delta.x,feet.y}))feet.x+=delta.x;
-        if(CanStand({feet.x,feet.y+delta.y}))feet.y+=delta.y;
-        gait=std::fmod(gait+glm::length(delta)*4.f,6.2831853f);
+        auto accepted=delta;
+        if(!CanStand({feet.x+delta.x,feet.y}))accepted.x=0;
+        if(!CanStand({feet.x+accepted.x,feet.y+delta.y}))accepted.y=0;
+        suit.ConstrainMotion(delta,accepted);
+        feet+=accepted;
+        gait=std::fmod(gait+glm::length(accepted)*4.f,6.2831853f);
     }
     glm::vec3 Pelvis()const{return {feet.x,suit.Height(),feet.y};}
     glm::vec3 Eye()const{return Pelvis()+glm::vec3(0,.78f,0);}

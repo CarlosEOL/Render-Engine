@@ -1,8 +1,10 @@
 #pragma once
 #include "Astronomy.h"
+#include "Atmosphere.h"
 #include "PlanetTerrain.h"
 #include "PlanetWeather.h"
 #include "TreeGeometry.h"
+#include "SurfaceCollision.h"
 #include "glad/glad.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <limits>
+#include <string>
 #include <vector>
 
 unsigned int compileShaderProgram(const char*,const char*);
@@ -60,7 +63,9 @@ layout(location=4) in vec2 uv;layout(location=5) in float card;
 layout(location=6) in vec3 vertexNormal;
 layout(location=7) in vec2 windBend;
 uniform mat4 viewProjection;uniform mat3 localFrame;uniform int species;
+uniform vec4 plantWeather;
 out vec3 material,relativeMetres,worldNormal;out vec2 spriteUv;out float mode,fade;
+out float plantHeight;
 void main(){
  vec3 p=position*centreScale.w;
  vec3 n=vertexNormal;
@@ -69,16 +74,42 @@ void main(){
  bool grass=card>.5 && card<1.5;
  float height=grass?1.15:(species==1?15.6:13.3);
  float flex=max(position.y,0.0)/height;
+ plantHeight=clamp(flex,0.0,1.0);
+ if(card>2.5){
+  // Keep the petiole attached while gusts curl the tip. The phase is
+  // anchored in the unbent canopy, independent of camera motion.
+  float wave=sin(3.0*plantWeather.w+variation.y+dot(position,vec3(.83,.54,1.17)));
+  float load=min(length(windBend),1.0);
+  float tip=uv.y*uv.y;
+  float curl=wave*load*(species==1?.047:.12);
+  p.y+=tip*(curl-.065*plantWeather.y)*centreScale.w;
+  p.xz+=vec2(-windBend.y,windBend.x)*(.05*wave*tip*centreScale.w);
+  n.xz+=windBend*(curl*uv.y*n.y);
+ }
  p.xz+=windBend*(flex*flex*centreScale.w);
  // Transform the smooth normal by the inverse transpose of the bend.
  n.y-=2.0*flex*dot(windBend,n.xz)/height;
+ if(grass){
+  // A loaded tip drops as the stem bows. Keep both the displacement
+  // and its slope zero at the soil, including the crosswind flutter.
+  float wave=sin(plantWeather.w+variation.y+2.6*uv.x);
+  vec2 flutter=vec2(-windBend.y,windBend.x)*(.17*wave);
+  float droop=.36*dot(windBend,windBend)+.035*plantWeather.x+.074*plantWeather.y;
+  p.xz+=flutter*(flex*flex*flex*centreScale.w);
+  p.y*=1.-droop*flex*flex;
+  n.y=(n.y-3.*flex*flex*dot(flutter,n.xz)/height)/max(.28,1.-3.*droop*flex*flex);
+ }
  vec3 relative=centreScale.xyz+localFrame*p/149597870700.0;
  gl_Position=viewProjection*vec4(relative,1);relativeMetres=relative*149597870700.0;
  worldNormal=localFrame*n;material=color*variation.z;spriteUv=uv;mode=card;fade=variation.w;
 })";
-        const char* fragment=R"(#version 330 core
+        const auto fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()
+            +Atmosphere::SunlightShaderFunctions()+R"(
 in vec3 material,relativeMetres,worldNormal;in vec2 spriteUv;in float mode,fade;
+in float plantHeight;
+uniform vec4 plantWeather;
 uniform vec3 sunlight,radial;uniform int species;out vec4 result;
+uniform vec3 plantAir; // Planet radius (km), local height fraction, density
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float ellipse(vec2 p,vec2 radii){return 1.0-smoothstep(.87,1.08,length(p/radii));}
 float spray(vec2 q,int kind){
@@ -104,22 +135,39 @@ float spray(vec2 q,int kind){
 void main(){
  float noise=hash(floor(gl_FragCoord.xy));
  if(fade>=0.0?noise>fade:noise<=-fade)discard;
+ bool wood=mode<.5;
+ vec3 shadingNormal=worldNormal;
  vec3 albedo=material;
  if(mode>.5 && mode<3.5){
   vec2 q=spriteUv;float coverage=0;bool trunk=false;
   if(mode<1.5){
-   // Six tapered, bent blades per crossed sprite, with real cutout gaps.
-   for(int blade=0;blade<6;++blade){
-    float centre=.09+float(blade)*.164;
-    float height=.51+.48*fract(float(blade)*.618+.17);
-    float y=q.y/height;
-    float bend=sin(float(blade)*4.1)*y*y*.13;
-    float width=.028*pow(max(0.0,1-y),.65);
-    float d=abs(q.x-centre-bend);
-    float aa=max(fwidth(q.x),.001);
-    coverage=max(coverage,(1-smoothstep(width-aa,width+aa,d))*(1-smoothstep(.97,1.0,y)));
+   // Ten blades per card. Each bows less than one cell, so only the
+   // current blade and its immediate neighbours can cover this pixel.
+   float cell=q.x*10.,aa=max(fwidth(cell),.002);
+   float across=0.,along=0.,vigor=0.;
+   for(int offset=-1;offset<=1;++offset){
+    float blade=floor(cell)+float(offset);
+    if(blade<0. || blade>=10.)continue;
+    float seed=fract(blade*.618034+material.g*3.27);
+    float y=q.y/(.49+.50*seed);
+    float lean=fract(blade*.382+material.g*5.9)-.5;
+    if(blade==0.)lean=abs(lean);
+    if(blade==9.)lean=-abs(lean);
+    float x=cell-blade-.5-lean*(.24+1.24*y*y);
+    float width=(.16+.05*seed)*sqrt(max(0.,1.-y));
+    float mask=(1.-smoothstep(width-aa,width+aa,abs(x)))*(1.-smoothstep(.96,1.,y));
+    if(mask>coverage){
+     coverage=mask;
+     across=x/max(.02,width);along=y;vigor=seed;
+    }
    }
-   albedo*=mix(.50,1.15,q.y);
+   // A rolled blade has two differently lit flanks and a pale central vein.
+   vec3 lateral=cross(radial,worldNormal);
+   shadingNormal+=lateral*(.43*across+.17*(vigor-.5));
+   float vein=(1.-smoothstep(.0,.23,abs(across)))*(1.-smoothstep(.01,.12,aa));
+   float dryTip=smoothstep(.62,1.,along)*(1.-vigor)*(1.-plantWeather.x);
+   albedo*=mix(vec3(.46,.56,.37),vec3(1.16,1.09,.90),along);
+   albedo*=mix(vec3(1.),vec3(1.54,.90,.63),dryTip)+.18*vein;
   }else if(mode<2.5){
    float x=q.x-.5,y=q.y;
    trunk=abs(x)<mix(.034,.010,y) && y<.78;
@@ -142,7 +190,7 @@ void main(){
    float mottling=.86+.10*sin(x*53.0+y*21.0)*sin(y*38.0-x*19.0);
    float openings=sin(x*58.0+y*27.0)*sin(y*75.0-x*34.0);
    coverage-=.58*smoothstep(.23,.80,openings)*(1.0-smoothstep(.16,.94,1.0-y));
-   if(trunk && coverage<.5){coverage=1.0;albedo*=vec3(.20,.12,.055);}
+   if(trunk && coverage<.5){wood=true;coverage=1.0;albedo*=vec3(.20,.12,.055);}
    else albedo*=foliage*mottling;
   }else{
    vec2 leafUv=vec2(q.x*2.0-1.0,q.y);
@@ -152,40 +200,81 @@ void main(){
   if(coverage<.5)discard;
  }
  if(mode<.5){
-  float ribs=sin(spriteUv.x*81.681+sin(spriteUv.y*1.7)*.68);
+  // Bark UV wraps once per branch. Fade the relief as its grooves become
+  // subpixel, especially on the small twigs of the middle LOD.
+  float detail=1.0-smoothstep(.008,.037,fwidth(spriteUv.x));
+  float phase=spriteUv.x*81.681+sin(spriteUv.y*1.7)*.68;
+  float ribs=sin(phase);
   float grain=sin(spriteUv.x*150.796+spriteUv.y*.64);
-  albedo*=.76+.15*smoothstep(-.62,.46,ribs)+.10*smoothstep(-.72,.55,grain);
+  float ridges=.67+.24*smoothstep(-.62,.46,ribs)+.12*smoothstep(-.72,.55,grain);
+  albedo*=mix(.91,ridges,detail);
+  shadingNormal+=cross(radial,shadingNormal)*(.21*cos(phase)*detail);
   if(species==2){
    float rings=spriteUv.y*4.4+.12*sin(spriteUv.x*6.283+spriteUv.y*.73)+.15*sin(spriteUv.y*3.9);
-   albedo*=mix(.66,1.0,smoothstep(.03,.28,fract(rings)));
+   albedo*=mix(.95,mix(.66,1.0,smoothstep(.03,.28,fract(rings))),detail);
   }
  }
- if(mode>3.5)albedo*=.84+.26*spriteUv.y+.06*(1.0-abs(spriteUv.x*2.0-1.0));
+ if(mode>3.5){
+  float u=abs(spriteUv.x*2.0-1.0);
+  float rib=1.0-smoothstep(.025,.095+fwidth(spriteUv.x),u);
+  albedo*=.84+.26*spriteUv.y+.09*rib;
+ }
  vec3 up=normalize(radial);
  vec3 view=normalize(-relativeMetres);
- vec3 normal=normalize(worldNormal);
- if(mode>.5 && dot(normal,view)<0.0)normal=-normal;
- if(mode>.5 && mode<2.5)normal=normalize(normal+up*(mode<1.5?.36:1.3));
+ // Keep blade normals fixed in world space. Turning them toward the eye
+ // before adding the up vector flips entire grass cards in a moving view.
+ vec3 normal=normalize(shadingNormal);
+ bool grass=mode>.5 && mode<1.5;
+ bool distantTree=mode>1.5 && mode<2.5;
+ if(grass)normal=normalize(normal+up*.65);
+ if(distantTree)normal=normalize(normal*.32+up);
  vec3 sun=normalize(sunlight);
  float sunHeight=dot(up,sun);
  float diffuse=dot(normal,sun);
  // The ground blocks direct sunlight below the horizon. The sky still
  // contributes blue fill at twilight and a faint base level at night.
  float sky=smoothstep(-.17,.37,sunHeight);
- float daylight=smoothstep(-.004,.024,sunHeight);
- vec3 light=vec3(.007,.010,.016)+sky*vec3(.18,.23,.30);
- vec3 direct=mix(vec3(.48,.22,.085),vec3(1.0,.97,.90),smoothstep(0.0,.38,sunHeight))*daylight;
- light+=direct*max(diffuse,0.0);
- if(mode>.5){
-  // A leaf facing away from the sun can glow on the side facing the viewer.
-  float transmitted=max(-diffuse,0.0);
-  light+=direct*transmitted*vec3(.49,.66,.26);
+ float storm=clamp(plantWeather.x+plantWeather.y,0.0,1.0);
+ float exposure=grass?mix(.52,1.0,spriteUv.y):mix(.63,1.0,smoothstep(.06,.9,plantHeight));
+ // Snow can collect on either face of a leaf.
+ float slope=dot(normalize(worldNormal),up);
+ float catchment=wood?max(slope,0.0):abs(slope);
+ if(mode>1.5 && mode<2.5 && !wood)catchment=.72;
+ if(grass)catchment=mix(.58,.14,spriteUv.y);
+ float snow=smoothstep(.04,.9,plantWeather.y)*smoothstep(.05,.74,catchment);
+ float water=plantWeather.x*(.55+.45*catchment)*(1.0-snow);
+ albedo*=1.0-water*(wood?.39:.24);
+ albedo=mix(albedo,vec3(.76,.82,.86),snow);
+ vec3 light=(vec3(.009,.011,.014)+sky*vec3(.074,.095,.123))*exposure;
+ vec3 transmittance=surfaceSunlight(1,plantAir.x,plantAir.y,sunHeight);
+ vec3 direct=pow(max(transmittance,vec3(0)),vec3(max(.01,plantAir.z)))*(1.-.71*storm);
+ float facing=dot(normal,view);
+ float incidence=max(diffuse,0.);
+ if(!wood){
+  // Blend reflection and transmission continuously as the viewer crosses
+  // the leaf plane. A grass tuft represents several differently tilted blades.
+  float front=smoothstep(-.28,.28,facing);
+  incidence=mix(max(-diffuse,0.),max(diffuse,0.),front);
+  float scatter=pow(max(dot(-sun,view),0.0),4.0);
+  float transmitted=max(0.,abs(diffuse)-incidence)*(.68+.32*scatter)*(1.-snow);
+  vec3 leaf=vec3(incidence)+transmitted*vec3(.65,.88,.40)*(species==1?.78:1.);
+  if(grass || distantTree)leaf=mix(leaf,vec3(max(sunHeight,0.)),grass?.57:.74);
+  light+=direct*leaf;
+ }else{
+  light+=direct*incidence;
  }
- if(mode>.5 && mode<1.5)light*=mix(.58,1.0,spriteUv.y);
- result=vec4(albedo*light,0);
+ if(weatherLightning.w>.008){
+  vec3 flash=lightningIllumination(relativeMetres,normal);
+  if(!wood)flash+=.68*lightningIllumination(relativeMetres,-normal);
+  light+=flash;
+ }
+ float glint=max(dot(reflect(-sun,normal),view),0.0);
+ float specular=pow(glint,mix(wood?7.0:18.0,72.0,water))*incidence;
+ specular*=mix(wood?.009:.046,.38,water)*(1.0-.85*snow);
+ result=vec4(albedo*light+direct*specular,0);
  gl_FragDepth=clamp(log2(1.0+length(relativeMetres)/149597870700.0*1e12)/log2(1.0+20000.0*1e12),0.0,.999998);
 })";
-        program=compileShaderProgram(vertex,fragment);int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
+        program=compileShaderProgram(vertex,fragment.c_str());int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
         for(int species=0;species<3;++species){
             Upload(meshes[species],TreeGeometry::Make(species,true));
@@ -195,7 +284,8 @@ void main(){
         Upload(meshes[9],Cards(true,0));return true;
     }
     void Render(const Profile& p,const glm::dmat3& rotation,const glm::dvec3& centreRelativeAu,
-        const glm::mat4& vp,const glm::vec3& worldFront,double seconds,const PlanetWeather::State& weather){
+        const glm::mat4& vp,const glm::vec3& worldFront,double seconds,const PlanetWeather::State& weather,
+        const glm::vec4& surfaceFlash,float airDensity){
         lastTrees=lastGrass=0;if(!program || !p.life)return;
         const auto cameraLocal=glm::transpose(rotation)*(-centreRelativeAu)*Astronomy::metresPerAu;
         const auto normal=glm::normalize(cameraLocal);
@@ -266,6 +356,14 @@ void main(){
         // The host is at the system origin; caller supplies its planet-to-star vector.
         glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(radial));
         glUniform3fv(glGetUniformLocation(program,"sunlight"),1,glm::value_ptr(lightDirection));
+        const auto localWeather=PlanetWeather::ConditionsAtView(weather,-centreRelativeAu,
+            p.radiusMetres/Astronomy::metresPerAu,rotation,seconds);
+        // The planet owns the lightning event, including cloud visibility and
+        // whether DXR has taken responsibility for the flash this frame.
+        glUniform4fv(glGetUniformLocation(program,"weatherLightning"),1,glm::value_ptr(surfaceFlash));
+        glUniform3f(glGetUniformLocation(program,"plantAir"),float(p.radiusMetres*.001),float(here.elevation),airDensity);
+        glUniform4f(glGetUniformLocation(program,"plantWeather"),localWeather.rain,localWeather.snow,
+            0.f,static_cast<float>(flutterPhase));
         for(int batch=0;batch<10;++batch){
             auto& visible=batches[batch];if(visible.empty())continue;
             auto& mesh=meshes[batch];
@@ -276,6 +374,18 @@ void main(){
         }
         glBindVertexArray(0);
         if(culling)glEnable(GL_CULL_FACE);
+    }
+    void TrunkContacts(SurfaceCollision& contacts,unsigned seed,double radius)const{
+        if(cachedSeed!=seed || cachedRadius!=radius)return;
+        // Use the planet-fixed placement cache, independent of camera culling.
+        for(const auto& tree:trees){
+            const auto root=tree.root-contacts.centre;
+            if(glm::dot(root,root)>625.)continue;
+            const double height=-glm::dot(root,contacts.up);
+            if(height<-.9 || height>(tree.species==1?14.9:10.8)*tree.scale+.5)continue;
+            const double trunkRadius=tree.species==1?.38:tree.species==2?.35:.52;
+            contacts.Edge(root,root,trunkRadius*tree.scale);
+        }
     }
     void SetSunlight(const glm::vec3& value){lightDirection=value;}
     size_t LastTrees()const{return lastTrees;}size_t LastGrass()const{return lastGrass;}
@@ -339,7 +449,15 @@ private:
         for(int plane=0;plane<2;++plane){const float angle=plane*glm::half_pi<float>();const glm::vec3 right(std::cos(angle),0,std::sin(angle));
             const std::array<glm::vec2,6> uv={glm::vec2(0,0),{1,0},{1,1},{0,0},{1,1},{0,1}};
             const auto normal=glm::cross(right,glm::vec3(0,1,0));
-            for(auto q:uv)result.push_back({right*((q.x-.5f)*width)+glm::vec3(0,q.y*height,0),grass?glm::vec3(.26,.40,.095):glm::vec3(1),q,mode,normal});}
+            // Mid-stem vertices let the quadratic gust deform each card
+            // without sliding its roots or tilting the entire clump.
+            const int segments=grass?3:1;
+            for(int row=0;row<segments;++row)for(auto q:uv){
+                q.y=(row+q.y)/segments;
+                result.push_back({right*((q.x-.5f)*width)+glm::vec3(0,q.y*height,0),
+                    grass?glm::vec3(.26,.40,.095):glm::vec3(1),q,mode,normal});
+            }
+        }
         return result;
     }
     static void Upload(Mesh& mesh,const std::vector<Vertex>& vertices){

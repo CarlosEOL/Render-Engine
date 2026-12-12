@@ -106,7 +106,7 @@ float hash(vec2 p){
     q+=dot(q,q.yzx+33.33);
     return fract((q.x+q.y)*q.z);
 }
-float noise2(vec2 uv){
+float skinNoise(vec2 uv){
     vec2 p=floor(uv),t=fract(uv);t=t*t*(3.-2.*t);
     return mix(mix(hash(p),hash(p+vec2(1,0)),t.x),
                mix(hash(p+vec2(0,1)),hash(p+vec2(1)),t.x),t.y);
@@ -134,7 +134,7 @@ vec3 shell(vec3 p,float footprint,out float relief){
     float r=length(uv);
     float aa=max(.001,footprint*2.2);
     vec2 panel=vec2(uv.x,abs(uv.y));
-    float marble=noise2(uv*9.+tint*20.)+.48*noise2(uv*25.);
+    float marble=skinNoise(uv*9.+tint*20.)+.48*skinNoise(uv*25.);
     panel+=.013*(marble-.68);
     // Five central scutes with four offset pairs along the ribs.
     float span=sqrt(max(.04,1.-panel.x*panel.x));
@@ -155,7 +155,7 @@ vec3 shell(vec3 p,float footprint,out float relief){
     float rings=sin(growth*51.)*.5+.5;
     float fibers=sin(atan(q.y,q.x)*20.+7.*marble+2.7*growth)*.5+.5;
     float fine=1.-smoothstep(.003,.014,footprint);
-    float vein=noise2(uv*vec2(32.,21.)+marble);
+    float vein=skinNoise(uv*vec2(32.,21.)+marble);
     float honey=clamp(.23*marble+.29*vein+.18*tint+fine*(.12*rings+.16*fibers),0.,1.);
     vec3 base=mix(vec3(.047,.026,.011),vec3(.74,.46,.125),honey*honey);
     base=mix(base,mix(base,vec3(.56,.37,.119)*(.35+.75*vein),.65),rim);
@@ -170,7 +170,7 @@ vec3 turtle(vec3 p,float footprint,out float relief){
     if(bodyPart==1){
         if(p.y<.006){
             float s=band(p.z,.003,.004)+band(fract((p.x+.09)*6.+.9*abs(p.z))-.5,.015,.02);
-            return vec3(.71,.55,.26)*(1.-.23*s)*(.76+.27*noise2(p.xz*29.));
+            return vec3(.71,.55,.26)*(1.-.23*s)*(.76+.27*skinNoise(p.xz*29.));
         }
         return shell(p,footprint,relief);
     }
@@ -181,11 +181,11 @@ vec3 turtle(vec3 p,float footprint,out float relief){
     // stripes halfway along the flipper.
     float scale=head?35.:29.;
     uv=uv*scale+tint*11.;
-    float grain=noise2(uv*2.85);
+    float grain=skinNoise(uv*2.85);
     vec4 tile=cells(uv+.14*grain);
     float aa=clamp(footprint*scale,.012,.35);
     float gap=1.-smoothstep(.019-aa,.094+aa,tile.w);
-    float patch=noise2((uv-tile.xy)*1.3);
+    float patch=skinNoise((uv-tile.xy)*1.3);
     vec3 body=mix(vec3(.042,.046,.019),vec3(.40,.36,.119),.57*patch+.31*grain);
     vec3 plate=mix(body,vec3(.84,.67,.36)*(.61+.39*grain),gap);
     relief=.0016*(1.-gap)+.00038*grain;
@@ -197,7 +197,7 @@ vec3 fish(vec3 p,float footprint,out float relief){
     float aa=max(.0016,.68*footprint);
     vec3 pigment;
     bool fin=bodyPart==5 || bodyPart==6 || bodyPart==9;
-    float noise=noise2(p.xy*vec2(18.,28.)+tint*17.);
+    float noise=skinNoise(p.xy*vec2(18.,28.)+tint*17.);
     float x=p.x+.006*(noise-.5);
     if(animalKind==4){
         float saddle=length((p.xy-vec2(-.052,.058))*vec2(3.39,8.74));
@@ -252,6 +252,34 @@ vec3 fish(vec3 p,float footprint,out float relief){
     pigment*=.94+.12*noise+.15*edge-.44*gill-.63*mouth;
     return pigment;
 }
+// Rest-space contact shadows stay attached to the moving joints. Only
+// indirect light is occluded, so sunlit edges retain their highlights.
+float ambientVisibility(vec3 p,float relief){
+    float cavity=0.;
+    if(animalKind==3){
+        if(bodyPart==1){
+            cavity=.28*smoothstep(.0,.006,-relief);
+        }else if(bodyPart>=2 && bodyPart<=4){
+            // Match the shell's tapered footprint and darken under its lip.
+            float x=(p.x+.065)/.395;
+            vec2 shellUV=vec2(x,p.z/(.31*(1.+.19*x)));
+            cavity=.52*(1.-smoothstep(.84,1.68,dot(shellUV,shellUV)));
+        }
+    }else{
+        bool large=animalKind==1 || animalKind==2;
+        vec2 hinge=large?vec2(.145,-.037):vec2(.114,-.014);
+        vec2 delta=(p.xy-hinge)/vec2(.107,.065);
+        if(bodyPart==0){
+            cavity=.35*(1.-smoothstep(.04,1.,dot(delta,delta)));
+            cavity=max(cavity,.27*smoothstep(.0004,.0017,-relief));
+        }else if(bodyPart==9){
+            cavity=.43*(1.-smoothstep(.066,.143,abs(p.z)));
+        }else if(bodyPart==6){
+            cavity=.32*(1.-smoothstep(.0,.08,abs(p.x+(large?.436:.333))));
+        }
+    }
+    return 1.-cavity;
+}
 void main(){
     vec3 p=fishPosition,n=normalize(surfaceNormal);
     vec3 view=normalize(-relativeMetres);
@@ -265,7 +293,7 @@ void main(){
     if(eye){
         vec2 uv=modelNormal.xy;
         float r=length(uv);
-        float iris=.54+.46*noise2(vec2(atan(uv.y,uv.x)*17.,r*3.));
+        float iris=.54+.46*skinNoise(vec2(atan(uv.y,uv.x)*17.,r*3.));
         vec3 rim=fishScales?vec3(.88,.405,.068):vec3(.25,.119,.036);
         albedo=mix(vec3(.002,.003,.006),rim*iris,smoothstep(.41,.52,r)*(1.-smoothstep(.78,.94,r)));
     }else if(bodyPart!=8){
@@ -273,8 +301,8 @@ void main(){
         if(fishScales)albedo=fish(p,footprint,relief);
         if(swimmer){
             vec2 q=vec2(p.x,p.y+.65*abs(p.z));
-            float mottling=noise2(q*vec2(14.,43.)+tint*2.);
-            float pores=noise2(q*vec2(195.,360.));
+            float mottling=skinNoise(q*vec2(14.,43.)+tint*2.);
+            float pores=skinNoise(q*vec2(195.,360.));
             float fine=1.-smoothstep(.001,.004,footprint);
             float crease=band(p.y+.013+.024*p.x,.0015,max(.0005,footprint))*(1.-smoothstep(.18,.27,p.x));
             albedo*=.89+.22*mottling+fine*(pores-.5)*.18-.20*crease;
@@ -294,18 +322,22 @@ void main(){
     float sky=.5+.5*dot(n,localUp);
     float cosine=max(0.,dot(n,view));
     float grazing=pow(1.-min(1.,cosine),4.);
-    vec3 halfVec=normalize(view+light);
-    float nh=clamp(dot(n,halfVec),0.,1.);
-    float gloss=eye?2.55*pow(nh,108.)+.18*pow(nh,22.):.18*pow(nh,swimmer?57.:34.);
+    vec3 halfVec=view+light;
+    float nh=clamp(dot(n,halfVec)*inversesqrt(max(1e-6,dot(halfVec,halfVec))),0.,1.);
+    float gloss=eye?2.55*pow(nh,108.)+.18*pow(nh,22.):
+        bodyPart==1?.30*pow(nh,68.):.18*pow(nh,swimmer?57.:34.);
+    gloss*=smoothstep(0.,.18,incidence);
     float membrane=fishScales && (bodyPart==5 || bodyPart==6 || bodyPart==9)?1.:0.;
     float diffuse=max(0.,incidence*.85+.15)+membrane*.36*max(0.,-incidence);
     vec3 ambient=mix(vec3(.084,.12,.126),vec3(.34,.46,.53),sky);
-    vec3 reflected=mix(vec3(.019,.076,.093),vec3(.43,.71,.92),sky);
+    float skyReflection=.5+.5*dot(reflect(-view,n),localUp);
+    vec3 reflected=mix(vec3(.019,.076,.093),vec3(.43,.71,.92),skyReflection);
     float rim=eye?.56:swimmer?.19:.125;
-    vec3 lit=albedo*(ambient+diffuse*vec3(.94,.83,.73))+gloss*vec3(.91,.97,1.);
-    lit+=reflected*(rim*grazing+(eye?.073:.0)*sky);
-    if(fishScales)lit+=vec3(.070,.133,.163)*pow(1.-min(1.,cosine),1.8)*sky;
-    color=vec4(albedo*.036+daylight*lit,0);
+    vec3 indirect=albedo*ambient+reflected*(rim*grazing+(eye?.073:.0)*sky);
+    if(fishScales)indirect+=vec3(.070,.133,.163)*pow(1.-min(1.,cosine),1.8)*sky;
+    vec3 direct=albedo*diffuse*vec3(.94,.83,.73)+gloss*vec3(.91,.97,1.);
+    float visibility=ambientVisibility(p,relief);
+    color=vec4(visibility*(albedo*.036+daylight*indirect)+daylight*direct,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 }
 )";

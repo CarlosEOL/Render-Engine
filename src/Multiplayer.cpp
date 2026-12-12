@@ -85,6 +85,7 @@ struct Message {
 static_assert(sizeof(Message)==928 && std::is_trivially_copyable_v<Message>);
 bool Valid(const Pose& p){
     if(p.mode<Pose::Hidden || p.mode>Pose::Ship || p.body< -1 || p.body>=128)return false;
+    if(p.adaptiveLamp>1 || p.candela>25600)return false;
     if(p.mode==Pose::Ship && (p.body<0 || !(p.throttle>=0 && p.throttle<=1) ||
         !(p.hatch>=0 && p.hatch<=1) || !(std::abs(p.rampFoot)<10) ||
         !(glm::length(p.crew)<100000) || (p.walking!=0 && p.walking!=1) ||
@@ -545,6 +546,7 @@ int Session::Check(){
         if(!a.Join("127.0.0.1",port) || !b.Join("127.0.0.1",port))return 2;
         Pose pa{},pb{},ph{};
         pa.mode=Pose::Camera;pa.position.x=1.25;pb.mode=Pose::Suit;pb.body=3;pb.bones.fill(glm::mat4(1));
+        pa.candela=400;pb.candela=1600;pb.adaptiveLamp=1;
         ph.mode=dedicated?Pose::Hidden:Pose::Camera;
         double server=4242,one=0,two=0;bool play=false,clientPlay=true;int rate=1,clientRate=0;
         for(int i=0;i<60;++i){
@@ -553,13 +555,22 @@ int Session::Check(){
         }
         if(one!=server || two!=server || clientPlay || host.Visitors().size()!=2 ||
            a.Visitors().size()!=(dedicated?1:2) || b.Visitors().size()!=(dedicated?1:2) || b.Visitors().back().pose.position.x!=1.25 ||
-           a.Visitors().back().pose.body!=3)return 3;
+           a.Visitors().back().pose.body!=3 || a.Visitors().back().pose.candela!=1600 ||
+           !a.Visitors().back().pose.adaptiveLamp || b.Visitors().back().pose.candela!=400)return 3;
+        pa.candela=pb.candela=0;
         const auto tick=[&]{
             host.Tick(ph,server,rate,play);
             a.Tick(pa,one,clientRate,clientPlay);b.Tick(pb,two,clientRate,clientPlay);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         };
         if(!host.ChatReady() || !a.ChatReady() || !b.ChatReady())return 6;
+        const auto lampOff=[](const Session& viewer,int mode){
+            for(const auto& visitor:viewer.Visitors())
+                if(visitor.pose.mode==mode && !visitor.pose.candela)return true;
+            return false;
+        };
+        for(int i=0;i<80 && (!lampOff(a,Pose::Suit) || !lampOff(b,Pose::Camera));++i)tick();
+        if(!lampOff(a,Pose::Suit) || !lampOff(b,Pose::Camera))return 3;
         if(a.SendChat("x\nx") || a.SendChat(std::string(257,'x')) || a.SendChat("\xff"))return 7;
         if(!a.SendChat("Meet at the reef") || !a.SendChat("Ocean \xf0\x9f\x90\xa2") || !b.SendChat("On my way"))return 8;
         if(!dedicated && !host.SendChat("Ready"))return 9;

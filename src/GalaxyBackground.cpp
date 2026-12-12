@@ -266,7 +266,6 @@ void main(){
         append(10+i,group.centerAu,group.axesAu.x,group.rotation,i%3,
             static_cast<float>(-20.5-5*std::log10(group.axesAu.x/(50000*Astronomy::auPerLightYear))));
     }
-    vertexCount=static_cast<int>(vertices.size());
     glGenVertexArrays(1, &vao);glGenBuffers(1,&buffer);glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,buffer);
     glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(Vertex),vertices.data(),GL_STATIC_DRAW);
     const size_t offsets[]={offsetof(Vertex,high),offsetof(Vertex,low),offsetof(Vertex,normal),offsetof(Vertex,major),offsetof(Vertex,properties)};
@@ -350,13 +349,16 @@ void GalaxyBackground::DrawVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,
 }
 
 void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition,float magnitudeLimit,
-                              bool localVolumes,float localVolumeScale) const {
+                              bool localVolumes,float localVolumeScale,bool hideGenerated) const {
     if (!program || !texture)
         return;
     std::array<const VolumeGalaxy*,2> selected{};
     std::array<float,2> weights{};
     std::array<double,2> distances{1e30,1e30};
-    if(localVolumes)for(const auto& galaxy:volumeGalaxies){
+    // Named galaxies are uploaded first, in the same order for volumes and sprites.
+    const auto visibleCount=hideGenerated?NearbyGalaxies::Catalog.size():volumeGalaxies.size();
+    if(localVolumes)for(size_t index=0;index<visibleCount;++index){
+        const auto& galaxy=volumeGalaxies[index];
         const double distance=glm::length(cameraPosition-galaxy.centre)/galaxy.radius;
         const double apparent=galaxy.absoluteMagnitude+5*std::log10(std::max(1e-12,distance*galaxy.radius/206264.806247/10));
         if(distance>=3.25 || apparent>magnitudeLimit+.3)continue;
@@ -423,7 +425,7 @@ void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3&
     // galaxy-only display controls. Stars render afterward and keep their mask.
     glBlendFuncSeparate(GL_ONE,GL_ONE,GL_ONE,GL_ZERO);
     glBindVertexArray(vao);
-    glDrawArrays(GL_TRIANGLES,0,vertexCount);
+    glDrawArrays(GL_TRIANGLES,0,static_cast<int>(visibleCount*6));
     glBindVertexArray(0);
     const bool depth=glIsEnabled(GL_DEPTH_TEST);glDisable(GL_DEPTH_TEST);
     for(int i=0;i<2;++i)if(selected[i]){
@@ -454,5 +456,5 @@ void GalaxyBackground::Release() {
     if (texture) glDeleteTextures(1, &texture);
     if (variants) glDeleteTextures(1,&variants);
     if(hoagTexture)glDeleteTextures(1,&hoagTexture);
-    program = vao = buffer = texture = variants = hoagTexture = 0;vertexCount=0;
+    program = vao = buffer = texture = variants = hoagTexture = 0;
 }

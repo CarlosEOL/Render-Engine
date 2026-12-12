@@ -2,6 +2,10 @@
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
 #include "ExplorerInteraction.h"
+#include "ExplorerMesh.h"
+#include "EnduranceModel.h"
+#include "EnduranceEva.h"
+#include "VehicleInterior.h"
 #include "CameraMotion.h"
 #include "QuantumStates.h"
 #include "StarSystem.h"
@@ -189,6 +193,73 @@ void CheckSystemFlight(){
     }
     std::cout<<"System flights: continuous departure, handoff and local arrival through 1e15 AU passed\n";
 }
+void CheckFlightModels(bool detailed){
+    using namespace AstronautMesh;
+    const auto checkFace=[](const auto& a,const auto& b,const auto& c){
+        const auto face=glm::cross(b.position-a.position,c.position-a.position);
+        const float area=glm::dot(face,face);
+        Require(std::isfinite(area) && area>0,"Invalid or collapsed flight model triangle");
+        return face;
+    };
+    const auto checkNormals=[](const auto& vertices){
+        for(const auto& v:vertices)
+            Require(std::abs(glm::length(v.normal)-1)<.001f,"Invalid flight model normal");
+    };
+    const auto suit=AstronautMesh::Build(detailed);
+    Require(suit.indices.size()%3==0,"Incomplete suit triangle");
+    checkNormals(suit.vertices);
+    std::array<bool,JointCount> joints{};
+    for(size_t i=0;i<suit.indices.size();i+=3){
+        const auto& a=suit.vertices.at(suit.indices[i]);
+        const auto& b=suit.vertices.at(suit.indices[i+1]);
+        const auto& c=suit.vertices.at(suit.indices[i+2]);
+        Require(a.joint==b.joint && a.joint==c.joint && a.joint>=0 && a.joint<JointCount &&
+                a.joint==std::floor(a.joint),"Suit triangle splits across rigid draw ranges");
+        joints[static_cast<size_t>(a.joint)]=true;
+        Require(glm::dot(checkFace(a,b,c),a.normal+b.normal+c.normal)>0,"Folded suit triangle");
+    }
+    for(bool present:joints)Require(present,"Missing articulated suit part");
+
+    // The renderer splits the two sliding doors at the midpoint of one range.
+    std::vector<Vertex> ship;
+    int doors=0,ramp=0;
+    ExplorerMesh::Append(ship,doors,ramp,detailed);
+    Require(doors>0 && doors%3==0 && ramp>doors && (ramp-doors)%6==0 &&
+            size_t(ramp)<ship.size() && ship.size()%3==0,"Invalid Explorer draw ranges");
+    checkNormals(ship);
+    for(size_t i=0;i<ship.size();i+=3)checkFace(ship[i],ship[i+1],ship[i+2]);
+    for(int i=doors;i<ramp;++i){
+        float side=i<(doors+ramp)/2?-1.f:1.f;
+        Require(side*ship[i].position.x>=-.002f,"Explorer door moves to the wrong side");
+    }
+    const auto station=EnduranceModel::Build(detailed);
+    Require(!station.empty() && station.size()%3==0,"Incomplete station mesh");
+    for(size_t i=0;i<station.size();i+=3)checkFace(station[i],station[i+1],station[i+2]);
+    if(!detailed)Require(suit.indices.size()<30000 && ship.size()<12000 && station.size()<6000,
+        "Distant meshes exceed their triangle budgets");
+    std::cout<<(detailed?"Near":"Far")<<" model triangles: suit="<<suit.indices.size()/3<<" Explorer="<<ship.size()/3
+             <<" Endurance="<<station.size()/3<<"\n";
+}
+void CheckEndurance(){
+    EnduranceEva eva;
+    eva.Begin();
+    Require(!eva.AtHatch(),"Spawned inside the boarding trigger");
+    eva.Move(EnduranceEva::Forward()*6.8f);
+    Require(eva.AtHatch(),"Cannot reach exterior hatch");
+    auto p=EnduranceEva::Hatch();
+    const auto axis=EnduranceEva::Up();
+    Require(EnduranceEva::CanBoard(p+axis*2.f) && !EnduranceEva::CanBoard(p-axis),"Hatch approach");
+    auto contact=EnduranceEva::Clip(p+axis*100.f,p-axis*100.f);
+    Require(contact.z>p.z && contact.z<p.z+1,"Fast approach crossed the Endurance hull");
+    EnduranceCabin cabin;
+    Require(cabin.AtHatch(),"Missing interior hatch");
+    cabin.Move({0,-10});
+    Require(!cabin.AtControls(),"Walked through the pilot seat");
+    cabin.Move({.82f,0});cabin.Move({0,-1});
+    Require(cabin.AtControls(),"Helm inaccessible");
+    cabin.LeaveSeat();cabin.Move({0,10});
+    Require(cabin.AtHatch(),"Cannot return to hatch");
+}
 void CheckMarineModels(){
     using namespace MarineAnimalGeometry;
     const auto check=[](const auto& build,const char* label){
@@ -215,6 +286,33 @@ void CheckMarineModels(){
     check(SeaTurtle,"Turtle");
     check([](bool close){return Build(true,close);},"Dolphin");
     check([](bool close){return Build(false,close);},"Shark");
+    for(bool dolphin:{false,true})for(bool close:{false,true}){
+        // The only open edges on the dorsal foils are their roots. Each
+        // endpoint must be inside the body, even at the trailing edge.
+        std::vector<Vertex> fins;
+        MarineAnimalGeometry::Detail::Fins(fins,dolphin,close);
+        std::vector<std::pair<glm::vec3,glm::vec3>> edges;
+        for(size_t i=0;i<fins.size();i+=3){
+            if(fins[i].part!=float(FinSkin) || fins[i].position.y<=0)continue;
+            for(int j=0;j<3;++j){
+                auto a=fins[i+j].position,b=fins[i+(j+1)%3].position;
+                // The collapsed tip can differ by an ulp across angles.
+                auto same=[](auto x,auto y){return glm::distance(x,y)<1.e-7f;};
+                if(same(a,b))continue;
+                auto it=std::find_if(edges.begin(),edges.end(),[&](const auto& e){
+                    return (same(a,e.first) && same(b,e.second)) || (same(a,e.second) && same(b,e.first));
+                });
+                if(it==edges.end())edges.emplace_back(a,b);
+                else edges.erase(it);
+            }
+        }
+        Require(edges.size()==(close?16u:6u)*(dolphin?1u:2u),"Unexpected dorsal fin seam");
+        for(const auto& edge:edges)for(auto point:{edge.first,edge.second}){
+            auto s=MarineAnimalGeometry::Detail::Shape(dolphin,point.x);
+            auto offset=glm::vec2((point.y-s.x)/s.y,point.z/s.z);
+            Require(glm::length(offset)<.97f,"Exposed dorsal fin root");
+        }
+    }
     const auto fish=[&](FishType kind,const char* name){
         check([kind](bool close){return FishMesh(kind,close);},name);
     };
@@ -224,6 +322,9 @@ void CheckMarineModels(){
     fish(FishType::Pennant,"Pennant bannerfish");
 }
 void CheckSuitPhysics();
+void CheckBodyPhysics();
+void CheckModelPhysics();
+void CheckSurfaceCollision();
 int main()
 {
 #ifdef _MSC_VER
@@ -236,6 +337,12 @@ int main()
     try {
     CheckExplorerFlight();
     CheckSystemFlight();
+    CheckFlightModels(true);
+    CheckFlightModels(false);
+    CheckEndurance();
+    CheckBodyPhysics();
+    CheckModelPhysics();
+    CheckSurfaceCollision();
     CheckMarineModels();
     CheckSuitPhysics();
     Require(Astronomy::gargantuaHorizonAu>1.97 && Astronomy::gargantuaHorizonAu<1.98,"Black hole mass-to-horizon scale incorrect");
@@ -502,6 +609,28 @@ int main()
             Require(!catalogue.StreamStars().empty(),"Entered galaxy has no seeded stars");
             const auto saved=catalogue.StreamStars();const auto revision=catalogue.StreamRevision();
             Require(!catalogue.UpdateStream(position,7) && catalogue.StreamRevision()==revision,"Stationary camera regenerated its star cells");
+            if(galaxy==0){
+                const auto& sample=saved.front();
+                const auto seedName=Universe::StarName(sample.index);
+                const auto root=navigator.UniverseRoot();
+                const auto all=navigator.Children(root,0);
+                catalogue.SetGeneratedHidden(true);
+                Require(catalogue.Nearest(sample.position)==-2 && catalogue.Nearby(sample.position).empty(),
+                        "Hidden stars still participate in proximity queries");
+                Require(!catalogue.UpdateStream(glm::dvec3(1e18),7) && catalogue.StreamRevision()==revision,
+                        "Hidden catalogue changed resident cells");
+                for(const auto& query:std::vector<std::string>{"Local star 1","Procedural star","Procedural star 1","Seed star",seedName,"Field galaxy","Galaxy 1"})
+                    Require(navigator.Find(query,0).empty(),"Finder exposed a hidden destination");
+                for(const auto& query:{"Sun","Gargantua","Panurge","Sagittarius A*","TON 618","Milky Way","Andromeda","M32"})
+                    Require(!navigator.Find(query,0).empty(),"Visibility filter hid a named destination");
+                const auto visible=navigator.Children(root,0);
+                Require(visible.size()+3+Universe::DistantGalaxies==all.size(),"Universe overview filter mismatch");
+                const auto named=navigator.Nearby(glm::dvec3(0),glm::dvec3(0),1e12,0);
+                Require(named.size()==9,"Nearby list should retain the two presets, five companions and two named cores");
+                catalogue.SetGeneratedHidden(false);
+                Require(catalogue.Nearest(sample.position)==Universe::StarId(sample.index) && !navigator.Find(seedName,0).empty()
+                        && navigator.Children(root,0).size()==all.size(),"Restoring generated destinations changed their identity");
+            }
             for(size_t i=0;i<saved.size();i+=std::max<size_t>(1,saved.size()/12)){
                 const auto& star=saved[i];const int id=Universe::StarId(star.index);
                 Require(Universe::StarIndex(id)==star.index && Universe::StreamExists(star.index),"Streamed star identity is invalid");
@@ -685,6 +814,14 @@ int main()
         const double mu=Astronomy::gargantuaGravityAu,c=Astronomy::lightSpeedAu,rs=Astronomy::gargantuaHorizonAu;
         const double r=8*rs,omega=std::sqrt(mu/(r*r*r));
         OrbitalMechanics::ParticleState circular{{r,0,0},{0,r*omega,0}};
+        for(double direction:{-1.,1.}){
+            auto controlled=circular;
+            double fuel=10,elapsed=0;
+            bool burn=true;
+            InterstellarWorlds::AdvanceMission(controlled,fuel,burn,true,1.,&elapsed,{0,0,direction});
+            Require(controlled.velocity.z*direction>0 && elapsed>0 && std::abs(10-fuel-elapsed)<1.e-10,
+                "Helm thrust lost direction or consumed the wrong amount of fuel");
+        }
         const double rate=OrbitalMechanics::SchwarzschildClockRate(circular,rs,c);
         Require(std::abs(rate-std::sqrt(1-1.5*rs/r))<1e-12,"Schwarzschild circular-orbit clock is wrong");
         const double energy=OrbitalMechanics::SchwarzschildEnergy(circular,rs,c);

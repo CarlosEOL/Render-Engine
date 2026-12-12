@@ -5,7 +5,8 @@ call "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDe
 if errorlevel 1 exit /b 1
 if not exist "build\current\checks" mkdir "build\current\checks"
 cl /nologo /EHsc /std:c++20 /MDd /I src /I "..\External_Lib\include" ^
-    tests\SimulationChecks.cpp tests\SuitPhysicsChecks.cpp src\SuitPhysics.cpp ^
+    tests\SimulationChecks.cpp tests\SuitPhysicsChecks.cpp tests\BodyPhysicsChecks.cpp ^
+    tests\ModelPhysicsChecks.cpp tests\SurfaceCollisionChecks.cpp src\SuitPhysics.cpp ^
     src\Astronaut.cpp src\AstronautMesh.cpp src\MarsRocks.cpp ^
     src\QuantumStates.cpp src\CameraMotion.cpp src\StarSystem.cpp src\SolarSystem.cpp src\SystemFlight.cpp ^
     src\StellarActivity.cpp src\AssetManager.cpp src\UniverseCatalog.cpp src\NavigationCatalog.cpp src\MilkyWayModel.cpp ^

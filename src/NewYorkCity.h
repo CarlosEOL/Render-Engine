@@ -1,4 +1,5 @@
 #pragma once
+#include "SurfaceCollision.h"
 
 #include <array>
 #include <cstddef>
@@ -29,6 +30,7 @@ public:
     unsigned DetailedTiles() const { return detailedTiles; }
     bool NeedsFrame() const { return streaming; }
     std::size_t BuildingFootprints() const { return footprintCount; }
+    void WallContacts(SurfaceCollision& contacts,double radius) const;
 
 private:
     struct Mesh { unsigned vao=0,buffer=0; int vertices=0; };
@@ -38,6 +40,7 @@ private:
     };
     struct TileMeshes {
         Mesh block,detail,roads;
+        SurfaceWalls walls;
         unsigned seen=0;
         float highest=0;
         bool nearReady=false,ready=false;

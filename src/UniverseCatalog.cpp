@@ -247,6 +247,7 @@ void Universe::Catalog::SearchTree(int node,const glm::dvec3& camera,int& neares
 }
 int Universe::Catalog::Nearest(const glm::dvec3& camera) const{
   nearestTreeVisits=0;
+  if(generatedHidden)return -2; // Only the Sun remains in the spatial lookup.
   if(nearestQueryValid && nearestQueryRevision==streamRevision && nearestQueryCamera==camera)return nearestQueryResult;
   // The Sun is a separate authored entry at the world origin.
   int nearest=-2;double squared=glm::dot(camera,camera);
@@ -262,7 +263,7 @@ std::vector<int> Universe::Catalog::Nearby(const glm::dvec3 &camera,
   return radius>0 && radius<=8?Closest(camera,radius,64):std::vector<int>{};
 }
 std::vector<int> Universe::Catalog::Closest(const glm::dvec3& camera,double radius,size_t limit) const{
-  if(radius<=0 || limit==0)return {};
+  if(generatedHidden || radius<=0 || limit==0)return {};
   std::priority_queue<std::pair<double,int>> heap;const double radius2=radius*radius;
   const auto search=[&](const auto& self,int node)->void{
     if(node<0)return;const auto& entry=tree[node];
@@ -309,6 +310,7 @@ bool Universe::StreamExists(int index,std::uint64_t seed){
   return FastUnit(state)<StellarDensity(GalaxyForStar(index),StarPosition(index,seed));
 }
 bool Universe::Catalog::UpdateStream(const glm::dvec3& camera,float magnitude) const{
+  if(generatedHidden)return false;
   if(streamQueryValid && streamMagnitude==magnitude && streamQueryCamera==camera)return false;
   streamQueryCamera=camera;streamQueryValid=true;
   std::vector<int> wanted;

@@ -25,6 +25,19 @@ public:
     float Height() const {return pelvis;}
     float VerticalSpeed() const {return verticalSpeed;}
     glm::vec2 Velocity() const {return velocity;}
+    // Advance already moved the planted feet relative to the proposed
+    // pelvis. Undo rejected travel and remove only speed into the wall.
+    void ConstrainMotion(glm::vec2 attempted,glm::vec2 accepted){
+        const auto blocked=attempted-accepted;
+        const float distance=glm::length(blocked);
+        if(distance<1e-6f)return;
+        const auto normal=blocked/distance;
+        velocity-=normal*glm::max(0.f,glm::dot(normal,velocity));
+        if(!airborne){
+            for(auto& foot:feet)if(foot.planted)foot.offset+=blocked;
+            if(swing>=0)liftOff.offset+=blocked;
+        }
+    }
 private:
     struct Motor {
         float angle=0,rate=0;
@@ -36,11 +49,12 @@ private:
     float SupportHeight() const;
     glm::mat4 BodyAxes(float weight) const;
     void Balance(float dt,float gravity,glm::vec2 acceleration,float run,float immersion);
-    Foot feet[2],liftOff;
-    int swing=-1,next=0;
-    float stride=0,duration=0,clearance=0;
+    Foot feet[2],liftOff,takeoff[2];
+    int swing=-1,next=0,lead=0;
+    float stride=0,duration=0,clearance=0,flightTime=0;
     glm::vec2 heading{0,1},velocity{};
     float pelvis=0,verticalSpeed=0,impact=0;
     bool initialized=false,airborne=false,jumpRequested=false;
     Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread;
+    float breath=0;
 };

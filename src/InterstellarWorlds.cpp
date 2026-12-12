@@ -114,7 +114,8 @@ InterstellarWorlds::SeparateRangers(
 double
 InterstellarWorlds::AdvanceMission(OrbitalMechanics::ParticleState &state,
                                    double &fuel, bool &firing, bool manual,
-                                   double remaining, double *properElapsed) {
+                                   double remaining, double *properElapsed,
+                                   glm::dvec3 thrustAxis) {
   if (remaining <= 0)
     return 0;
   const double mu = Astronomy::gargantuaGravityAu,
@@ -134,7 +135,7 @@ InterstellarWorlds::AdvanceMission(OrbitalMechanics::ParticleState &state,
                                  state, Astronomy::gargantuaHorizonAu,
                                  Astronomy::lightSpeedAu));
   const double proper = OrbitalMechanics::AdvanceSchwarzschild(
-      state, mu, Astronomy::lightSpeedAu, thrust, dt);
+      state, mu, Astronomy::lightSpeedAu, thrust, dt, thrustAxis);
   if (properElapsed)
     *properElapsed = proper;
   if (thrust > 0)

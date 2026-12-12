@@ -73,6 +73,7 @@ struct Attribute {
 };
 struct VertexArray {
   std::array<Attribute, 16> attributes;
+  GLuint elements = 0;
 };
 struct Attachment {
   GLuint texture = 0;
@@ -403,7 +404,7 @@ public:
     return boundFbo ? framebuffers[boundFbo].color : Attachment{};
   }
   void BindTargets(bool waterNormals);
-  void BufferData(GLsizeiptr size, const void *data);
+  void BufferData(GLenum target, GLsizeiptr size, const void *data);
   void TexImage(GLenum target, GLint level, GLint internal, GLsizei w,
                 GLsizei h, GLenum format, GLenum type, const void *data);
   void CopyTexture(GLenum target, GLint level, GLint dx, GLint dy, GLint sx,
@@ -413,14 +414,19 @@ public:
   void Link(Program &program);
   void SetUniform(GLint location, const void *value, UINT bytes);
   void Draw(GLenum mode, GLint first, GLsizei count, GLsizei instances,
-            std::span<const VertexRange> remainingPoints={});
+            std::span<const VertexRange> remainingPoints={}, bool indexed=false);
   bool StartRays(const RayView& view);
   bool FinishRays(unsigned environment);
-  int RayStreamSemantic(Program& program,bool liquid=false);
+  int RayStreamSemantic(Program& program,RaySpace space,bool liquid=false);
   D3D12_GPU_VIRTUAL_ADDRESS Constants(const ShaderStage &stage,
                                       const Program &program);
   D3D12_GPU_DESCRIPTOR_HANDLE BindTextures(const Program &program, bool vertex=false);
-  Com<ID3D12PipelineState> Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic);
+  struct RasterState {
+    DXGI_FORMAT format;
+    bool depth, test, write, blending, culling;
+    GLenum fill, compare;
+  };
+  Com<ID3D12PipelineState> Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state);
   std::vector<unsigned char> Read(Texture &texture, UINT level, UINT layer,
                                   UINT &pitch);
   void GetTexture(GLenum target, GLint level, GLenum format, GLenum type,
@@ -701,11 +707,12 @@ void SceneBridge::BindTargets(bool waterNormals) {
     gpu.commands->OMSetRenderTargets(targetCount, rtvsForDraw, FALSE, nullptr);
 }
 
-void SceneBridge::BufferData(GLsizeiptr size, const void *data) {
+void SceneBridge::BufferData(GLenum target, GLsizeiptr size, const void *data) {
   if (size < 0 || static_cast<UINT64>(size) > UINT_MAX)
     throw std::runtime_error("Mesh exceeds the DX12 vertex-buffer view limit");
   Begin();
-  auto &buffer = buffers[boundBuffer];
+  const bool indices = target == GL_ELEMENT_ARRAY_BUFFER;
+  auto &buffer = buffers[indices ? arrays[boundVao].elements : boundBuffer];
   if (buffer.resource)
     retired[gpu.frameIndex].push_back(buffer.resource);
   buffer.bytes = static_cast<UINT>(std::max<GLsizeiptr>(16, size));
@@ -723,7 +730,7 @@ void SceneBridge::BufferData(GLsizeiptr size, const void *data) {
   gpu.commands->CopyBufferRegion(buffer.resource.Get(), 0, memory.resource,
                                  memory.offset, buffer.bytes);
   gpu.Transition(buffer.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                 D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+                 indices ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
 }
 void SceneBridge::TexImage(GLenum target, GLint level, GLint internal,
                            GLsizei w, GLsizei h, GLenum format, GLenum type,
@@ -1159,11 +1166,12 @@ D3D12_BLEND Blend(GLenum value) {
   }
 }
 } // namespace
-Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic) {
+Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state) {
   std::ostringstream key;
-  key << mode << '/' << Color().format << '/' << (Depth() != nullptr) << '/'
-      << depthTest << depthMask << blend << cull << polygon << sourceRgb
-      << destRgb << sourceAlpha << destAlpha << '/' << depthFunction << '/' << waterNormals
+  key << mode << '/' << state.format << '/' << state.depth << '/'
+      << state.test << state.write << state.blending << state.culling << state.fill;
+  if(state.blending)key << '/' << sourceRgb << '/' << destRgb << '/' << sourceAlpha << '/' << destAlpha;
+  key << '/' << state.compare << '/' << waterNormals
       << '/' << streamSemantic << '/' << liquidSemantic << '/' << rayOnly;
   auto &vao = arrays[boundVao];
   auto inputs = program.inputs;
@@ -1195,17 +1203,17 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
     p.GS = {program.gs->GetBufferPointer(), program.gs->GetBufferSize()};
   p.InputLayout = {inputs.data(), static_cast<UINT>(inputs.size())};
   p.RasterizerState.FillMode =
-      polygon == GL_LINE ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
+      state.fill == GL_LINE ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
   p.RasterizerState.CullMode =
-      cull ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
+      state.culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
   p.RasterizerState.DepthClipEnable = TRUE;
-  p.DepthStencilState.DepthEnable = !rayOnly && depthTest && Depth() != nullptr;
+  p.DepthStencilState.DepthEnable = !rayOnly && state.test && state.depth;
   p.DepthStencilState.DepthWriteMask =
-      depthMask ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
-  p.DepthStencilState.DepthFunc = static_cast<D3D12_COMPARISON_FUNC>(depthFunction-GL_NEVER+1);
-  p.DSVFormat = !rayOnly && Depth() ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
+      state.write ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+  p.DepthStencilState.DepthFunc = static_cast<D3D12_COMPARISON_FUNC>(state.compare-GL_NEVER+1);
+  p.DSVFormat = !rayOnly && state.depth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
   auto &b = p.BlendState.RenderTarget[0];
-  b.BlendEnable = blend;
+  b.BlendEnable = state.blending;
   b.SrcBlend = Blend(sourceRgb);
   b.DestBlend = Blend(destRgb);
   b.BlendOp = D3D12_BLEND_OP_ADD;
@@ -1214,7 +1222,7 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
   b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
   b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
   p.NumRenderTargets = rayOnly ? 0 : 1;
-  p.RTVFormats[0] = rayOnly ? DXGI_FORMAT_UNKNOWN : Color().format;
+  p.RTVFormats[0] = rayOnly ? DXGI_FORMAT_UNKNOWN : state.format;
   if (waterNormals) {
     p.NumRenderTargets = 2;
     p.RTVFormats[1] = rayNormals.format;
@@ -1243,7 +1251,7 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
   return pipeline;
 }
 void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
-                       GLsizei instances, std::span<const VertexRange> remainingPoints) {
+                       GLsizei instances, std::span<const VertexRange> remainingPoints, bool indexed) {
   if (count <= 0 || instances <= 0)
     return;
   Begin();
@@ -1254,16 +1262,17 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   D3D12_STREAM_OUTPUT_BUFFER_VIEW stream{};
   int streamSemantic=-1,liquidSemantic=-1;
   if (mode==GL_TRIANGLES && rays.Capturing() && rayMaterial.kind!=RayKind::None && UINT64(count)*instances<=UINT_MAX) {
-    streamSemantic=RayStreamSemantic(program);
+    streamSemantic=RayStreamSemantic(program,rayMaterial.space);
     if(streamSemantic>=0){
       if(rayMaterial.capturesWaterNormal || rayMaterial.kind==RayKind::Bottom)
-        liquidSemantic=RayStreamSemantic(program,true);
+        liquidSemantic=RayStreamSemantic(program,rayMaterial.space,true);
       stream=rays.Append(static_cast<UINT>(UINT64(count)*instances),rayMaterial,liquidSemantic>=0);
     }
     if(!stream.BufferLocation)streamSemantic=liquidSemantic=-1;
   }
   if(rayOnly && streamSemantic<0)return;
-  const bool waterNormals = !rayOnly && streamSemantic>=0 && rayMaterial.capturesWaterNormal &&
+  const bool waterNormals = !rayOnly && streamSemantic>=0 &&
+                            (rayMaterial.capturesWaterNormal || rayMaterial.kind==RayKind::Helmet) &&
                             program.writesWaterNormal && Color().layers == 1 && Target().level == 0;
   if(rayOnly)gpu.commands->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
   else BindTargets(waterNormals);
@@ -1282,7 +1291,8 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   gpu.commands->SetGraphicsRootDescriptorTable(3, BindTextures(program));
   if(!program.vertexSamplers.empty())
     gpu.commands->SetGraphicsRootDescriptorTable(5, BindTextures(program,true));
-  gpu.commands->SetPipelineState(Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic).Get());
+  gpu.commands->SetPipelineState(Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,
+      {Color().format,Depth()!=nullptr,depthTest,depthMask,blend,cull,polygon,depthFunction}).Get());
   const D3D12_VIEWPORT vp{static_cast<float>(viewport[0]),
                           static_cast<float>(viewport[1]),
                           static_cast<float>(viewport[2]),
@@ -1325,7 +1335,15 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
                             : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
   gpu.commands->IASetPrimitiveTopology(topology);
   if(streamSemantic>=0)gpu.commands->SOSetTargets(0,1,&stream);
-  gpu.commands->DrawInstanced(count,instances,first,0);
+  if(indexed){
+    const auto &indices=buffers.at(vao.elements);
+    if(!indices.resource || first<0 || UINT64(first)+count>indices.bytes/sizeof(GLuint))
+      throw std::runtime_error("Invalid indexed scene draw");
+    const D3D12_INDEX_BUFFER_VIEW view{
+        indices.resource->GetGPUVirtualAddress(),indices.bytes,DXGI_FORMAT_R32_UINT};
+    gpu.commands->IASetIndexBuffer(&view);
+    gpu.commands->DrawIndexedInstanced(count,instances,first,0,0);
+  }else gpu.commands->DrawInstanced(count,instances,first,0);
   for(const auto& range:remainingPoints)
     gpu.commands->DrawInstanced(range.end-range.first,instances,range.first,0);
   if(streamSemantic>=0){
@@ -1351,12 +1369,12 @@ bool SceneBridge::StartRays(const RayView& view) {
   return rays.Start(gpu.frameIndex, settings, {zeros.first, zeros.resource, zeros.offset, zeros.second});
 }
 
-int SceneBridge::RayStreamSemantic(Program& program,bool liquid) {
-  auto& index=liquid?program.rayLiquidSemantic:program.raySemantics[static_cast<unsigned>(rayMaterial.space)];
+int SceneBridge::RayStreamSemantic(Program& program,RaySpace space,bool liquid) {
+  auto& index=liquid?program.rayLiquidSemantic:program.raySemantics[static_cast<unsigned>(space)];
   if(index!=-2)return index;
   index=-1;
-  const char* varying=liquid ? " rayLiquid " : rayMaterial.space==RaySpace::World ? " FragPos " :
-    rayMaterial.space==RaySpace::RelativeMetres ? " relativeMetres " : " relativePosition ";
+  const char* varying=liquid ? " rayLiquid " : space==RaySpace::World ? " FragPos " :
+    space==RaySpace::RelativeMetres ? " relativeMetres " : " relativePosition ";
   const auto output=program.vertexHlsl.find("struct SPIRV_Cross_Output");
   if(output==std::string::npos)return index;
   const auto field=program.vertexHlsl.find(varying,output);
@@ -1739,12 +1757,16 @@ void APIENTRY dglGenBuffers(GLsizei n, GLuint *ids) {
   }
 }
 void APIENTRY dglBindBuffer(GLenum target, GLuint id) {
+  if (target == GL_ELEMENT_ARRAY_BUFFER) {
+    C().arrays[C().boundVao].elements = id;
+    return;
+  }
   if (target != GL_ARRAY_BUFFER)
     throw std::runtime_error("Unsupported scene buffer binding");
   C().boundBuffer = id;
 }
-void APIENTRY dglBufferData(GLenum, GLsizeiptr size, const void *data, GLenum) {
-  C().BufferData(size, data);
+void APIENTRY dglBufferData(GLenum target, GLsizeiptr size, const void *data, GLenum) {
+  C().BufferData(target, size, data);
 }
 void APIENTRY dglDeleteBuffers(GLsizei n, const GLuint *ids) {
   C().Flush();
@@ -2079,6 +2101,12 @@ void APIENTRY dglPointSize(GLfloat size) { C().pointSize = size; }
 void APIENTRY dglDrawArrays(GLenum mode, GLint first, GLsizei count) {
   C().Draw(mode, first, count, 1);
 }
+void APIENTRY dglDrawElements(GLenum mode, GLsizei count, GLenum type, const void* offset) {
+  const auto bytes=reinterpret_cast<uintptr_t>(offset);
+  if(type!=GL_UNSIGNED_INT || bytes%sizeof(GLuint) || bytes>UINT_MAX)
+    throw std::runtime_error("Expected aligned 32-bit scene indices");
+  C().Draw(mode,static_cast<GLint>(bytes/sizeof(GLuint)),count,1,{},true);
+}
 void APIENTRY dglDrawArraysInstanced(GLenum mode, GLint first, GLsizei count,
                                      GLsizei instances) {
   C().Draw(mode, first, count, instances);
@@ -2249,6 +2277,7 @@ void InitializeSceneBridge(void *window) {
   INSTALL(glPolygonMode);
   INSTALL(glPointSize);
   INSTALL(glDrawArrays);
+  INSTALL(glDrawElements);
   INSTALL(glDrawArraysInstanced);
   INSTALL(glPixelStorei);
   INSTALL(glReadBuffer);
@@ -2264,6 +2293,16 @@ void InitializeSceneBridge(void *window) {
       << "Native DX12 shared-scene backend initialized; no OpenGL context\n";
 }
 void PresentScene() { C().Present(); }
+void PrepareOpaqueMesh(unsigned program) {
+  auto& scene=C();
+  auto& shader=scene.programs.at(program);
+  const SceneBridge::RasterState opaque{DXGI_FORMAT_R16G16B16A16_FLOAT,true,true,true,false,false,GL_FILL,GL_LESS};
+  scene.Pipeline(shader,GL_TRIANGLES,false,-1,-1,opaque);
+  if(HardwareRaysAvailable()){
+    const int stream=scene.RayStreamSemantic(shader,RaySpace::RelativeMetres);
+    if(stream>=0)scene.Pipeline(shader,GL_TRIANGLES,false,stream,-1,opaque);
+  }
+}
 void DrawPointRanges(std::span<const VertexRange> ranges,int instances) {
   if(ranges.empty())return;
   const auto first=ranges.front();

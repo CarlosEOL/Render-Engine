@@ -15,6 +15,10 @@ To travel between the two systems, search for `Saturn Kerr Wormhole` or `Gargant
 
 ## Generated systems
 
+Choose **View → Hide Generated Star Systems & Galaxies** to hide generated stars and their systems, the three procedural galaxies and their cores, and all 256 field galaxies. This also filters the finder, nearby systems, overview and star browser. The Solar System, Gargantua and its companions, the Milky Way and named galaxies remain visible.
+
+If you are visiting a generated system, you can keep exploring it until you leave. Uncheck the option to restore the same destinations and star positions. The setting lasts for the current session.
+
 Press **Shift+F3** to find nearby systems within a radius in light-years. To revisit a particular star, use **F3** with its full name and number.
 
 | F3 search | What it finds |

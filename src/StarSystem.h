@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetAudio.h"
+#include "BodyPhysics.h"
 #include "Astronomy.h"
 #include "Atmosphere.h"
 #include "GiantAtmosphere.h"
@@ -107,6 +108,8 @@ class StarSystem
     std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
     const MarsRocks& MartianSurface() const {return marsRocks;}
     void PrepareFooting();
+    glm::vec3 ConstrainAstronaut(glm::vec3 deltaMetres) const;
+    bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
     float LandingFloor(glm::dvec3 direction) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
@@ -123,6 +126,7 @@ class StarSystem
     static glm::dvec3 SaturnWormholePosition(double seconds);
     using WormholeBackground=std::function<void(const glm::mat4&,const glm::dvec3&)>;
     unsigned WormholeSky(double seconds=0,const WormholeBackground& background={});
+    void InvalidateWormholeSky(){wormholeSkyCache.Invalidate();}
     void SetWarmStellarColor(bool enabled) { stellarActivity.SetWarmColor(enabled); }
     void TriggerStellarFlare(double seconds) { stellarActivity.Trigger(seconds); }
     void Release();

@@ -1,5 +1,6 @@
 #include "glad/glad.h"
 #include "BlackHole.h"
+#include "StartupScreen.h"
 #include "Astronaut.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
@@ -84,6 +85,7 @@ layout (location = 2) in float stellarTemperature;
 layout (location = 3) in float stellarLuminosity;
 layout (location = 4) in vec3 positionLow;
 layout (location = 5) in float residencyRadius;
+layout (location = 6) in vec2 roughnessVisibility;
 uniform bool streamed;
 uniform vec3 cameraLow;
 uniform bool stellarPackets;
@@ -107,8 +109,10 @@ uniform vec3 cameraPosition;
 out vec3 photonColor;
 out float sourceTemperature;
 out float sourceLuminosity;
+out vec2 craftFinish;
 
 void main() {
+    craftFinish=roughnessVisibility;
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
     if(surface==2 && patchDrawing){
@@ -174,6 +178,9 @@ in vec2 patchTangentMetres;
 in vec3 photonColor;
 in float sourceTemperature;
 in float sourceLuminosity;
+in vec2 craftFinish;
+uniform vec2 craftDisk;
+uniform float rangerRoughness;
 layout(location=0) out vec4 fragColor;
 #ifdef WRITE_RAY_WATER_NORMAL
 layout(location=1) out vec4 rayWaterNormal;
@@ -314,13 +321,23 @@ void main() {
         vec3 viewDirection = normalize(-relativePosition);
         if (dot(normal, viewDirection) < 0.0)
             normal = -normal;
-        vec3 lightDirection = normalize(vec3(1.0, 1.0, 2.0) - worldPosition);
+        // The disk is the same radial source used by terrain and hardware rays.
+        vec3 lightDirection = normalize(-worldPosition);
+        vec3 tint=blackbody(craftDisk.x);
+        tint/=max(max(tint.r,tint.g),max(tint.b,1e-8));
+        vec3 irradiance=mix(vec3(1),tint,.55)*sqrt(craftDisk.y/6.4);
+        float roughness=surface==9?craftFinish.x:rangerRoughness;
+        float visibility=surface==9?craftFinish.y:1.0;
         float diffuse = max(dot(normal, lightDirection), 0.0);
         vec3 halfVector=lightDirection+viewDirection;
-        float specular=dot(halfVector,halfVector)>1e-12?pow(max(dot(normal,normalize(halfVector)),0.0),24.0):0.0;
+        float gloss=1.0-roughness;
+        float specular=dot(halfVector,halfVector)>1e-12?
+            pow(max(dot(normal,normalize(halfVector)),0.0),8.0+200.0*gloss*gloss):0.0;
         vec3 material=surface==9?photonColor:bodyColor;
-        float highlight=surface==9?.16:.5;
-        fragColor = vec4(material * (0.22 + 0.78 * diffuse) + highlight * specular, 1.0);
+        float fresnel=pow(1.0-clamp(dot(normal,viewDirection),0.0,1.0),5.0);
+        vec3 ambient=vec3(.15,.175,.21)*visibility*(material+.35*gloss*fresnel);
+        float highlight=specular*(.035+.65*gloss*gloss)*smoothstep(0.0,.12,diffuse);
+        fragColor=vec4(ambient+irradiance*(material*diffuse+highlight),1.0);
     } else if (surface == 6) {
         vec3 normal = normalize(mat3(transpose(inverse(model))) * localPosition);
         float facing = max(dot(normal, normalize(-relativePosition)), 0.0);
@@ -858,7 +875,7 @@ void main() {
 }
 
 bool BlackHole::Initialize() {
-    std::cout << "[Startup] Compiling Gargantua's surface and gravitational lensing shaders..." << std::endl;
+    StartupScreen::Report(StartupScreen::Stage::Lensing);
     const std::string vertexSource = std::string("#version 330 core\n")
         + PlanetTerrain::ShaderFunctions() + InterstellarWorlds::ShaderFunctions() + vertexBody;
     const std::string fragmentSource = std::string("#version 330 core\n"
@@ -891,16 +908,20 @@ bool BlackHole::Initialize() {
         glEnableVertexAttribArray(0);
     };
     upload(sphere, MakeSphere());
-    {
-        const auto vertices=EnduranceModel::Build();
-        craftRing.vertexCount=static_cast<int>(vertices.size());
-        glGenVertexArrays(1,&craftRing.vao);glGenBuffers(1,&craftRing.buffer);
-        glBindVertexArray(craftRing.vao);glBindBuffer(GL_ARRAY_BUFFER,craftRing.buffer);
+    const auto uploadRing=[](Mesh& mesh,bool detailed){
+        const auto vertices=EnduranceModel::Build(detailed);
+        mesh.vertexCount=static_cast<int>(vertices.size());
+        glGenVertexArrays(1,&mesh.vao);glGenBuffers(1,&mesh.buffer);
+        glBindVertexArray(mesh.vao);glBindBuffer(GL_ARRAY_BUFFER,mesh.buffer);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(EnduranceModel::Vertex),vertices.data(),GL_STATIC_DRAW);
         glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),nullptr);glEnableVertexAttribArray(0);
         glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,color)));
         glEnableVertexAttribArray(1);
-    }
+        glVertexAttribPointer(6,2,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,roughnessVisibility)));
+        glEnableVertexAttribArray(6);
+    };
+    uploadRing(craftRing,true);
+    uploadRing(craftRingFar,false);
     {
         // A compact, tapered Ranger silhouette, expressed in physical metres.
         const glm::vec3 p[]={{-2,-1,-4},{2,-1,-4},{-3,-1,3},{3,-1,3},{-1,1.5,-1},{1,1.5,-1},{-2,1,3},{2,1,3}};
@@ -935,9 +956,9 @@ bool BlackHole::Initialize() {
     glGenVertexArrays(1,&waterPatch.vao);glGenBuffers(1,&waterPatch.buffer);
     glBindVertexArray(waterPatch.vao);glBindBuffer(GL_ARRAY_BUFFER,waterPatch.buffer);
     glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(glm::vec2),nullptr);glEnableVertexAttribArray(0);
-    std::cout << "[Startup] Generating the universe's star catalog..." << std::endl;
+    StartupScreen::Report(StartupScreen::Stage::Catalog);
     catalogue.Generate();const auto& destinations=catalogue.Positions();const auto& order=catalogue.DrawOrder();
-    std::cout << "[Startup] Preparing star data for the renderer..." << std::endl;
+    StartupScreen::Report(StartupScreen::Stage::Stars);
     std::vector<glm::vec3> stars,residuals;stars.reserve(destinations.size()+1);residuals.reserve(destinations.size()+1);
     std::vector<glm::vec2> properties;properties.reserve(destinations.size()+1);
     starLuminosities.resize(destinations.size());starBatches.clear();starDrawValid=false;
@@ -975,11 +996,11 @@ bool BlackHole::Initialize() {
         Release();
         return false;
     }
-    std::cout << "[Startup] Preparing the Milky Way and distant galaxies..." << std::endl;
+    StartupScreen::Report(StartupScreen::Stage::Galaxies);
     galaxies.Initialize();
     if(!milkyWay.Initialize()){Release();return false;}
     glGenTextures(1,&skyCube);
-    std::cout << "[Startup] Rendering the initial sky background..." << std::endl;
+    StartupScreen::Report(StartupScreen::Stage::Sky);
     BuildSkyCube();
     return true;
 }
@@ -989,6 +1010,7 @@ void BlackHole::ResetSpacecraft(double seconds) {
     spacecraftTime = seconds;
     fuelSeconds = InterstellarWorlds::FuelSeconds;
     boosterFiring = false;
+    lastThrustAxis={};
     manualBoost = false;
     spacecraftCaptured = false;
     spacecraftProperTime=0;rangersDetached=false;rangerSeparationTime=0;rangerHistory.clear();
@@ -1024,9 +1046,10 @@ const char* BlackHole::SpacecraftStatus() const {
     return specificEnergy > 0.0 ? "Escape trajectory" : "Bound orbit";
 }
 
-void BlackHole::Update(double seconds) {
+void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
     if (seconds <= spacecraftTime || spacecraftCaptured)
         return;
+    lastThrustAxis=thrustAxis;
     while (spacecraftTime < seconds && !spacecraftCaptured) {
         const double radius = glm::length(spacecraft.position);
         if (radius <= horizonRadius * 1.05) {
@@ -1036,7 +1059,7 @@ void BlackHole::Update(double seconds) {
         }
         const double fuelBefore=fuelSeconds;
         double proper=0;
-        const double interval=InterstellarWorlds::AdvanceMission(spacecraft,fuelSeconds,boosterFiring,manualBoost,seconds-spacecraftTime,&proper);
+        const double interval=InterstellarWorlds::AdvanceMission(spacecraft,fuelSeconds,boosterFiring,manualBoost,seconds-spacecraftTime,&proper,thrustAxis);
         spacecraftProperTime+=proper;
         if(rangersDetached){
             for(auto& ranger:rangers)OrbitalMechanics::AdvanceSchwarzschild(ranger,gravitationalParameter,Astronomy::lightSpeedAu,0,interval);
@@ -1072,7 +1095,7 @@ void BlackHole::Update(double seconds) {
 BlackHole::FlightSample BlackHole::FlightAt(double seconds) const {
     if(seconds<=spacecraftTime && seconds>=spacecraftTime-1.0) {
         const double dt=spacecraftTime-seconds;
-        const auto acceleration=OrbitalMechanics::SchwarzschildAcceleration(spacecraft,gravitationalParameter,Astronomy::lightSpeedAu,boosterFiring?boosterAcceleration:0);
+        const auto acceleration=OrbitalMechanics::SchwarzschildAcceleration(spacecraft,gravitationalParameter,Astronomy::lightSpeedAu,boosterFiring?boosterAcceleration:0,lastThrustAxis);
         return {seconds,{spacecraft.position-spacecraft.velocity*dt+.5*acceleration*dt*dt,
             spacecraft.velocity-acceleration*dt},boosterFiring,spacecraftCaptured,
             spacecraftProperTime-dt*OrbitalMechanics::SchwarzschildClockRate(spacecraft,horizonRadius,Astronomy::lightSpeedAu)};
@@ -1259,13 +1282,14 @@ int BlackHole::PickCatalogueStar(const glm::dvec3& origin,const glm::vec3& direc
         const double separation=glm::length(offset-along*ray)/distance;
         if(separation<best){best=separation;selected=id;}
     };
+    consider(-1);
+    if(catalogue.GeneratedHidden())return selected;
     for(const auto& batch:starBatches){
         const auto delta=batch.center-origin;const double along=glm::dot(delta,ray),distance=glm::length(delta);
         if(along+batch.radius<=0 || glm::length(delta-along*ray)>batch.radius+best*(distance+batch.radius))continue;
         if(!StellarPhotometry::Visible(batch.maxLuminosity,std::max(3.0,distance-batch.radius),magnitudeLimit))continue;
         for(int k=batch.first;k<batch.first+batch.count;++k)consider(order[k]);
     }
-    consider(-1);
     for(const auto& star:catalogue.StreamStars())if(glm::length(star.position-origin)<star.radiusAu*.95)consider(star.index);
     return selected;
 }
@@ -1397,7 +1421,8 @@ double BlackHole::PlanetSurfaceRadius(const glm::vec3& worldDirection, double se
 void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& cameraPosition, double seconds,
                       const glm::vec3& observerVelocity, bool trajectories, int selected,int interiorVehicle,
                       const glm::vec3& physicalObserverBeta,bool physicalObserver,bool captureDiskForeground,
-                      float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky,const Astronaut* player) const {
+                      float depthBelowMiller,unsigned reflectionSky,bool captureReflectionSky,const Astronaut* player,
+                      const std::function<void()>& drawCabin) const {
     atmosphere.ResetDiskForeground();
     if(!skyRefreshDeferred && (skyCubeDirty || glm::length(skyCubeOrigin)>1))BuildSkyCube();
     glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -1568,7 +1593,10 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             drawSphere(catalogue.Position(star),static_cast<float>(metadata.radiusSolar*Astronomy::solarRadiusAu), Star, glm::vec3(1),id,static_cast<float>(metadata.temperature));
     }
     if(!captureReflectionSky){
-    const auto observed = ObservedFlight(cameraPosition, seconds);
+    // Nearby crew and the deck must share a single rotating reference frame.
+    const auto observed = glm::distance(cameraPosition,spacecraft.position)*Astronomy::metresPerAu<60.
+        ? FlightAt(seconds) : ObservedFlight(cameraPosition,seconds);
+    glUniform2f(glGetUniformLocation(program,"craftDisk"),DiskAppearance().y,diskBrightness);
     if (!observed.captured) {
         glUniform1i(surfaceLocation, 4);
         glUniform3f(colorLocation, 0.22f, 0.65f, 0.82f);
@@ -1590,12 +1618,16 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniform1i(surfaceLocation, 9);
         glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(craftModel));
         glUniform3f(colorLocation, 0.75f, 0.80f, 0.84f);
-        glBindVertexArray(craftRing.vao);
+        // Keep the detailed mesh when zoomed in. Both passes use the same LOD.
+        const double rangeMetres=glm::length(observed.state.position-cameraPosition)*Astronomy::metresPerAu;
+        const float focalScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
+        const auto& ring=rangeMetres<glm::max(80.f,360.f*focalScale)?craftRing:craftRingFar;
+        glBindVertexArray(ring.vao);
 #ifdef RENDER_ENGINE_DX12
-        const bool rayCraft=rayScene && glm::length(observed.state.position-cameraPosition)*Astronomy::metresPerAu<125000;
+        const bool rayCraft=rayScene && rangeMetres<125000;
         if(rayCraft)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,{.68f,.74f,.80f},.32f});
 #endif
-        glDrawArrays(GL_TRIANGLES, 0, craftRing.vertexCount);
+        glDrawArrays(GL_TRIANGLES, 0, ring.vertexCount);
 #ifdef RENDER_ENGINE_DX12
         if(rayCraft)NativeDX12::SetRayMaterial({});
 #endif
@@ -1612,6 +1644,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         }
     }
     }
+    const int rangerRoughness=glGetUniformLocation(program,"rangerRoughness");
     for(int ranger=0;ranger<2;++ranger){
         if(interiorVehicle==ranger+2)continue;
         const auto state=ObservedRanger(cameraPosition,seconds,ranger);
@@ -1620,6 +1653,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             :AttitudeAlong(glm::vec3(state.velocity));
         model=glm::scale(model,glm::vec3(1.0f/static_cast<float>(Astronomy::metresPerAu)));
         glUniform1i(surfaceLocation,5);glUniform3f(colorLocation,.82f,.85f,.86f);
+        glUniform1f(rangerRoughness,.55f);
         glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(model));
 #ifdef RENDER_ENGINE_DX12
         const bool rayRanger=rayScene && glm::length(state.position-cameraPosition)*Astronomy::metresPerAu<125000;
@@ -1628,6 +1662,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glBindVertexArray(rangerMesh.vao);glDrawArrays(GL_TRIANGLES,0,rangerMesh.vertexCount);
         auto cockpit=glm::translate(model,glm::vec3(0,1.2,-1));cockpit=glm::scale(cockpit,glm::vec3(1.2,.5,1.6));
         glUniform3f(colorLocation,.04f,.16f,.22f);glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(cockpit));
+        glUniform1f(rangerRoughness,.14f);
 #ifdef RENDER_ENGINE_DX12
         if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Glass,NativeDX12::RaySpace::RelativeAu,{.04f,.16f,.22f},.04f});
 #endif
@@ -1703,7 +1738,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                 id <= 3 ? glm::vec3(0.2f, 0.65f, 1.0f) : glm::vec3(1.0f, 0.9f, 0.65f), false);
         appendStream(glm::vec3(spacecraft.position), glm::vec3(0.2f, 0.9f, 1.0f), true);
         RenderBackground(viewProjection,cameraPosition,true,seconds,photonDetector,true,7.f,1.f,false);
-        for (const auto& group : GalaxyBackground::Groups())
+        if(!catalogue.GeneratedHidden())for (const auto& group : GalaxyBackground::Groups())
             appendStream(group.center, glm::vec3(0.7f, 0.55f, 1.0f), false);
         packetCache.push_back({glm::vec3(photonDetector-cameraPosition), glm::vec3(0.4f, 1.0f, 0.5f)});
         glUseProgram(program);
@@ -1720,10 +1755,11 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
     RenderLensing(viewProjection,cameraPosition,seconds,observerBeta,physicalObserverBeta,physicalObserver,-1,captureReflectionSky);
+    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat));
+    if(interiorVehicle && !captureReflectionSky && drawCabin)drawCabin();
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
 #endif
-    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat));
     for(int planet=0;atmospheresEnabled && planet<3;++planet){
         const auto center=PlanetPosition(seconds,planet)-cameraPosition;
         if(foregroundAtmosphere[planet])
@@ -1806,6 +1842,11 @@ void BlackHole::UploadStream(const glm::dvec3& camera) const {
 }
 
 void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons) const {
+    if(catalogue.GeneratedHidden()){
+        starDrawRanges.clear();
+        starDrawValid=false;
+        return;
+    }
     if(starDrawValid && starDrawCamera==camera && starDrawProjection==vp && starDrawPhotons==photons &&
        starDrawMagnitude==magnitudeLimit && starDrawInfrared==infraredStars)return;
     starDrawCamera=camera;starDrawProjection=vp;starDrawPhotons=photons;
@@ -1862,12 +1903,13 @@ void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camer
 
 void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bool photons,double seconds,const glm::dvec3& detector,
                                 bool includeLocal,float starPointSize,float diffuseSkyScale,bool includeSolarPreset) const {
-    if(includeLocal)UploadStream(camera);
+    const bool drawStream=includeLocal && !catalogue.GeneratedHidden();
+    if(drawStream)UploadStream(camera);
     // Local diffuse-sky radiance relative to the scenic free-camera grade.
     // Apply the fixed calibration before shutter gain so long exposures still
     // collect faint sky light.
     if(!photons)milkyWay.Render(vp,camera,std::min(diffuseSkyScale,instrumentSky?1.f/256.f:1.f));
-    if(!photons)galaxies.Render(vp,camera,galaxyMagnitudeLimit,includeLocal,diffuseSkyScale);
+    if(!photons)galaxies.Render(vp,camera,galaxyMagnitudeLimit,includeLocal,diffuseSkyScale,catalogue.GeneratedHidden());
     const bool blend=glIsEnabled(GL_BLEND);GLint src,dst,srcA,dstA;
     glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);
     glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
@@ -1908,7 +1950,7 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
         if(photons)glDrawArraysInstanced(GL_POINTS,backgroundStars.vertexCount-1,1,4);
         else glDrawArrays(GL_POINTS,backgroundStars.vertexCount-1,1);
     }
-    if(includeLocal){
+    if(drawStream){
         glUniform1i(glGetUniformLocation(program,"streamed"),true);
         glBindVertexArray(streamedStars.vao);
         if(photons)glDrawArraysInstanced(GL_POINTS,0,streamedStars.vertexCount,4);else glDrawArrays(GL_POINTS,0,streamedStars.vertexCount);
@@ -2044,7 +2086,7 @@ void BlackHole::Release() {
     skyCube=0;cameraLensCopy={};reflectionLensCopy={};
     atmosphere.Release();
     galaxies.Release();
-    for (auto* mesh : {&sphere, &backgroundStars, &streamedStars, &craftRing, &rangerMesh, &craftTrail, &photonPackets, &guides, &waterPatch}) {
+    for (auto* mesh : {&sphere, &backgroundStars, &streamedStars, &craftRing, &craftRingFar, &rangerMesh, &craftTrail, &photonPackets, &guides, &waterPatch}) {
         if (mesh->vao)
             glDeleteVertexArrays(1, &mesh->vao);
         if (mesh->buffer)

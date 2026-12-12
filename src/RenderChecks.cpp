@@ -41,6 +41,53 @@
 #include <tuple>
 unsigned int compileShaderProgram(const char*,const char*);
 
+bool WindowManager::RunAstronautPerformanceCheck(){
+    if(!starSystemReady || !blackHoleReady || !opticsReady)return false;
+#ifdef RENDER_ENGINE_DX12
+    NativeDX12::SetSceneSwapInterval(0);
+#else
+    glfwSwapInterval(0);
+#endif
+    using Clock=std::chrono::steady_clock;
+    auto timeMs=[](auto work){
+        auto start=Clock::now();
+        work();
+        return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+    };
+    StartSolarSystem();
+    scenePanel.SetVisible(false);ResizeInterface();
+    isFocused=false;simulationPlaying=false;
+    starSystem.SelectPlanet(3);
+    const auto mars=starSystem.Position(3,simulationTime);
+    starSystem.camera=mars+glm::normalize(-mars)*.00003;
+    starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+    if(!starSystem.IsLanded())return false;
+    float dt=1.f/60;
+    auto frame=[&]{Update(dt);};
+    auto measure=[&](const char* label,auto work){
+        for(int i=0;i<5;++i)work();
+        glFinish();
+        std::array<double,5> samples{};
+        for(auto& ms:samples)ms=timeMs([&]{for(int i=0;i<10;++i)work();glFinish();})/10;
+        std::sort(samples.begin(),samples.end());
+        std::cout<<"Mars "<<label<<" median "<<samples[2]<<" ms/frame\n";
+    };
+    measure("surface",[&]{sceneCacheValid=false;frame();});
+    const double entry=timeMs([&]{ToggleAstronaut();glFinish();});
+    if(!astronaut.active)return false;
+    const double first=timeMs([&]{frame();glFinish();});
+    std::cout<<"Suit entry "<<entry<<" ms, first frame "<<first<<" ms, "<<astronaut.TriangleCount()<<" triangles\n";
+    measure("chase",frame);
+    astronaut.firstPerson=true;fieldOfView=73;
+    measure("helmet",frame);
+    astronaut.firstPerson=false;fieldOfView=54;
+    auto walk=[&]{MoveAstronaut({0,0,1},false,dt);};
+    const auto step=timeMs([&]{for(int i=0;i<180;++i)walk();})/180;
+    std::cout<<"Moving physics and terrain "<<step<<" ms/step\n";
+    measure("walking",[&]{walk();frame();});
+    return astronaut.active && starSystem.IsLanded();
+}
+
 bool WindowManager::RunSolarPerformanceCheck(){
     if(!blackHoleReady || !starSystemReady || !opticsReady)return false;
 #ifdef RENDER_ENGINE_DX12
@@ -344,6 +391,29 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         const bool opens=scenePanel.IsBrowserVisible() && !scenePanel.IsCurrentSystemBrowser();
         float dt=.016f;Update(dt);captureUi("ui-star-browser-and-clock");
         const auto orbitCamera=starSystem.camera;
+        const auto viewMenu=static_cast<HMENU>(nativeViewMenu);
+        const auto generatedChecked=[&]{return (GetMenuState(viewMenu,HideGeneratedCommand,MF_BYCOMMAND)&MF_CHECKED)!=0;};
+        const auto browserCount=[&]{return SendDlgItemMessageW(inputWindow,2101,LB_GETCOUNT,0,0);};
+        const auto rows=browserCount();
+        const auto savedLimit=limitingMagnitude;
+        SetMagnitudeLimit(15.f);
+        const auto point=blackHole.Catalogue().Position(0);
+        const auto pick=[&]{return blackHole.PickCatalogueStar(point+glm::dvec3(0,0,10),glm::vec3(0,0,-1),.00001);};
+        if(generatedChecked() || pick()!=Universe::StarId(0))fail();
+        SelectCatalogue(Universe::StarId(0));
+        SendMessageW(inputWindow,WM_COMMAND,HideGeneratedCommand,0);
+        Update(dt);
+        if(!generatedChecked() || pendingSystemTarget!=-2 || starSystem.camera!=orbitCamera ||
+            blackHole.LastSubmittedStars()!=0 || pick()==Universe::StarId(0) || browserCount()!=9 ||
+            !navigationCatalog.Find(remoteName,0).empty() || !navigationCatalog.Find("Field galaxy",0).empty() ||
+            navigationCatalog.Find("Andromeda",0).empty())fail();
+        SendMessageW(inputWindow,WM_COMMAND,HideGeneratedCommand,0);
+        Update(dt);
+        if(generatedChecked() || browserCount()!=rows || blackHole.LastSubmittedStars()==0 ||
+            pick()!=Universe::StarId(0) || navigationCatalog.Find(remoteName,0).empty() ||
+            limitingMagnitude!=15.f || starSystem.camera!=orbitCamera)fail();
+        SetMagnitudeLimit(savedLimit);
+        std::cout<<"Generated visibility: menu, draw submissions, selection, picking, browser and finder checked\n";
         const auto moveAboveEarth=[&](double longitude) {
             const double angle=glm::radians(longitude);
             const auto radial=starSystem.WeatherFrame(2,simulationTime)*
@@ -378,6 +448,45 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         if(!startsHidden || !opens || !closes)fail();
         const bool before=simulationPlaying;HandleInterfaceCommand(2107,BN_CLICKED);
         if(simulationPlaying==before)fail();HandleInterfaceCommand(2107,BN_CLICKED);
+        // Exercise the guest's real menu and frame loop. Require a fresh host
+        // clock and lamp update for each set of local preferences.
+        Multiplayer::Session host;
+        Multiplayer::Pose remote{};
+        remote.mode=Multiplayer::Pose::Camera;
+        remote.position=starSystem.camera;
+        const auto command=[&](int id){SendMessageW(inputWindow,WM_COMMAND,id,0);};
+        const auto checked=[&](int id){
+            const auto flags=GetMenuState(static_cast<HMENU>(nativePerformanceMenu),id,MF_BYCOMMAND);
+            return flags!=UINT(-1) && (flags&MF_CHECKED);
+        };
+        const auto receive=[&](double seconds){
+            int rate=0;bool playing=false;
+            for(int i=0;i<100;++i){
+                host.Tick(remote,seconds,rate,playing);
+                Update(dt);
+                const auto peers=session.Visitors();
+                if(simulationTime==seconds && peers.size()==1 && peers.front().pose.candela==remote.candela)return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return false;
+        };
+        if(!checked(1301) || !checked(1310) || !checked(1341))fail();
+        command(1302);command(1311);command(1342);command(1201);command(1105);command(WeatherMenuCommand);
+        if(!host.Host(0,false,true) || !session.Join("127.0.0.1",host.BoundPort()))fail();
+        else{
+            remote.candela=1600;
+            if(!receive(42) || flashlightEnabled || frameLimit!=120 || blackHoleResolution!=.75f ||
+                blackHole.RayBudget()!=256 || hdrMode || exposureEv!=4 || weatherEnabled ||
+                !checked(1302) || !checked(1311) || !checked(1342))fail();
+            command(1303);command(1340);command(1200);command(1102);command(WeatherMenuCommand);
+            remote.candela=0;
+            if(!receive(84) || frameLimit!=30 || blackHoleResolution!=.5f || blackHole.RayBudget()!=96 ||
+                !hdrMode || exposureEv!=-2 || !weatherEnabled || !checked(1300) || !checked(1310) ||
+                !checked(1340) || checked(1302) || checked(1311) || checked(1342))fail();
+            command(1445);
+            if(session.Active() || frameLimit!=30 || blackHole.RayBudget()!=96 || exposureEv!=-2)fail();
+            std::cout<<"Multiplayer graphics: guest preferences checked on join, live updates and disconnect\n";
+        }
         std::cout<<"UI checks "<<(success?"PASSED":"FAILED")<<": "<<uiCaptures<<" captures; "<<failedLines.size()<<" assertion locations failed\n";
         return success;
     }
@@ -504,6 +613,24 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         std::cout<<"Edmund atmosphere checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
+    const auto checkModelRays=[&](const char* name,unsigned minimum){
+#ifdef RENDER_ENGINE_DX12
+        using namespace NativeDX12;
+        const auto previousMode=GetDlssMode();
+        const bool enabled=HardwareRaysEnabled();
+        if(!SetHardwareRays(true))return;
+        SetDlssMode(DlssMode::Off);
+        const auto passes=RayPassCount();
+        sceneCacheValid=false;
+        capture(name);
+        const auto solids=RayGeometryCount(RayKind::Solid)+RayGeometryCount(RayKind::Helmet);
+        std::cout<<name<<" solid draw ranges="<<solids<<"\n";
+        if(RayPassCount()<=passes || solids<minimum || optics.UsesScreenOcclusion())fail();
+        SetHardwareRays(enabled);
+        SetDlssMode(previousMode);
+        sceneCacheValid=false;
+#endif
+    };
     const auto flyUntil=[&](double fraction=1.){
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         while(flight.active && flight.elapsed<flight.duration*fraction){
@@ -764,6 +891,105 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             const auto advance=[&](glm::vec3 input,bool run,int frames){
                 for(int i=0;i<frames;++i)MoveAstronaut(input,run,1.f/60);
             };
+            // Hold the helmet and exposure fixed so the coating is the only
+            // material responding to the test beam. Skip the post-pass lamp.
+            {
+                Multiplayer::Pose suit{};
+                suit.mode=Multiplayer::Pose::Suit;
+                suit.bones.fill(glm::mat4(1));
+                astronaut.AddVisitor(suit,{0,-1.745f,-1.45f});
+                int w,h;
+                glfwGetFramebufferSize(window,&w,&h);
+                const auto projection=glm::perspective(glm::radians(21.f),float(w)/h,
+                    float(.04/Astronomy::metresPerAu),20000.f);
+                auto portrait=[&](const char* name,glm::vec3 light,float power,bool testRays=false){
+                    const CameraOptics::Flashlight beam{{.24f,.12f,0},glm::normalize(glm::vec3(-.24f,-.12f,-1.25f)),power,true};
+                    astronaut.LightVisors(glm::mat3(1),{&beam,1});
+                    return capture(name,false,[&](){
+                        glViewport(0,0,w,h);
+                        glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
+                        optics.BeginFrame();
+                        glClearColor(.009f,.014f,.022f,0);
+                        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+#ifdef RENDER_ENGINE_DX12
+                        const bool tracing=testRays && NativeDX12::BeginRayScene(
+                            {projection,glm::vec3(0),glm::normalize(light),100.f});
+                        if(testRays && tracing!=NativeDX12::HardwareRaysEnabled())fail();
+#endif
+                        astronaut.Draw(projection,glm::normalize(light));
+#ifdef RENDER_ENGINE_DX12
+                        if(tracing && !NativeDX12::ResolveRayScene())fail();
+#endif
+                        optics.Render(0,21,0,true,0,false,.016f);
+#ifdef RENDER_ENGINE_DX12
+                        NativeDX12::PresentScene();
+#else
+                        glfwSwapBuffers(window);
+#endif
+                    });
+                };
+                const auto centerRed=[&](const auto& frame){
+                    double red=0;
+                    for(int y=h/2-h/12;y<h/2+h/12;++y)
+                        for(int x=w/2-h/12;x<w/2+h/12;++x)red+=frame[(y*w+x)*3];
+                    return red/(4.*(h/12)*(h/12));
+                };
+                const glm::vec3 sun(.45f,.57f,.69f);
+                const auto daylight=portrait("visor-day",sun,0);
+                const auto bright=centerRed(daylight);
+                const auto dark=centerRed(portrait("visor-night",{0,-1,0},0));
+                const auto lit=centerRed(portrait("visor-flashlight",{0,-1,0},400));
+                std::cout<<"Visor centre red channel, daylight / dark / flashlight = "<<bright<<" / "<<dark<<" / "<<lit<<"\n";
+                if(dark<1 || bright<dark+15 || lit<dark+15)fail();
+#ifdef RENDER_ENGINE_DX12
+                if(NativeDX12::HardwareRaysAvailable()){
+                    using namespace NativeDX12;
+                    const bool previous=HardwareRaysEnabled();
+                    const auto dlss=GetDlssMode();
+                    // The second suit is behind the camera. Keep its angular
+                    // size fixed when moving it beyond the secondary ray limit.
+                    const auto pair=[&](float scale){
+                        astronaut.ClearVisitors();
+                        astronaut.AddVisitor(suit,{0,-1.745f,-1.45f});
+                        auto target=suit;
+                        target.axes=glm::mat3(-scale,0,0,0,scale,0,0,0,-scale);
+                        astronaut.AddVisitor(target,{0,-1.25f*scale,1.8f*scale-1.25f});
+                    };
+                    const auto changes=[&](const auto& a,const auto& b){
+                        int pixels=0;
+                        for(int y=h/2-h/9;y<h/2+h/9;++y)
+                            for(int x=w/2-h/9;x<w/2+h/9;++x){
+                                const int i=(y*w+x)*3;
+                                if(std::abs(int(a[i])-int(b[i]))>5)++pixels;
+                            }
+                        return pixels;
+                    };
+                    pair(1);
+                    SetHardwareRays(false);
+                    SetDlssMode(DlssMode::Off);
+                    const auto passes=RayPassCount();
+                    const auto disabled=portrait("visor-rays-off",sun,0,true);
+                    if(RayPassCount()!=passes || changes(daylight,disabled))fail();
+                    SetHardwareRays(true);
+                    SetDlssMode(DlssMode::Off);
+                    const auto reflected=portrait("visor-rays-on",sun,0,true);
+                    if(RayPassCount()<=passes || !RayGeometryCount(RayKind::Helmet))fail();
+                    pair(float(visorRangeMetres));
+                    const auto clipped=portrait("visor-rays-clipped",sun,0,true);
+                    const auto visible=changes(disabled,reflected),distant=changes(disabled,clipped);
+                    std::cout<<"Visor reflection changed pixels near="<<visible<<" clipped="<<distant<<"\n";
+                    if(visible<100 || distant>visible/10)fail();
+                    astronaut.ClearVisitors();
+                    astronaut.AddVisitor(suit,{0,-1.745f,-float(visorRangeMetres)-2});
+                    portrait("visor-distant",sun,0,true);
+                    if(RayGeometryCount(RayKind::Helmet))fail();
+                    SetHardwareRays(previous);
+                    SetDlssMode(dlss);
+                }
+#endif
+                astronaut.ClearVisitors();
+                sceneCacheValid=false;
+            }
             starSystem.SelectPlanet(4);
             toggle();
             if(astronaut.active || starSystem.IsLanded())fail();
@@ -780,6 +1006,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             if(glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002 || at==origin)fail();
             switchView();
             capture("astronaut-first-person");
+            KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+            capture("astronaut-first-person-light");
+            if(!astronaut.headlamp || flashlights.size()!=1 || flashlights[0].axis.z>-.95f)fail();
+            KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
             if(!astronaut.active || !astronaut.firstPerson || glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002)fail();
             switchView();
             if(astronaut.firstPerson || fieldOfView!=54)fail();
@@ -789,15 +1019,39 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             if(walk<.5 || run<=walk || run>4.4)fail();
             CameraMotion::Look(cameraFront,cameraUp,2.35f,0,true);
             capture("astronaut-portrait");
-            KeyCallback(window,GLFW_KEY_J,0,GLFW_PRESS,0);
+#ifdef RENDER_ENGINE_DX12
+            if(!NativeDX12::HardwareRaysEnabled() && !optics.UsesScreenOcclusion())fail();
+#else
+            if(!optics.UsesScreenOcclusion())fail();
+#endif
+            checkModelRays("astronaut-portrait-dxr",AstronautMesh::JointCount);
+            const bool worldPlaying=simulationPlaying;
+#ifdef _WIN32
+            if(IsWindowEnabled(playButton) || !(GetMenuState(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,MF_BYCOMMAND)&MF_GRAYED))fail();
+            HandleInterfaceCommand(2107,BN_CLICKED);
+            HandleInterfaceCommand(GLFW_KEY_SPACE,0);
+            advance({},false,1);
+            if(astronaut.Airborne() || simulationPlaying!=worldPlaying)fail();
+#endif
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(simulationPlaying!=worldPlaying)fail();
             advance({},false,26);
             if(!astronaut.Airborne())fail();
             capture("astronaut-jump");
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(simulationPlaying!=worldPlaying)fail();
             advance({},false,120);
             if(astronaut.Airborne())fail();
             capture("astronaut-landing");
             toggle();
             if(astronaut.active || !starSystem.IsLanded() || visionProfile!=0 || fieldOfView!=48)fail();
+#ifdef _WIN32
+            if(!IsWindowEnabled(playButton) || (GetMenuState(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,MF_BYCOMMAND)&MF_GRAYED))fail();
+#endif
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(simulationPlaying==worldPlaying)fail();
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(simulationPlaying!=worldPlaying)fail();
             // Find an actual raised foothold in the generated Mars field.
             // Check the rendered boot transforms, including the chase-camera offset.
             starSystem.PrepareFooting();
@@ -836,6 +1090,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             fieldOfView=24;
             sceneCacheValid=false;
             capture("astronaut-weave");
+            KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+            capture("astronaut-headlamps");
+            if(!astronaut.headlamp || flashlights.size()!=1 || glm::length(flashlights[0].mount)<1.f)fail();
+            KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
             fieldOfView=savedField;
             if(session.Host(0,false,true)){
                 Multiplayer::Session peer;
@@ -844,6 +1102,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                 float dt=.016f;
                 Update(dt);
                 auto guest=localPlayer;
+                guest.candela=1600;
+                guest.adaptiveLamp=1;
                 guest.position+=glm::dvec3(guest.axes[0])/Astronomy::metresPerAu;
                 double time=0;int rate=0;bool play=false;
                 for(int i=0;i<180 && (session.Visitors().empty() || !peer.ChatReady());++i){
@@ -854,6 +1114,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                 if(session.Visitors().empty() || guest.mode!=Multiplayer::Pose::Suit)fail();
                 sceneCacheValid=false;
                 capture("astronaut-multiplayer");
+                if(astronaut.headlamp || flashlights.size()!=1 || flashlights[0].candela!=1600)fail();
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
+                capture("astronaut-multiplayer-lights");
+                if(!astronaut.headlamp || flashlights.size()!=2 || localPlayer.candela!=1600)fail();
+                KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
                 KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
                 const bool playingBefore=simulationPlaying;
                 KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
@@ -917,6 +1182,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             std::cout<<"Spawn body "<<pilot.body<<" grounded "<<pilot.grounded<<" walking "<<cabin.walking<<"\n";
             if(!pilot.Active() || !pilot.grounded || !cabin.walking){fail();return false;}
             capture("player-ship-parked",true);
+            checkModelRays("player-ship-parked-dxr",3);
             auto releaseF=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
             auto clickShip=[&](){
                 MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
@@ -1027,6 +1293,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             switchView();
             capture("astronaut-dive-pov");
             if(!astronaut.firstPerson || !astronaut.active || std::abs(astronaut.depth-dive)>.08)fail();
+            const bool divePlaying=simulationPlaying;
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(simulationPlaying!=divePlaying)fail();
             switchView();
             advance({0,-1,0},false,310);
             if(dive<3 || astronaut.depth>.01)fail();
@@ -1233,6 +1502,48 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             if(!HasSelection() || (solar?starSystem.Selected()!=-1:selectedTarget!=0))fail();
         }
         std::cout<<"Checked empty clicks, follow, go-to and reselection in both systems\n";
+        StartGargantua();
+        simulationPlaying=false;
+        const bool focused=isFocused;
+        isFocused=false;
+        const auto press=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
+        press(702);press(GLFW_KEY_V);
+        if(!eva.active || !astronaut.active)fail();
+        else{
+            capture("endurance-eva");
+            press(GLFW_KEY_F);
+            if(!eva.active)fail();
+            for(int i=0;i<360 && !eva.AtHatch();++i){
+                simulationTime+=1./60;
+                blackHole.Update(simulationTime);
+                WalkEndurance({0,1},1.f/60,false);
+            }
+            if(!eva.AtHatch())fail();
+            capture("endurance-hatch");
+            press(GLFW_KEY_F);
+            if(stationMode!=StationMode::Walking || interiorVehicle!=1)fail();
+            capture("endurance-boarding");
+            for(int i=0;i<36;++i)WalkEndurance({1,0},1.f/60,false);
+            for(int i=0;i<60;++i)WalkEndurance({0,1},1.f/60,false);
+            press(GLFW_KEY_E);
+            if(stationMode!=StationMode::Helm)fail();
+            capture("endurance-helm");
+            checkModelRays("endurance-helm-dxr",1);
+            press(GLFW_KEY_V);
+            if(stationMode!=StationMode::Chase)fail();
+            capture("endurance-chase");
+            checkModelRays("endurance-chase-dxr",1);
+            press(GLFW_KEY_V);
+            if(stationMode!=StationMode::Helm)fail();
+            press(GLFW_KEY_U);press(GLFW_KEY_U);
+            press(GLFW_KEY_Y);
+            for(int i=0;i<60;++i)WalkEndurance({0,-1},1.f/60,false);
+            press(GLFW_KEY_F);
+            if(!eva.active || !astronaut.active || interiorVehicle)fail();
+            KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,GLFW_MOD_SHIFT);
+            if(eva.active || astronaut.active || interiorVehicle)fail();
+        }
+        isFocused=focused;
         std::cout<<"Planet checks "<<(success?"PASSED":"FAILED")<<" with "<<captures<<" captures\n";
         return success;
     }
@@ -2036,7 +2347,7 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             glClear(GL_COLOR_BUFFER_BIT);
         });
         const auto sample=[&](bool reflected,bool transmitted,unsigned environment=0,bool lighting=false,bool occluded=false,
-                             bool dry=false,float transport=0.f,bool sideWall=false,bool shade=false){
+                             bool dry=false,float transport=0.f,bool sideWall=false,bool shade=false,bool object=false){
             glViewport(0,0,128,128);optics.BeginFrame();
             glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -2053,11 +2364,11 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
                 SetRayMaterial(material,hidden);
                 glDrawArrays(GL_TRIANGLES,0,6);
             };
-            panel(-4,{RayKind::Surface,RaySpace::RelativeMetres,{.028f,.028f,.028f},0,true,false,transport},false);
+            panel(-4,{object?RayKind::Solid:RayKind::Surface,RaySpace::RelativeMetres,{.028f,.028f,.028f},0,true,false,transport},false);
             if(dry){
                 // Ray-only blockers cannot be detected by screen-space effects.
                 const RayMaterial black{RayKind::Solid,RaySpace::RelativeMetres,glm::vec3(0),0};
-                if(sideWall)panel(-3.55f,black,true,-1.6f,1.50f);
+                if(sideWall)panel(object?-3.89f:-3.55f,black,true,-1.6f,1.50f);
                 if(shade)panel(-3.6f,black,true,.32f,.06f);
             }
             else if(!environment)panel(3,{RayKind::Solid,RaySpace::RelativeMetres,{.94f,.04f,.03f},0},true);
@@ -2091,6 +2402,10 @@ void main(){color=vec4(vec3(.028+relativeMetres.x*.0001),dryTerrain?0.0:.22);}
             return sample(false,false,0,false,false,true,transport,wall,shade);
         };
         const auto open=terrainSignal(0,false,false);
+        const auto openObject=sample(false,false,0,false,false,true,0,false,false,true);
+        const auto enclosedObject=sample(false,false,0,false,false,true,0,true,false,true);
+        std::cout<<"DXR object AO open="<<openObject.r<<" hidden blocker="<<enclosedObject.r<<"\n";
+        if(!(openObject.r>enclosedObject.r+.0005f && enclosedObject.r>0))fail();
         const auto enclosed=terrainSignal(0,true,false);
         const auto shade=terrainSignal(0,false,true);
         const auto ice=terrainSignal(.19f,false,true);
@@ -3054,6 +3369,14 @@ void main(){
             cameraUp=glm::vec3(shipFrame[1]);sceneCacheValid=false;
             capture(oblique?"endurance-module-details-oblique":"endurance-twelve-module-face");
         }
+        // Inspect both instrument banks in the same light as the hull.
+        for(int view:{1,2}){
+            SetVehicleView(view);
+            CameraMotion::Look(cameraFront,cameraUp,0,-.24f,true);
+            capture(view==1?"endurance-flight-deck":"ranger-flight-deck");
+            checkModelRays(view==1?"endurance-flight-deck-dxr":"ranger-flight-deck-dxr",1);
+        }
+        SetVehicleView(0);
         std::cout<<"Weather checks "<<(success?"PASSED":"FAILED")<<"\n";
     };
     const auto checkLensing=[&](){
@@ -4872,7 +5195,7 @@ void main(){
             constexpr int extent=64;
             const auto lens=glm::perspective(glm::radians(70.f),1.f,.01f,2000.f);
             const int edge=static_cast<int>(extent*.5f*(1.f+std::tan(glm::radians(24.f))/std::tan(glm::radians(35.f))));
-            const auto measure=[&](float distance,bool enable,bool surface,bool blocker=false,bool adaptive=true){
+            const auto measure=[&](float distance,bool enable,bool surface,bool blocker=false,bool adaptive=true,bool ao=false){
                 glViewport(0,0,extent,extent);
                 lamp.BeginFrame();
                 glEnable(GL_DEPTH_TEST);glDepthMask(GL_TRUE);glDisable(GL_BLEND);
@@ -4892,14 +5215,23 @@ void main(){
                         glDrawArrays(GL_TRIANGLES,0,3);
                     }
                 }
-                if(enable)lamp.SetFlashlight(1,80,lens,false,0,{0,0,0},adaptive);
+                const CameraOptics::Flashlight beam{{},{},1600,adaptive};
+                if(enable)lamp.SetFlashlights({&beam,1},lens,false,0,{0,0,0});
+                if(ao)lamp.SetFlashlights({},lens,false,0,{0,0,0},true);
                 lamp.Render(0,70,0,true,0);
                 std::array<float,extent*extent*4> pixels{};
                 glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,lamp.SceneInputTexture());
                 glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,pixels.data());
+                if(ao)return glm::vec2(pixels[(extent*36+34)*4+1],pixels[(extent*36+48)*4+1]);
                 return glm::vec2(pixels[(extent*extent/2+extent/2)*4+1],pixels[(extent*extent/2+edge)*4+1]);
             };
             const auto unlit=measure(2,false,true);
+            const auto flatAO=measure(2.09f,false,true,false,true,true);
+            const auto contactAO=measure(2.09f,false,true,true,true,true);
+            const auto distantAO=measure(4.f,false,true,true,true,true);
+            std::cout<<"Screen AO flat="<<flatAO.x<<" near blocker="<<contactAO.x<<" distant blocker="<<distantAO.x<<"\n";
+            if(!(contactAO.x<flatAO.x-.001f && std::abs(flatAO.x-unlit.x)<.0002f &&
+                 std::abs(distantAO.x-flatAO.x)<.0002f && std::abs(contactAO.y-flatAO.y)<.0002f))fail();
             const auto atTwo=measure(2,true,true)-unlit;
             const auto atFour=measure(4,true,true)-unlit;
             const auto occluded=measure(4,true,true,true)-unlit;
