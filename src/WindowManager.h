@@ -12,6 +12,7 @@
 #include "Astronaut.h"
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
+#include "ExplorerInteraction.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
 #include "NavigationPanel.h"
@@ -95,6 +96,8 @@ private:
     static void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
     static void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
     void SelectAtScreen(double x, double y);
+    bool HasSelection() const;
+    void ClearSelection();
     void SetMouseCaptured(bool captured);
     void UpdateTitle();
     void ResetView();
@@ -115,6 +118,21 @@ private:
     glm::dmat3 shipFrame{1};
     double nextFlightStatus=0;
     float chaseRange=21,shipBank=0;
+    bool cockpitView=false;
+    using ShipAction=ExplorerInteraction::Action;
+    struct ShipPrompt {
+        unsigned texture=0;
+        int width=0,height=0,dpi=0;
+        std::string label;
+    };
+    std::array<ShipPrompt,4> shipPrompts{};
+    bool shipFocus=false,shipPowered=false;
+    double shipFocusStart=0;
+    glm::vec2 shipCursor{};
+    unsigned shipPointer=0;
+    void EndShipFocus();
+    void UseShipControl(ShipAction action);
+    ShipAction ShipControls(bool draw,bool quick=false);
     void ToggleShip();
     void FlyShip(float dt);
     double FlightSurface(int body,glm::dvec3 up)const;
@@ -128,7 +146,7 @@ private:
     void DrawChat();
     Multiplayer::Pose localPlayer{};
     unsigned lastVisitor=0;
-    void ShareView(const glm::dvec3& eye);
+    void ShareView(const glm::dvec3& eye,bool showCrew);
     bool ResolveVisitor(Multiplayer::Pose& pose) const;
     void MeetPlayer(unsigned playerNumber=0);
     int priorLens=0;

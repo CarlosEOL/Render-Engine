@@ -3,14 +3,72 @@
 #define NOMINMAX
 #include <windows.h>
 #include <commctrl.h>
+#include <richedit.h>
 #endif
 #include "ControlsPanel.h"
 #include "UiTheme.h"
 #ifdef _WIN32
 namespace {
-constexpr wchar_t controls[]=L"FLIGHT\r\n\r\nW A S D  Move     R / F  Up / down\r\nQ / E  Roll     RMB  Look around\r\nWheel  Adjust flight speed gradually\r\nCtrl + Wheel / Ctrl + [ ]  Star magnitude limit\r\n[ / ]  Halve / double flight speed\r\nShift + RMB  Zoom     MMB  Reset zoom\r\n\r\nSELECTION & NAVIGATION\r\n\r\nClick  Select visible object\r\nG  Go to    Esc  Stop flight    Home  Overview\r\nL  Land / lift off\r\nV  Astronaut / surface camera\r\nWASD  Walk / swim    Shift  Faster    J  Jump\r\nF / R  Dive / rise     Wheel  Camera distance\r\nShift + F / T  Follow position\r\nShift + R  Follow rotation\r\nShift + L  Look at planet\r\nF8  Cycle vehicle interiors / free flight\r\nCockpit: seated look-around; Home exits\r\n\r\nEXPLORER SHIP\r\n\r\nP  Spawn or dismiss one ship\r\nE  Rear hatch / take or leave controls\r\nWASD  Walk on board     RMB  Mouse steering\r\nW  Launch / thrust     S  Brake / hover\r\nA / D  Bank    Shift + W  Boost    R / F  Lift\r\nL  Land    O  Orbit    X  Escape    V  Cabin\r\nC  Toggle inertial flight (float freely)\r\nInertial: WASD strafe/thrust, Q/E roll\r\n\r\nMULTIPLAYER\r\n\r\nEnter  Chat or send     Esc  Cancel chat\r\nCtrl + J  Meet next explorer\r\n\r\nTIME & DISPLAY\r\n\r\nSpace  Play / pause     < / >  Time rate\r\nF1  System overview     Shift + F1  Wireframe\r\nF2  Orbit paths     Shift + F2  Object information\r\nF3  Find object     Shift + F3  Nearby systems\r\nF4  All systems     Shift + F4  Current system\r\nF5  Object editor     F6  Photon samples\r\nF9  Controls     F10  Main menu\r\nF11  Toggle fullscreen\r\nK  Flashlight  /  View menu for brightness and reach\r\nView menu  Exposure, lenses, render quality\r\n\r\nQUANTUM\r\n\r\nCtrl + R  Restart state     Home  Frame state\r\nSpace  Play / pause     < / >  Time rate\r\nFlight and look controls rotate the 3D view.\r\n\r\nF9 or Esc closes this panel.";
+constexpr wchar_t controls[]=L"FLIGHT\r\n\r\nW A S D  Move     R / F  Up / down\r\nQ / E  Roll     RMB  Look around\r\nWheel  Adjust flight speed gradually\r\nCtrl + Wheel / Ctrl + [ ]  Star magnitude limit\r\n[ / ]  Halve / double flight speed\r\nShift + RMB  Zoom     MMB  Reset zoom\r\n\r\nSELECTION & NAVIGATION\r\n\r\nClick  Select object or clear on empty space\r\nG  Go to    Esc  Stop flight    Home  Overview\r\nL  Land / lift off\r\nV  Astronaut / switch camera\r\nShift + V  Return to surface camera\r\nWASD  Walk / swim    Shift  Faster    J  Jump\r\nF / R  Dive / rise     Wheel  Camera distance\r\nShift + F / T  Follow position\r\nShift + R  Follow rotation\r\nShift + L  Look at planet\r\nF8  Cycle vehicle interiors / free flight\r\nCockpit: seated look-around; Home exits\r\n\r\nEXPLORER SHIP\r\n\r\nP  Spawn or dismiss one ship\r\nF  Use target    Hold F + click  Select control\r\nE  Hatch or seat     Y  Exit seat     U  Power\r\nWASD  Walk on board     RMB  Mouse steering\r\nW  Launch / thrust     S  Brake / hover\r\nA / D  Bank    Shift + W  Boost    R / Ctrl  Lift\r\nL  Land    O  Orbit    X  Escape\r\nV  Switch camera     Shift + V  Leave controls\r\nC  Toggle inertial flight (float freely)\r\nInertial: WASD strafe/thrust, Q/E roll\r\n\r\nMULTIPLAYER\r\n\r\nEnter  Chat or send     Esc  Cancel chat\r\n/name Nova    /players    /tp Nova    /help\r\nCtrl + J  Meet next explorer\r\n\r\nTIME & DISPLAY\r\n\r\nSpace  Play / pause     < / >  Time rate\r\nF1  System overview     Shift + F1  Wireframe\r\nF2  Orbit paths     Shift + F2  Object information\r\nF3  Find object     Shift + F3  Nearby systems\r\nF4  All systems     Shift + F4  Current system\r\nF5  Object editor     F6  Photon samples\r\nF9  Controls     F10  Main menu\r\nF11  Toggle fullscreen\r\nK  Flashlight  /  View menu for brightness and reach\r\nView menu  Exposure, lenses, render quality\r\n\r\nQUANTUM\r\n\r\nCtrl + R  Restart state     Home  Frame state\r\nSpace  Play / pause     < / >  Time rate\r\nFlight and look controls rotate the 3D view.\r\n\r\nF9 or Esc closes this panel.";
 }
 struct ControlsPanelWin32 {
+    static void Layout(HWND window){
+        const auto edit=GetDlgItem(window,1);
+        if(!edit)return;
+        const int pad=UiTheme::Px(window,18),top=UiTheme::Px(window,66);
+        RECT bounds{};
+        GetClientRect(window,&bounds);
+        MoveWindow(edit,pad,top,std::max(1L,bounds.right-pad*2),std::max(1L,bounds.bottom-top-pad),TRUE);
+        GetClientRect(edit,&bounds);
+        InflateRect(&bounds,-pad,-UiTheme::Px(window,12));
+        SendMessageW(edit,EM_SETRECT,0,reinterpret_cast<LPARAM>(&bounds));
+    }
+    static void FormatShortcuts(HWND edit){
+        // Keep a single selectable document for keyboard and screen-reader
+        // navigation. Rich Edit counts CRLF as one position in a selection.
+        SendMessageW(edit,WM_SETREDRAW,FALSE,0);
+        SendMessageW(edit,EM_SETBKGNDCOLOR,0,UiTheme::Panel);
+        auto style=[&](LONG first,LONG end,COLORREF color,bool bold){
+            CHARRANGE range{first,end};
+            SendMessageW(edit,EM_EXSETSEL,0,reinterpret_cast<LPARAM>(&range));
+            CHARFORMAT2W format{};
+            format.cbSize=sizeof(format);
+            format.dwMask=CFM_COLOR|CFM_BOLD;
+            format.dwEffects=bold?CFE_BOLD:0;
+            format.crTextColor=color;
+            SendMessageW(edit,EM_SETCHARFORMAT,SCF_SELECTION,reinterpret_cast<LPARAM>(&format));
+        };
+        style(0,-1,UiTheme::Text,false);
+        PARAFORMAT2 paragraph{};
+        paragraph.cbSize=sizeof(paragraph);
+        paragraph.dwMask=PFM_SPACEAFTER;
+        paragraph.dySpaceAfter=55;
+        SendMessageW(edit,EM_SETPARAFORMAT,0,reinterpret_cast<LPARAM>(&paragraph));
+        std::wstring document=controls;
+        document.erase(std::remove(document.begin(),document.end(),L'\n'),document.end());
+        for(size_t line=0;line<document.size();){
+            const auto end=document.find(L'\r',line);
+            const auto row=document.substr(line,end-line);
+            if(!row.empty() && row.find_first_of(L"abcdefghijklmnopqrstuvwxyz")==std::wstring::npos)
+                style(LONG(line),LONG(line+row.size()),UiTheme::Accent,true);
+            else {
+                // Double spaces separate each key from its description.
+                for(size_t start=0;start<row.size();){
+                    const auto split=row.find(L"  ",start);
+                    if(split==std::wstring::npos)break;
+                    style(LONG(line+start),LONG(line+split),UiTheme::Violet,true);
+                    const auto next=row.find(L"    ",split+2);
+                    if(next==std::wstring::npos)break;
+                    start=row.find_first_not_of(L' ',next);
+                }
+            }
+            if(end==std::wstring::npos)break;
+            line=end+1;
+        }
+        SendMessageW(edit,EM_SETSEL,0,0);
+        SendMessageW(edit,EM_SCROLLCARET,0,0);
+        SendMessageW(edit,WM_SETREDRAW,TRUE,0);
+    }
     static LRESULT CALLBACK Edit(HWND control,UINT message,WPARAM key,LPARAM detail,UINT_PTR,DWORD_PTR data){
         if(message==WM_KEYDOWN && (key==VK_F9 || key==VK_ESCAPE)){reinterpret_cast<ControlsPanel*>(data)->Hide();return 0;}
         return DefSubclassProc(control,message,key,detail);
@@ -20,9 +78,23 @@ struct ControlsPanelWin32 {
         if(message==WM_NCCREATE){panel=static_cast<ControlsPanel*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);panel->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(panel));}
         if(!panel)return DefWindowProcW(window,message,wParam,lParam);
         if(message==WM_CLOSE || (message==WM_KEYDOWN && (wParam==VK_ESCAPE || wParam==VK_F9))){panel->Hide();return 0;}
-        if(message==WM_SIZE){MoveWindow(GetDlgItem(window,1),16,16,LOWORD(lParam)-32,HIWORD(lParam)-32,TRUE);return 0;}
+        if(message==WM_SIZE){Layout(window);InvalidateRect(window,nullptr,FALSE);return 0;}
+        if(message==WM_GETMINMAXINFO){
+            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize={UiTheme::Px(window,310),UiTheme::Px(window,208)};
+            return 0;
+        }
         if(message==WM_CTLCOLORSTATIC || message==WM_CTLCOLOREDIT){SetTextColor(reinterpret_cast<HDC>(wParam),UiTheme::Text);SetBkColor(reinterpret_cast<HDC>(wParam),UiTheme::Panel);return reinterpret_cast<LRESULT>(panel->brush);}
-        if(message==WM_ERASEBKGND){RECT r;GetClientRect(window,&r);FillRect(reinterpret_cast<HDC>(wParam),&r,static_cast<HBRUSH>(panel->brush));return 1;}
+        if(message==WM_ERASEBKGND)return 1;
+        if(message==WM_PAINT){
+            PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
+            RECT r;GetClientRect(window,&r);UiTheme::Fill(dc,r,UiTheme::Background);
+            InflateRect(&r,-UiTheme::Px(window,18),0);
+            r.bottom=UiTheme::Px(window,66);
+            UiTheme::TextAt(dc,window,L"Controls",r,22,UiTheme::Text,FW_SEMIBOLD,DT_SINGLELINE|DT_VCENTER);
+            UiTheme::TextAt(dc,window,L"F9 or Esc to close",r,12,UiTheme::Muted,FW_NORMAL,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+            EndPaint(window,&ps);
+            return 0;
+        }
         return DefWindowProcW(window,message,wParam,lParam);
     }
 };
@@ -34,13 +106,28 @@ bool ControlsPanel::Create(void* parent){
     if(!RegisterClassW(&type) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
     brush=CreateSolidBrush(UiTheme::Panel);
     font=CreateFontW(-MulDiv(10,GetDpiForWindow(static_cast<HWND>(parent)),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
-    RECT p;GetWindowRect(static_cast<HWND>(parent),&p);
-    window=CreateWindowExW(WS_EX_TOOLWINDOW,type.lpszClassName,L"Controls",WS_OVERLAPPEDWINDOW,p.left+40,p.top+50,460,650,static_cast<HWND>(parent),nullptr,type.hInstance,this);
+    auto native=static_cast<HWND>(parent);
+    RECT p;GetWindowRect(native,&p);
+    const int width=std::min<int>(p.right-p.left-40,UiTheme::Px(native,510));
+    const int height=std::min<int>(p.bottom-p.top-70,UiTheme::Px(native,680));
+    window=CreateWindowExW(WS_EX_TOOLWINDOW,type.lpszClassName,L"Controls",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
+        p.left+(p.right-p.left-width)/2,p.top+(p.bottom-p.top-height)/2,width,height,native,nullptr,type.hInstance,this);
     if(!window){Release();return false;}
     UiTheme::DarkTitle(static_cast<HWND>(window));
-    auto edit=CreateWindowExW(0,L"EDIT",controls,WS_CHILD|WS_VISIBLE|WS_VSCROLL|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL,16,16,412,570,static_cast<HWND>(window),reinterpret_cast<HMENU>(1),type.hInstance,nullptr);
-    SendMessageW(edit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);SetWindowSubclass(edit,ControlsPanelWin32::Edit,1,reinterpret_cast<DWORD_PTR>(this));
-    return edit!=nullptr;
+    static const auto richEdit=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto createText=[&](const wchar_t* name){
+        return CreateWindowExW(0,name,controls,WS_CHILD|WS_VISIBLE|WS_VSCROLL|ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL,
+            0,0,width,height,static_cast<HWND>(window),reinterpret_cast<HMENU>(1),type.hInstance,nullptr);
+    };
+    auto edit=richEdit?createText(MSFTEDIT_CLASS):nullptr;
+    const bool formatted=edit!=nullptr;
+    if(!edit)edit=createText(L"EDIT");
+    if(!edit){Release();return false;}
+    SendMessageW(edit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+    ControlsPanelWin32::Layout(static_cast<HWND>(window));
+    if(formatted)ControlsPanelWin32::FormatShortcuts(edit);
+    SetWindowSubclass(edit,ControlsPanelWin32::Edit,1,reinterpret_cast<DWORD_PTR>(this));
+    return true;
 #else
     return false;
 #endif

@@ -16,10 +16,10 @@ namespace Multiplayer {
 // the host assigns sender slots. Name changes share the chat ordering.
 class TcpChat {
     static constexpr unsigned NameTag=128,NoticeTag=254,Unknown=255;
-    static constexpr size_t MaxBytes=256,MaxPending=8192;
+    static constexpr size_t MaxBytes=256,MaxPending=8192,MaxConnections=16;
     struct Link {
         SOCKET socket=INVALID_SOCKET;
-        bool connecting=false;
+        bool connecting=false,readable=true;
         unsigned slot=Unknown;
         unsigned long address=0;
         std::uint64_t ticket=0;
@@ -37,7 +37,13 @@ class TcpChat {
             if(ioctlsocket(socket,FIONBIO,&one)!=0){Close();return false;}
             return true;
         }
-        bool Pump(){
+        bool Flush(){
+            if(out.empty())return true;
+            const int n=send(socket,out.data(),static_cast<int>(out.size()),0);
+            if(n>0)out.erase(0,n);
+            return n>0 || (n<0 && WSAGetLastError()==WSAEWOULDBLOCK);
+        }
+        bool Pump(bool flushFirst){
             if(connecting){
                 WSAPOLLFD p{socket,POLLWRNORM,0};
                 const int result=WSAPoll(&p,1,0);
@@ -45,11 +51,7 @@ class TcpChat {
                 if(result<0 || (p.revents&(POLLERR|POLLHUP|POLLNVAL)))return false;
                 connecting=false;
             }
-            if(!out.empty()){
-                const int n=send(socket,out.data(),static_cast<int>(out.size()),0);
-                if(n>0)out.erase(0,n);
-                else if(n==0 || WSAGetLastError()!=WSAEWOULDBLOCK)return false;
-            }
+            if(flushFirst && !Flush())return false;
             char bytes[2048];
             const int n=recv(socket,bytes,sizeof(bytes),0);
             if(n>0)in.append(bytes,n);
@@ -63,7 +65,7 @@ class TcpChat {
         }
     };
     Link listener,client;
-    std::array<Link,16> connections{};
+    std::array<Link,MaxConnections> connections{};
     std::array<std::string,MaxPlayers> names{};
     std::array<std::uint64_t,MaxPlayers> owners{};
     double retryAt=0;
@@ -186,6 +188,26 @@ public:
         hosting=true;
         return true;
     }
+    // The dedicated host can sleep until a datagram, a chat frame, or a
+    // simulation deadline. Only watch writable sockets with pending output.
+    void WaitForHost(SOCKET datagrams,int timeoutMs){
+        WSAPOLLFD fds[2+MaxConnections]{};
+        Link* watched[2+MaxConnections]{};
+        ULONG n=0;
+        fds[n++]={datagrams,POLLRDNORM,0};
+        bool available=false;
+        for(auto& c:connections){
+            if(c.socket==INVALID_SOCKET){available=true;continue;}
+            watched[n]=&c;
+            fds[n++]={c.socket,short(POLLRDNORM|(c.out.empty()?0:POLLWRNORM)),0};
+        }
+        if(available){
+            watched[n]=&listener;
+            fds[n++]={listener.socket,POLLRDNORM,0};
+        }
+        if(WSAPoll(fds,n,timeoutMs)==SOCKET_ERROR){Sleep(5);return;}
+        for(ULONG i=1;i<n;++i)watched[i]->readable=fds[i].revents!=0;
+    }
     template<class Peers>
     void HostTick(double now,const Peers& peers){
         // Keep a name across TCP reconnects, never across slot reuse.
@@ -193,7 +215,8 @@ public:
             owners[i]=peers[i].ticket;
             if(!names[i].empty())PublishName(i,{});
         }
-        bool accepting=true;
+        bool accepting=listener.readable;
+        listener.readable=true;
         for(auto& c:connections){
             if(c.socket==INVALID_SOCKET){
                 if(!accepting)continue;
@@ -203,7 +226,8 @@ public:
                 }
                 c.address=from.sin_addr.s_addr;
             }
-            if((c.slot==Unknown && now-c.opened>4) || !c.Pump()){c.Close();continue;}
+            if((c.slot==Unknown && now-c.opened>4) || (c.readable && !c.Pump(false))){c.Close();continue;}
+            c.readable=true;
             if(c.slot==Unknown){
                 if(c.in.size()<sizeof(c.ticket))continue;
                 std::memcpy(&c.ticket,c.in.data(),sizeof(c.ticket));
@@ -221,6 +245,9 @@ public:
             }
             if(peers[c.slot].ticket!=c.ticket || !ReadFrames(c,now))c.Close();
         }
+        // Deliver even to links visited earlier in this tick. Slow clients
+        // retain their bounded queue and wake the host when writable again.
+        for(auto& c:connections)if(!c.out.empty() && !c.Flush())c.Close();
     }
     void ClientTick(double now,const sockaddr_in& server,std::uint64_t ticket,unsigned slot){
         if(!ticket || client.ticket!=ticket)client.Close();
@@ -236,7 +263,7 @@ public:
             client.ticket=ticket;
             client.out.append(reinterpret_cast<const char*>(&ticket),sizeof(ticket));
         }
-        if((client.slot==Unknown && now-client.opened>5) || !client.Pump()){client.Close();return;}
+        if((client.slot==Unknown && now-client.opened>5) || !client.Pump(true)){client.Close();return;}
         if(client.slot==Unknown && !client.in.empty()){
             if(std::uint8_t(client.in[0])!=slot){client.Close();return;}
             client.in.erase(0,1);client.slot=slot;

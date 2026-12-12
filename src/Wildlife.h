@@ -124,15 +124,17 @@ inline void Swim(Group& school,float step){
     school.age+=step;
     Drift(school,step);
     const auto snapshot=school.members;
+    const auto directions=Headings(snapshot,school.count);
+    const float course=school.age*.53f+snapshot[0].tint*glm::two_pi<float>();
+    const glm::vec3 heading(std::cos(course),0,std::sin(course));
     const float low=school.depth-school.maxDepth+.65f, high=school.depth-.85f;
     for(std::size_t i=0;i<school.count;++i){
         const auto& previous=snapshot[i];
         auto& fish=school.members[i];
         const glm::vec3 horizontal(previous.position.x,0,previous.position.z);
-        const float angle=school.age*.53f+snapshot[0].tint*glm::two_pi<float>();
         const bool tropical=fish.kind!=Fish;
-        glm::vec3 desired=glm::vec3(std::cos(angle),0,std::sin(angle))*(tropical?.80f:1.65f)
-            +Neighbors(snapshot.data(),school.count,i,9.f,tropical?.63f:1.45f,tropical?.86f:1.7f)-horizontal*.27f;
+        glm::vec3 desired=heading*(tropical?.80f:1.65f)
+            +Neighbors(snapshot.data(),directions.data(),school.count,i,9.f,tropical?.63f:1.45f,tropical?.86f:1.7f)-horizontal*.27f;
         desired.y+=glm::clamp(-previous.position.y*.75f,-1.f,1.f);
         if(school.hasShark){
             const auto away=previous.position-school.shark.position;
@@ -196,6 +198,7 @@ inline void Fly(Group& flock,const Site& site,float step){
     const float cruise=speeds[species], sight=site.key.type==Swallow?23.f:40.f;
     const float spacing=site.key.type==Swallow?2.3f:5.7f;
     const auto previous=flock.members;
+    const auto directions=Headings(previous,flock.count);
     flock.age+=step;
     const float age=static_cast<float>(flock.age);
     const float course=flock.course+age*(site.key.type==Goose?.105f:.22f);
@@ -208,14 +211,14 @@ inline void Fly(Group& flock,const Site& site,float step){
         const float ground=site.floor[i];
         const float tether=glm::smoothstep(36.f,120.f,glm::length(horizontal));
         const auto goal=Direction(heading*(1-tether)-Direction(horizontal)*tether);
-        glm::vec3 desired=goal*cruise+Neighbors(previous.data(),flock.count,i,sight,spacing,cruise)+wind;
+        glm::vec3 desired=goal*cruise+Neighbors(previous.data(),directions.data(),flock.count,i,sight,spacing,cruise)+wind;
         desired.y+=glm::clamp((ground+flock.flightHeight+2.2f*std::sin(age*.6f+bird.phase)-old.position.y)*.7f,-5.f,5.f);
         glm::vec3 velocity=old.velocity+Limit(desired-old.velocity,site.key.type==Goose?8.f:12.f)*step;
         velocity=Direction(velocity)*glm::clamp(glm::length(velocity),cruise*.55f,cruise*1.35f);
         bird.position=old.position+velocity*step;
         bird.position.y=std::max(bird.position.y,ground+8.f);
         bird.velocity=velocity;
-        const float turn=glm::cross(Direction(old.velocity),Direction(velocity)).y/step;
+        const float turn=glm::cross(directions[i],Direction(velocity)).y/step;
         bird.bank=glm::mix(bird.bank,glm::clamp(turn*.60f,-.65f,.65f),step*4.f);
     }
 }

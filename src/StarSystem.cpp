@@ -702,6 +702,7 @@ void StarSystem::MoveOnSurface(const glm::dvec3& displacementAu,double descentMe
 
 void StarSystem::GoToSelected(double seconds, glm::vec3 &front, glm::vec3 &up)
 {
+    if(!HasSelection())return;
     if(IsCore()){Overview(front,up);return;}
     landed = following = followingRotation = false;
     const auto target = Position(selected, seconds);
@@ -774,6 +775,7 @@ void StarSystem::ToggleLanding(double seconds, glm::vec3 &front, glm::vec3 &up)
 
 void StarSystem::ToggleFollow(double seconds)
 {
+    if(!HasSelection())return;
     following = !following;
     followingRotation=false;
     landed = false;
@@ -781,6 +783,7 @@ void StarSystem::ToggleFollow(double seconds)
 }
 
 void StarSystem::ToggleRotationFollow(double seconds) {
+    if(!HasSelection())return;
     followingRotation=!(following && followingRotation);
     following=followingRotation;
     landed=false;
@@ -792,7 +795,7 @@ void StarSystem::ToggleRotationFollow(double seconds) {
 bool StarSystem::Pick(const glm::vec3 &direction, double seconds, double tolerance)
 {
     double best = 1;
-    int picked=-2;
+    int picked=NoSelection;
     for (int body = -1; body < static_cast<int>(planets.size()); ++body)
     {
         const auto offset = Position(body, seconds) - camera;
@@ -810,7 +813,7 @@ bool StarSystem::Pick(const glm::vec3 &direction, double seconds, double toleran
             picked=body;
         }
     }
-    if(picked==-2)return false;
+    if(picked==NoSelection)return false;
     if(selected!=picked){following=false;followingRotation=false;}
     selected=picked;
     return true;
@@ -2310,7 +2313,7 @@ void StarSystem::RenderOverlays(float fieldOfView,float aspect,const glm::vec3& 
         glUniform1i(glGetUniformLocation(program,"orbitPath"),false);
     }
     const auto clip = vp * glm::vec4(glm::vec3(Position(selected, seconds) - camera), 1);
-    if (showSelection && clip.w > 0)
+    if (showSelection && HasSelection() && clip.w > 0)
     {
         const auto position = glm::vec2(clip) / clip.w;
         if (std::abs(position.x) < 1 && std::abs(position.y) < 1)

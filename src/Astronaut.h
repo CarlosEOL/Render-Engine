@@ -25,7 +25,7 @@ public:
     std::array<glm::vec3,2> Soles() const;
     static void BindShadows(unsigned shader,const Astronaut* player);
     const char* Activity() const;
-    bool active=false;
+    bool active=false,firstPerson=false;
     float range=4.1f;
     double depth=0;
     int TriangleCount() const {return starts.back()/3;}

@@ -175,18 +175,36 @@ namespace {
             DEFAULT_PITCH, L"Segoe UI");
         HGDIOBJ oldFont = SelectObject(dc, font);
 
-        SIZE textSize = {};
+        const auto px=[dpi](int n){return MulDiv(n,dpi,96);};
         const bool multiline=wide.find(L'\n')!=std::wstring::npos;
-        if(multiline){
-            RECT measured{};
-            DrawTextW(dc,wide.c_str(),-1,&measured,DT_CALCRECT|DT_LEFT|DT_NOPREFIX);
-            textSize={measured.right,measured.bottom};
-        }else GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &textSize);
-
-        const int paddingX = MulDiv(17, dpi, 96);
-        const int paddingY = MulDiv(10, dpi, 96);
-        width = textSize.cx + paddingX * 2;
-        height = textSize.cy + paddingY * 2;
+        const int paddingX=px(multiline?18:16),paddingY=px(multiline?12:8);
+        TEXTMETRICW metrics{};
+        GetTextMetricsW(dc,&metrics);
+        const int gap=multiline?px(3):0;
+        const int lineHeight=std::max(1,int(metrics.tmHeight)+gap);
+        struct Row { int start,count,accentEnd; };
+        std::vector<Row> rows;
+        int textWidth=0;
+        for(size_t start=0;start<wide.size();){
+            const auto end=std::min(wide.find(L'\n',start),wide.size());
+            const int count=int(end-start);
+            SIZE extent{};
+            GetTextExtentPoint32W(dc,wide.data()+start,count,&extent);
+            textWidth=std::max(textWidth,int(extent.cx));
+            // HUD actions and chat both separate a short label from its value
+            // with three spaces. Tint just that label, keeping the run intact.
+            int accentEnd=0;
+            const auto split=wide.find(L"   ",start);
+            if(split<end && split>start && split-start<=24 && wide.find(L"  ",start)==split){
+                SIZE label{};
+                GetTextExtentPoint32W(dc,wide.data()+start,int(split-start),&label);
+                accentEnd=paddingX+label.cx+px(2);
+            }
+            rows.push_back({int(start),count,accentEnd});
+            start=end+1;
+        }
+        width=textWidth+paddingX*2;
+        height=int(rows.size())*lineHeight-gap+paddingY*2;
         if (width <= 0 || height <= 0) {
             SelectObject(dc, oldFont);
             DeleteObject(font);
@@ -213,43 +231,44 @@ namespace {
         HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
         std::memset(bits, 0, static_cast<size_t>(width) * height * 4);
 
-        // Dark rounded panel behind the text so it stays readable over the scene.
-        const int radius = paddingY;
-        const int limitX = std::max(radius, width - 1 - radius);
-        const int limitY = std::max(radius, height - 1 - radius);
-        std::vector<unsigned char> backgroundAlpha(static_cast<size_t>(width) * height, 0);
-        for (int y = 0; y < height; ++y) {
-            for (int x = 0; x < width; ++x) {
-                const int dx = x - std::clamp(x, radius, limitX);
-                const int dy = y - std::clamp(y, radius, limitY);
-                const float edge=radius+.5f-std::sqrt(float(dx*dx+dy*dy));
-                backgroundAlpha[static_cast<size_t>(y)*width+x]=static_cast<unsigned char>(
-                    222.f*std::clamp(edge,0.f,1.f));
-            }
-        }
-
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
-        RECT rect = { 0, 0, width, height };
-        if(multiline)rect={paddingX,paddingY,width-paddingX,height-paddingY};
-        DrawTextW(dc, wide.c_str(), static_cast<int>(wide.size()), &rect,
-            multiline?(DT_LEFT|DT_NOPREFIX):(DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX));
+        int top=paddingY;
+        for(const auto& row:rows){
+            TextOutW(dc,paddingX,top,wide.data()+row.start,row.count);
+            top+=lineHeight;
+        }
+        GdiFlush(); // Finish the glyph mask before reading the DIB directly.
 
         const auto* source = static_cast<const unsigned char*>(bits);
         pixels.resize(static_cast<size_t>(width) * height * 4);
-        for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
-            const unsigned char b = source[i * 4 + 0];
-            const unsigned char g = source[i * 4 + 1];
-            const unsigned char r = source[i * 4 + 2];
-            const unsigned char luminance = std::max(std::max(r, g), b);
-            // Blend glyph coverage over the panel first so the scene cannot
-            // show through thin strokes or anti-aliased type.
-            const bool heading=multiline && int(i/width)<paddingY+textSize.cy/4;
-            const int ink=luminance,base=255-ink;
-            pixels[i*4]=(10*base+(heading?103:235)*ink)/255;
-            pixels[i*4+1]=(18*base+(heading?229:242)*ink)/255;
-            pixels[i*4+2]=(29*base+(heading?217:250)*ink)/255;
-            pixels[i*4+3]=ink+backgroundAlpha[i]*base/255;
+        const int radius=px(multiline?9:6),stroke=std::max(1,px(1));
+        const int markerLeft=px(7),markerRight=px(9);
+        const int markerTop=paddingY+px(3),markerBottom=paddingY+metrics.tmHeight-px(3);
+        // Composite the rim, indicator and glyphs in one pass. The backing
+        // stays dark enough for legible labels even against a sunlit sky.
+        for(int y=0;y<height;++y){
+            const int edgeY=std::min(y,height-1-y);
+            const int row=std::clamp((y-paddingY)/lineHeight,0,int(rows.size())-1);
+            const int shade=9*(height-y)/height;
+            for(int x=0;x<width;++x){
+                const int edgeX=std::min(x,width-1-x);
+                float edge=float(std::min(edgeX,edgeY))+1.f;
+                if(edgeX<radius && edgeY<radius){
+                    const float dx=radius-edgeX-.5f,dy=radius-edgeY-.5f;
+                    edge=radius+.5f-std::sqrt(dx*dx+dy*dy);
+                }
+                const bool marker=x>=markerLeft && x<markerRight && y>=markerTop && y<markerBottom;
+                const auto color=marker || x<rows[row].accentEnd?UiTheme::Accent:UiTheme::Text;
+                const size_t i=(size_t(y)*width+x)*4;
+                const int ink=marker?255:std::max({source[i],source[i+1],source[i+2]});
+                const int base=255-ink;
+                const int rim=int((27+shade)*std::clamp(stroke+1.f-edge,0.f,1.f));
+                pixels[i]=((7+shade+rim/2)*base+GetRValue(color)*ink)/255;
+                pixels[i+1]=((14+shade+rim)*base+GetGValue(color)*ink)/255;
+                pixels[i+2]=((24+shade+rim)*base+GetBValue(color)*ink)/255;
+                pixels[i+3]=static_cast<unsigned char>((ink+230*base/255)*std::clamp(edge,0.f,1.f));
+            }
         }
 
         SelectObject(dc, oldBitmap);
@@ -281,15 +300,17 @@ void WindowManager::FramebufferSizeCallback(GLFWwindow* window, int width, int h
 
 void WindowManager::ScrollCallback(GLFWwindow* window, double, double yOffset) {
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
-    if (yOffset == 0.0 || manager.mainMenu.Visible())
+    if (yOffset == 0.0 || manager.mainMenu.Visible() || manager.shipFocus)
         return;
     if(glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS){manager.SetMagnitudeLimit(manager.limitingMagnitude+static_cast<float>(yOffset)*.2f);return;}
     const double factor = std::pow(1.15,glm::clamp(yOffset,-8.0,8.0));
     if(manager.pilot.Active()){
+        if(manager.cockpitView || manager.cabin.walking)return;
         manager.chaseRange=glm::clamp(manager.chaseRange/float(factor),14.f,64.f);
         return;
     }
     if(manager.astronaut.active){
+        if(manager.astronaut.firstPerson)return;
         manager.astronaut.range=glm::clamp(manager.astronaut.range/float(factor),2.6f,9.f);
         return;
     }
@@ -322,6 +343,13 @@ void WindowManager::AppendChat(unsigned codepoint){
 void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, int mods) {
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
     const bool enter=key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER;
+    if(manager.shipFocus && key==GLFW_KEY_F && action==GLFW_RELEASE){
+        const bool tap=manager.cabin.walking && glfwGetTime()-manager.shipFocusStart<.30;
+        const auto target=tap?manager.ShipControls(false,true):ShipAction::None;
+        manager.EndShipFocus();
+        manager.UseShipControl(target);
+        return;
+    }
     if(manager.typingChat && key<=GLFW_KEY_LAST){
         auto& draft=manager.chatDraft;
         if(key==GLFW_KEY_BACKSPACE && action!=GLFW_RELEASE && !draft.empty()){
@@ -340,6 +368,10 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         return;
     }
     if(action!=GLFW_PRESS)return;
+    if(manager.shipFocus){
+        manager.EndShipFocus();
+        if(key==GLFW_KEY_ESCAPE)return;
+    }
     if((key==1446 || (enter && manager.session.Active())) && !manager.mainMenu.Visible() && !manager.quantumMode){
         if(!manager.session.ChatReady())manager.ShowStatusToast("Chat needs an active TCP connection");
         else manager.typingChat=true;
@@ -525,18 +557,60 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.UpdateTitle();
         return;
     }
+    const bool needsSelection=key==GLFW_KEY_G || key==GLFW_KEY_T || key==704 || key==705 ||
+        ((key==GLFW_KEY_R || key==GLFW_KEY_F) && (mods&GLFW_MOD_SHIFT) && !manager.pilot.Active() && !manager.astronaut.active);
+    if(needsSelection && (manager.inStarSystem || manager.showBlackHole) && !manager.HasSelection()){
+        manager.ShowStatusToast("Select an object first");
+        return;
+    }
     if(key==GLFW_KEY_P || key==1447){manager.ToggleShip();return;}
+    if(key==GLFW_KEY_V || key==1453){
+        const bool leave=key==1453 || (mods&GLFW_MOD_SHIFT);
+        if(manager.pilot.Active()){
+            if(leave){
+                if(!manager.cabin.walking)manager.InteractShip();
+                return;
+            }
+            if(manager.cabin.walking)manager.cabin.thirdPerson=!manager.cabin.thirdPerson;
+            else{
+                manager.cockpitView=!manager.cockpitView;
+                manager.fieldOfView=manager.cockpitView?73.f:54.f;
+            }
+            manager.nextFlightStatus=0;
+        }else if(manager.astronaut.active && !leave){
+            auto& suit=manager.astronaut;
+            suit.firstPerson=!suit.firstPerson;
+            manager.fieldOfView=suit.firstPerson?73.f:54.f;
+            manager.ShowStatusToast(suit.firstPerson?"First person   V cinematic":"Cinematic   V first person");
+        }else if(!leave || manager.astronaut.active)manager.ToggleAstronaut();
+        manager.UpdateTitle();
+        return;
+    }
     if(key==GLFW_KEY_O || key==1448 || key==GLFW_KEY_X || key==1449){
         if(!manager.pilot.Active()){manager.ShowStatusToast("Press P near a planet to board a ship");return;}
         if(manager.cabin.walking){manager.ShowStatusToast("Take the controls at the front of the cabin first");return;}
+        if(!manager.shipPowered){manager.ShowStatusToast("U   Start ship systems first");return;}
         manager.pilot.Toggle(key==GLFW_KEY_O || key==1448?ExplorerFlight::Assist::Orbit:ExplorerFlight::Assist::Escape,
             glm::transpose(manager.shipFrame)*glm::dvec3(cameraFront));
         manager.nextFlightStatus=0;
         return;
     }
     if(manager.pilot.Active()){
+        if(key==GLFW_KEY_F && !manager.zoomDragging){
+            manager.shipFocus=true;
+            manager.shipFocusStart=glfwGetTime();
+            int w,h;
+            glfwGetWindowSize(window,&w,&h);
+            glfwGetCursorPos(window,&lastX,&lastY);
+            manager.shipCursor=manager.mouseCaptured?glm::vec2(w-manager.scenePanel.Width(),h)*.5f:
+                glm::vec2(lastX,lastY);
+            manager.nextFlightStatus=0;
+            return;
+        }
+        if(key==GLFW_KEY_Y && !manager.cabin.walking){manager.UseShipControl(ShipAction::Leave);return;}
+        if(key==GLFW_KEY_U && !manager.cabin.walking){manager.UseShipControl(ShipAction::Power);return;}
         if((key==GLFW_KEY_E && (manager.cabin.walking || !manager.pilot.inertial)) ||
-           (key==GLFW_KEY_V && !manager.cabin.walking) || key==1450){manager.InteractShip();return;}
+           key==1450){manager.InteractShip();return;}
         if(key==GLFW_KEY_C || key==1452){
             if(!manager.cabin.walking){
                 manager.pilot.ToggleInertial();
@@ -555,10 +629,9 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         if(key==GLFW_KEY_F || key==GLFW_KEY_R || key==GLFW_KEY_W || key==GLFW_KEY_S ||
            key==GLFW_KEY_A || key==GLFW_KEY_D || key==GLFW_KEY_LEFT_BRACKET || key==GLFW_KEY_RIGHT_BRACKET)return;
         if(key==GLFW_KEY_L || key==GLFW_KEY_G || key==GLFW_KEY_T || key==GLFW_KEY_HOME ||
-           key==GLFW_KEY_F8 || key==GLFW_KEY_H || key==GLFW_KEY_B || key==GLFW_KEY_V || (key>=700 && key<=710))
+           key==GLFW_KEY_F8 || key==GLFW_KEY_H || key==GLFW_KEY_B || (key>=700 && key<=710))
             manager.LeaveAstronaut();
     }
-    if(key==GLFW_KEY_V){manager.ToggleAstronaut();return;}
     if(manager.astronaut.active){
         if(key==GLFW_KEY_J){manager.astronaut.Jump();return;}
         if(key==GLFW_KEY_F || key==GLFW_KEY_R || key==GLFW_KEY_LEFT_BRACKET || key==GLFW_KEY_RIGHT_BRACKET)return;
@@ -882,6 +955,7 @@ double WindowManager::LandingWater() const {
 
 void WindowManager::LeaveAstronaut(){
     if(!astronaut.active && !pilot.Active())return;
+    EndShipFocus();
     pilot={};
     astronaut.active=false;
     if(visionProfile==0){ApplyVisionProfile(priorLens);fieldOfView=priorField;}
@@ -961,7 +1035,8 @@ void WindowManager::ToggleShip(){
     cameraUp=shipAxes[1];cameraFront=shipAxes[2];
     cabin={};
     cabin.walking=onFoot;
-    fieldOfView=onFoot?68.f:54.f;
+    shipPowered=!onFoot;
+    fieldOfView=onFoot?68.f:cockpitView?73.f:54.f;
     if(park){
         auto foot=pilot.position+heading[2]*double(ExplorerCabin::edge);
         cabin.rampFoot=float(FlightSurface(body,frame*glm::normalize(foot))-glm::length(foot));
@@ -971,6 +1046,54 @@ void WindowManager::ToggleShip(){
     sceneCacheValid=false;
     nextFlightStatus=0;
     FlyShip(0);
+}
+
+void WindowManager::EndShipFocus(){
+    if(!shipFocus)return;
+    shipFocus=false;
+    firstMouse=true;
+    nextFlightStatus=0;
+}
+
+void WindowManager::UseShipControl(ShipAction action){
+    if(!pilot.Active() || action==ShipAction::None)return;
+    nextFlightStatus=0;
+    if(cabin.walking){
+        if(action==ShipAction::Sit && cabin.AtControls()){
+            cockpitView=true;
+            InteractShip();
+        }else if(action==ShipAction::Hatch && cabin.AtDoor())InteractShip();
+        return;
+    }
+    switch(action){
+    case ShipAction::Power:
+        if(!pilot.grounded){
+            ShowStatusToast("Power locked in flight");
+            nextFlightStatus=glfwGetTime()+1.4;
+            return;
+        }
+        shipPowered=!shipPowered;
+        if(shipPowered)cabin.open=false;
+        else{
+            pilot.assist=ExplorerFlight::Assist::Manual;
+            pilot.stabilizing=pilot.boost=pilot.braking=false;
+            pilot.throttle=0;
+            pilot.cruise=pilot.lift=0;
+        }
+        break;
+    case ShipAction::Hatch:
+        if(pilot.grounded && !shipPowered)cabin.open=!cabin.open;
+        break;
+    case ShipAction::Leave: InteractShip();break;
+    case ShipAction::Land:
+        if(!pilot.grounded)pilot.Toggle(ExplorerFlight::Assist::Landing,{});
+        break;
+    case ShipAction::Mode:
+        pilot.ToggleInertial();
+        shipBank=0;
+        break;
+    default: break;
+    }
 }
 
 void WindowManager::InteractShip(){
@@ -986,10 +1109,10 @@ void WindowManager::InteractShip(){
         fieldOfView=68;
         cameraUp=shipAxes[1];cameraFront=shipAxes[2];
     }else if(cabin.AtControls()){
-        cabin.open=false;
+        if(shipPowered)cabin.open=false;
         cabin.walking=false;
         cameraUp=shipAxes[1];cameraFront=shipAxes[2];
-        fieldOfView=54;
+        fieldOfView=cockpitView?73.f:54.f;
     }else if(!cabin.ToggleDoor(pilot.grounded)){
         ShowStatusToast(!pilot.grounded?"Airlock locked in flight":cabin.OnRamp()?"Step clear of the ramp":
             "Approach the rear hatch or forward console");
@@ -1019,7 +1142,7 @@ void WindowManager::FlyShip(float dt){
     auto front=glm::transpose(shipFrame)*glm::dvec3(cameraFront);
     auto viewUp=glm::transpose(shipFrame)*glm::dvec3(cameraUp);
     shipFrame=frame;
-    const auto down=[&](int key){return isFocused && !typingChat && glfwGetKey(window,key)==GLFW_PRESS;};
+    const auto down=[&](int key){return isFocused && !typingChat && !shipFocus && glfwGetKey(window,key)==GLFW_PRESS;};
     const bool fast=down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT);
     const float right=float(down(GLFW_KEY_D)-down(GLFW_KEY_A)),ahead=float(down(GLFW_KEY_W)-down(GLFW_KEY_S));
     dt=glm::clamp(dt,0.f,.1f);
@@ -1027,14 +1150,16 @@ void WindowManager::FlyShip(float dt){
     const auto oldUp=glm::normalize(pilot.position);
     double bank=0;
     glm::dvec3 thrust{};
-    if(pilot.inertial && !cabin.walking && cabin.door==0){
+    const bool controls=shipPowered && !cabin.walking && cabin.door==0;
+    const int vertical=down(GLFW_KEY_R)-(down(GLFW_KEY_LEFT_CONTROL) || down(GLFW_KEY_RIGHT_CONTROL));
+    if(pilot.inertial && controls){
         const double roll=(down(GLFW_KEY_E)-down(GLFW_KEY_Q))*dt*1.75;
         auto side=glm::normalize(glm::cross(front,viewUp));
         viewUp=glm::cross(side,front)*std::cos(roll)+side*std::sin(roll);
         thrust=front*double(ahead)+glm::cross(front,viewUp)*double(right)
-            +viewUp*double(down(GLFW_KEY_R)-down(GLFW_KEY_F));
+            +viewUp*double(vertical);
         pilot.boost=fast && glm::length(thrust)>.001;
-    }else if(!cabin.walking && cabin.door==0){
+    }else if(controls){
         // A/D turn into the bank. Mouse aim can turn the nose independently.
         double yaw=-right*dt*1.08;
         front=front*std::cos(yaw)+glm::cross(oldUp,front)*std::sin(yaw)+oldUp*glm::dot(oldUp,front)*(1.-std::cos(yaw));
@@ -1042,11 +1167,11 @@ void WindowManager::FlyShip(float dt){
         double slip=glm::dot(sideways,pilot.velocity)/std::max(20.,pilot.Speed());
         bank=pilot.grounded?0.:glm::clamp(.92*right-1.4*slip,-1.08,1.08);
         bool boost=fast && ahead>0;
-        pilot.Controls(dt,front,ahead>0,ahead<0,boost,down(GLFW_KEY_R)-down(GLFW_KEY_F));
+        pilot.Controls(dt,front,ahead>0,ahead<0,boost,vertical);
     }
     shipBank=glm::mix(shipBank,float(bank),1.f-std::exp(-5.5f*dt));
     bool warp=fast && !cabin.walking && pilot.assist!=ExplorerFlight::Assist::Manual;
-    if(!cabin.door)pilot.Advance(dt*(warp?20.:1.),thrust,
+    if(shipPowered && !cabin.door)pilot.Advance(dt*(warp?20.:1.),thrust,
         [&](glm::dvec3 up){return FlightSurface(body,frame*up);});
     auto up=glm::normalize(pilot.position);
     // Parallel transport the view and deck as the local vertical turns in orbit.
@@ -1083,10 +1208,16 @@ void WindowManager::FlyShip(float dt){
     sceneCacheValid=false;
     if(glfwGetTime()<nextFlightStatus)return;
     nextFlightStatus=glfwGetTime()+.25;
-    if(cabin.walking){
-        ShowStatusToast(cabin.AtControls()?"E   Pilot ship":cabin.AtDoor() && !cabin.OnRamp() && pilot.grounded?
-            (cabin.open?"E   Close hatch":"E   Open hatch and extend ramp"):
-            cabin.Inside()?"Walk forward to pilot   |   Aft to exit":"WASD   Walk to rear hatch   |   P   Dismiss ship");
+    if(shipFocus){
+        ShowStatusToast("INTERACT   Click a control   /   Release F to return");
+    }else if(cabin.walking){
+        const auto aim=ShipControls(false,true);
+        ShowStatusToast(aim==ShipAction::Sit?"F   Take pilot seat":aim==ShipAction::Hatch?
+            (cabin.open?"F   Close ramp":"F   Open ramp"):
+            cabin.OnRamp()?"WASD   Clear the ramp before closing":cabin.Inside()?
+            "Hold F   Aim at the helm or rear hatch":"Hold F   Face the rear hatch   /   P   Dismiss ship");
+    }else if(!shipPowered){
+        ShowStatusToast("U   Flight ready   /   Hold F   Cockpit controls   /   Y   Exit seat");
     }else{
         std::ostringstream status;
         double altitude=glm::length(pilot.position)-FlightSurface(body,frame*up);
@@ -1097,7 +1228,8 @@ void WindowManager::FlyShip(float dt){
             <<std::fixed<<std::setprecision(1)<<"   |   "<<altitude*.001<<" km AGL"
             <<std::setprecision(0)<<"   |   "<<pilot.Speed()<<" m/s   |   Escape "<<pilot.EscapeSpeed()
             <<" m/s   |   Fuel "<<100*pilot.fuel/ExplorerFlight::capacityKg<<"%   |   "
-            <<(pilot.inertial?"Drift   C Assist   V Cabin":pilot.grounded?"W Launch   V Cabin":"L Land   O Orbit   X Escape   C Drift   V Cabin");
+            <<(pilot.inertial?"Drift   C Assist":pilot.grounded?"W Launch":"L Land   O Orbit   X Escape   C Drift")
+            <<(cockpitView?"   V Chase":"   V Cockpit")<<"   Hold F Controls   Y Exit seat";
         ShowStatusToast(status.str());
     }
 }
@@ -1123,12 +1255,12 @@ void WindowManager::ToggleAstronaut(){
         ShowStatusToast("Astronaut model could not load");return;
     }
     priorLens=visionProfile;priorField=fieldOfView;
-    ApplyVisionProfile(0);fieldOfView=54;
+    ApplyVisionProfile(0);fieldOfView=astronaut.firstPerson?73.f:54.f;
     const auto flat=cameraFront-cameraUp*glm::dot(cameraFront,cameraUp);
     if(glm::length(flat)>.001f)cameraFront=glm::normalize(flat-.23f*glm::length(flat)*cameraUp);
     SyncCameraAngles();
     MoveAstronaut({},false,0);
-    ShowStatusToast("Astronaut   WASD move   Shift run   J jump   F / R dive / rise   V exit");
+    ShowStatusToast("Astronaut   WASD move   Shift run   J jump   F / R dive / rise   V camera   Shift+V exit");
 }
 
 void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt){
@@ -1522,6 +1654,7 @@ void WindowManager::PrepareCurrentBrowser() {
 
 void WindowManager::StartSolarSystem() {
     CancelSystemFlight();
+    navigationSelectionValid=false;
     blackHole.InvalidateSky();
     interiorVehicle=0;
     sceneCacheValid=false;idleFrame=false;
@@ -1861,6 +1994,7 @@ void WindowManager::UpdateNavigationAnchor(){
 }
 NavigationEntry WindowManager::CurrentNavigationObject(){
     if(navigationSelectionValid)return navigationSelection;
+    if(!HasSelection())return navigationCatalog.System(inStarSystem?activeSystemTarget:0,simulationTime);
     const int system=pendingSystemTarget;
     const int body=system==0?selectedTarget:inStarSystem && activeSystemTarget==system?starSystem.Selected():previewSystem.Selected();
     return navigationCatalog.Object(system,body,simulationTime);
@@ -2001,14 +2135,14 @@ void WindowManager::RefreshObjectEditor(){
     const bool editable=blackHoleReady && !quantumMode && pendingSystemTarget==0 && selectedTarget==0 && (!navigationSelectionValid || navigationSelection.system==0 && navigationSelection.kind==NavigationEntry::Kind::Core);
     if(navigationSelectionValid)name=navigationSelection.name;
     else if(quantumMode)name="Quantum state";
-    else if(pendingSystemTarget!=0){
+    else if(pendingSystemTarget!=0 && HasSelection()){
         const auto& system=inStarSystem && activeSystemTarget==pendingSystemTarget?starSystem:previewSystem;
         const int body=system.Selected();
         name=body>=0?system.Planets()[body].name:system.Host().name;
     }else if(selectedTarget>=0)name=selectedTarget==0?"Gargantua":blackHole.ResolveTarget(selectedTarget,simulationTime).name;
     objectEditor.SetObject(name,editable,blackHole.Spin(),BlackHole::HorizonRadius(),blackHole.ChargeFraction());
     const int diskId=editable?0:pendingSystemTarget;
-    const bool diskEditable=editable || (!quantumMode && GalacticCores::IsCore(diskId)
+    const bool diskEditable=editable || (!quantumMode && HasSelection() && GalacticCores::IsCore(diskId)
         && (!navigationSelectionValid || navigationSelection.kind==NavigationEntry::Kind::Core));
     const auto disk=blackHole.DiskAppearance(diskEditable?diskId:0);
     objectEditor.SetDisk(diskEditable,disk.x,disk.y,[this,diskId](double thickness,double temperature){
@@ -2048,6 +2182,10 @@ void WindowManager::RefreshPanel() {
         else info<<std::setprecision(4)<<flight.remainingAu<<" AU";
         info<<" remaining\nEsc to stop";
         scenePanel.SetInformation(info.str());
+        return;
+    }
+    if(!quantumMode && !HasSelection()){
+        scenePanel.SetInformation("No object selected\n\nClick an object or use F3 to find one.");
         return;
     }
     if(navigationSelectionValid && navigationSelection.kind==NavigationEntry::Kind::Nebula){scenePanel.SetInformation(CelestialPhenomena::Information(navigationSelection.system));return;}
@@ -2136,6 +2274,7 @@ void WindowManager::HandleInterfaceCommand(int id,int notification) {
     } else if (id==2103 && (notification==LBN_SELCHANGE || notification==LBN_DBLCLK)) {
         const int body=scenePanel.SelectedPlanet();
         if (body>=0) {
+            navigationSelectionValid=false;
             if (pendingSystemTarget==0) selectedTarget=body;
             else {
                 previewSystem.SelectPlanet(body-1);
@@ -2183,7 +2322,8 @@ void WindowManager::UpdateTitle() {
           << (followPlanet ? " | Miller flyby" : "")
           << (followSpacecraft ? " | Spacecraft" : "")
           << (followSelected ? (followSelectedRotation?" | Following rotation":" | Following position") : "")
-          << (astronaut.active?std::string(" | Astronaut / ")+astronaut.Activity()+"  (V exit)":
+          << (astronaut.active?std::string(" | Astronaut / ")+astronaut.Activity()+
+              (astronaut.firstPerson?" / First person":" / Cinematic")+"  (V camera, Shift+V exit)":
               DepthBelowWater()>0?" | Underwater "+std::to_string(static_cast<int>(std::ceil(DepthBelowWater())))+" m | F dive / R rise":
               landed?(landedPlanet==0?" | Surface free-cam | F dive / R rise":" | Surface free-cam"):
               inStarSystem && starSystem.CanDive()?" | F dive / R rise":"")
@@ -2218,6 +2358,14 @@ void WindowManager::SetMouseCaptured(bool captured) {
 void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int action, int) {
     auto& manager=*static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
     if (manager.mainMenu.Visible()) return;
+    if(manager.shipFocus){
+        if(action==GLFW_PRESS){
+            const auto control=button==GLFW_MOUSE_BUTTON_LEFT?manager.ShipControls(false):ShipAction::None;
+            manager.EndShipFocus();
+            manager.UseShipControl(control);
+        }
+        return;
+    }
     if (button == GLFW_MOUSE_BUTTON_RIGHT) {
         if (action == GLFW_PRESS) {
             const bool shift = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS
@@ -2255,14 +2403,34 @@ void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int acti
     }
 }
 
+bool WindowManager::HasSelection() const {
+    if(navigationSelectionValid)return true;
+    if(pendingSystemTarget==0)return selectedTarget>=0;
+    return !inStarSystem || pendingSystemTarget!=activeSystemTarget || starSystem.HasSelection();
+}
+
+void WindowManager::ClearSelection(){
+    navigationSelectionValid=false;
+    followSelected=followSelectedRotation=false;
+    // Reset a preview of another system without changing the camera or the
+    // surface anchor. The browser should still list the current system.
+    if(pendingSystemTarget!=(inStarSystem?activeSystemTarget:0))PrepareCurrentBrowser();
+    if(inStarSystem)starSystem.ClearSelection();
+    selectedTarget=-1;
+    scenePanel.ClearSelection();
+    sceneCacheValid=false;
+}
+
 void WindowManager::SelectAtScreen(double x,double y) {
-    auto& manager=*this;navigationSelectionValid=false;
+    auto& manager=*this;
         int width, height;
         glfwGetWindowSize(window, &width, &height);
         width-=manager.scenePanel.Width();
         if (width <= 0 || height <= 0)
             return;
-        if (x>=width) return;
+        if (x<0 || y<0 || x>=width || y>=height) return;
+        navigationSelectionValid=false;
+        sceneCacheValid=false;
         const auto projection = glm::perspective(glm::radians(manager.fieldOfView),
             static_cast<float>(width) / height, 0.01f, 2000.0f);
         const auto view = glm::lookAt(glm::vec3(0), cameraFront, cameraUp);
@@ -2274,19 +2442,21 @@ void WindowManager::SelectAtScreen(double x,double y) {
         const double tolerance=12.0*std::tan(glm::radians(manager.fieldOfView*.5))/height;
         if (manager.inStarSystem) {
             if(manager.starSystem.Pick(direction,manager.simulationTime,tolerance)){
-                manager.pendingSystemTarget=manager.activeSystemTarget;
+                if(pendingSystemTarget!=activeSystemTarget)PrepareCurrentBrowser();
             }else{
                 const int star=manager.blackHole.PickCatalogueStar(manager.systemOriginAu+manager.starSystem.camera,
-                    direction,tolerance,manager.activeSystemTarget);
+                    direction,tolerance*.5,manager.activeSystemTarget);
                 if(star>=10 || star==-2)manager.SelectCatalogue(star);
+                else ClearSelection();
             }
         }
         else {
-            manager.selectedTarget = manager.blackHole.PickTarget(cameraPos, direction, manager.simulationTime);
-            if (manager.selectedTarget>=0) {
-                if (manager.selectedTarget>=10 || (manager.selectedTarget>=4 && manager.selectedTarget<=8))
-                    manager.SelectCatalogue(manager.selectedTarget);
-                else manager.pendingSystemTarget=0;
+            const int pick=blackHole.PickTarget(cameraPos,direction,simulationTime,tolerance*.5);
+            if(pick<0)ClearSelection();
+            else if((pick>=10 && pick!=12) || (pick>=4 && pick<=8))SelectCatalogue(pick);
+            else{
+                if(pendingSystemTarget!=0)PrepareCurrentBrowser();
+                selectedTarget=pick;
             }
         }
         manager.RefreshPanel();
@@ -2297,6 +2467,17 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
     if (!isFocused)
         return;
+    if(manager.shipFocus){
+        if(manager.mouseCaptured){
+            int w,h;
+            glfwGetWindowSize(window,&w,&h);
+            manager.shipCursor=glm::clamp(manager.shipCursor+glm::vec2(xpos-lastX,ypos-lastY),
+                glm::vec2(0),glm::vec2(std::max(1,w-manager.scenePanel.Width()),std::max(1,h)));
+        }else manager.shipCursor=glm::vec2(xpos,ypos);
+        lastX=xpos;
+        lastY=ypos;
+        return;
+    }
     if (manager.zoomDragging) {
         if (firstMouse) {
             lastX = xpos;
@@ -2345,6 +2526,7 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
 void WindowManager::WindowFocusCallback(GLFWwindow* window, int focused) {
     isFocused = focused;
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
+    manager.EndShipFocus();
     if (manager.zoomDragging) {
 #ifdef _WIN32
         ReleaseCapture();
@@ -2746,6 +2928,11 @@ void main() {
 }
 
 void WindowManager::ReleaseOverlay() {
+    for(auto& prompt:shipPrompts){
+        if(prompt.texture)glDeleteTextures(1,&prompt.texture);
+        prompt={};
+    }
+    if(shipPointer){glDeleteTextures(1,&shipPointer);shipPointer=0;}
     if(chatTexture){glDeleteTextures(1,&chatTexture);chatTexture=0;chatPanel.clear();}
     if (overlayProgram) { glDeleteProgram(overlayProgram); overlayProgram = 0; }
     if (overlayVao) { glDeleteVertexArrays(1, &overlayVao); overlayVao = 0; }
@@ -2830,13 +3017,81 @@ void WindowManager::DrawChat(){
     chatPanel=std::move(text);chatDpi=dpi;
 }
 
+WindowManager::ShipAction WindowManager::ShipControls(bool draw,bool quick){
+    int w,h;
+    glfwGetWindowSize(window,&w,&h);
+    w-=scenePanel.Width();
+    if(!pilot.Active() || w<1 || h<1)return ShipAction::None;
+    const glm::vec2 size(w,h);
+    ExplorerInteraction view;
+    const float fov=cabin.walking?fieldOfView:ExplorerInteraction::PanelFov(size.x/size.y);
+    view.Layout(cabin,pilot.grounded,shipPowered,pilot.assist==ExplorerFlight::Assist::Landing,
+        pilot.inertial,glm::transpose(shipAxes)*cameraFront,fov,size);
+    if(quick)return cabin.walking?view.Quick(size):ShipAction::None;
+    const auto sprite=[&](unsigned texture,glm::vec2 at,glm::vec2 extent,float opacity){
+        const auto center=(2.f*at/size-1.f)*glm::vec2(1,-1);
+        const auto half=extent/size;
+        glUniform4f(glGetUniformLocation(overlayProgram,"bounds"),center.x,center.y,half.x,half.y);
+        glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),opacity);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glDrawArrays(GL_TRIANGLES,0,6);
+    };
+    const int dpi=GetDpiForWindow(glfwGetWin32Window(window));
+    ShipAction hit=ShipAction::None;
+    for(int i=0;i<view.count;++i){
+        const auto& target=view.targets[i];
+        auto& tag=shipPrompts[i];
+        if(draw && (tag.label!=target.label || dpi!=tag.dpi)){
+            std::vector<unsigned char> pixels;
+            if(!BuildToastTexture(target.label,dpi,tag.width,tag.height,pixels,15))continue;
+            if(!tag.texture)glGenTextures(1,&tag.texture);
+            glBindTexture(GL_TEXTURE_2D,tag.texture);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,tag.width,tag.height,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            tag.label=target.label;
+            tag.dpi=dpi;
+        }
+        const float spacing=cabin.walking && view.count==2?
+            std::abs(view.targets[0].pixel.x-view.targets[1].pixel.x):size.x*.29f;
+        const float scale=glm::min(1.f,glm::max(1.f,spacing-6)/std::max(1,tag.width));
+        const auto extent=glm::vec2(tag.width,tag.height)*scale;
+        const auto at=glm::clamp(target.pixel,.5f*extent,size-.5f*extent);
+        const auto delta=glm::abs(shipCursor-at);
+        const bool hot=target.enabled && delta.x<=glm::max(.5f*extent.x,28.f) &&
+            delta.y<=glm::max(.5f*extent.y,22.f);
+        if(hot)hit=target.action;
+        if(draw)sprite(tag.texture,at,extent*(hot?1.08f:1.f),hot?1.f:target.enabled?.85f:.52f);
+    }
+    if(draw && mouseCaptured){
+        if(!shipPointer){
+            std::array<unsigned char,32*32*4> pixels{};
+            for(int y=0;y<32;++y)for(int x=0;x<32;++x){
+                const float r=glm::length(glm::vec2(x-15.5f,y-15.5f));
+                const int k=(y*32+x)*4;
+                if(r>14)continue;
+                const bool rim=(r>10 && r<12) || r<2;
+                pixels[k]=rim?107:4;pixels[k+1]=rim?249:15;pixels[k+2]=rim?235:24;
+                pixels[k+3]=rim?255:135;
+            }
+            glGenTextures(1,&shipPointer);
+            glBindTexture(GL_TEXTURE_2D,shipPointer);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,32,32,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        }
+        sprite(shipPointer,shipCursor,glm::vec2(hit==ShipAction::None?30.f:23.f),1);
+    }
+    return hit;
+}
+
 void WindowManager::RenderSpeedToast() {
     if (!overlayProgram || !overlayTexture)return;
     const double remaining = speedToastUntil - glfwGetTime();
     const int kind=inStarSystem && !starSystem.IsCore() && CameraMagnification()>=2.0
         ?starSystem.MartianSurface().Focus():-1;
     const bool showChat=session.Active() && (typingChat || chatUntil>glfwGetTime());
-    if(remaining<=0 && kind<0 && !showChat)return;
+    if(remaining<=0 && kind<0 && !showChat && !shipFocus)return;
     const float opacity = static_cast<float>(glm::clamp(remaining / 0.2, 0.0, 1.0));
     int viewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, viewport);
@@ -2879,6 +3134,7 @@ void WindowManager::RenderSpeedToast() {
     }
 #endif
     if(remaining>0 && overlayWidth>0 && overlayHeight>0)draw(overlayTexture,overlayWidth,overlayHeight,false);
+    if(shipFocus)ShipControls(true);
     glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
@@ -2988,7 +3244,7 @@ bool WindowManager::ResolveVisitor(Multiplayer::Pose& p)const{
     return true;
 }
 
-void WindowManager::ShareView(const glm::dvec3& eye){
+void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew){
     const bool hadVisitors=astronaut.HasModels() && !astronaut.active;
     astronaut.ClearVisitors();
     if(hadVisitors)sceneCacheValid=false;
@@ -3011,7 +3267,7 @@ void WindowManager::ShareView(const glm::dvec3& eye){
         }
         auto center=inStarSystem?starSystem.Position(pilot.body,simulationTime):BlackHole::PlanetPosition(simulationTime,pilot.body);
         localPlayer.position=center+shipFrame*pilot.position/Astronomy::metresPerAu;
-        astronaut.AddVisitor(localPlayer,glm::vec3((localPlayer.position-eye)*Astronomy::metresPerAu),true);
+        astronaut.AddVisitor(localPlayer,glm::vec3((localPlayer.position-eye)*Astronomy::metresPerAu),!showCrew);
         if(!session.Active())return;
     }else if(astronaut.active)astronaut.Export(localPlayer);
     else{
@@ -3266,11 +3522,12 @@ void WindowManager::Update(float& dT) {
     // carry and movement on the precise surface anchor between frames.
     struct RestoreView {
         glm::dvec3& position;glm::vec3& direction;
-        glm::dvec3 original;glm::vec3 look;
-        ~RestoreView(){position=original;direction=look;}
+        glm::dvec3 original;glm::vec3 look,up;
+        float& fov;float originalFov;
+        ~RestoreView(){position=original;direction=look;WindowManager::cameraUp=up;fov=originalFov;}
     };
     auto& eye=inStarSystem?starSystem.camera:cameraPos;
-    RestoreView restore{eye,cameraFront,eye,cameraFront};
+    RestoreView restore{eye,cameraFront,eye,cameraFront,cameraUp,fieldOfView,fieldOfView};
     float millerDepth=0;
     if(astronaut.active){
         const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
@@ -3285,7 +3542,20 @@ void WindowManager::Update(float& dT) {
         if(!inStarSystem && landedPlanet==0)
             millerDepth=float(glm::max(0.,anchor.DescentMetres()-Astronomy::observerLengthMetres*.5-glm::dot(shift,glm::dvec3(cameraUp))));
     }
-    if(pilot.Active() && !cabin.walking){
+    bool showCrew=false;
+    if(pilot.Active() && cabin.walking && cabin.thirdPerson && !shipFocus){
+        const auto boom=cabin.ChaseOffset(glm::transpose(shipAxes)*cameraFront);
+        showCrew=glm::length(boom)>.01f;
+        if(showCrew){
+            eye+=glm::dvec3(shipAxes*boom)/Astronomy::metresPerAu;
+            cameraFront=glm::normalize(-shipAxes*boom-cameraUp*.39f);
+        }
+    }else if(pilot.Active() && !cabin.walking && (cockpitView || shipFocus)){
+        if(shipFocus)fieldOfView=ExplorerInteraction::PanelFov(float(sceneWidth)/fullHeight);
+        eye+=glm::dvec3(shipAxes*ExplorerInteraction::CockpitEye())/Astronomy::metresPerAu;
+        cameraUp=shipAxes[1];
+        cameraFront=shipAxes*ExplorerInteraction::CockpitLook();
+    }else if(pilot.Active() && !cabin.walking){
         auto offset=(-cameraFront+cameraUp*.29f)*chaseRange;
         if(pilot.grounded || pilot.Altitude()<30000){
             const auto up=glm::normalize(pilot.position);
@@ -3296,7 +3566,7 @@ void WindowManager::Update(float& dT) {
         eye+=glm::dvec3(offset)/Astronomy::metresPerAu;
         cameraFront=-glm::normalize(offset);
     }
-    ShareView(eye);
+    ShareView(eye,showCrew);
     glm::mat4 model = glm::mat4(1.0f);
     if (showingDefaultCube) {
         const float angle = static_cast<float>(glm::radians(std::fmod(GetSimulationTime() * 30.0, 360.0)));
@@ -3738,7 +4008,8 @@ void WindowManager::MakeNewWindow() {
     AppendMenuW(navigationMenu,MF_STRING,705,L"Follow position (Shift+F / T)");
     AppendMenuW(navigationMenu,MF_STRING,704,L"Follow rotation (Shift+R)");
     AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_L,L"Land / lift off (L)");
-    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_V,L"Astronaut mode (V)");
+    AppendMenuW(navigationMenu,MF_STRING,GLFW_KEY_V,L"Astronaut / switch camera (V)");
+    AppendMenuW(navigationMenu,MF_STRING,1453,L"Leave astronaut or flight controls (Shift+V)");
     AppendMenuW(navigationMenu,MF_STRING,1447,L"Spawn / dismiss explorer ship (P)");
     AppendMenuW(navigationMenu,MF_STRING,1450,L"Ship / hatch or flight controls (E)");
     AppendMenuW(navigationMenu,MF_STRING,1451,L"Ship / landing assist (L)");

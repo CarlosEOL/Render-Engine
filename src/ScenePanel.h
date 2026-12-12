@@ -24,6 +24,7 @@ class ScenePanel
     void SetPlayback(bool playing, const std::string& clock);
     void SetMagnitude(float value,float base,float galaxies=14);
     int SelectedStar() const;
+    void ClearSelection();
     int SelectedPlanet() const;
     int Width() const
     {

@@ -1,0 +1,75 @@
+#pragma once
+#include "ExplorerCabin.h"
+#include <array>
+
+// All targets live in the hull frame, in metres. Project before adding the
+// astronomical world position so a keypad stays pickable at interstellar scales.
+struct ExplorerInteraction {
+    enum class Action { None, Hatch, Sit, Power, Leave, Land, Mode };
+    struct Target {
+        Action action;
+        glm::vec2 pixel;
+        const char* label;
+        bool enabled;
+    };
+    std::array<Target,4> targets{};
+    int count=0;
+    static glm::vec3 CockpitEye(){return {0,.65f,1.58f};}
+    static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
+    static float PanelFov(float aspect){
+        return glm::max(73.f,glm::degrees(2.f*std::atan(.95f/glm::max(.1f,aspect))));
+    }
+
+    void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
+                glm::vec3 look, float fov, glm::vec2 size){
+        count=0;
+        if(size.x<=0 || size.y<=0)return;
+        const auto eye=cabin.walking?cabin.Eye():CockpitEye();
+        if(!cabin.walking)look=CockpitLook();
+        const auto right=glm::cross(look,glm::vec3(0,1,0));
+        if(glm::length(right)<.001f)return;
+        const auto x=glm::normalize(right),y=glm::cross(x,look);
+        const float focal=.5f*size.y/std::tan(glm::radians(fov*.5f));
+        const auto add=[&](Action action,glm::vec3 point,const char* label,bool enabled=true){
+            const auto delta=point-eye;
+            const float depth=glm::dot(delta,look);
+            if(depth<.06f)return;
+            const auto p=.5f*size+glm::vec2(glm::dot(delta,x),-glm::dot(delta,y))*(focal/depth);
+            if(p.x<0 || p.x>size.x || p.y<0 || p.y>size.y)return;
+            targets[count++]={action,p,label,enabled};
+        };
+        if(cabin.walking){
+            if(cabin.AtControls()){
+                add(Action::Sit,{0,.43f,2.48f},"Pilot seat");
+            }else if(cabin.AtDoor()){
+                const bool inside=cabin.Inside();
+                const bool locked=!grounded || cabin.OnRamp();
+                const char* label=!grounded?"In flight":cabin.OnRamp()?"Clear ramp":
+                    cabin.open?"Close ramp":"Open ramp";
+                for(float side:{1.f,-1.f}){
+                    const auto pad=ExplorerCabin::HatchPad(side,inside);
+                    if((inside?1.f:-1.f)*(eye.z-pad.z)>.03f)add(Action::Hatch,pad,label,!locked);
+                }
+            }
+            return;
+        }
+        // The three slanted displays on the flight deck.
+        add(grounded?Action::Power:Action::Mode,{.625f,.216f,2.566f},
+            grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
+        add(Action::Leave,{0,.216f,2.566f},"Exit seat");
+        add(grounded?Action::Hatch:Action::Land,{-.625f,.216f,2.566f},
+            grounded?(powered?"Power off first":cabin.open?"Close ramp":"Open ramp"):
+            landing?"Cancel landing":"Auto land",!grounded || !powered);
+    }
+
+    // A tap is deliberately limited to actions on foot. The helm requires a
+    // positive click, so releasing the key can never launch or land the craft.
+    Action Quick(glm::vec2 size)const{
+        for(int i=0;i<count;++i){
+            const auto& t=targets[i];
+            if(t.enabled && (t.action==Action::Sit || t.action==Action::Hatch) &&
+               glm::distance(t.pixel,.5f*size)<.45f*size.y)return t.action;
+        }
+        return Action::None;
+    }
+};

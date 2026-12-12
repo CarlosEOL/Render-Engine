@@ -2,6 +2,18 @@
 
 A 3D engine for exploring planetary surfaces, star systems, black holes, and interactive quantum simulations.
 
+[Play as an astronaut](#playable-astronaut) · [Fly an explorer ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
+
+## Documentation
+
+| Topic | Guides |
+| --- | --- |
+| Multiplayer | [Create a server](docs/SERVER_SETUP.md) · [Host or join from the menu](#host-or-join-from-the-menu) · [Chat and teleport commands](#meet-players-and-chat) · [Steam invites](#steam-friends) |
+| Space exploration | [Existing star systems](docs/STAR_SYSTEMS.md) · [Travel through wormholes](docs/PAIRED_WORMHOLES.md) · [How stars are generated](docs/SEEDED_STAR_STREAMING.md) |
+| Planets | [Surfaces and wildlife](#planet-surfaces-and-wildlife) · [Weather and auroras](docs/PLANET_WEATHER_AND_ACCRETION.md) · [Vegetation](docs/PLANET_VEGETATION.md) |
+| Graphics | [OpenGL and DX12 builds](#native-dx12-and-opengl-builds) · [DLSS](docs/DLSS_2026-11-12.md) · [Adaptive volume quality](docs/ADAPTIVE_VOLUME_QUALITY.md) |
+| Miscellaneous | [Quantum simulations](docs/SIMULATION_CHANGES.md) · [Endurance model](docs/ENDURANCE_MODEL.md) · [Galaxy texture credits](assets/README.md) · [All documentation](docs/) |
+
 ## Independent hobby project
 
 Render-Engine is made for fun, learning, and experimentation. The Gargantua scenario is an unofficial fan interpretation inspired by Christopher Nolan’s *Interstellar* (2014). The project has no affiliation with the film or its rights holders and claims no endorsement or sponsorship.
@@ -56,27 +68,109 @@ Underwater, moving sunlight casts rippled patterns across the seabed. Look towar
 
 The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbit and synchronous rotation approximate how the near side faces Earth. [Lunar data and credits](assets/moon/CREDITS.md)
 
+## Playable astronaut
+
+Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose **Go to**. Press **V** to land and follow your astronaut in third person. This also works on other solid or ocean worlds, including the Moon. If you already landed with **L**, press **V** to start walking.
+
+| Action | Controls |
+| --- | --- |
+| Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **J** to jump. |
+| Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
+| Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. |
+| Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. **K** toggles the flashlight. |
+| Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
+
+Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
+
 ## Explorer ships
 
-Press **P** on level ground to spawn your ship just ahead of you. Press **E** at the rear hatch and wait for the ramp to extend. Walk up it with **WASD** and use **E** at the front console to take the controls. The hatch seals before the engines start. Press **V** to walk around during flight. On the ground you can reopen the hatch from inside and walk out. Press **P** to dismiss the ship. Near a planet or moon in space, **P** puts you directly at the controls.
+Each player can spawn and pilot **one ship at a time**. Other players can see you board and fly, but they cannot ride as passengers.
 
-**Assisted flight** starts with **W** for takeoff and thrust. Toggle mouse steering with **RMB**, bank with **A / D**, hold **Shift + W** to boost and brake with **S** to hover. **R / F** add lift or descent. **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the command or apply manual thrust to cancel. Hold **Shift** during an automated manoeuvre to run flight physics at 20×. The ship uses its own flight clock even when the planetary clock is paused.
+1. On level ground, press **P** to spawn the ship ahead of you. If the ground is too steep, face a flatter patch and try again. In deep water or in space near a solid planet or moon, **P** puts you directly at the controls.
+2. Face the rear hatch and tap **F**, or hold **F** and click either illuminated keypad. Wait for the ramp to extend, then walk up the centre with **WASD**. Stand clear of the ramp before closing it.
+3. Approach the forward console and tap **F** to sit down. Hold **F** and click **Flight ready** on the left display, or press **U**. The ship seals the hatch before enabling thrust. Hold **W** to launch.
+4. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the right one controls automatic landing. Release **F** without clicking to cancel.
+5. Press **Y** or **Shift+V** to leave the seat and walk in the cabin, even in flight. The ship keeps moving. Use **V** for a first-person or third-person view. Tap **F** at the helm to sit down again.
+6. Press **L** to land. Once grounded, press **U** to power down, leave the seat and open the rear hatch with **F**. You can also open it from the right cockpit display while powered down. Walk down the ramp and press **P** to dismiss the ship.
 
-**C** switches between assisted and inertial flight. In inertial flight, **W / S** thrust forward or backward, **A / D** strafe, **R / F** move along the ship's vertical axis and **Q / E** roll. Release thrust to coast while steering independently. Use **V** in either flight mode to leave the controls and walk in the cabin.
+**E** also operates the hatch and pilot seat by proximity. While flying in inertial mode, **E** rolls the ship.
 
-The experimental drive spends propellant against local gravity and atmospheric drag. Its thrust and exhaust speed are fictional. Orbit and escape use a two-body approximation that ignores planetary spin forces and the gravity of other bodies. Escape means the ship is unbound from its parent planet or moon.
+### Flight controls
+
+Press **C** while piloting to switch between assisted and inertial flight. In assisted flight the engines maintain your requested speed. In inertial flight you can steer independently while coasting.
+
+| Keys | Assisted flight | Inertial flight |
+| --- | --- | --- |
+| **W / S** | Accelerate / brake to a hover | Thrust forward / backward |
+| **A / D** | Bank and turn | Strafe left / right |
+| **R / Ctrl** | Climb / descend relative to the surface | Thrust up / down relative to the ship |
+| **Shift** | Hold with **W** to boost | Hold with thrust to boost |
+| **Q / E** | **E** also leaves the controls | Roll left / right |
+
+From either mode, **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the key or apply manual thrust to cancel. Hold **Shift** during an automated manoeuvre to run flight physics at 20×. Flight continues while the world clock is paused.
+
+The flight overlay shows speed, altitude, local escape speed and remaining fuel. The cockpit displays have interactive controls with static gauge artwork. Hovering, braking and changing course all use propellant. The drive has fictional thrust and exhaust speed. The two-body flight model includes atmospheric drag and the parent body's gravity. It ignores planetary spin forces and the gravity of other bodies. **Unbound** means you are moving outward at or above local escape speed.
+
+For interstellar travel, select a destination with **F3** and choose **Go to**. This dismisses your ship.
 
 ## Multiplayer
 
-Use the same build on each computer. Choose **Multiplayer → Host LAN / direct IP** on one, then copy its IPv4 address on another and choose **Join IP address from clipboard**. Press **Ctrl+J** to meet the next player. Each explorer can spawn one ship. Other players see the ship, hatch and astronaut. The free camera is invisible.
+Use the same build on each computer. A **player host** can play with up to seven guests (eight people total) and controls the shared clock with **Space** and **< / >**. A **dedicated server** runs in real time without a graphics window. It reserves the host slot, leaving room for seven players.
 
-The host runs the clock, nearby bird flocks, fish schools and shark hunts. When a shark catches a fish, everyone watching sees the same articulated body drift away. Dolphins and turtles follow the shared clock. World edits stay local.
+### Host or join from the menu
 
-For LAN and direct IP games, press **Enter** to open chat and **Enter** again to send. **Esc** cancels. Messages travel over TCP and can contain up to 256 bytes of UTF-8. Steam-only sessions do not provide TCP chat.
+1. Open **Planetorium** on each computer. On the host, choose **Multiplayer → Host LAN / direct IP**. Press **Space** to start the world clock if it is paused.
+2. On the host, run `ipconfig` in PowerShell and find the IPv4 address of the active Wi-Fi or Ethernet connection.
+3. On each guest computer, copy just that address (for example, `192.168.1.10`) and choose **Multiplayer → Join IP address from clipboard**. The window title changes from **Connecting...** to **Online** when connected.
+4. Press **Ctrl+J** to meet the next explorer. Choose **Multiplayer → Disconnect** to leave. Disconnecting the host ends the session.
 
-Both launchers support `--host`, `--join 192.168.1.10` and `--server` for a dedicated server without a graphics window. Use the host's address in place of the example. The host uses port 27840 for both UDP and TCP. Use `--port N` on both ends to change it. Use direct IP on trusted networks because it has no account authentication or encryption. Run `--multiplayer-check` to test both hosting modes with two local clients.
+### Start a server from PowerShell
 
-Steam friend invites require a build with the Steamworks SDK and a configured Steam App ID. Set the MSBuild property `SteamworksRoot` to the SDK's `sdk` directory, launch through Steam with the overlay enabled, then use `--steam-host` or the Steam host menu and invite friends. Standard builds work without Steam.
+Run the command for your role from the repository root. These examples use OpenGL. For DX12, substitute `.\build\dx12\Release\bin\Render-Engine-DX12.exe`. Player hosts and joining clients start in the Solar System.
+
+**Host and play** on one computer.
+
+```powershell
+.\build\current\bin\Render-Engine.exe --host
+```
+
+**Run a dedicated server** in its own terminal. Wait for the listening message and keep the terminal open. Press **Ctrl+C** to stop it.
+
+```powershell
+.\build\current\bin\Render-Engine.exe --server
+```
+
+**Join either host** from another computer. Replace the example with the host's IPv4 address. To play on the dedicated server's computer, open a second terminal and use `127.0.0.1`.
+
+```powershell
+.\build\current\bin\Render-Engine.exe --join 192.168.1.10
+```
+
+Use direct IP only on trusted networks. It provides no account authentication or encryption.
+
+- **Stuck on Connecting...** — Check the address, available player slots and the host firewall. Allow **UDP 27840** for game updates and **TCP 27840** for chat. If movement works but chat does not, check TCP.
+- **Port already in use** — Append `--port 27841` to the host or server command and every join command. The menu always uses 27840.
+- **Test locally** — Run `.\build\current\bin\Render-Engine.exe --multiplayer-check` to check both hosting modes with two local clients.
+
+### Meet players and chat
+
+Nearby players see your astronaut's movements, ship, hatch and ramp. Free cameras are invisible. To make yourself visible on the ground, press **V** from the surface camera. The host synchronizes nearby bird flocks, fish schools and shark hunts, including the drifting fish after a catch. Dolphins and turtles follow the shared clock. World edits stay local.
+
+In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send or **Esc** to cancel. Each message can contain up to 256 bytes of UTF-8.
+
+| Chat command | What it does |
+| --- | --- |
+| `/name Red Dune` | Choose a unique display name for this session. Names can include spaces and Unicode and have a 24-character limit. |
+| `/players` | See your number and the names and numbers of explorers you can meet. |
+| `/tp Red Dune` | Teleport beside that explorer, even across systems. Names ignore case. You can also use `/tp 2` or `/tp Player 2`. |
+| `/help` | Show the command list. |
+| `//tp 2` | Send the literal message `/tp 2`. Start any message with `//` to send a leading slash. |
+
+If the next player is in another system, **Ctrl+J** starts a flight there. Press **Ctrl+J** again on arrival to meet them. Use `/tp` for an immediate transfer. Both methods dismiss your ship and leave the other player in place. If they are flying, you arrive outside their ship.
+
+### Steam friends
+
+Steam invites require a Steamworks build and a configured Steam App ID. Set the MSBuild property `SteamworksRoot` to the SDK's `sdk` directory. Launch through Steam with the overlay enabled, choose **Multiplayer → Host Steam friends** or use `--steam-host`, then choose **Invite Steam friends**. Use **Ctrl+J** to meet. Steam-only sessions do not support text chat or slash commands. Standard builds work without Steam.
 
 ## Startup laboratories
 
@@ -131,7 +225,7 @@ Visit **Sagittarius A***, **TON 618**, the three generated galactic cores, **Ori
 - **F1** opens the hierarchy overview. Click to select, **Open satellites** or double-click to browse moons, and **Back** to ascend to the parent system. **Shift+F1** retains the wireframe toggle. **F9** opens the separate controls panel.
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
-- **V / Astronaut mode** lands on the selected solid or ocean world and follows a suited explorer in third person. You can also press **V** after landing with **L**. Use **WASD** to walk, hold **Shift** to run, press **J** to jump, and use **right mouse** to look around. Each boot plants independently on uneven ground. Local gravity affects traction, stride, airtime, and landing compression. The **wheel** changes camera distance. The astronaut wades in the shallows and swims in deeper water. Hold **F** to dive or **R** to rise. Press **V** again for the surface camera or **L** to lift off.
+- **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns or dismisses your [explorer ship](#explorer-ships). While piloting, **L** starts a landing.
 - **Left-click** with the cursor released selects a planet, star, spacecraft, or black hole. Its name appears in the title. **G / Go to selection** flies to a star system or a planet in another system. The destination loads in the background as the camera accelerates, cruises and slows down. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. Local planet shortcuts and wormhole views retain direct positioning. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
 - **F6 / Photon view** toggles illustrative photon packets. Gold packets originate in the accretion disk, cyan packets originate at the spacecraft, and a green point marks a detector fixed at the camera position when enabled. Fly sideways to inspect the streams. Toggle off and on to reposition the detector. Packet motion pauses with playback.

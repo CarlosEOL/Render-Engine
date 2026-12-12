@@ -41,6 +41,8 @@ public:
     std::string Status() const;
     // The host owns the simulation clock. Rendering and input stay local.
     void Tick(const Pose& local,double& seconds,int& rate,bool& playing);
+    // Blocks only on a dedicated host. Call between simulation ticks.
+    void WaitForActivity();
     std::vector<Visitor> Visitors() const;
     Wildlife::View* Animals();
     bool ChatReady() const;

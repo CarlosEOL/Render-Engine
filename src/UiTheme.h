@@ -12,15 +12,16 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <vector>
 #pragma comment(lib,"comctl32.lib")
 #pragma comment(lib,"dwmapi.lib")
 
 // Shared native painting keeps keyboard focus, text selection and accessible
 // control names. Nothing in this theme runs in the 3D render loop.
 namespace UiTheme {
-inline constexpr COLORREF Background=RGB(8,12,20),Panel=RGB(14,21,32),
-    Raised=RGB(20,30,44),Border=RGB(39,54,72),Text=RGB(230,238,248),
-    Muted=RGB(166,184,206),Accent=RGB(102,229,217),Violet=RGB(188,165,255);
+inline constexpr COLORREF Background=RGB(6,10,19),Panel=RGB(14,22,35),
+    Raised=RGB(22,34,51),Border=RGB(49,67,88),Text=RGB(239,245,255),
+    Muted=RGB(172,190,212),Accent=RGB(109,233,222),Violet=RGB(196,174,255);
 inline int Px(HWND window,int value){return MulDiv(value,GetDpiForWindow(window),96);}
 inline HFONT Font(HWND window,int pixels,int weight=FW_NORMAL){
     struct Cache{
@@ -126,26 +127,32 @@ inline void PaintButton(HWND control,HDC dc){
                FW_SEMIBOLD,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         return;
     }
-    const bool compact=r.bottom<px(286) || r.right<px(400);
+    const bool compact=r.bottom<px(304) || r.right<px(400);
     const int pad=px(compact?15:23);
-    const auto fill=pressed?RGB(22,40,54):hover?Raised:Panel;
+    const bool active=hover || focus;
+    const auto fill=pressed?RGB(24,45,60):active?(id==3011?RGB(28,26,49):RGB(17,32,46)):Panel;
     auto clip=CreateRoundRectRgn(0,0,r.right+1,r.bottom+1,px(22),px(22));
     const int saved=SaveDC(dc);
     ExtSelectClipRgn(dc,clip,RGN_AND);
     DeleteObject(clip);
     Fill(dc,r,fill);
-    const int details=px(compact?110:137);
-    const int artHeight=std::max(0L,r.bottom-details+px(12));
-    Preview(control,dc,r.right,artHeight,hover || focus);
+    const bool showDetail=r.bottom>=px(202) && r.right>=px(264);
+    const int details=px(!showDetail?82:compact?118:146);
+    const int artHeight=std::max(0L,r.bottom-details+px(16));
+    Preview(control,dc,r.right,artHeight,active);
     const auto label=Label(control);
     const auto split=label.find(L'\n');
-    const int y=std::max(px(6),artHeight-px(12));
+    const int y=std::max(px(6),artHeight-px(16));
     const bool narrow=r.right<px(300);
     TextAt(dc,control,label.substr(0,split),{pad,y,r.right-pad,y+px(35)},narrow?16:compact?20:24,
         Text,FW_SEMIBOLD,DT_SINGLELINE|DT_END_ELLIPSIS);
-    if(split!=std::wstring::npos && r.bottom-y>px(92))
-        TextAt(dc,control,label.substr(split+1),{pad,y+px(compact?30:37),r.right-pad,r.bottom-px(38)},compact?12:14,Muted);
-    const int foot=r.bottom-px(compact?33:45);
+    const int foot=r.bottom-px(compact?34:43);
+    if(split!=std::wstring::npos && showDetail)
+        TextAt(dc,control,label.substr(split+1),{pad,y+px(compact?30:37),r.right-pad,foot-px(13)},
+            compact?12:14,Muted,FW_NORMAL,DT_WORDBREAK|DT_END_ELLIPSIS);
+    const int divider=foot-px(compact?9:13);
+    Fill(dc,{pad,divider,r.right-pad,divider+1},Border);
+    if(active)Fill(dc,{pad,divider,pad+px(33),divider+px(2)},accent);
     const auto action=id==3010?L"Explore systems":id==3011?L"Browse states":L"Enter system";
     TextAt(dc,control,action,{pad,foot,r.right-pad-px(16),foot+px(22)},13,accent,FW_SEMIBOLD,DT_SINGLELINE|DT_VCENTER);
     const int arrowX=r.right-pad-(hover?0:px(4)),arrowY=foot+px(11);
@@ -155,7 +162,7 @@ inline void PaintButton(HWND control,HDC dc){
     MoveToEx(dc,arrowX-px(6),arrowY-px(6),nullptr);LineTo(dc,arrowX,arrowY);LineTo(dc,arrowX-px(6),arrowY+px(6));
     SelectObject(dc,oldPen);DeleteObject(pen);
     RestoreDC(dc,saved);
-    pen=CreatePen(PS_SOLID,focus?px(2):1,focus || hover?accent:Border);
+    pen=CreatePen(PS_SOLID,focus?px(2):1,active?accent:Border);
     oldPen=SelectObject(dc,pen);
     auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
     RoundRect(dc,0,0,r.right,r.bottom,px(22),px(22));
@@ -163,16 +170,65 @@ inline void PaintButton(HWND control,HDC dc){
 }
 inline void PaintCanvas(HWND control,HDC dc){
     RECT r;GetClientRect(control,&r);Fill(dc,r,Background);
-    // Quiet, deterministic decoration. No animation, textures or CPU polling.
-    for(int i=0;i<95;++i){
-        const int x=static_cast<int>((static_cast<unsigned>(i)*7919+137)%std::max(1L,r.right));
-        const int y=static_cast<int>((static_cast<unsigned>(i)*3571+83)%std::max(1L,r.bottom));
-        const int brightness=25+i%4*6;SetPixelV(dc,x,y,RGB(brightness,brightness+9,brightness+15));
-    }
-    auto pen=CreatePen(PS_SOLID,1,RGB(20,34,47));const auto oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-    const int size=std::min(r.right,r.bottom);
-    for(int i=0;i<3;++i)Ellipse(dc,r.right-size/2-i*size/5,-size/2-i*size/5,r.right+size/2+i*size/5,size/2+i*size/5);
-    SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
+    // Leave the native title and subtitle on uninterrupted solid color. The
+    // orbit diagram occupies the free space to their right, even at high DPI.
+    auto parent=GetParent(control);
+    RECT title{},caption{};
+    GetWindowRect(GetDlgItem(parent,3001),&title);
+    GetWindowRect(GetDlgItem(parent,3005),&caption);
+    MapWindowPoints(nullptr,control,reinterpret_cast<POINT*>(&title),2);
+    MapWindowPoints(nullptr,control,reinterpret_cast<POINT*>(&caption),2);
+    const int span=std::min<int>(r.right-title.left-title.right,Px(control,360));
+    if(span<Px(control,150))return;
+    // Rasterize once. Ellipses are evaluated in a tilted orbital plane,
+    // with their far halves hidden behind the illuminated limb.
+    constexpr int w=720,h=252;
+    struct OrbitArt {
+        HBITMAP image=nullptr;
+        ~OrbitArt(){if(image)DeleteObject(image);}
+    };
+    static const OrbitArt art=[]{
+        BITMAPINFO info{};
+        auto& header=info.bmiHeader;
+        header.biSize=sizeof(header);header.biWidth=w;header.biHeight=-h;
+        header.biPlanes=1;header.biBitCount=32;header.biCompression=BI_RGB;
+        DWORD* bitmap=nullptr;
+        const auto image=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&bitmap),nullptr,0);
+        if(!image)return OrbitArt{};
+        const auto unit=[](float x){return std::clamp(x,0.f,1.f);};
+        const auto smooth=[&](float x){float t=unit(x);return t*t*(3-2*t);};
+        for(int j=0;j<h;++j)for(int i=0;i<w;++i){
+            const float x=i-w*.52f,y=j-h*.5f;
+            const float u=.986f*x-.167f*y,v=.167f*x+.986f*y;
+            const float d=std::sqrt(x*x+y*y),ring=std::sqrt(u*u+12*v*v);
+            const float limb=std::abs(d-79.f);
+            float glow=(.18f/(1+.00011f*d*d)+.29f/(1+.022f*limb*limb))
+                *smooth((245.f-d)/155.f)*smooth((119.f-std::abs(y))/37.f);
+            if(d<79)glow=.04f+.7f*std::pow(d/79.f,4.f)*unit(.27f-(x+y)*.0064f);
+            if(d>=79 || v>=0){
+                for(float radius:{148.f,210.f,301.f}){
+                    const float separation=std::abs(ring-radius);
+                    glow+=.36f*unit(1.35f-separation*.42f);
+                }
+            }
+            for(const auto& point:{POINT{-210,0},POINT{0,-43},POINT{301,0}}){
+                const float a=u-point.x,b=v-point.y;
+                const float s=a*a+b*b;
+                glow+=1.35f*unit((34.f-s)*.1f)+.65f*smooth(1.f-s/1849.f)/(1.f+.014f*s);
+            }
+            // Premultiplied BGRA. Empty pixels contribute nothing to the canvas.
+            const DWORD alpha=std::min(255,int(239*glow));
+            bitmap[j*w+i]=(alpha<<24)|RGB(alpha,std::min(255,int(223*glow)),std::min(255,int(126*glow)));
+        }
+        return OrbitArt{image};
+    }();
+    if(!art.image)return;
+    const auto source=CreateCompatibleDC(dc);
+    const auto previous=SelectObject(source,art.image);
+    AlphaBlend(dc,r.right-title.left-span,caption.top,span,MulDiv(span,h,w),source,0,0,w,h,
+        BLENDFUNCTION{AC_SRC_OVER,0,255,AC_SRC_ALPHA});
+    SelectObject(source,previous);
+    DeleteDC(source);
 }
 inline LRESULT CALLBACK Procedure(HWND control,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR kind){
     if(message==WM_PAINT || message==WM_PRINTCLIENT){
@@ -211,12 +267,19 @@ inline bool DrawList(const DRAWITEMSTRUCT* item){
     if(item->itemID==static_cast<UINT>(-1))return true;
     RECT rect=item->rcItem;InflateRect(&rect,-Px(control,3),-Px(control,2));
     const bool selected=(item->itemState&ODS_SELECTED)!=0;
-    if(selected)Rounded(item->hDC,rect,RGB(23,55,63),RGB(35,83,91),Px(control,7));
+    const bool quantum=GetDlgCtrlID(control)==3020;
+    const COLORREF accent=quantum?Violet:Accent;
+    if(selected){
+        Rounded(item->hDC,rect,quantum?RGB(44,37,72):RGB(23,55,63),
+            quantum?RGB(78,66,112):RGB(35,83,91),Px(control,9));
+        const int pad=Px(control,6);
+        Fill(item->hDC,{rect.left+pad,rect.top+pad,rect.left+pad+Px(control,2),rect.bottom-pad},accent);
+    }
     const auto length=SendMessageW(control,LB_GETTEXTLEN,item->itemID,0);
     if(length<0)return true;
     std::wstring text(static_cast<size_t>(length)+1,L'\0');SendMessageW(control,LB_GETTEXT,item->itemID,reinterpret_cast<LPARAM>(text.data()));text.resize(length);
-    rect.left+=Px(control,12);rect.right-=Px(control,12);
-    TextAt(item->hDC,control,text,rect,13,selected?Accent:Text,selected?FW_SEMIBOLD:FW_NORMAL,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+    rect.left+=Px(control,16);rect.right-=Px(control,12);
+    TextAt(item->hDC,control,text,rect,13,selected?accent:Text,selected?FW_SEMIBOLD:FW_NORMAL,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     if(item->itemState&ODS_FOCUS){RECT focus=item->rcItem;InflateRect(&focus,-2,-2);DrawFocusRect(item->hDC,&focus);}
     return true;
 }

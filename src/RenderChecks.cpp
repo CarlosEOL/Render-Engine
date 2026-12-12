@@ -570,8 +570,13 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                 starSystem.SetHost(source);starSystem.SetStellarCorona(enable);sceneCacheValid=false;
                 return capture(label);
             };
+            // The on-frame is also the launcher preview. Suppress the selected
+            // planet marker in both exposures so it cannot contaminate the limb.
+            const auto priorBody=starSystem.Selected();
+            starSystem.ClearSelection();
             auto off=corona(5772,false,"corona-reference");
             auto on=corona(5772,true,"corona-sun");
+            starSystem.SelectPlanet(priorBody);
             int width=0,height=0;glfwGetFramebufferSize(window,&width,&height);
             const double radius=height*.5/(std::tan(glm::radians(24.))*std::sqrt(35.));
             int samples=0,lit=0,changed=0;
@@ -754,7 +759,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
         {
             const auto initialFocus=isFocused;
             isFocused=false; // Drive motion directly, independent of the physical keyboard.
-            const auto toggle=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,0);};
+            const auto switchView=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,0);};
+            const auto toggle=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,astronaut.active?GLFW_MOD_SHIFT:0);};
             const auto advance=[&](glm::vec3 input,bool run,int frames){
                 for(int i=0;i<frames;++i)MoveAstronaut(input,run,1.f/60);
             };
@@ -772,6 +778,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             const auto at=starSystem.camera;
             capture("astronaut-walk");
             if(glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002 || at==origin)fail();
+            switchView();
+            capture("astronaut-first-person");
+            if(!astronaut.active || !astronaut.firstPerson || glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002)fail();
+            switchView();
+            if(astronaut.firstPerson || fieldOfView!=54)fail();
             advance({1,0,1},true,75);
             const auto run=astronaut.Speed();
             capture("astronaut-run");
@@ -858,11 +869,40 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
                 if(session.ChatRevision()!=2 || session.ChatHistory()!=peer.ChatHistory())fail();
+                auto command=[&](const char* text){
+                    KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                    while(*text)AppendChat(*text++);
+                    KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                    if(typingChat)fail();
+                };
+                unsigned move=0;
+                if(!peer.SubmitChat("/name Red Dune",move))fail();
+                auto networkTick=[&]{
+                    peer.Tick(guest,time,rate,play);
+                    session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                };
+                command("/name Nova");
+                for(int i=0;i<150 && session.PlayerName(1)!="Red Dune";++i)networkTick();
+                command("/players");
                 KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
                 capture("astronaut-multiplayer-chat",true);
-                if(!chatTexture || chatPanel.find("Meet at the ridge")==std::string::npos)fail();
+                if(!chatTexture || chatPanel.find("Meet at the ridge")==std::string::npos ||
+                   chatPanel.find("[1] Nova (you)   [2] Red Dune")==std::string::npos)fail();
                 KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
                 if(typingChat)fail();
+                const auto savedEye=starSystem.camera;
+                const auto savedFront=cameraFront;
+                command("/tp nobody");
+                if(starSystem.camera!=savedEye || !astronaut.active)fail();
+                for(int i=0;i<24;++i)networkTick();
+                command("/tp red dune");
+                const double moved=glm::length(starSystem.camera-savedEye)*Astronomy::metresPerAu;
+                if(!astronaut.active || starSystem.LandingBody()!=3 || moved<2 || moved>10)fail();
+                std::cout<<"Named teleport on Mars moved "<<moved<<" m\n";
+                // Return to the same slope for the boarding and launch checks.
+                starSystem.MoveOnSurface(savedEye-starSystem.camera,0,cameraFront,cameraUp);
+                cameraFront=savedFront;
                 session.Leave();
             }else fail();
             sceneCacheValid=false;
@@ -877,7 +917,21 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             std::cout<<"Spawn body "<<pilot.body<<" grounded "<<pilot.grounded<<" walking "<<cabin.walking<<"\n";
             if(!pilot.Active() || !pilot.grounded || !cabin.walking){fail();return false;}
             capture("player-ship-parked",true);
-            shipKey(GLFW_KEY_E);
+            auto releaseF=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
+            auto clickShip=[&](){
+                MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+                releaseF();
+                if(shipFocus)fail();
+            };
+            shipKey(GLFW_KEY_F);
+            capture("player-ship-hatch-controls",true);
+            if(ShipControls(false,true)!=ShipAction::Hatch)fail();
+            shipFocusStart=glfwGetTime()-1;
+            releaseF();
+            if(cabin.open || shipFocus)fail();
+            shipKey(GLFW_KEY_F);
+            releaseF();
+            if(!cabin.open || shipPowered)fail();
             for(int i=0;i<80;++i)FlyShip(1.f/60);
             if(cabin.door!=1)fail();
             nextFlightStatus=0;
@@ -893,21 +947,61 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             };
             walkTo(-3.65f);
             capture("player-ship-cabin",true);
+            switchView();
+            capture("player-ship-cabin-chase",true);
+            if(!cabin.walking || !cabin.thirdPerson || !pilot.grounded)fail();
+            switchView();
             walkTo(1.6f);
             capture("player-ship-helm",true);
+            shipKey(GLFW_KEY_F);
+            releaseF();
+            if(!cockpitView || cabin.walking || !pilot.Active() || !pilot.grounded || shipPowered)fail();
+            shipKey(GLFW_KEY_O);
+            if(pilot.assist!=ExplorerFlight::Assist::Manual)fail();
+            shipKey(GLFW_KEY_F);
+            int sw,sh;
+            glfwGetWindowSize(window,&sw,&sh);
+            const glm::vec2 bounds(sw-scenePanel.Width(),sh);
+            ExplorerInteraction panels;
+            panels.Layout(cabin,true,false,false,false,{},ExplorerInteraction::PanelFov(bounds.x/bounds.y),bounds);
+            if(panels.count!=3 || panels.targets[0].action!=ShipAction::Power){fail();return false;}
+            shipCursor=panels.targets[0].pixel;
+            capture("player-ship-console-controls",true);
+            if(ShipControls(false)!=ShipAction::Power)fail();
+            clickShip();
+            if(!shipPowered || cabin.open)fail();
+            for(int i=0;i<80;++i)FlyShip(1.f/60);
+            shipKey(GLFW_KEY_F);
+            shipCursor=panels.targets[2].pixel;
+            clickShip();
+            if(cabin.open || !shipPowered)fail();
+            shipKey(GLFW_KEY_U);
+            if(shipPowered)fail();
+            shipKey(GLFW_KEY_U);
+            shipKey(GLFW_KEY_Y);
+            if(!cabin.walking || !cabin.Inside())fail();
             shipKey(GLFW_KEY_E);
+            capture("player-ship-cockpit",true);
+            if(!cockpitView || cabin.walking || !shipPowered)fail();
+            switchView();
             shipKey(GLFW_KEY_O);
             for(int i=0;i<90;++i)FlyShip(.1f);
             if(cabin.walking || cabin.door!=0 || pilot.grounded || pilot.Speed()<50)fail();
             nextFlightStatus=0;
             capture("player-ship-ascent",true);
+            shipKey(GLFW_KEY_U);
+            if(!shipPowered)fail();
+            shipKey(GLFW_KEY_F);
+            shipKey(GLFW_KEY_ESCAPE);
+            releaseF();
+            if(shipFocus || cockpitView || cabin.walking || pilot.assist!=ExplorerFlight::Assist::Orbit)fail();
             shipKey(GLFW_KEY_C);
             if(!pilot.inertial || pilot.assist!=ExplorerFlight::Assist::Manual)fail();
             double fuel=pilot.fuel;
             CameraMotion::Look(cameraFront,cameraUp,.45f,.36f,false);
             FlyShip(.1f);
             if(pilot.fuel!=fuel || glm::dot(shipAxes[2],cameraFront)<.999f)fail();
-            shipKey(GLFW_KEY_V);
+            KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,GLFW_MOD_SHIFT);
             const auto from=pilot.position;
             FlyShip(.1f);
             if(!cabin.walking || !cabin.Inside() || glm::length(pilot.position-from)<5)fail();
@@ -930,6 +1024,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             advance({0,1,0},false,250);
             const double dive=astronaut.depth;
             capture("astronaut-dive");
+            switchView();
+            capture("astronaut-dive-pov");
+            if(!astronaut.firstPerson || !astronaut.active || std::abs(astronaut.depth-dive)>.08)fail();
+            switchView();
             advance({0,-1,0},false,310);
             if(dive<3 || astronaut.depth>.01)fail();
             std::cout<<"Astronaut triangles="<<astronaut.TriangleCount()<<" walk="<<walk<<" run="<<run<<" dive="<<dive<<"\n";
@@ -1074,6 +1172,67 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             std::cout<<"Generated giant cloud luminance upper="<<upper<<" deep="<<deep<<"\n";
             if(upper<=deep+3)fail();
         }
+        // A typed /tp can switch systems without launching a normal system
+        // flight. The host clock must survive both directions of travel.
+        if(session.Host(0,false,true)){
+            Multiplayer::Session guest;
+            if(!guest.Join("127.0.0.1",session.BoundPort()))fail();
+            Multiplayer::Pose destination{};
+            destination.mode=Multiplayer::Pose::Camera;
+            destination.position={2,4,100};
+            simulationTime=3256.25;
+            const auto clockBefore=simulationTime;
+            for(int system:{0,-2}){
+                destination.system=system;
+                double seconds=0;int rate=0;bool playing=false;
+                for(int i=0;i<160;++i){
+                    guest.Tick(destination,seconds,rate,playing);
+                    session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+                    const auto players=session.Visitors();
+                    if(!players.empty() && players[0].pose.system==system)break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                for(char c:std::string("/tp 2"))AppendChat(c);
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                const double distance=glm::length((inStarSystem?starSystem.camera:cameraPos)-destination.position)*Astronomy::metresPerAu;
+                std::cout<<"Teleport to system "<<system<<" arrived "<<distance<<" m from player\n";
+                if((inStarSystem?activeSystemTarget:0)!=system || flight.active ||
+                   simulationTime!=clockBefore || !(distance>3 && distance<5))fail();
+            }
+            session.Leave();
+        }else fail();
+        // Empty clicks must clear local and remote targets, and leave the
+        // camera alone. The host star is itself a selectable object.
+        for(bool solar:{true,false}){
+            if(solar)StartSolarSystem();else StartGargantua();
+            int w,h;glfwGetWindowSize(window,&w,&h);w-=scenePanel.Width();
+            auto& eye=solar?starSystem.camera:cameraPos;
+            eye={0,0,solar?.1:100.};
+            cameraFront={0,0,-1};cameraUp={0,1,0};
+            fieldOfView=48;visionProfile=0;
+            const auto before=eye;
+            auto clickEmpty=[&](){
+                for(double x:{.15,.85,.25,.75}){
+                    SelectAtScreen(w*x,.12*h);
+                    if(!HasSelection())break;
+                }
+                if(HasSelection() || navigationSelectionValid || pendingSystemTarget!=(solar?-2:0))fail();
+                KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_T,0,GLFW_PRESS,0);
+                if(flight.active || eye!=before || inStarSystem!=solar || followSelected ||
+                    (solar && starSystem.IsFollowing()))fail();
+            };
+            SelectAtScreen(.5*w,.5*h);
+            if(!HasSelection() || (solar?starSystem.Selected()!=-1:selectedTarget!=0))fail();
+            KeyCallback(window,GLFW_KEY_T,0,GLFW_PRESS,0);
+            clickEmpty();
+            SelectCatalogue(47);
+            clickEmpty();
+            SelectAtScreen(.5*w,.5*h);
+            if(!HasSelection() || (solar?starSystem.Selected()!=-1:selectedTarget!=0))fail();
+        }
+        std::cout<<"Checked empty clicks, follow, go-to and reselection in both systems\n";
         std::cout<<"Planet checks "<<(success?"PASSED":"FAILED")<<" with "<<captures<<" captures\n";
         return success;
     }

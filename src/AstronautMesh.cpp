@@ -109,15 +109,30 @@ struct Suit {
     // Overlapping pressure layers hide the articulation gaps. Broad changes
     // follow the limb profile while smaller folds bunch near the joints.
     void cloth(V p,V q,float bottom,float top,float fullness,float depth,
-               float phase,V color,int rows=40,int sides=28){
-        loft(rows,sides,color,Fabric,[&](int i,int,float a){
+               float phase,V color,int rows=40,int sides=28,int stripeRow=0){
+        auto surface=[&](int i,float a,float offset){
             float t=float(i)/(rows-1),b=std::sin(pi*t);
             float folds=std::sin(38*t+phase+1.4f*std::sin(a*2+phase+t*6))
                        +.43f*std::sin(67*t+std::sin(a*3+phase)*1.9f);
             float radius=glm::mix(bottom,top,t)+fullness*b;
             radius*=1.f+folds*(.052f-.032f*b)+.018f*std::sin(a*7+t*5);
-            return glm::mix(p,q,t)+radius*V(std::cos(a),0,depth*std::sin(a));
+            return glm::mix(p,q,t)+(radius+offset)*V(std::cos(a),0,depth*std::sin(a));
+        };
+        loft(rows,sides,color,Fabric,[&](int i,int,float a){
+            return surface(i,a,0);
         });
+        // Sample the same folds and triangles as the sleeve, then turn the
+        // edges of each sewn stripe down into the fabric.
+        if(stripeRow){
+            auto stripe=[&](int start,int height){
+                loft(height+3,sides,red,Fabric,[&](int i,int,float a){
+                    int row=start+std::clamp(i-1,0,height);
+                    return surface(row,a,i==0 || i==height+2?-.001f:.003f);
+                },false);
+            };
+            stripe(stripeRow,1);
+            stripe(stripeRow+3,rows/10);
+        }
     }
 
     void helmet();
@@ -132,11 +147,13 @@ void Suit::helmet(){
     const V center(0,1.755f,0);
     oval(center,{.176f,.181f,.183f},white,64,36,Metal);
 
-    // Superelliptic angular aperture, nested into the pressure bubble.
-    // The final layer rolls into the black gasket at the edge of the visor.
-    auto aperture=[&](float inner,float outer,float lift,V color,int material,int rows){
+    // The lens, retaining lip, pressure seal and outer shell share their
+    // boundary rings. Vary their depth along the profile to roll the edges.
+    auto aperture=[&](float inner,float outer,float begin,float end,float crown,
+                      V color,int material,int rows){
         loft(rows,64,color,material,[&](int i,int,float a){
-            float r=glm::mix(inner,outer,float(i)/(rows-1));
+            float t=float(i)/(rows-1),r=glm::mix(inner,outer,t);
+            float lift=glm::mix(begin,end,t)+4.f*crown*t*(1-t);
             const float x=std::cos(a),y=std::sin(a);
             r/=std::pow(x*x*x*x+y*y*y*y,.193f);
             float lon=1.09f*r*x,lat=.73f*r*y-.056f;
@@ -144,21 +161,26 @@ void Suit::helmet(){
                 V(std::sin(lon)*std::cos(lat),std::sin(lat),std::cos(lon)*std::cos(lat));
         },inner<.01f);
     };
-    aperture(.005f,1.f,.005f,{.18f,.073f,.015f},Visor,26);
-    aperture(.984f,1.012f,.006f,gold,Metal,3);
-    aperture(1.f,1.101f,.004f,seal,Matte,5);
-    aperture(1.09f,1.14f,.003f,rim,Metal,4);
-    // Arc strips follow the rear dome, visible from a chase camera.
+    aperture(.005f,.923f,.005f,.005f,0,{.24f,.102f,.019f},Visor,26);
+    aperture(.923f,.96f,.005f,.008f,.001f,gold,Metal,3);
+    aperture(.96f,1.044f,.008f,.009f,.003f,seal,Matte,5);
+    aperture(1.044f,1.086f,.009f,.013f,.002f,rim,Metal,3);
+    aperture(1.086f,1.178f,.013f,-.011f,.006f,white,Matte,6);
+    // Forward camera nestled into the brow between the work lights.
+    box({0,1.895f,.116f},{.076f,.035f,.057f},.012f,white);
+    box({0,1.895f,.145f},{.059f,.024f,.009f},.004f,graphite);
+    cylinder({0,1.895f,.148f},{0,1.895f,.153f},.012f,rim,16);
+    cylinder({0,1.895f,.152f},{0,1.895f,.155f},.009f,blue,16);
+    box({-.02f,1.895f,.15f},{.006f,.006f,.003f},.001f,warm,Lamp);
+
+    // Wrap the identification bands flush around the back of the dome.
     for(float y:{.024f,.063f}){
-        float r=std::sqrt(1-y*y/(.181f*.181f));
-        float width=y<.05f?.017f:.005f;
-        for(int k=0;k<14;++k){
-            auto stripe=[&](float i){
-                float a=(i-7)*.086f;
-                return center+V(.176f*r*std::sin(a),y,-.183f*r*std::cos(a));
-            };
-            cylinder(stripe(float(k)),stripe(float(k+1)),width,red,8,Matte);
-        }
+        float width=y<.05f?.015f:.005f;
+        loft(4,64,red,Matte,[&](int i,int,float a){
+            float h=y+(i<2?-width:width);
+            float r=std::sqrt(1-h*h/(.181f*.181f))+(i==0 || i==3?-.01f:.012f);
+            return center+V(.176f*r*std::cos(a),h,.183f*r*std::sin(a));
+        },false);
     }
     box({0,1.718f,-.182f},{.088f,.034f,.016f},.007f,graphite);
     box({0,1.718f,-.192f},{.065f,.008f,.005f},.002f,cyan,Lamp);
@@ -170,7 +192,12 @@ void Suit::helmet(){
         cylinder(pivot+X*(s*.043f),pivot+X*(s*.046f),.022f,seal,16);
         box({s*.151f,1.831f,.042f},{.052f,.054f,.126f},.014f,ivory,Metal);
         box({s*.151f,1.831f,.105f},{.046f,.047f,.021f},.009f,graphite);
-        cylinder({s*.151f,1.831f,.115f},{s*.151f,1.831f,.120f},.016f,white,20,Lamp);
+        V lens(s*.151f,1.831f,.115f);
+        cylinder(lens,lens+.008f*Z,.020f,rim,20);
+        cylinder(lens+.007f*Z,lens+.01f*Z,.016f,seal,20);
+        cylinder(lens+.009f*Z,lens+.012f*Z,.012f,white,20,Lamp);
+        for(int i=0;i<3;++i)
+            box({s*.177f,1.831f,.018f+i*.019f},{.004f,.031f,.009f},.002f,graphite);
         for(int k=0;k<4;++k){
             float a=.5f*pi*k+.785f;
             V bolt=pivot+V(.039f*s,.042f*std::sin(a),.042f*std::cos(a));
@@ -264,29 +291,49 @@ void Suit::torso(){
     cylinder({0,1.576f,0},{0,1.59f,0},.159f,red,48);
     cylinder({0,1.588f,0},{0,1.626f,0},.135f,seal,48);
     cylinder({0,1.603f,0},{0,1.613f,0},.143f,rim,48);
-    box({0,1.013f,0},{.475f,.076f,.33f},.032f,graphite,Fabric);
-    box({0,1.013f,.171f},{.117f,.078f,.034f},.009f,rim,Metal);
-    box({0,1.013f,.19f},{.087f,.048f,.011f},.005f,seal);
-    box({0,1.013f,.197f},{.055f,.025f,.007f},.003f,red);
-    box({0,1.36f,.159f},{.30f,.195f,.095f},.023f,graphite);
-    box({0,1.36f,.183f},{.282f,.185f,.068f},.019f,white);
-    box({0,1.385f,.218f},{.215f,.075f,.016f},.006f,seal);
-    box({0,1.385f,.227f},{.192f,.048f,.006f},.002f,blue,Metal);
-    for(int i=0;i<11;++i){
-        float h=.016f+.008f*std::sin(1.45f*i);
-        box({(i-5)*.015f,1.37f+h*.5f,.232f},{.008f,h,.005f},.002f,cyan,Lamp);
+    loft(4,40,graphite,Fabric,[](int i,int,float a){
+        bool edge=i==0 || i==3;
+        float y=(i<2?-1.f:1.f)*(edge?.038f:.033f);
+        float inset=edge?.034f:0.f;
+        return V((.258f-inset)*std::cos(a),1.013f+y,(.194f-inset)*std::sin(a));
+    },false);
+    box({0,1.013f,.192f},{.117f,.078f,.034f},.009f,rim,Metal);
+    box({0,1.013f,.21f},{.087f,.048f,.011f},.005f,seal);
+    box({0,1.013f,.217f},{.055f,.025f,.007f},.003f,red);
+
+    // A recessed telemetry display with a separate bank of status lights.
+    box({0,1.36f,.159f},{.304f,.202f,.095f},.023f,graphite);
+    box({0,1.36f,.183f},{.282f,.182f,.068f},.019f,white);
+    box({0,1.391f,.217f},{.234f,.079f,.018f},.007f,seal);
+    box({-.026f,1.391f,.227f},{.157f,.058f,.006f},.002f,blue,Metal);
+    for(int i=0;i<9;++i){
+        float h=.021f+.013f*std::sin(1.45f*i);
+        box({-.026f+(i-4)*.015f,1.371f+h*.5f,.232f},{.008f,h,.005f},.002f,cyan,Lamp);
     }
-    for(int k=-2;k<=2;++k)
-        cylinder({k*.04f,1.307f,.213f},{k*.04f,1.307f,.234f},.012f,k==2?red:grey,16);
+    for(int i=0;i<3;++i)
+        box({.084f,1.408f-i*.017f,.227f},{.038f,.009f,.005f},.002f,i==2?warm:cyan,Lamp);
+    // Guarded rotary controls, with a visible index on each dial.
+    box({0,1.309f,.218f},{.23f,.055f,.015f},.006f,graphite);
+    for(int k=-2;k<=2;++k){
+        V dial(k*.044f,1.309f,.225f);
+        cylinder(dial,dial+.007f*Z,.018f,seal,16);
+        cylinder(dial+.006f*Z,dial+.017f*Z,.014f,k==2?red:grey,12);
+        box(dial+V(0,.006f,.017f),{.004f,.011f,.003f},.001f,white);
+    }
     for(float s:{-1.f,1.f}){
+        box({s*.122f,1.309f,.228f},{.014f,.062f,.038f},.006f,rim,Metal);
         // Clavicle straps and hose couplers.
         box({s*.173f,1.394f,.132f},{.049f,.223f,.07f},.014f,grey,Fabric);
         box({s*.173f,1.448f,.168f},{.054f,.068f,.019f},.005f,rim,Metal);
         box({s*.173f,1.448f,.180f},{.037f,.036f,.008f},.004f,seal);
+        box({s*.173f,1.448f,.185f},{.029f,.013f,.008f},.003f,red);
+        box({s*.173f,1.33f,.168f},{.052f,.025f,.013f},.004f,graphite);
         V port(.143f*s,1.112f,.108f);
         cylinder(port,port+.062f*Z,.049f,graphite,24);
         cylinder(port+.055f*Z,port+.068f*Z,.039f,s>0?red:blue,24);
-        cylinder(port+.062f*Z,port+.079f*Z,.026f,rim,16);
+        cylinder(port+.062f*Z,port+.079f*Z,.028f,rim,8);
+        cylinder(port+.078f*Z,port+.083f*Z,.019f,seal,16);
+        cylinder(port+.082f*Z,port+.085f*Z,.013f,grey,12);
         box({s*.11f,1.012f,.161f},{.067f,.092f,.043f},.01f,ivory);
         box({s*.11f,1.012f,.186f},{.018f,.080f,.013f},.004f,grey);
     }
@@ -296,11 +343,8 @@ void Suit::arm(float s){
     joint=s>0?ArmX:ArmNegX;
     V shoulder(.29f*s,1.48f,0),elbow(.34f*s,1.16f,0),wrist(.355f*s,.932f,.016f);
     oval(shoulder,{.115f,.113f,.12f},white,32,18);
-    cloth(elbow-.016f*Y,shoulder,.073f,.101f,.006f,1.06f,s,white);
+    cloth(elbow-.016f*Y,shoulder,.073f,.101f,.006f,1.06f,s,white,40,28,22);
     V axis=glm::normalize(shoulder-elbow);
-    V band=glm::mix(elbow,shoulder,.70f);
-    cylinder(band-.027f*axis,band+.027f*axis,.11f,red,32,Fabric);
-    cylinder(band-.049f*axis,band-.041f*axis,.106f,red,32,Fabric);
     V badge=shoulder+X*(s*.10f);
     cylinder(badge,badge+.018f*s*X,.056f,grey,32,Fabric);
     cylinder(badge+.017f*s*X,badge+.020f*s*X,.049f,blue,32,Fabric);
@@ -361,9 +405,7 @@ void Suit::leg(float s){
     joint=s>0?ThighX:ThighNegX;
     V hip(.145f*s,.91f,0),knee(.145f*s,.49f,0),ankle(.145f*s,.13f,0);
     oval(hip,{.115f,.120f,.13f},ivory,30,18);
-    cloth(knee,hip,.097f,.112f,.011f,1.12f,2*s,white,50,36);
-    cylinder(hip-.094f*Y,hip-.065f*Y,.131f,red,36,Fabric);
-    cylinder(hip-.118f*Y,hip-.109f*Y,.13f,red,36,Fabric);
+    cloth(knee,hip,.097f,.112f,.011f,1.12f,2*s,white,50,36,32);
     V cargo=hip+V(.111f*s,-.206f,.014f);
     box(cargo,{.075f,.176f,.163f},.024f,ivory,Fabric);
     box(cargo+V(.033f*s,.049f,0),{.031f,.069f,.167f},.011f,white,Fabric);
@@ -401,17 +443,37 @@ void Suit::leg(float s){
     V base(ankle.x,0,.05f);
     box(base+.033f*Y,{.201f,.047f,.346f},.02f,seal);
     box(base+.062f*Y,{.198f,.036f,.342f},.015f,grey);
-    box(base+.097f*Y,{.188f,.08f,.326f},.031f,ivory);
+    // A rounded, tapering toe box and a wraparound rubber bumper. Profile
+    // entries give half-width, height and forward reach from the ankle.
+    auto upper=[&](const std::array<V,5>& profile,float heel,V color){
+        loft(5,28,color,Matte,[&](int i,int,float a){
+            V p=profile[i];
+            float x=std::cos(a),z=std::sin(a);
+            float r=1.f/std::sqrt(std::sqrt(x*x*x*x+z*z*z*z));
+            return V(ankle.x+r*p.x*x,p.y,r*(z>0?p.z:heel)*z);
+        });
+    };
+    upper({V(.093f,.068f,.211f),V(.094f,.105f,.208f),V(.089f,.132f,.195f),
+           V(.077f,.151f,.175f),V(.058f,.163f,.139f)},.106f,ivory);
+    upper({V(.096f,.066f,.216f),V(.099f,.078f,.226f),V(.098f,.096f,.225f),
+           V(.094f,.114f,.214f),V(.083f,.118f,.192f)},.017f,graphite);
     oval(ankle+V(0,-.006f,.036f),{.095f,.084f,.142f},ivory,28,16,Matte);
     box(ankle+V(0,-.022f,-.085f),{.164f,.095f,.074f},.027f,graphite);
     box(ankle+V(0,-.023f,-.121f),{.106f,.027f,.009f},.004f,grey);
-    box(base+V(0,.084f,.135f),{.191f,.081f,.083f},.031f,graphite);
+    // Webbing arches from clasp to clasp over the instep.
+    loft(17,8,grey,Fabric,[&](int i,int,float a){
+        float t=pi*(i/16.f-.5f),r=.006f*std::cos(a);
+        return V(ankle.x+(.095f+r)*std::sin(t),.125f+(.076f+r)*std::cos(t),
+                 .105f-.021f*std::sin(a));
+    });
+    box(ankle+V(0,.072f,.105f),{.061f,.02f,.049f},.008f,graphite);
+    box(ankle+V(0,.082f,.105f),{.033f,.006f,.025f},.002f,rim,Metal);
     for(int k=0;k<8;++k){
         V tread=base+V(0,.011f,-.145f+.041f*k);
         box(tread,{k==0 || k==7?.162f:.192f,.022f,.024f},.006f,graphite);
     }
     for(float d:{-1.f,1.f}){
-        V clasp=ankle+V(d*.091f,-.005f,.051f);
+        V clasp=ankle+V(d*.091f,-.005f,.087f);
         box(clasp,{.021f,.046f,.073f},.008f,grey,Metal);
         cylinder(clasp,clasp+X*(.015f*d),.013f,rim,12);
     }

@@ -204,6 +204,13 @@ class StarSystem
     {
         return selected;
     }
+    // -1 is a real target (the host star). An empty click must not select it.
+    static constexpr int NoSelection=-2;
+    bool HasSelection() const { return selected!=NoSelection; }
+    void ClearSelection(){
+        selected=NoSelection;
+        following=followingRotation=false;
+    }
     void SelectPlanet(int planet)
     {
         selected = planet >= 0 && planet < static_cast<int>(planets.size()) ? planet : -1;

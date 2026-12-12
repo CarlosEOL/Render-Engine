@@ -233,6 +233,14 @@ void ScenePanel::SetPlayback(bool playing,const std::string& clock){
 #endif
 }
 
+void ScenePanel::ClearSelection()
+{
+#ifdef _WIN32
+    if(parent)for(int id:{2101,2103})
+        SendDlgItemMessageW(static_cast<HWND>(parent),id,LB_SETCURSEL,WPARAM(-1),0);
+#endif
+}
+
 int ScenePanel::SelectedStar() const
 {
 #ifdef _WIN32

@@ -116,21 +116,31 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
     upAxis=up;
     float elevation=float((anchorRadiusAu-datumAu)*Astronomy::metresPerAu+descent-Astronomy::observerLengthMetres*.5);
     float targetHeight=glm::mix(cameraHeight-elevation+.11f,.055f-float(depth),swim);
-    // Keep the view above solid ground and clear of the surface during a dive.
-    const auto horizontal=Tangent(front,up);
-    float rise=glm::clamp(-glm::dot(front,up)*range,-.95f*range,.95f*range);
-    if(swim>.9f){
-        float surfaceView=std::max(rise,1.10f);
-        float submerged=std::min(rise,float(-.45-targetHeight));
-        rise=glm::mix(surfaceView,submerged,glm::smoothstep(.45f,1.2f,float(depth)));
-    }
-    rise=std::max(rise,.32f-float(water)-targetHeight);
-    const glm::vec3 offset=up*rise-horizontal*std::sqrt(std::max(.02f,range*range-rise*rise));
-    front=-glm::normalize(offset);
     float bob=glm::mix(physics.Height()-cameraHeight-.11f,.045f*std::sin(phase),swim);
-    root=glm::translate(glm::mat4(1),-offset+up*bob)*glm::mat4(frame*basis);
     float divePitch=glm::smoothstep(.1f,1.2f,float(depth))*.29f+.24f*vertical;
     pose=physics.Bones(swim,phase,effort,divePitch);
+    const auto axes=glm::mat4(frame*basis);
+    glm::vec3 offset;
+    if(firstPerson){
+        // Use the rig's eye point even when the torso pitches into a swim.
+        // Retain the player's aim instead of inheriting the head's roll.
+        offset=up*bob+glm::vec3(axes*pose[AstronautMesh::Head]*glm::vec4(0,1.75f,.1f,1));
+    }else{
+        // Ease the boom back during a sprint. Keep it clear of the surface
+        // and seabed without changing where the player is standing.
+        const float boom=range*(1.f+.14f*sprint*(1.f-swim));
+        const auto horizontal=Tangent(front,up);
+        float rise=glm::clamp(-glm::dot(front,up)*boom,-.95f*boom,.95f*boom);
+        if(swim>.9f){
+            float surfaceView=std::max(rise,1.10f);
+            float submerged=std::min(rise,float(-.45-targetHeight));
+            rise=glm::mix(surfaceView,submerged,glm::smoothstep(.45f,1.2f,float(depth)));
+        }
+        rise=std::max(rise,.32f-float(water)-targetHeight);
+        offset=up*rise-horizontal*std::sqrt(std::max(.02f,boom*boom-rise*rise));
+        front=-glm::normalize(offset);
+    }
+    root=glm::translate(glm::mat4(1),-offset+up*bob)*axes;
     return glm::dvec3(offset)+glm::dvec3(up)*(targetHeight+descent-Astronomy::observerLengthMetres*.5);
 }
 
@@ -193,8 +203,17 @@ void main(){
     c+=vec3(.48,.65,.86)*rim*(.046+.16*sun);
     if(finish>.5 && finish<1.5){
         vec3 ray=reflect(-v,n);
-        float horizon=smoothstep(-.09,.08,dot(ray,radial));
-        c=tint*(.05+sun*(.21+.56*horizon))+vec3(1,.84,.53)*(rim*.42+sun*pow(gloss,180.)*3.);
+        // A directional sky/ground approximation for the curved visor.
+        // The horizon and the tight solar reflection follow the viewer.
+        float elevation=clamp(dot(ray,radial),-1.,1.);
+        float haze=exp(-abs(elevation)*6.);
+        vec3 ground=vec3(.12,.095,.077)+vec3(.23,.19,.13)*haze;
+        vec3 skyLight=mix(vec3(1.35,1.24,1.12),vec3(.23,.42,.78),sqrt(max(0.,elevation)));
+        vec3 environment=mix(ground,skyLight,smoothstep(-.034,.04,elevation));
+        vec3 coating=mix(tint*1.65,vec3(.94,.95,1.),rim);
+        c=coating*(vec3(.024,.029,.04)+sun*environment);
+        c+=sun*vec3(1.,.85,.59)*(.32*pow(gloss,14.)+3.*pow(gloss,180.));
+        c+=vec3(.15,.18,.23)*rim*(.08+sun);
     }else if(finish>5.5){
         float strip=exp(-3.*abs(restPosition.y-1.21))+.46*exp(-4.*abs(restPosition.y+.94));
         float bay=pow(.5+.5*cos((restPosition.z+4.13)*4.833),2.);
@@ -296,7 +315,10 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(pose));
         glDrawArrays(GL_TRIANGLES,starts[j],starts[j+1]-starts[j]);
     };
-    if(active)for(int j=0;j<AstronautMesh::JointCount;++j)draw(j,root*pose[j]);
+    if(active)for(int j=0;j<AstronautMesh::JointCount;++j){
+        if(firstPerson && j==AstronautMesh::Head)continue;
+        draw(j,root*pose[j]);
+    }
     for(const auto& guest:visitors){
         glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(guest.transform[1]));
         for(int j=0;j<AstronautMesh::JointCount;++j)draw(j,guest.transform*guest.joints[j]);

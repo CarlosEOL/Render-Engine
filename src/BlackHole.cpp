@@ -1270,7 +1270,7 @@ int BlackHole::PickCatalogueStar(const glm::dvec3& origin,const glm::vec3& direc
     return selected;
 }
 
-int BlackHole::PickTarget(const glm::dvec3& origin, const glm::vec3& direction, double seconds) const {
+int BlackHole::PickTarget(const glm::dvec3& origin, const glm::vec3& direction, double seconds, double angularTolerance) const {
     int selected = -1;
     float bestScore = 1.0f;
     for (int id = 0; id <= 12; ++id) {
@@ -1282,14 +1282,14 @@ int BlackHole::PickTarget(const glm::dvec3& origin, const glm::vec3& direction, 
         if (along <= 0.0 || distance < 1e-14)
             continue;
         const float separation = static_cast<float>(glm::length(offset - along * glm::dvec3(direction)) / distance);
-        const float tolerance = glm::max(0.012f, static_cast<float>(target.radius / distance));
+        const float tolerance = static_cast<float>(std::max(angularTolerance,double(target.radius)/distance));
         const float score = separation / tolerance;
         if (score < bestScore) {
             bestScore = score;
             selected = id;
         }
     }
-    return selected>=0?selected:PickCatalogueStar(origin,direction,.012);
+    return selected>=0?selected:PickCatalogueStar(origin,direction,angularTolerance);
 }
 
 void BlackHole::RenderCatalogueSelection(const glm::mat4& vp,const glm::dvec3& camera,int selected,double seconds) const {

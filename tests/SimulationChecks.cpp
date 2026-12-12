@@ -1,6 +1,7 @@
 #include "Astronomy.h"
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
+#include "ExplorerInteraction.h"
 #include "CameraMotion.h"
 #include "QuantumStates.h"
 #include "StarSystem.h"
@@ -44,6 +45,18 @@ void Require(bool result, const char *message)
 void CheckExplorerFlight(){
     ExplorerCabin cabin;
     cabin.walking=true;
+    using Action=ExplorerInteraction::Action;
+    ExplorerInteraction controls;
+    const glm::vec2 screen(1600,900);
+    auto target=[&](glm::vec3 look){
+        controls.Layout(cabin,true,false,false,false,look,68,screen);
+        return controls.Quick(screen);
+    };
+    Require(target({0,0,1})==Action::Hatch && controls.count==2,"Hatch keypads");
+    Require(target({0,0,-1})==Action::None,"Cannot interact behind you");
+    cabin.feet.y=-18;
+    Require(target({0,0,1})==Action::None,"Cannot open from a distance");
+    cabin.feet.y=-14;
     auto march=[&](float goal,float direction){
         for(int i=0;i<1000 && (goal-cabin.feet.y)*direction>0;++i){
             auto before=cabin.Eye();
@@ -56,8 +69,20 @@ void CheckExplorerFlight(){
     cabin.Animate(2);
     march(-7,1);
     Require(cabin.OnRamp() && !cabin.ToggleDoor(true),"Ramp interlock");
+    Require(target({0,0,1})==Action::None,"Can't close the ramp underfoot");
     march(1.8f,1);
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
+    Require(target({0,0,1})==Action::Sit,"Pilot station");
+    cabin.walking=false;
+    for(float width:{540.f,1280.f,2560.f}){
+        controls.Layout(cabin,true,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
+        Require(controls.count==3 && controls.targets[0].action==Action::Power &&
+            controls.targets[1].action==Action::Leave && !controls.targets[2].enabled,"Powered hatch interlock");
+        controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
+        Require(controls.count==3 && controls.targets[0].action==Action::Mode &&
+            controls.targets[2].action==Action::Land,"Flight controls");
+    }
+    cabin.walking=true;
     march(-3.65f,-1);
     Require(cabin.ToggleDoor(true),"Hatch closes inside");
     cabin.Animate(2);

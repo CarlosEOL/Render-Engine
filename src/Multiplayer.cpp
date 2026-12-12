@@ -29,6 +29,7 @@ namespace {
 using Clock=std::chrono::steady_clock;
 using Token=std::uint64_t;
 constexpr double Rates[]={1,60,3600,86400,2592000,31557600};
+constexpr double PoseInterval=.05,AnimalInterval=.1;
 double Now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
 Token RandomToken(){std::random_device rd;return (Token(rd())<<32)|rd()|1;}
 template<class T> bool Number(std::string_view s,T& n){
@@ -222,9 +223,9 @@ struct Session::State {
         for(const auto& sample:wildlife.samples)if(sample.wanted)world.Subscribe(0,sample.site,now);
         world.Advance(seconds,now);
         ++animalSequence;
-        world.Publish(0,now,[&](const auto& snap,double at){wildlife.Receive(snap,animalSequence,at);});
+        if(!dedicated)world.Publish(0,now,[&](const auto& snap,double at){wildlife.Receive(snap,animalSequence,at);});
         if(now<nextAnimals)return;
-        nextAnimals=now+.1;
+        nextAnimals=now+AnimalInterval;
         for(unsigned slot=1;slot<MaxPlayers;++slot){
             const auto& dst=peers[slot];
             if(!dst.seq || now-dst.last>.6)continue;
@@ -234,6 +235,18 @@ struct Session::State {
                 packet.seconds=at;packet.Set(snap);Send(dst.address,packet);
             });
         }
+    }
+    void Wait(){
+        // With no players, only the expiry of stale wildlife needs servicing.
+        // As soon as anyone joins, keep the original snapshot cadence even
+        // when their network is silent. Socket traffic can wake us earlier.
+        const double now=Now();
+        double deadline=now+4.;
+        for(const auto& peer:peers){
+            if(peer.seq){deadline=std::min({deadline,lastSend+PoseInterval,nextAnimals});break;}
+            if(peer.ticket)deadline=std::min(deadline,peer.last+2.);
+        }
+        if(deadline>now)chat.WaitForHost(socket,int(std::ceil((deadline-now)*1000.)));
     }
     void Poll(double now){
         // Bound receive work even when a peer floods or sends malformed data.
@@ -458,12 +471,12 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
             s.wildlife.changed=true;
         }
     }
-    s.SyncWildlife(seconds,now);
     if(!s.steam){
         if(s.host)s.chat.HostTick(now,s.peers);
         else s.chat.ClientTick(now,s.server.ip,s.clockSeq?s.ticket:0,s.self);
     }
-    if(now-s.lastSend<(!s.host && !s.ticket?.5:.05))return;
+    s.SyncWildlife(seconds,now);
+    if(now-s.lastSend<(!s.host && !s.ticket?.5:PoseInterval))return;
     s.lastSend=now;
     Message m{};m.seq=++s.sequence;
     if(!s.host){
@@ -494,7 +507,7 @@ std::vector<Visitor> Session::Visitors()const{
         const auto& p=s.peers[i];
         if(!p.seq || p.pose.mode==Pose::Hidden || now-p.last>.6)continue;
         Pose sample=p.pose;
-        double t=std::clamp((now-p.last)/.05,0.,1.);
+        double t=std::clamp((now-p.last)/PoseInterval,0.,1.);
         sample.position=glm::mix(p.previous.position,p.pose.position,t);
         sample.axes=glm::mat3_cast(glm::slerp(glm::quat_cast(p.previous.axes),glm::quat_cast(p.pose.axes),float(t)));
         if(sample.mode==Pose::Ship){
@@ -508,6 +521,9 @@ std::vector<Visitor> Session::Visitors()const{
     }
     return result;
 }
+void Session::WaitForActivity(){
+    if(state && state->host && state->dedicated)state->Wait();
+}
 int Session::Server(int argc,char** argv){
     Session server;unsigned short port;
     if(!Port(argc,argv,port) || !server.Host(port,true)){
@@ -518,7 +534,7 @@ int Session::Server(int argc,char** argv){
     for(;;){
         double time=Now()-start;
         server.Tick({},time,rate,playing);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        server.WaitForActivity();
     }
 }
 int Session::Check(){
@@ -575,8 +591,10 @@ int Session::Check(){
         for(const auto& bad:{"/unknown","/tp","/tp 0","/tp 2 3","/tp 4294967297","/tp absent"})
             if(!b.SubmitChat(bad,move) || move)return 29;
         if(!a.SubmitChat("//tp 3",move) || move)return 30;
-        for(int i=0;i<100 && b.ChatHistory().back()!=name+"   /tp 3";++i)tick();
-        if(b.ChatHistory().back()!=name+"   /tp 3" || a.ChatRevision()!=before+1)return 31;
+        // Client sockets can receive the same broadcast on different ticks.
+        const auto escaped=name+"   /tp 3";
+        for(int i=0;i<100 && (b.ChatHistory().back()!=escaped || a.ChatHistory().back()!=escaped);++i)tick();
+        if(b.ChatHistory().back()!=escaped || a.ChatHistory().back()!=escaped || a.ChatRevision()!=before+1)return 31;
         std::cout<<"UTF-8 names, duplicate rejection, private commands and target lookup passed\n";
 
         Wildlife::Site reef{{pa.system,pb.body,1,{1,0,3}},5,21,1};
