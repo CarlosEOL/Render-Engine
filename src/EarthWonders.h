@@ -1,5 +1,6 @@
 #pragma once
 #include "SurfaceCollision.h"
+#include "CoastalRelief.h"
 
 #include <algorithm>
 #include <array>
@@ -76,14 +77,29 @@ inline const std::array<Site,5> wallViews{{
         42.554725,114.450017,{28,27,72},{0,0,0},125}
 }};
 
+inline const auto coastViews=[]{
+    std::array<Site,CoastalRelief::sites.size()> views{};
+    for(unsigned i=0;i<views.size();++i){
+        const auto& c=CoastalRelief::sites[i];
+        const double h=c.height;
+        const glm::dvec3 eye=c.westFacing?glm::dvec3(-146,83,108):glm::dvec3(1.64*h,1.39*h,1.67*h);
+        views[i]={c.key,c.name,c.aliases,"Earth coast / procedural terrain",c.latitude,c.longitude,
+                  eye,{0,.52*h,0},h*2};
+    }
+    return views;
+}();
+inline constexpr unsigned firstCoast=static_cast<unsigned>(sites.size()+wallViews.size()+std::size(landmarks));
+inline bool IsLandmark(unsigned index){return index>=sites.size()+wallViews.size() && index<firstCoast;}
+
 inline const Site& Destination(unsigned index) {
+    if(index>=firstCoast)return coastViews.at(index-firstCoast);
     if(index<sites.size())return sites.at(index);
     index-=static_cast<unsigned>(sites.size());
     if(index<wallViews.size())return wallViews.at(index);
     return landmarks[index-wallViews.size()].site;
 }
 
-inline constexpr unsigned destinationCount=static_cast<unsigned>(sites.size()+wallViews.size()+std::size(landmarks));
+inline constexpr unsigned destinationCount=firstCoast+static_cast<unsigned>(coastViews.size());
 
 class Renderer {
 public:

@@ -29,7 +29,7 @@ namespace PlanetTerrain {
     float SurfaceElevation(const glm::vec3& direction, unsigned int seed, float phase,
         float seaLevel, float relief, float waves, bool oceanOnly=false,const PlanetWeather::State* weather=nullptr,
         bool earth=false,float arcticWinter=0,bool layeredTerrain=false);
-    std::vector<glm::vec2> SurfaceLodVertices(double radiusMetres);
+    std::vector<glm::vec2> SurfaceLodVertices(double radiusMetres,bool cliffDetail=false);
     void ConfigureSurfacePatch(unsigned int program,const glm::dvec3& anchor,
         const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth=false);
     float SurfaceRadius(const glm::vec3& direction, unsigned int seed, float wavePhase,

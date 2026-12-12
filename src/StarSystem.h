@@ -247,7 +247,7 @@ class StarSystem
     };
     Immersion WaterAtCamera(double seconds) const;
     void UpdateLandingRadius(double seconds,double descentMetres=0);
-    void UpdatePatch(const glm::dvec3 &direction,double radiusMetres);
+    void UpdatePatch(const glm::dvec3 &direction,double radiusMetres,bool cliffDetail);
     void BindEarthMaps() const;
     Star star;
     unsigned hostRevision=0;
@@ -315,6 +315,7 @@ class StarSystem
     int sphereCount = 0, patchCount = 0;
     glm::dvec3 patchDirection = glm::dvec3(0);
     double patchRadiusMetres = 0;
+    bool patchCliffDetail = false;
     Atmosphere atmosphere;
     EarthWonders::Renderer earthWonders;
     NewYorkCity::Renderer newYork;

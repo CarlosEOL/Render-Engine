@@ -4,6 +4,7 @@
 #include "CameraMotion.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
+#include "CoastalRelief.h"
 #include "AssetManager.h"
 #include "UniverseCatalog.h"
 #include "glad/glad.h"
@@ -1028,12 +1029,49 @@ float marsHeightMetres(vec3 n){
     return lunarMapped?sampleValue*.5-10000.:sampleValue-32768.;
 }
 )";
+    // The displaced crest and its whitewater share the same signed distance
+    // (positive inland), wavelength and phase, even on oblique coasts.
+    const std::string surfWaves=R"(
+uniform vec3 surfPhase;
+uniform bool earthShoreDetail;
+uniform vec4 cliffShape,cliffBasis;
+// Same local section as CoastalRelief::Sample, with the anchor projected
+// in double precision before sending metre offsets to the GPU.
+vec2 coastalProfile(vec2 tangent,inout vec4 map,inout float sampled){
+    if(!patchDrawing || cliffShape.z==0.0)return vec2(0);
+    vec2 p=cliffShape.xy+cliffBasis.xy*tangent.x+cliffBasis.zw*tangent.y;
+    float x=p.x;
+    float d=p.y+32.0*sin(.012*x)+11.0*sin(.034*x)+3.0*sin(.119*x);
+    float weight=(1.0-smoothstep(1400.0,2650.0,abs(x)))*(1.0-smoothstep(550.0,1450.0,d))
+        *(1.0-smoothstep(cliffShape.z<50.0?9800.0:600.0,cliffShape.z<50.0?14000.0:1750.0,-d));
+    if(weight<=0.0)return vec2(0);
+    float crown=cliffShape.z*(1.0+.19*sin(.009*x)+.08*sin(.027*x)+.11*sin(.015*d));
+    float cut=2.5*sin(.104*x+.18*d)+1.4*sin(.25*x-.34*d);
+    float reef=6.0+5.0*sin(.057*x)+2.0*sin(.217*x+.17*d)
+        -abs(d+23.0+6.0*sin(.032*x))-8.0*abs(sin(.111*x+.013*d));
+    float shore=max(d,reef);
+    float level=max(crown*smoothstep(0.0,cliffShape.w+cut,d),1.35*reef)-clamp(-shore*.43,0.0,70.0);
+    float sea=clamp(.5-shore/(shore<0.0?175.0:20.0),0.0,1.0);
+    sampled=mix(sampled,level,weight);
+    map.ba=mix(map.ba,vec2(sea,0),weight);
+    return vec2(shore,weight);
+}
+float surfAngle(float inland,float wind,vec3 metres){
+    vec3 p=metres*(6.2831853/4096.0);
+    float bend=.51*sin(dot(p,vec3(69,-43,81))+surfPhase.z)
+              +.24*sin(dot(p,vec3(-152,173,55))-surfPhase.y);
+    return 6.2831853*inland/mix(9.0,16.0,wind)-surfPhase.x+bend;
+}
+float surfEnvelope(float inland){
+    return smoothstep(0.0,3.0,-inland)*(1.0-smoothstep(15.0,38.0,-inland));
+}
+)";
     const std::string vertex = std::string("#version 330 core\n#define RENDER_EARTH_CITY\n"
 #ifdef RENDER_ENGINE_DX12
         "#define WRITE_RAY_LIQUID_MASK\n"
 #endif
     ) + "#define ORBIT_PARENTS_PER_DRAW " + std::to_string(orbitParentsPerDraw) + "\n" +
-        PlanetTerrain::ShaderFunctions() + marsMaps + R"(
+        PlanetTerrain::ShaderFunctions() + marsMaps + surfWaves + R"(
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 orbitPositionLow;
 layout(location=2) in float orbitParentSlot;
@@ -1041,7 +1079,6 @@ uniform mat4 model;
 uniform mat4 viewProjection;
 uniform int bodyKind;
 uniform float phase;
-uniform vec3 surfPhase;
 uniform float bodyRadiusKm;
 uniform bool seabedRendering;
 uniform bool guideOverlay;
@@ -1055,6 +1092,7 @@ out vec3 relativePosition;
 out vec3 patchDeltaMetres;
 out vec2 patchTangentMetres;
 out vec3 patchSurfaceNormal;
+out vec3 patchCoast;
 #ifdef WRITE_RAY_LIQUID_MASK
 uniform bool rayCaptureLiquid;
 out float rayLiquid;
@@ -1067,13 +1105,14 @@ float mappedPatchLevel(vec2 tangent,vec3 radial,out vec4 geography){
     vec4 city=cityRelief(radial,offset,useLocalCoordinates);
     sampled=cityElevation(sampled,city);
     geography=cityWaterMask(geography,city);
+    coastalProfile(tangent,geography,sampled);
     float level=terrainRelief*mappedLandHeight(geography,sampled);
     return seabedRendering?level-mappedWaterDepth(geography,sampled)/patchRadiusMetres:level;
 }
-vec3 mappedPatchPoint(vec2 tangent){
+vec4 mappedPatchPoint(vec2 tangent){
     vec4 geography;
     float elevation=mappedPatchLevel(tangent,surfacePatchDirection(tangent),geography);
-    return surfacePatchDelta(tangent,elevation);
+    return vec4(surfacePatchDelta(tangent,elevation),geography.b);
 }
 vec4 guideProjection(vec4 clip){
     if(guideOverlay && clip.w>0.0){
@@ -1091,6 +1130,7 @@ void main() {
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
     patchSurfaceNormal=vec3(0);
+    patchCoast=vec3(0);
     if(bodyKind==1 && patchDrawing){
         patchTangentMetres=position.xy;
         localPosition=surfacePatchDirection(position.xy);
@@ -1103,23 +1143,25 @@ void main() {
             // Sample a fixed physical neighborhood so the terrain's slope
             // is independent of screen pixels. Open water uses wave normals.
             if(seabedRendering || water<.98){
-                float spacing=clamp(length(position.xy)*.006,8.0,128.0);
+                float spacing=clamp(length(position.xy)*.006,cliffShape.z>0.0?2.0:8.0,128.0);
                 vec2 dx=vec2(spacing,0),dy=vec2(0,spacing);
-                vec3 east=mappedPatchPoint(position.xy+dx)-mappedPatchPoint(position.xy-dx);
-                vec3 north=mappedPatchPoint(position.xy+dy)-mappedPatchPoint(position.xy-dy);
-                patchSurfaceNormal=normalize(cross(east,north));
+                vec4 east=mappedPatchPoint(position.xy+dx)-mappedPatchPoint(position.xy-dx);
+                vec4 north=mappedPatchPoint(position.xy+dy)-mappedPatchPoint(position.xy-dy);
+                patchSurfaceNormal=normalize(cross(east.xyz,north.xyz));
+                patchCoast.xy=vec2(east.w,north.w)/(2.0*spacing);
             }
+            patchCoast.z=.5-geography.b;
 #ifdef WRITE_RAY_LIQUID_MASK
             rayLiquid=water;
 #endif
             if(!seabedRendering)
                 elevation+=water*smoothstep(.5,.96,water)*waterWaveHeight*oceanWave(localPosition,phase);
-            if(!seabedRendering && geography.a<.08 && geography.b>.5 && geography.b<.512){
-                float distance=(.5-geography.b)*6.2831853*patchRadiusMetres/float(textureSize(earthReliefMap,0).x);
+            if(earthShoreDetail && !seabedRendering && geography.a<.08 && geography.b>.5 && geography.b<.61){
+                float distance=patchCoast.z/max(length(patchCoast.xy),1e-6);
                 float wind=smoothstep(0.0,20.0,weatherParameters.x);
-                float crest=6.2831853*distance/mix(8.0,16.0,wind)-surfPhase.x;
-                float heightMetres=mix(.065,.22,wind)*smoothstep(.38,.97,sin(crest))
-                    *smoothstep(0.0,3.0,-distance)*(1.0-smoothstep(18.0,40.0,-distance));
+                float crest=surfAngle(distance,wind,patchTextureOrigin+surfacePatchDelta(position.xy,0.0));
+                float heightMetres=mix(.11,.37,wind)*smoothstep(-.45,1.0,cos(crest))*surfEnvelope(distance)
+                    *(1.0-smoothstep(35.0,95.0,length(position.xy)));
                 elevation+=heightMetres/patchRadiusMetres;
             }
         }else if(marsMapped || lunarMapped){
@@ -1172,12 +1214,13 @@ void main() {
 #endif
             "const float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n") + PlanetVegetation::ShaderFunctions() +
         PlanetTerrain::ShaderFunctions() + marsMaps + PlanetTerrain::SurfaceDetailShaderFunctions() + OrbitalMechanics::RelativityShaderFunctions() + StellarActivity::ShaderFunctions() + SaturnRings::ShaderFunctions() + PlanetWeather::LightningShaderFunctions() +
-        Atmosphere::SunlightShaderFunctions() + R"(
+        Atmosphere::SunlightShaderFunctions() + surfWaves + R"(
 in vec3 localPosition;
 in vec3 relativePosition;
 in vec3 patchDeltaMetres;
 in vec2 patchTangentMetres;
 in vec3 patchSurfaceNormal;
+in vec3 patchCoast;
 layout(location=0) out vec4 color;
 #ifdef WRITE_RAY_WATER_NORMAL
 layout(location=1) out vec4 rayWaterNormal;
@@ -1200,29 +1243,43 @@ uniform float groundRain;
 uniform float bodyRadiusKm;
 uniform bool lifeBearing;
 uniform bool waterRefraction;
-uniform bool earthShoreDetail;
 uniform bool seabedRendering;
 uniform sampler2D earthColorMap;
 uniform bool mercuryMapped;
 uniform vec3 earthFromMoon;
 uniform int giantCloudStyle;
 uniform vec2 giantWeather;
-uniform vec3 surfPhase;
 
-vec2 beachSurf(float distance,float sandiness,float variation,float footprint){
+// Return the moving waterline, foam coverage and cross-shore slope.
+vec3 beachSurf(float inland,float sandiness,vec3 p,vec3 seaward,float footprint){
     float wind=smoothstep(0.0,20.0,weatherParameters.x);
-    // A crest moves towards land while its thin sheet washes up and drains.
-    float cycle=fract((surfPhase.x+variation*1.1)/6.2831853);
-    float surge=smoothstep(.10,.47,cycle)*(1.0-smoothstep(.46,.94,cycle));
-    float runup=(surge*mix(.85,4.5,wind)-.72*(1.0-surge))*mix(.14,1.0,sandiness);
-    float wavelength=mix(8.0,16.0,wind);
-    float primary=6.2831853*distance/wavelength-surfPhase.x+(variation-.5)*.44;
-    float secondary=distance*.77-surfPhase.y+2.4*variation;
-    float breaker=smoothstep(.59,.95,sin(primary)+.17*sin(secondary)+.07*sin(surfPhase.z+variation*4.0));
-    float detail=1.0-smoothstep(.10,.48,footprint/wavelength);
-    float bar=(1.0-smoothstep(7.0,25.0,-distance))*mix(.19,breaker,detail);
-    float swash=exp(-abs(distance-runup)/(1.2+1.35*wind))*mix(.24,.74,surge);
-    return vec2(runup,max(bar*.72,swash)*mix(.39,.92,wind));
+    float angle=surfAngle(inland,wind,p);
+    float surge=.5-.5*sin(surfAngle(0.0,wind,p));
+    float runup=mix(-.75,mix(1.65,4.4,wind),surge)*mix(.26,1.0,sandiness);
+    // Carry pockets of bubbles with the wash. All noise frequencies wrap
+    // on the same 4096 m tile as the surface, including across patch moves.
+    vec3 flow=p+seaward*(runup+.48*sin(angle));
+    float eddy=groundLayer(flow,.75,footprint,vec3(11)).w;
+    float froth=groundLayer(flow,3.0,footprint,vec3(eddy*1.7+sin(surfPhase.y)*.4)).w;
+    float fleck=groundLayer(flow,13.0,footprint,vec3(froth*2.0)).w;
+    float bubbles=groundLayer(flow,46.0,footprint,vec3(eddy)).w;
+    float churn=.64*eddy+.76*froth+.55*fleck+.35*bubbles;
+    runup+=.75*eddy+.24*froth+.09*fleck;
+    float behind=runup-inland;
+    float aa=min(1.0,footprint);
+    float rim=1.0-smoothstep(.035,.17+.45*aa,abs(behind));
+    float swash=exp(-abs(behind)/(.74+1.3*surge));
+    // A compact leading lip sheds a wider, ragged wake on its seaward side.
+    float phase=angle+1.25*eddy+.54*froth+.26*fleck;
+    float lip=smoothstep(.80-.24*aa,.99,cos(phase));
+    float wake=smoothstep(-.12,.96,cos(phase+.61));
+    float bar=smoothstep(.6,3.5,behind)*(1.0-smoothstep(9.0,32.0,behind));
+    float density=max(swash*(.66+.22*surge),bar*(.59*wake+.46*lip));
+    float lace=1.0-smoothstep(.018,.085+.06*aa,abs(churn+.12));
+    float foam=max(.94*rim,density*(.34+.37*lace)+.64*smoothstep(.43,.98,density+churn));
+    float visible=1.0-smoothstep(.45,2.8,footprint);
+    float slope=-sin(angle)*smoothstep(-.77,.82,cos(angle))*mix(.19,.37,wind);
+    return vec3(runup,mix(.07*bar,min(foam,1.0),visible),slope*visible*surfEnvelope(inland));
 }
 
 vec3 refractedSeabed(vec3 waterColor,vec3 radial,vec3 normal,float depth){
@@ -1233,8 +1290,7 @@ vec3 refractedSeabed(vec3 waterColor,vec3 radial,vec3 normal,float depth){
     float travel=depth/max(.22,-dot(downward,radial));
     vec3 surface=radial*radiusMetres;
     if(patchDrawing){
-        surface=patchTextureOrigin+patchRight*patchDeltaMetres.x
-            +patchUp*patchDeltaMetres.y+patchCenter*patchDeltaMetres.z;
+        surface=patchTextureOrigin+patchDeltaMetres;
     }
     vec3 bottom=surface+downward*travel;
     float footprint=max(length(dFdx(bottom)),length(dFdy(bottom)));
@@ -1245,9 +1301,6 @@ vec3 refractedSeabed(vec3 waterColor,vec3 radial,vec3 normal,float depth){
     return mix(waterColor,mix(waterColor,seabed,transmission),1.0-smoothstep(26.0,45.0,depth));
 }
 
-float oceanMaskAt(vec3 direction){
-    return cityWaterMask(earthGeography(direction),cityRelief(direction,vec2(0),false)).b;
-}
 )"+R"(
 vec3 shadeSaturn(vec3 radial){
     const float pi=3.14159265359;
@@ -1355,6 +1408,8 @@ void main() {
     vec3 waveDy=dFdy(waveDelta);
     vec3 material=albedo;
     float water=0, shoreFoam=0, waveEnergy=1.0, shoreOptics=1.0;
+    float coastalWater=0.0,shorePath=0.0;
+    vec3 shoreGradient=vec3(0);
     float puddle=0.0,grassCover=0.0,damp=0.0;
     vec3 heatGlow=vec3(0);
 #ifdef WRITE_RAY_WATER_NORMAL
@@ -1395,6 +1450,7 @@ void main() {
     } else if (bodyKind == 1) {
         vec4 geography=vec4(0);
         float height,depth,sampled=0.0,terrainOcean,cityCoverage=0.0,fieldElevation;
+        vec2 cliff=vec2(0);
         if(earthMapped){
             bool useLocalCoordinates=preciseEarthPatch();
             vec2 uvOffset=useLocalCoordinates?earthPatchMapOffset(patchTangentMetres):vec2(0);
@@ -1403,6 +1459,7 @@ void main() {
             vec4 city=cityRelief(radial,uvOffset,useLocalCoordinates);
             sampled=cityElevation(sampled,city);
             geography=cityWaterMask(geography,city);
+            cliff=coastalProfile(patchTangentMetres,geography,sampled);
             cityCoverage=city.a;
             height=mappedLandHeight(geography,sampled);
             depth=mappedWaterDepth(geography,sampled);
@@ -1522,42 +1579,88 @@ void main() {
             float coast=geography.b;
             vec3 dx=dFdx(relativePosition)*149597870700.0,dy=dFdy(relativePosition)*149597870700.0;
             float footprint=max(length(dx),length(dy));
+            float strataHeight=patchAnchorElevation*patchRadiusMetres+dot(patchDeltaMetres,patchCenter)
+                +dot(patchTangentMetres,patchTangentMetres)/max(2.0*patchRadiusMetres,1.0);
+            // At distant LODs a triangle spans the foot of a cliff. Keep
+            // whitewater off its vertical face even if the atlas is wet.
+            float exposed=cliff.y*smoothstep(.42,1.35,strataHeight);
             float detail=(1.0-smoothstep(12.0,85.0,footprint))
-                *(1.0-smoothstep(.70,.88,abs(radial.y)))*(1.0-smoothstep(.08,.36,geography.a))
+                *max(cliff.y,1.0-smoothstep(.70,.88,abs(radial.y)))*(1.0-smoothstep(.08,.36,geography.a))
                 *(1.0-smoothstep(8500.0,16000.0,length(relativePosition)*149597870700.0));
             vec3 ocean=mix(material,vec3(.004,.028,.076),.65);
-            if(earthShoreDetail && abs(coast-.5)<.11 && detail>0.001){
-                vec3 east=normalize(cross(vec3(0,1,0),radial));
-                vec3 north=cross(radial,east);
-                float offset=36.0/(bodyRadiusKm*1000.0);
-                vec2 change=vec2(
-                    oceanMaskAt(normalize(radial+east*offset))-oceanMaskAt(normalize(radial-east*offset)),
-                    oceanMaskAt(normalize(radial+north*offset))-oceanMaskAt(normalize(radial-north*offset)));
-                // Estimate metres from the mapped shoreline without screen-space quantization.
-                float coastDistance=(.5-coast)*72.0/max(length(change),.0001);
+            if(earthShoreDetail && patchDrawing){
+                // Resolve the local land/sea boundary before the atlas's
+                // much wider orbital filter would mix land back into water.
+                float localSea=smoothstep(-.002,.002,-patchCoast.z);
+                oceanCoverage=mix(oceanCoverage,localSea,detail);
+                water=mix(water,localSea,detail);
+                ocean=mix(ocean,vec3(.006,.057,.111),detail*.87);
+            }
+            if(earthShoreDetail && patchDrawing && (abs(coast-.5)<.11 || (cliff.y>.01 && abs(cliff.x)<65.0)) && detail>0.001){
+                float gradient=max(length(patchCoast.xy),1e-6);
+                vec3 seaward=(patchRight*patchCoast.x+patchUp*patchCoast.y)/gradient;
+                float coastDistance=mix(patchCoast.z/gradient,cliff.x,cliff.y);
+                detail*=max(cliff.y*(1.0-smoothstep(33.0,65.0,abs(cliff.x))),1.0-smoothstep(.075,.11,abs(coast-.5)));
                 float elevation=sampled;
                 float slope=1.0-clamp(dot(radial,normal),0.0,1.0);
                 float sandiness=(1.0-smoothstep(.002,.023,slope))*(1.0-smoothstep(9.0,39.0,abs(elevation)));
-                vec3 shorePoint=patchTextureOrigin+patchDeltaMetres;
-                float grain=groundNoise(shorePoint*.51), variation=groundNoise(shorePoint*.036);
-                float width=mix(13.0,41.0,variation)*mix(.6,1.0,sandiness);
-                float edgeAA=max(2.5,footprint*.85);
-                vec2 surf=beachSurf(coastDistance,sandiness,variation,footprint);
-                float wet=1.0-smoothstep(1.0,9.0,max(0.0,coastDistance-max(0.0,surf.x)));
+                sandiness*=1.0-cliff.y;
+                float grain=.5+groundLayer(wavePosition,.5,footprint,vec3(0)).w;
+                float variation=groundNoise(wavePosition*.0625);
+                float width=mix(17.0,38.0,variation)*mix(.6,1.0,sandiness);
+                float edgeAA=max(.044,footprint*.72);
+                vec3 surf=beachSurf(coastDistance,sandiness,wavePosition,seaward,footprint);
+                if(cliff.y>.0){
+                    float surge=.5+.5*cos(surfPhase.x+3.0*variation);
+                    float impact=1.0-smoothstep(0.0,4.0+9.0*surge+7.0*(grain-.5),abs(coastDistance));
+                    float wash=clamp(impact*(.60+.58*grain)+1.45*(grain-.49)*sqrt(impact),0.0,1.0);
+                    surf.y=mix(surf.y,max(.31*surf.y,wash),cliff.y);
+                }
+                float wet=1.0-smoothstep(1.7,6.2,coastDistance-.42*surf.x-grain);
                 vec3 drySand=mix(vec3(.52,.36,.185),vec3(.76,.61,.37),.34+.55*grain);
                 vec3 sand=mix(drySand,drySand*vec3(.50,.59,.65),wet);
                 vec3 rocky=mix(vec3(.15,.13,.11),vec3(.32,.29,.22),grain);
                 float shore=1.0-smoothstep(width*.52,width,max(0.0,coastDistance));
                 material=mix(material,mix(rocky,sand,sandiness),shore*detail*(1.0-smoothstep(25.0,50.0,-coastDistance)));
-                float shallow=1.0-smoothstep(3.0,45.0,-coastDistance);
-                ocean=mix(ocean,mix(vec3(.020,.19,.22),sand*.62,.44),shallow*detail*(.46+.43*sandiness));
                 float newCoverage=1.0-smoothstep(-edgeAA,edgeAA,coastDistance-surf.x);
                 float coastBlend=detail*(1.0-smoothstep(75.0,130.0,abs(coastDistance)));
+                shorePath=max(0.0,surf.x-coastDistance);
+                float shoal=1.0-smoothstep(6.0,62.0,shorePath);
+                vec3 lagoon=mix(vec3(.006,.057,.111),vec3(.016,.167,.186),shoal);
+                lagoon=mix(lagoon,vec3(.008,.042,.063)+vec3(.006,.051,.05)*shoal,cliff.y);
+                lagoon*=.84+.32*variation;
+                vec3 bed=mix(rocky,sand,sandiness)*.74;
+                ocean=mix(ocean,mix(lagoon,bed,exp(-shorePath*vec3(.44,.27,.19))),coastBlend);
                 oceanCoverage=mix(oceanCoverage,newCoverage,coastBlend);
                 water=mix(water,newCoverage,coastBlend);
-                shoreOptics=mix(1.0,smoothstep(-1.0,11.0,surf.x-coastDistance),coastBlend);
-                float bubbles=mix(.73,1.0,grain)*(1.0-smoothstep(1.0,6.0,coastDistance-surf.x));
-                shoreFoam=newCoverage*coastBlend*surf.y*bubbles;
+                coastalWater=newCoverage*coastBlend;
+                shoreFoam=coastalWater*surf.y;
+                shoreOptics=mix(1.0,smoothstep(-.12,1.7,shorePath),coastBlend)*(1.0-.96*shoreFoam);
+                waveEnergy=mix(waveEnergy,mix(.22,1.0,smoothstep(0.0,4.0,shorePath)),coastalWater);
+                shoreGradient=-seaward*surf.z*coastalWater;
+            }
+            if(cliff.y>.001 && (cliff.x>0.0 || exposed>0.0)){
+                oceanCoverage*=1.0-exposed;
+                water*=1.0-exposed;
+                shoreFoam*=1.0-exposed;
+                vec3 point=patchTextureOrigin+patchDeltaMetres;
+                float outcrop=groundLayer(point,.0625,footprint,vec3(7)).w;
+                vec4 fracture=groundLayer(point,.375,footprint,vec3(31));
+                vec4 cracks=groundLayer(point,1.25,footprint,vec3(outcrop*2.4));
+                float seam=sin(strataHeight*.91+4.5*outcrop+1.3*fracture.w+.58*sin(strataHeight*1.48));
+                float strata=(1.0-smoothstep(.08,.43,abs(seam)))*(1.0-smoothstep(.5,2.1,footprint));
+                float turf=smoothstep(.60,.87,dot(normal,radial)+.31*outcrop+.17*fracture.w)
+                    *smoothstep(.41,.75,strataHeight/cliffShape.z);
+                vec3 stone=cliffShape.z>150.0?vec3(.064,.075,.081):
+                    cliffShape.z<50.0?vec3(.24,.145,.081):vec3(.66,.60,.48);
+                stone*=max(.18,.91+.78*outcrop+.91*fracture.w+.69*cracks.w-.24*strata);
+                stone*=mix(.23,1.0,smoothstep(.3,10.0,strataHeight));
+                vec3 sod=mix(vec3(.058,.082,.024),vec3(.22,.262,.062),.5+outcrop);
+                sod*=.82+.37*fracture.w+.25*cracks.w;
+                material=mix(material,mix(stone,sod,turf),cliff.y);
+                vec3 jagged=1.36*fracture.xyz+.40*cracks.xyz+radial*.26*seam;
+                normal=normalize(normal-cliff.y*(1.0-.85*turf)*(jagged-normal*dot(normal,jagged)));
+                grassCover=mix(grassCover,turf,cliff.y);
             }
             material=mix(material,ocean,oceanCoverage);
         }else{
@@ -1606,13 +1709,26 @@ void main() {
             // Form land and water normals separately, then blend through the
             // wet edge so a narrow pixel band cannot become a row of spikes.
             float wetness=smoothstep(.12,.96,water);
-            vec3 waterNormal=normalize(radial-weatherFilteredWaveGradient(wavePosition,radial,waveDx,waveDy)*waveEnergy);
+            vec3 waves=weatherFilteredWaveGradient(wavePosition,radial,waveDx,waveDy);
+            if(patchDrawing && earthMapped && cameraDistance<450.0){
+                float pixel=max(length(waveDx),length(waveDy));
+                vec3 drift=.38*sin(surfPhase)+.19*cos(surfPhase.zxy);
+                vec3 chop=.044*groundLayer(wavePosition+drift,2.0,pixel,vec3(3)).xyz
+                         +.013*groundLayer(wavePosition-drift,7.0,pixel,vec3(17)).xyz
+                         +.004*groundLayer(wavePosition+drift.yzx,21.0,pixel,vec3(29)).xyz;
+                waves+=(chop-radial*dot(chop,radial))*(1.0-smoothstep(220.0,450.0,cameraDistance));
+            }
+            vec3 waterNormal=normalize(radial-waves*waveEnergy-shoreGradient);
             if(wetness<1.0)groundDetail(material,normal,patchDeltaMetres,0.0,cameraDistance,phase);
             normal=normalize(mix(normal,waterNormal,wetness));
         }else groundDetail(material,normal,patchDeltaMetres,water,cameraDistance,phase);
         if(puddle>.001)normal=normalize(mix(normal,puddleNormal(patchTextureOrigin+patchDeltaMetres,radial),sqrt(puddle)));
         if(waterRefraction && water>.5){
-            material=mix(material,refractedSeabed(material,radial,normal,depth),smoothstep(.5,.97,water));
+            // The relief atlas can be centimetres deep across an entire
+            // tidal flat. Keep its actual depth for diving and ray hits.
+            float bedWeight=earthMapped?mix(1.0,.16,smoothstep(.36,.56,geography.b)):1.0;
+            bedWeight=mix(bedWeight,.42*exp(-.27*shorePath),coastalWater);
+            material=mix(material,refractedSeabed(material,radial,normal,depth),bedWeight*smoothstep(.5,.97,water));
         }
     } else {
 )" + R"(
@@ -1683,9 +1799,16 @@ void main() {
     float diffuse=max(dot(normal,light),0.0);
     float highlight=max(dot(normal,normalize(light+view)),0.0);
     float specular=water*shoreOptics*(.82*pow(highlight,100.0)+.18*pow(highlight,27.0));
+    if(earthMapped && water>.001 && patchDrawing){
+        // Skylight scattered by the surface ripples, strongest at grazing angles.
+        float grazing=1.0-clamp(dot(normal,view),0.0,1.0);
+        float sheen=pow(grazing,4.0)*shoreOptics*water;
+        material=mix(material,vec3(.30,.48,.66),.62*sheen);
+    }
     specular+=puddle*.45*pow(highlight,180.0)+grassCover*damp*.006*pow(highlight,8.0);
     float foam=max(shoreFoam,water*waveEnergy*weatherFilteredOceanFoam(wavePosition,radial,waveDx,waveDy));
-    material=mix(material,vec3(.72,.80,.82),foam);specular*=1.0-.85*foam;
+    material=mix(material,mix(vec3(.72,.80,.82),vec3(.96,.985,1.0),shoreFoam),foam);
+    specular*=1.0-.85*foam;
     // The lower water tag carries partial optical coverage at the beach.
     // Fully wet pixels retain the specular channel used by the sky reflection.
     float optics=smoothstep(.35,.97,water)*shoreOptics;
@@ -1755,10 +1878,11 @@ void main() {
     return true;
 }
 
-void StarSystem::UpdatePatch(const glm::dvec3 &direction,double radiusMetres)
+void StarSystem::UpdatePatch(const glm::dvec3 &direction,double radiusMetres,bool cliffDetail)
 {
-    if(!patchCount || radiusMetres!=patchRadiusMetres){
-        const auto vertices=PlanetTerrain::SurfaceLodVertices(radiusMetres);
+    if(!patchCount || radiusMetres!=patchRadiusMetres || patchCliffDetail!=cliffDetail){
+        const auto vertices=PlanetTerrain::SurfaceLodVertices(radiusMetres,cliffDetail);
+        patchCliffDetail=cliffDetail;
         patchCount=static_cast<int>(vertices.size());patchRadiusMetres=radiusMetres;
         glBindBuffer(GL_ARRAY_BUFFER,patchBuffer);
         glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec2),vertices.data(),GL_STATIC_DRAW);
@@ -2032,7 +2156,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if (patch)
         {
             const double metres=radius*Astronomy::metresPerAu;
-            UpdatePatch(localDirection,metres);
+            UpdatePatch(localDirection,metres,body.earthPoles && CoastalRelief::Nearby(localDirection,3500));
             float elevation=mars?static_cast<float>(PlanetTerrain::MarsElevationMetres(patchDirection)/metres)
                 :lunar?static_cast<float>(PlanetTerrain::MoonElevationMetres(patchDirection)/metres)
                 :PlanetTerrain::SurfaceElevation(glm::vec3(patchDirection),body.seed,

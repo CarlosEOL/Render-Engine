@@ -116,7 +116,7 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                 region.kind=Kind::SurfaceRegion;region.system=id;region.body=i;region.earthWonder=static_cast<int>(wonder);
                 region.key=e.key+"/"+site.key;region.parentKey=e.key;region.parent=body.name;
                 region.name=site.name;region.type=site.description;region.surfaceNormal=site.Direction();
-                if(wonder>=EarthWonders::sites.size()+EarthWonders::wallViews.size())
+                if(EarthWonders::IsLandmark(wonder))
                     region.type=std::string(site.aliases)+" / procedural landmark";
                 region.surfaceView=site.submerged?NavigationEntry::SurfaceView::Seafloor:NavigationEntry::SurfaceView::Terrain;
                 region.anchorAu=e.anchorAu;
@@ -124,25 +124,38 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                 region.color=site.submerged?glm::vec3(.16f,.72f,.68f):glm::vec3(.86f,.73f,.46f);
                 out.push_back(std::move(region));
             }
+            const auto cityView=[&](const char* key,const char* name,double latitude,double longitude,
+                                    glm::vec4 view,const char* type="Earth / City"){
+                const double lat=glm::radians(latitude),lon=glm::radians(longitude);
+                NavigationEntry region;
+                region.kind=Kind::SurfaceRegion;region.system=id;region.body=i;region.city=true;
+                region.key=e.key+"/"+key;region.parentKey=e.key;region.parent=body.name;
+                region.name=name;region.type=type;region.cityView=view;
+                region.surfaceNormal={std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon)};
+                region.anchorAu=e.anchorAu;
+                region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
+                region.color={.70f,.82f,.96f};
+                out.push_back(std::move(region));
+            };
             if(NewYorkCity::HasCity()){
-                struct BoroughView { const char* key;const char* name;double lat,lon; };
-                const BoroughView views[]={{"nyc","New York City",40.7529,-73.9851},
-                    {"manhattan","Manhattan",40.7604,-73.9782},{"bronx","The Bronx",40.8448,-73.8648},
-                    {"brooklyn","Brooklyn",40.6929,-73.9918},{"queens","Queens",40.7447,-73.9572},
-                    {"staten-island","Staten Island",40.6434,-74.0769}};
-                for(const auto& site:views){
-                    const double lat=glm::radians(site.lat),lon=glm::radians(site.lon);
-                    NavigationEntry region;
-                    region.kind=Kind::SurfaceRegion;region.system=id;region.body=i;region.city=true;
-                    region.key=e.key+"/"+site.key;region.parentKey=e.key;region.parent=body.name;
-                    region.name=site.name;region.type="Earth / City";
-                    region.surfaceNormal={std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon)};
-                    region.anchorAu=e.anchorAu;
-                    region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
-                    region.color={.70f,.82f,.96f};
-                    out.push_back(std::move(region));
-                }
+                const glm::vec4 skyline(575,490,670,108),borough(350,255,380,32);
+                cityView("nyc","New York City",40.7529,-73.9851,skyline);
+                cityView("manhattan","Manhattan",40.7604,-73.9782,skyline);
+                cityView("bronx","The Bronx",40.8448,-73.8648,borough);
+                cityView("brooklyn","Brooklyn",40.6929,-73.9918,borough);
+                cityView("queens","Queens",40.7447,-73.9572,borough);
+                cityView("staten-island","Staten Island",40.6434,-74.0769,borough);
             }
+            cityView("sf","San Francisco",37.7910,-122.3980,{1460,425,570,115});
+            const char* sf="San Francisco / Landmark";
+            cityView("golden-gate-bridge","Golden Gate Bridge",37.81973,-122.47850,{1470,320,780,91},sf);
+            cityView("bay-bridge","Bay Bridge",37.7981875,-122.3778508,{680,355,1710,91},sf);
+            cityView("ferry-building","Ferry Building",37.79543,-122.39356,{285,103,-145,28},sf);
+            cityView("twin-peaks","Twin Peaks",37.75444,-122.44639,{-580,225,510,6},sf);
+            cityView("coit-tower","Coit Tower",37.80262,-122.40581,{190,112,-177,32},sf);
+            cityView("salesforce-tower","Salesforce Tower",37.7899,-122.3969,{425,355,303,155},sf);
+            cityView("transamerica-pyramid","Transamerica Pyramid",37.7952,-122.4028,{230,239,-285,115},sf);
+            cityView("sf-city-hall","San Francisco City Hall",37.77926,-122.41927,{255,109,58,44},sf);
         }
     }
     for(auto& body:out)body.satelliteCount=static_cast<int>(std::count_if(out.begin(),out.end(),[&](const auto& child){return child.kind==Kind::Planet && child.parentKey==body.key;}));
@@ -164,11 +177,13 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
     const auto q=normalized=="artic"?std::string("arctic"):normalized;
     std::vector<NavigationEntry> result;
     const auto matches=[&](const NavigationEntry& entry){
+        if(q=="sf")return entry.city && entry.name=="San Francisco";
         if(entry.city && q=="nyc")return entry.name=="New York City";
         if(entry.earthWonder>=0){
             const auto index=static_cast<unsigned>(entry.earthWonder);
             const auto& site=EarthWonders::Destination(index);
-            const bool landmark=index>=EarthWonders::sites.size()+EarthWonders::wallViews.size();
+            const bool landmark=EarthWonders::IsLandmark(index);
+            if(index>=EarthWonders::firstCoast && (q=="coast" || q=="coastlines" || q=="cliffs"))return true;
             if((landmark && (q=="landmarks" || q=="worldlandmarks" || q=="earthlandmarks")) ||
                (index<EarthWonders::sites.size() && (q=="wonders" || q=="wondersoftheworld")) ||
                Normalize(site.aliases).find(q)!=std::string::npos)return true;

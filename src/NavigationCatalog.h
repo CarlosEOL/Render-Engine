@@ -16,6 +16,8 @@ struct NavigationEntry {
     // camera into a cosmological floating-point world coordinate.
     glm::dvec3 anchorAu=glm::dvec3(0),localAu=glm::dvec3(0);
     glm::dvec3 surfaceNormal{0};
+    // Camera offset in local east, up and south metres, then focus height.
+    glm::vec4 cityView{350,255,380,32};
     SurfaceView surfaceView=SurfaceView::Orbit;
     glm::vec3 color=glm::vec3(.7f);
     double diameterKm=0,temperature=0,luminosity=0,massEarth=0,distanceAu=0;

@@ -4457,6 +4457,25 @@ void main(){
             }else{std::cerr<<"No shallow temperate shelf for the ocean plant bed check\n";fail();}
             std::cout<<"Earth coast: depth 1 m offshore="<<waterlineDepth<<" m; seabed change across 2 m="<<floorStep
                 <<" m; diver depth="<<dive<<" m; distance from shore="<<distance<<" m; moving surf pixels="<<surfPixels<<"\n";
+            for(unsigned i=0;i<EarthWonders::coastViews.size();++i){
+                const auto& site=EarthWonders::coastViews[i];
+                const auto& profile=CoastalRelief::sites[i];
+                const auto inland=glm::normalize(profile.up+profile.inland*(60.0/radius));
+                const auto seaPoint=glm::normalize(profile.up-profile.inland*(60.0/radius));
+                const double top=PlanetTerrain::SurfaceElevation(glm::vec3(inland),earth.seed,0,earth.seaLevel,.003f,0,false,nullptr,true)*radius;
+                const float shelf=PlanetTerrain::WaterDepthMetres(glm::vec3(seaPoint),earth.seed,earth.seaLevel,radius,true);
+                std::cout<<site.name<<" crown="<<top<<" m, shelf="<<shelf<<" m\n";
+                if(!(top>profile.height*.8 && top<profile.height*1.3 && shelf>1))fail();
+                simulationTime=earthDay(site.Direction());
+                const auto results=navigationCatalog.Find(site.name,simulationTime);
+                const auto view=std::find_if(results.begin(),results.end(),[&](const auto& entry){
+                    return entry.earthWonder==static_cast<int>(EarthWonders::firstCoast+i);
+                });
+                if(view==results.end()){fail();continue;}
+                ActivateNavigation(NavigationPanel::Action::Go,*view);
+                sceneCacheValid=false;
+                capture(site.key);
+            }
 #ifdef _WIN32
             StartGargantua();
             const auto miller=BlackHole::PlanetPosition(simulationTime);

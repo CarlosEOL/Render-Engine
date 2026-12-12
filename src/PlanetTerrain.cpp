@@ -5,6 +5,7 @@
 #include <windows.h>
 #endif
 #include "PlanetTerrain.h"
+#include "CoastalRelief.h"
 #include "Astronomy.h"
 #include "PlanetWeather.h"
 #include "NewYorkCity.h"
@@ -379,6 +380,8 @@ glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed
         const float sampled=glm::mix(city.x,std::min(-.25f,geography.x),glm::smoothstep(.35f,.65f,city.y));
         geography=glm::mix(geography,glm::vec3(sampled,city.y,0),city.z);
     }
+    if(const auto* coast=CoastalRelief::Nearby(direction,15000))
+        geography=CoastalRelief::Sample(*coast,coast->Project((glm::dvec3(direction)-coast->up)*6371008.4),geography);
     return geography;
 }
 
@@ -518,16 +521,16 @@ float PlanetTerrain::SurfaceRadius(const glm::vec3& direction,unsigned int seed,
     return 1+SurfaceElevation(direction,seed,phase,seaLevel,relief,waves);
 }
 
-std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres) {
+std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,bool cliffDetail) {
     if(!std::isfinite(radiusMetres) || radiusMetres<1000)throw std::invalid_argument("Invalid terrain radius");
-    constexpr int halfWidth=16, inner=halfWidth/2;
-    constexpr float fineStep=25.f/halfWidth;
+    const int halfWidth=cliffDetail?48:16, inner=halfWidth/2;
+    const float fineStep=25.f/halfWidth;
     const double outer=radiusMetres*std::tan(.020)*1.03;
     const double outerSquared=outer*outer;
     const int layers=1+std::max(0,static_cast<int>(std::ceil(std::log2(outer/(fineStep*halfWidth)))));
     std::vector<glm::vec2> vertices;
-    constexpr int baseTriangles=8*halfWidth*halfWidth;
-    constexpr int ringTriangles=baseTriangles-8*inner*inner+8*inner;
+    const int baseTriangles=8*halfWidth*halfWidth;
+    const int ringTriangles=baseTriangles-8*inner*inner+8*inner;
     vertices.reserve(3*(baseTriangles+(layers-1)*ringTriangles));
     const auto triangle=[&](glm::vec2 a,glm::vec2 b,glm::vec2 c){vertices.insert(vertices.end(),{a,b,c});};
     float spacing=fineStep;
@@ -577,6 +580,16 @@ void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const glm::dvec3&
     glUniformMatrix3fv(glGetUniformLocation(program,"patchWorldFrame"),1,GL_FALSE,glm::value_ptr(frame));
     glUniform1f(glGetUniformLocation(program,"patchRadiusMetres"),static_cast<float>(radiusMetres));
     glUniform1f(glGetUniformLocation(program,"patchAnchorElevation"),elevation);
+    glm::vec4 shape(0);
+    if(mappedEarth){
+        if(const auto* cliff=CoastalRelief::Nearby(anchor,32000)){
+            const auto offset=cliff->Project((anchor-cliff->up)*radiusMetres);
+            const glm::vec4 basis(cliff->Project(right),cliff->Project(up));
+            shape={offset,cliff->height,cliff->rise};
+            glUniform4fv(glGetUniformLocation(program,"cliffBasis"),1,glm::value_ptr(basis));
+        }
+    }
+    glUniform4fv(glGetUniformLocation(program,"cliffShape"),1,glm::value_ptr(shape));
     const double horizontal=glm::length(glm::dvec2(anchor.x,anchor.z));
     if(mappedEarth && horizontal>.001){
         const glm::dvec3 east(anchor.z/horizontal,0,-anchor.x/horizontal);

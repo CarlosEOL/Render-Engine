@@ -2284,15 +2284,16 @@ void WindowManager::GoToNavigation(const NavigationEntry& entry){
         cameraFront=glm::vec3(-radial);cameraUp=glm::vec3(frame[0]);
         fieldOfView=50;starSystem.speedAu=150000/Astronomy::metresPerAu;
         if(entry.city){
-            const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),radial));
+            // The local compass rotates with Earth, including its axial tilt.
+            const auto east=glm::normalize(glm::cross(frame[1],radial));
             const auto south=glm::cross(east,radial);
-            const auto ground=PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal)).x;
-            const bool skyline=entry.name=="New York City" || entry.name=="Manhattan";
-            const double rise=skyline?490.0:255.0;
+            // Bridge and waterfront views use sea level rather than the seabed.
+            const double ground=std::max(0.f,PlanetTerrain::EarthGeography(glm::vec3(entry.surfaceNormal)).x);
+            const glm::dvec4 view(entry.cityView);
             const auto base=centre+radial*(radius+ground/Astronomy::metresPerAu);
-            const auto offset=east*(skyline?575.0:350.0)+south*(skyline?670.0:380.0)+radial*rise;
+            const auto offset=east*view.x+radial*view.y+south*view.z;
             starSystem.camera=base+offset/Astronomy::metresPerAu;
-            cameraFront=glm::vec3(glm::normalize(radial*(skyline?108.0:32.0)-offset));cameraUp=glm::vec3(radial);
+            cameraFront=glm::vec3(glm::normalize(radial*view.w-offset));cameraUp=glm::vec3(radial);
             fieldOfView=64;starSystem.speedAu=45/Astronomy::metresPerAu;
         }else if(entry.earthWonder>=0 && entry.earthWonder<static_cast<int>(EarthWonders::destinationCount)){
             const auto& site=EarthWonders::Destination(entry.earthWonder);
