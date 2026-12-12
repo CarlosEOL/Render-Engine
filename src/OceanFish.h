@@ -2,6 +2,7 @@
 
 #include "Astronomy.h"
 #include "Wildlife.h"
+#include "WildlifeContacts.h"
 #include "MarineAnimalGeometry.h"
 #include "MarineAnimalShaders.h"
 #ifdef RENDER_ENGINE_DX12
@@ -104,6 +105,8 @@ public:
             viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
         const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,float life=0,float roll=0,float bend=0){
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
+            if(WildlifeContacts::Nearby(relative))
+                AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint);
             if(life>0 && (!drift.length || glm::length(relative)<glm::length(drift.offset)))
                 drift={relative,glm::vec3(rotation*glm::dvec3(heading)),scale};
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
@@ -218,7 +221,8 @@ public:
     }
     unsigned FishCaught() const {return caught;}
     Sighting NearestDrifting() const {return drift;}
-    void ClearCount(){lastDrawn.fill(0);drifting=0;drift={};}
+    void ClearCount(){lastDrawn.fill(0);drifting=0;drift={};bodies.Clear();}
+    void SuitContacts(SurfaceCollision& contacts)const{bodies.Collect(contacts);}
     void Reset(){schools.clear();haveTime=haveCell=false;stepRemainder=0;caught=0;ClearCount();}
     void Release(){
         if(program)glDeleteProgram(program);
@@ -230,6 +234,48 @@ public:
     }
 
 private:
+    WildlifeContacts bodies;
+    void AddBody(unsigned animal,glm::dvec3 centre,glm::dvec3 forward,glm::dvec3 up,
+                 double scale,double phase,double tint){
+        if(animal!=Shark && animal!=Dolphin && animal!=Turtle){
+            // Small schooling fish, including drifting prey.
+            bodies.Add(centre-forward*(.21*scale),centre+forward*(.24*scale),.115*scale);
+            return;
+        }
+        if(std::abs(glm::dot(forward,up))>.995)
+            up=std::abs(forward.y)<.995?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
+        const auto across=glm::normalize(glm::cross(forward,up));
+        const auto vertical=glm::cross(across,forward);
+        if(animal==Turtle){
+            for(double z:{-.12,.12}){
+                const auto line=centre+(across*z+vertical*.045)*scale;
+                bodies.Add(line-forward*(.25*scale),line+forward*(.15*scale),.145*scale);
+            }
+            bodies.Add(centre+forward*(.19*scale),centre+forward*(.44*scale),.085*scale);
+            const double beat=phase-.31*1.58+tint*.38;
+            const double lift=.72*std::sin(beat)-.11*std::cos(2.*beat);
+            for(double side:{-1.,1.})
+                bodies.Add(centre+(forward*.21+across*(side*.123)-vertical*.02)*scale,
+                    centre+(forward*.15+across*(side*(.123+.43*std::cos(lift)))
+                    +vertical*(-.02+.43*std::sin(lift)))*scale,.063*scale);
+            return;
+        }
+        // Use the same body sections and swimming phase as the model. The
+        // shark's tail sweeps sideways and the dolphin's moves vertically.
+        const bool dolphin=animal==Dolphin;
+        glm::dvec3 previous{};
+        double previousRadius=0;
+        for(float x:{-.436f,-.257f,-.07f,.13f,.30f,.458f}){
+            const auto shape=MarineAnimalGeometry::Detail::Shape(dolphin,x);
+            const double u=std::max(0.,.19-x);
+            const auto shift=(dolphin?vertical:across)*(.238*u*u*std::sin(phase+5.8*x));
+            const auto point=centre+(forward*double(x)+vertical*double(shape.x)+shift)*scale;
+            const double radius=.5*(shape.y+shape.z)*scale;
+            if(previousRadius>0)bodies.Add(previous,point,.5*(previousRadius+radius));
+            previous=point;
+            previousRadius=radius;
+        }
+    }
     using Vertex=MarineAnimalGeometry::Vertex;
     struct Instance {glm::vec4 centreScale,heading,motion;};
     struct School : Wildlife::Group {

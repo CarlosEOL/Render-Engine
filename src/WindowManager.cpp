@@ -11,6 +11,8 @@
 #include "NearbyGalaxies.h"
 #include "CelestialPhenomena.h"
 #include "WindowManager.h"
+#include "SurfaceCollision.h"
+#include "WorldClock.h"
 #include "ReleaseVersion.h"
 #include "StartupScreen.h"
 #include "CameraZoom.h"
@@ -67,7 +69,6 @@ namespace {
     double lastY = HEIGHT / 2.0;
 
     float timeSinceLastLog = 0.0f;
-    constexpr double timeRates[] = {1.0, 60.0, 3600.0, 86400.0, 2592000.0, 31557600.0};
     constexpr double quantumRates[] = {.1, .25, 1, 2, 4};
     constexpr std::array flashlightPowerPercent{25,100,200,400};
     constexpr std::array flashlightMetres{20,40,80,160};
@@ -412,6 +413,8 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         if(key==1445)session.Leave();
         if(key!=1443){
             manager.typingChat=false;manager.chatDraft.clear();manager.chatUntil=0;manager.chatRevision=0;
+            manager.UpdatePlaybackControls();
+            manager.RefreshPanel();
         }
         manager.ShowStatusToast(ok?session.Status():key==1441?"Copy an IPv4 address before joining":
             key==1440?"Cannot open UDP and TCP port 27840":"Requires Steamworks build and Steam overlay");
@@ -578,7 +581,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if (key == GLFW_KEY_F2) { manager.trajectories=!manager.trajectories; return; }
     if (key == GLFW_KEY_F5) { manager.SetMouseCaptured(false);manager.RefreshObjectEditor();manager.objectEditor.Toggle();return; }
     if (manager.quantumMode) {
-        if (key==GLFW_KEY_SPACE) manager.simulationPlaying=!manager.simulationPlaying;
+        if (key==GLFW_KEY_SPACE) manager.quantumPlaying=!manager.quantumPlaying;
         else if ((key==GLFW_KEY_R && (mods&GLFW_MOD_CONTROL)) || key==703) manager.quantum.Select(manager.quantum.Selected());
         else if (key==GLFW_KEY_COMMA) manager.quantumRateIndex=glm::max(0,manager.quantumRateIndex-1);
         else if (key==GLFW_KEY_PERIOD) manager.quantumRateIndex=glm::min(4,manager.quantumRateIndex+1);
@@ -738,8 +741,8 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         if (manager.pendingSystemTarget!=0) { manager.EnterSelectedSystem(false); return; }
         if (manager.inStarSystem) {
             manager.inStarSystem=false; manager.showBlackHole=true;
-            manager.simulationTime=manager.localTime=0; manager.timeRateIndex=0;
-            manager.blackHole.ResetSpacecraft(0); manager.ResetView();
+            manager.ResetWorldClock();
+            manager.blackHole.ResetSpacecraft(manager.simulationTime); manager.ResetView();
         }
     }
     if (manager.inStarSystem) {
@@ -779,16 +782,17 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     } else if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT) {
         manager.exposureEv = glm::max(-12.0f, manager.exposureEv - 1.0f);
     } else if (key == GLFW_KEY_SPACE) {
+        if(manager.WorldClockLocked())return;
         manager.simulationPlaying = !manager.simulationPlaying;
     } else if (key == 700 && manager.blackHoleReady) {
         manager.inStarSystem=false;
         manager.pendingSystemTarget=0;
-        manager.simulationTime=manager.localTime=0; manager.timeRateIndex=0;
-        manager.blackHole.ResetSpacecraft(0);
+        manager.ResetWorldClock();
+        manager.blackHole.ResetSpacecraft(manager.simulationTime);
         manager.showBlackHole = !manager.showBlackHole;
         manager.ResetView();
     } else if (key == 701 && manager.blackHoleReady) {
-        if (manager.inStarSystem) { manager.simulationTime=manager.localTime=0; manager.timeRateIndex=0; manager.blackHole.ResetSpacecraft(0); }
+        if (manager.inStarSystem) { manager.ResetWorldClock(); manager.blackHole.ResetSpacecraft(manager.simulationTime); }
         manager.inStarSystem=false;
         manager.pendingSystemTarget=0;
         manager.followSelected = false;
@@ -814,7 +818,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         firstMouse = true;
     } else if (key == 702 && manager.blackHoleReady) {
         manager.interiorVehicle=0;
-        if (manager.inStarSystem) { manager.simulationTime=manager.localTime=0; manager.timeRateIndex=0; manager.blackHole.ResetSpacecraft(0); }
+        if (manager.inStarSystem) { manager.ResetWorldClock(); manager.blackHole.ResetSpacecraft(manager.simulationTime); }
         manager.inStarSystem=false;
         manager.pendingSystemTarget=0;
         manager.selectedTarget=9;
@@ -898,10 +902,13 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         if(manager.InTesseractRoom())manager.AdjustTesseractSpeed(2);
         else manager.cameraSpeed = glm::min(manager.showBlackHole?FlightUnits::maximumAu:100000.0, manager.cameraSpeed * 2);
         manager.ShowSpeedToast(manager.cameraSpeed, false);
-    } else if (key == GLFW_KEY_COMMA) {
-        manager.timeRateIndex = glm::max(0, manager.timeRateIndex - 1);
-    } else if (key == GLFW_KEY_PERIOD) {
-        manager.timeRateIndex = glm::min(5, manager.timeRateIndex + 1);
+    } else if (key == GLFW_KEY_COMMA || key == GLFW_KEY_PERIOD) {
+        if(manager.session.Client() && manager.session.Connected()){
+            manager.ShowStatusToast("The host controls world speed");return;
+        }
+        const int limit=manager.WorldClockLocked()?WorldClock::liveLimit:WorldClock::soloLimit;
+        manager.timeRateIndex=std::clamp(manager.timeRateIndex+(key==GLFW_KEY_PERIOD?1:-1),0,limit);
+        manager.RefreshPanel();
     } else if (key == GLFW_KEY_ESCAPE) {
         if (manager.zoomDragging) {
 #ifdef _WIN32
@@ -1013,12 +1020,27 @@ double WindowManager::LandingWater() const {
     return inStarSystem?starSystem.LandingWaterDepth():landedPlanet==0?BlackHole::MillerOceanDepthMetres:0.0;
 }
 
+bool WindowManager::WorldClockLocked() const{
+    return astronaut.active || stationMode==StationMode::Walking || (pilot.Active() && cabin.walking) || session.Connected();
+}
+
+void WindowManager::ResetWorldClock(){
+    if(WorldClockLocked())return;
+    simulationTime=localTime=0;
+    timeRateIndex=0;
+}
+
 void WindowManager::UpdatePlaybackControls(){
+    const bool locked=WorldClockLocked();
+    if(locked)WorldClock::RequireRunning(timeRateIndex,simulationPlaying);
 #ifdef _WIN32
-    const bool walking=astronaut.active || stationMode==StationMode::Walking;
-    EnableWindow(GetDlgItem(glfwGetWin32Window(window),2107),!walking);
+    const bool pauseDisabled=locked && !quantumMode;
+    const bool remote=!quantumMode && session.Client() && session.Connected();
+    EnableWindow(GetDlgItem(glfwGetWin32Window(window),2107),!pauseDisabled);
     EnableMenuItem(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,
-                   MF_BYCOMMAND | (walking?MF_GRAYED:MF_ENABLED));
+                   MF_BYCOMMAND | (pauseDisabled?MF_GRAYED:MF_ENABLED));
+    for(int key:{GLFW_KEY_COMMA,GLFW_KEY_PERIOD})
+        EnableMenuItem(static_cast<HMENU>(nativeMenu),key,MF_BYCOMMAND | (remote?MF_GRAYED:MF_ENABLED));
 #endif
 }
 
@@ -1110,6 +1132,7 @@ void WindowManager::ToggleShip(){
     cameraUp=shipAxes[1];cameraFront=shipAxes[2];
     cabin={};
     cabin.walking=onFoot;
+    UpdatePlaybackControls();
     shipPowered=!onFoot;
     fieldOfView=onFoot?68.f:cockpitView?73.f:54.f;
     if(park){
@@ -1195,6 +1218,7 @@ void WindowManager::InteractShip(){
         return;
     }
     nextFlightStatus=0;
+    UpdatePlaybackControls();
     SyncCameraAngles();
 }
 
@@ -1208,7 +1232,33 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
     float gravity=pilot.grounded?float(pilot.mu/(pilot.radius*pilot.radius)):9.81f;
     // Sample the local ground once per step. The suit does many foot probes.
     const auto h=cabin.Inside()?cabin.rampFoot:ground(cabin.feet);
-    cabin.Walk(dt,input,forward,run,gravity,[&](glm::vec2){return h;});
+    // The pilot keeps the ship frame while walking outside a parked
+    // Explorer, even though the usual planet landing anchor was released.
+    const bool outside=inStarSystem && pilot.grounded && !cabin.Inside();
+    auto pelvis=cabin.Pelvis();
+    if(dt<=0)pelvis.y=h+.88f;
+    const auto start=pilot.position+heading*glm::dvec3(pelvis);
+    SurfaceCollision contacts(start,{},SurfaceCollision::Shape::Standing);
+    if(outside)starSystem.GatherSuitContacts(pilot.body,contacts,false);
+    auto footing=[&](glm::vec2 p){
+        if(!outside)return h;
+        const glm::vec2 delta=p-cabin.feet;
+        const auto offset=heading*glm::dvec3(delta.x,0,delta.y);
+        return float(pelvis.y+contacts.Floor(offset,h-pelvis.y));
+    };
+    auto constrain=[&](glm::vec3 attempted){
+        auto travel=heading*glm::dvec3(attempted);
+        if(session.Active()){
+            auto suit=BodyPhysics::Suit(start+travel,travel/double(dt));
+            if(ResolvePlayerContacts(pilot.body,suit,heading,false,start))
+                travel=suit.position-start;
+        }
+        if(outside)travel=contacts.Sweep(travel);
+        auto move=glm::vec3(glm::transpose(heading)*travel);
+        move.y=glm::clamp(move.y,std::min(0.f,attempted.y),std::max(0.f,attempted.y));
+        return move;
+    };
+    cabin.Walk(dt,input,forward,run,gravity,footing,constrain);
 }
 
 bool WindowManager::ResolvePlayerContacts(int body,BodyPhysics::Body& actor,const glm::dmat3& axes,
@@ -1223,8 +1273,15 @@ bool WindowManager::ResolvePlayerContacts(int body,BodyPhysics::Body& actor,cons
         if(!otherShip && pose.mode!=Multiplayer::Pose::Suit)continue;
         const glm::dmat3 basis(pose.axes);
         BodyPhysics::Body peer;
-        peer.position=pose.position*Astronomy::metresPerAu;
-        contact|=BodyPhysics::PlayerContact(actor,axes,ship,peer,basis,otherShip,start);
+        // EVA poses arrive in system coordinates. Subtract the station
+        // before converting to metres to retain suit-scale precision.
+        peer.position=(body<0?pose.position-blackHole.SpacecraftPosition():pose.position)*Astronomy::metresPerAu;
+        BodyPhysics::Ramp ramp;
+        if(otherShip && pose.hatch>.001f){
+            ramp.sill={0,ExplorerCabin::deck,ExplorerCabin::sill};
+            ramp.tip=glm::mix(ramp.sill,glm::dvec3(0,pose.rampFoot,ExplorerCabin::edge),double(pose.hatch));
+        }
+        contact|=BodyPhysics::PlayerContact(actor,axes,ship,peer,basis,otherShip,start,ramp);
         if(otherShip && pose.walking){
             peer.position+=basis*glm::dvec3(pose.crew);
             contact|=BodyPhysics::PlayerContact(actor,axes,ship,peer,basis,false,start);
@@ -1400,8 +1457,19 @@ void WindowManager::WalkEndurance(glm::vec2 input,float dt,bool run){
         cameraUp=frame*EnduranceEva::Up();
         evaFrame=frame;
         const bool nearHatch=eva.AtHatch();
-        eva.Move(astronaut.Step({input.x,0,input.y},run,dt,front,EnduranceEva::Up(),0,4.f,
-            [&](glm::vec3 p){return eva.Floor(p);}));
+        const auto before=eva.Feet();
+        const auto attempted=astronaut.Step({input.x,0,input.y},run,dt,front,EnduranceEva::Up(),0,4.f,
+            [&](glm::vec3 p){return eva.Floor(p);});
+        auto move=attempted;
+        if(session.Active() && dt>0){
+            const glm::dmat3 station(frame);
+            const auto start=station*glm::dvec3(glm::vec2(before),astronaut.Height());
+            const auto travel=station*glm::dvec3(attempted);
+            auto suit=BodyPhysics::Suit(start+travel,travel/double(dt));
+            if(ResolvePlayerContacts(-1,suit,{station[0],station[2],-station[1]},false,start))
+                move=glm::vec3(glm::transpose(station)*(suit.position-start));
+        }
+        astronaut.ConstrainMotion(attempted,eva.Move(move));
         // The suit supplies the height, including jump and boot contact.
         cameraPos=blackHole.SpacecraftPosition()+glm::dmat3(frame)*glm::dvec3(glm::vec2(eva.Feet()),0)/Astronomy::metresPerAu;
         if(!nearHatch && eva.AtHatch())ShowStatusToast("F   Enter Endurance");
@@ -1432,6 +1500,7 @@ void WindowManager::ToggleAstronaut(){
     if(quantumMode || interiorVehicle || blackHoleJourney.inside || (!inStarSystem && !showBlackHole)){
         ShowStatusToast("Choose a planet first");return;
     }
+    const auto entryCamera=starSystem.camera;
     if(inStarSystem){
         if(!starSystem.IsLanded())starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
         if(!starSystem.IsLanded()){ShowStatusToast("Select a planet with a solid or liquid surface");return;}
@@ -1448,12 +1517,14 @@ void WindowManager::ToggleAstronaut(){
     const auto flat=cameraFront-cameraUp*glm::dot(cameraFront,cameraUp);
     if(glm::length(flat)>.001f)cameraFront=glm::normalize(flat-.23f*glm::length(flat)*cameraUp);
     SyncCameraAngles();
-    MoveAstronaut({},false,0);
+    const double entryRadius=inStarSystem?
+        glm::distance(entryCamera,starSystem.Position(starSystem.LandingBody(),simulationTime))*Astronomy::metresPerAu:0.;
+    MoveAstronaut({},false,0,entryRadius);
     UpdatePlaybackControls();
     ShowStatusToast("Astronaut   WASD move   Shift run   Space / J jump   F / R dive / rise   V camera   Shift+V exit");
 }
 
-void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt){
+void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius){
     const auto gravity=[](const auto& body){return float(9.80665*body.massEarth/(body.radiusEarth*body.radiusEarth));};
     const float g=inStarSystem?gravity(starSystem.Planets()[starSystem.LandingBody()]):gravity(InterstellarWorlds::Get(landedPlanet));
     const auto frame=LandingFrame(),inverse=glm::transpose(frame);
@@ -1481,9 +1552,31 @@ void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt){
         }
         return h;
     };
-    const double water=LandingWater();
+    double water=LandingWater();
+    const int bodyIndex=inStarSystem?starSystem.LandingBody():landedPlanet;
+    const double datum=inStarSystem?starSystem.Planets()[bodyIndex].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu:
+        double(float(InterstellarWorlds::Get(bodyIndex).radiusEarth*Astronomy::earthRadiusAu))*Astronomy::metresPerAu;
+    const double surface=radius+anchor.DescentMetres()-.5*Astronomy::observerLengthMetres;
+    // When entering from above a roof or bridge, place the boots on that
+    // surface. Swimmers and free cameras underneath keep their own clearance.
+    double entryFloor=surface-water;
+    if(inStarSystem && entryRadius>surface+.5 && !anchor.DepthBelowWater()){
+        SurfaceCollision drop(up*(surface+.88),{},SurfaceCollision::Shape::Standing,{},
+                              std::min(1000.,entryRadius-surface));
+        starSystem.GatherSuitContacts(bodyIndex,drop,false);
+        entryFloor=surface+.88+drop.Floor({},-water-.88);
+    }
+    if(entryFloor>surface+.01 || (dt>0 && !astronaut.SwimmingFully() && datum+astronaut.Height()>surface+.30))
+        water=0;
+    const bool swimming=water>=1.48;
+    const double before=swimming?-astronaut.depth:astronaut.Height();
+    const double waist=swimming?surface+before:dt>0?datum+before:entryFloor+.88;
+    const auto start=up*waist;
+    SurfaceCollision contacts(start,{},swimming?SurfaceCollision::Shape::Swimming:SurfaceCollision::Shape::Standing,
+                              glm::dvec3(inverse*cameraFront));
+    if(inStarSystem)starSystem.GatherSuitContacts(bodyIndex,contacts,swimming);
     const bool rockMesh=inStarSystem && starSystem.IsSolarSystem() && starSystem.LandingBody()==3;
-    auto floor=[&](glm::vec3 offset){
+    auto terrain=[&](glm::vec3 offset){
         if(water>=1.48)return 0.f;
         const glm::dvec3 p(offset);
         if(rockMesh || glm::length(p)>2*spacing)return sample(glm::normalize(up+p/radius));
@@ -1492,17 +1585,27 @@ void WindowManager::MoveAstronaut(glm::vec3 input,bool running,float dt){
         return glm::mix(glm::mix(vertex(i,j),vertex(i+1,j),float(x-i)),
                         glm::mix(vertex(i,j+1),vertex(i+1,j+1),float(x-i)),float(y-j));
     };
+    auto floor=[&](glm::vec3 offset){
+        const auto h=terrain(offset);
+        if(!inStarSystem || swimming)return h;
+        return float(contacts.Floor(glm::dvec3(offset),h-(waist-datum))+(waist-datum));
+    };
     const auto attempted=astronaut.Step(input,running,dt,inverse*cameraFront,inverse*cameraUp,water,g,floor);
     auto delta=attempted;
+    const double rise=(swimming?-astronaut.depth:astronaut.Height())-before;
+    auto travel=glm::dvec3(attempted)+up*rise;
     if(session.Active() && dt>0){
-        const double ground=radius+anchor.DescentMetres()-.5*Astronomy::observerLengthMetres;
-        const auto start=up*(ground+(water>=1.48?-astronaut.depth:.88));
-        auto suit=BodyPhysics::Suit(start+glm::dvec3(delta),glm::dvec3(delta)/double(dt));
-        if(ResolvePlayerContacts(inStarSystem?starSystem.LandingBody():landedPlanet,
-                                 suit,{east,up,north},false,start))
-            delta=glm::vec3(suit.position-start);
+        auto suit=BodyPhysics::Suit(start+travel,travel/double(dt));
+        if(ResolvePlayerContacts(bodyIndex,suit,{east,up,north},false,start))
+            travel=suit.position-start;
     }
-    if(inStarSystem)delta=starSystem.ConstrainAstronaut(delta);
+    if(dt>0){
+        if(inStarSystem)travel=contacts.Sweep(travel);
+        const double vertical=glm::dot(travel,up);
+        // Apply the radial part through gravity or buoyancy exactly once.
+        astronaut.ConstrainVertical(rise-glm::clamp(vertical,std::min(0.,rise),std::max(0.,rise)),swimming);
+        delta=glm::vec3(travel-up*vertical);
+    }
     astronaut.ConstrainMotion(attempted,delta);
     const auto displacement=glm::dvec3(frame*delta)/Astronomy::metresPerAu;
     const double target=astronaut.depth>0?astronaut.depth+Astronomy::observerLengthMetres*.5:0;
@@ -1610,7 +1713,7 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
         }else kerrObserver=KerrSpacetime::MakeStationaryObserver(toDisk*position,rs,spin,charge);
         kerrObserverValid=true;observerSpin=spin;observerCharge=charge;observerSourceId=source;
     }
-    pendingObserverProper+=std::max(0.0,static_cast<double>(realSeconds))*timeRates[timeRateIndex];
+    pendingObserverProper+=std::max(0.0,static_cast<double>(realSeconds))*WorldClock::rates[timeRateIndex];
     const double oldCoordinate=kerrObserver.coordinateSeconds;
     const double horizon=KerrSpacetime::Horizon(rs,spin,charge);
     const double innerLimit=std::max(rs*.03,(rs-horizon)*1.05);
@@ -1620,7 +1723,7 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
         if(source==0 && radius<=horizon*BlackHoleJourney::furnishedRadiusFraction)break;
         if(radius<=innerLimit){
             observerGravity=false;pendingObserverProper=0;
-            simulationPlaying=false;
+            if(!WorldClockLocked())simulationPlaying=false;
             ShowStatusToast(source==0?"Inside Gargantua":"Inside black hole - Home to return",true);break;
         }
         const double interval=std::min(pendingObserverProper,std::max(.001,.002*radius/Astronomy::lightSpeedAu));
@@ -1632,7 +1735,8 @@ void WindowManager::UpdateObserver(double previousTime, float realSeconds) {
     observer.position=position;
     observer.velocity=fromDisk*KerrSpacetime::ObserverCoordinateVelocity(kerrObserver,rs,spin,charge)*Astronomy::lightSpeedAu;
     cameraClockRate=1/KerrSpacetime::ObserverTimeComponent(kerrObserver,rs,spin,charge);
-    if(simulationPlaying)simulationTime=previousTime+kerrObserver.coordinateSeconds-oldCoordinate;
+    // A local infall must never drive the shared world clock.
+    if(simulationPlaying && !WorldClockLocked())simulationTime=previousTime+kerrObserver.coordinateSeconds-oldCoordinate;
 }
 
 void WindowManager::UpdateBlackHoleJourney(const glm::dvec3& previousCamera,float realSeconds){
@@ -1839,7 +1943,7 @@ void WindowManager::OpenMainMenu() {
     controlsPanel.Hide();
     navigationPanel.Hide();
     interiorVehicle=0;
-    simulationPlaying=false;
+    if(!WorldClockLocked())simulationPlaying=false;
     SetMouseCaptured(false);
     scenePanel.SetVisible(false);
     mainMenu.Show(AppMenu::Page::Home);
@@ -1915,7 +2019,9 @@ void WindowManager::StartSolarSystem() {
     trajectories=true;
     if (!starSystemReady) return;
     inStarSystem=true; quantumMode=false; showBlackHole=false;
-    simulationPlaying=false; simulationTime=localTime=0; timeRateIndex=0;
+    ResetWorldClock();
+    simulationPlaying=WorldClockLocked();
+    UpdatePlaybackControls();
     pendingSystemTarget=activeSystemTarget=-2;
     systemOriginAu=glm::dvec3(0);
     starSystem.LoadSolarSystem(); previewSystem.LoadSolarSystem(false);
@@ -1942,8 +2048,10 @@ void WindowManager::StartGargantua() {
     sceneCacheValid=false;idleFrame=false;
     if (!blackHoleReady) return;
     inStarSystem=quantumMode=false; showBlackHole=true; pendingSystemTarget=0;
-    simulationPlaying=false; timeRateIndex=0; simulationTime=localTime=0;
-    blackHole.ResetSpacecraft(0);
+    ResetWorldClock();
+    simulationPlaying=WorldClockLocked();
+    UpdatePlaybackControls();
+    blackHole.ResetSpacecraft(simulationTime);
     trajectories=false;
     mainMenu.Hide(); scenePanel.SetVisible(true); scenePanel.SetTitle("Star / object browser");
 #ifdef _WIN32
@@ -1964,7 +2072,8 @@ void WindowManager::StartQuantum(int index) {
     sceneCacheValid=false;idleFrame=false;
     if (!quantumReady) return;
     inStarSystem=false; showBlackHole=false; quantumMode=true;
-    simulationPlaying=false; quantum.Select(index);
+    quantumPlaying=false; quantum.Select(index);
+    UpdatePlaybackControls();
     landed=observerGravity=horizonReached=followSelected=followPlanet=followSpacecraft=false;
     cameraPos={0,0,quantum.ViewDistance()};cameraFront={0,0,-1};cameraUp={0,1,0};
     cameraSpeed=4;fieldOfView=45;SyncCameraAngles();
@@ -1986,7 +2095,7 @@ void WindowManager::StartQuantum(int index) {
 
 void WindowManager::SelectCatalogue(int id) {
     if (quantumMode) {
-        quantum.Select(id); simulationPlaying=false;
+        quantum.Select(id); quantumPlaying=false;
         cameraPos={0,0,quantum.ViewDistance()};cameraFront={0,0,-1};cameraUp={0,1,0};
         RefreshPanel(); return;
     }
@@ -2412,15 +2521,15 @@ void WindowManager::RefreshPanel() {
     scenePanel.SetMagnitude(EffectiveMagnitudeLimit(),limitingMagnitude,EffectiveGalaxyMagnitudeLimit());
     if (mainMenu.Visible()) return;
     std::ostringstream playback;
-    if(quantumMode)playback<<"STATE t = "<<std::fixed<<std::setprecision(3)<<quantum.Time()<<"\r\n"<<(simulationPlaying?"PLAYING":"PAUSED")<<"  |  "<<quantumRates[quantumRateIndex]<<"x";
+    if(quantumMode)playback<<"STATE t = "<<std::fixed<<std::setprecision(3)<<quantum.Time()<<"\r\n"<<(quantumPlaying?"PLAYING":"PAUSED")<<"  |  "<<quantumRates[quantumRateIndex]<<"x";
     else{
         const auto calendar = inStarSystem ? starSystem.LocalCalendar(simulationTime) : std::string{};
         if (!calendar.empty()) playback << "LOCAL " << calendar << "\r\n";
         playback << (calendar.empty() ? "LOCAL " : "OBSERVER ") << ElapsedClock(localTime)
             << "   WORLD " << ElapsedClock(simulationTime);
-        playback<<"\r\n"<<(simulationPlaying?"PLAYING":"PAUSED")<<"  |  "<<timeRates[timeRateIndex]<<"x time";
+        playback<<"\r\n"<<(simulationPlaying?"PLAYING":"PAUSED")<<"  |  "<<WorldClock::rates[timeRateIndex]<<"x time";
     }
-    scenePanel.SetPlayback(simulationPlaying,playback.str());
+    scenePanel.SetPlayback(quantumMode?quantumPlaying:simulationPlaying,playback.str());
     if(flight.active){
         std::ostringstream info;
         info<<"Flying to "<<flight.name<<"\n"<<int(100*flight.elapsed/flight.duration)<<"%   |   ";
@@ -2502,7 +2611,7 @@ void WindowManager::RefreshPanel() {
 void WindowManager::HandleInterfaceCommand(int id,int notification) {
 #ifdef _WIN32
     // Both native playback controls dispatch a synthetic Space press.
-    if(astronaut.active && (id==2107 || id==GLFW_KEY_SPACE))return;
+    if(!quantumMode && WorldClockLocked() && (id==2107 || id==GLFW_KEY_SPACE))return;
     if (id==3010) mainMenu.Show(AppMenu::Page::Planetorium);
     else if (id==3011) {
         mainMenu.Show(AppMenu::Page::Quantum);
@@ -2550,7 +2659,7 @@ void WindowManager::UpdateTitle() {
     if (quantumMode) {
         std::ostringstream title;
         title<<"Quantum Simulation | "<<QuantumStates::Examples()[quantum.Selected()].name
-            <<(simulationPlaying?" | Playing":" | Paused")<<" | t="<<std::fixed<<std::setprecision(3)
+            <<(quantumPlaying?" | Playing":" | Paused")<<" | t="<<std::fixed<<std::setprecision(3)
             <<quantum.Time()<<" | "<<quantumRates[quantumRateIndex]<<"x | Space play/pause | R restart | F10 menu";
         SetApplicationTitle(window,title.str()); return;
     }
@@ -2583,7 +2692,7 @@ void WindowManager::UpdateTitle() {
           << (simulationPlaying ? " | Playing" : " | Paused")
           << (calendar.empty() ? " | Local " : " | Local " + calendar + " | Observer ")
           << ElapsedClock(localTime) << " | World " << ElapsedClock(simulationTime)
-          << " | " << timeRates[timeRateIndex] << "x time"
+          << " | " << WorldClock::rates[timeRateIndex] << "x time"
           << " | Speed " << _UTILITY_::SpeedLabel(pilot.Active()?pilot.Speed()/Astronomy::metresPerAu:
               astronaut.active?astronaut.Speed()/Astronomy::metresPerAu:InTesseractRoom()?TesseractSpeed()/Astronomy::metresPerAu:
               inStarSystem?starSystem.speedAu:cameraSpeed,inStarSystem || showBlackHole)
@@ -2938,18 +3047,7 @@ void WindowManager::ProcessCamera(GLFWwindow* window, const float& deltaTime) {
         manager.MoveOnPlanetSurface(displacement,descentAu*Astronomy::metresPerAu);
         return;
     }
-    if(manager.showBlackHole && glm::length(displacement)>0){
-        const auto centre=manager.blackHole.SpacecraftPosition();
-        const auto relative=cameraPos-centre;
-        const double t=glm::clamp(-glm::dot(relative,displacement)/glm::dot(displacement,displacement),0.,1.);
-        if(glm::length(relative+t*displacement)*Astronomy::metresPerAu<40){
-            const glm::dmat3 frame(manager.blackHole.TargetRotation(9,manager.simulationTime));
-            const auto start=glm::transpose(frame)*relative*Astronomy::metresPerAu;
-            const auto end=start+glm::transpose(frame)*displacement*Astronomy::metresPerAu;
-            cameraPos=centre+frame*glm::dvec3(EnduranceEva::Clip(glm::vec3(start),glm::vec3(end)))/Astronomy::metresPerAu;
-            displacement={};
-        }
-    }
+    // Endurance's hull constrains EVA. Freecam can inspect it from either side.
     cameraPos+=displacement;
     if (manager.showBlackHole) {
         const int planet = BlackHole::NearestPlanet(cameraPos, manager.simulationTime);
@@ -3678,7 +3776,13 @@ void WindowManager::Update(float& dT) {
     const double previousTime=simulationTime;
     if(session.Active()){
         if(mainMenu.Visible() || quantumMode)localPlayer.mode=Multiplayer::Pose::Hidden;
+        const bool connected=session.Connected();
         session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
+        if(connected!=session.Connected()){
+            UpdatePlaybackControls();
+            RefreshPanel();
+            UpdateTitle();
+        }
         if(chatRevision!=session.ChatRevision()){
             chatRevision=session.ChatRevision();chatUntil=glfwGetTime()+9;
         }
@@ -3686,7 +3790,14 @@ void WindowManager::Update(float& dT) {
     int fullWidth,fullHeight,logicalWidth,logicalHeight;
     glfwGetFramebufferSize(window,&fullWidth,&fullHeight);
     glfwGetWindowSize(window,&logicalWidth,&logicalHeight);
-    if (fullWidth<=0 || fullHeight<=0 || logicalWidth<=0) {
+    const bool minimized=fullWidth<=0 || fullHeight<=0 || logicalWidth<=0;
+    // A shared clock keeps running while the host is minimized or in another scene.
+    const bool live=WorldClockLocked();
+    if(live)WorldClock::RequireRunning(timeRateIndex,simulationPlaying);
+    if(simulationPlaying && !(session.Client() && session.Connected()) &&
+       (live || (!minimized && !mainMenu.Visible() && !quantumMode)))
+        simulationTime+=static_cast<double>(dT)*WorldClock::rates[timeRateIndex];
+    if (minimized) {
         environmentAudio.Set({});
         lastAudioTime=simulationTime;
         audioVelocity=glm::vec3(0);
@@ -3706,7 +3817,7 @@ void WindowManager::Update(float& dT) {
         UpdateEnvironmentalAudio(dT,simulationTime);
         ProcessCamera(window,dT);
         idleFrame=false;
-        if (simulationPlaying) quantum.Advance(glm::min(static_cast<double>(dT),.1)*quantumRates[quantumRateIndex]);
+        if (quantumPlaying) quantum.Advance(glm::min(static_cast<double>(dT),.1)*quantumRates[quantumRateIndex]);
         titleUpdateElapsed+=dT;
         if (titleUpdateElapsed>=.2f) { RefreshPanel(); UpdateTitle(); titleUpdateElapsed=0; }
         glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -3715,10 +3826,6 @@ void WindowManager::Update(float& dT) {
         glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
         quantum.Render(sceneWidth,fullHeight,fieldOfView,cameraPos,cameraFront,cameraUp);
         PresentFrame(window); return;
-    }
-    if (simulationPlaying && !session.Client()) {
-        const double interval = static_cast<double>(dT) * timeRates[timeRateIndex];
-        simulationTime += interval;
     }
     const auto previousFlightCamera=inStarSystem?starSystem.camera:cameraPos;
     const bool falling = observerGravity;
@@ -3846,7 +3953,7 @@ void WindowManager::Update(float& dT) {
     }else if(astronaut.active){
         const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
         auto shift=astronaut.Follow(cameraFront,cameraUp,LandingFrame(),LandingWater(),anchor.DescentMetres(),anchor.radiusAu);
-        if(LandingWater()>.4 && astronaut.depth<1.5){
+        if(LandingWater()>.4 && astronaut.depth<1.5 && astronaut.SwimmingFully()){
             const double wave=inStarSystem?starSystem.LandingWave(simulationTime):
                 (blackHole.PlanetSurfaceRadius(cameraUp,simulationTime,0)-anchor.radiusAu)*Astronomy::metresPerAu
                     +Astronomy::observerLengthMetres*.5-anchor.DescentMetres();

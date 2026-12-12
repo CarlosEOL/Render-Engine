@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "MarsRocks.h"
+#include "SurfaceCollision.h"
 #include "Astronaut.h"
 #include "PlanetTerrain.h"
 #include "Atmosphere.h"
@@ -179,6 +180,26 @@ void MarsRocks::PrepareContacts(glm::dvec3 direction,double radius){
             nearby.push_back(rock);
     }
     contactOrigin=p;
+}
+
+void MarsRocks::SuitContacts(SurfaceCollision& contacts)const{
+    const auto up=contacts.up;
+    const auto east=glm::normalize(glm::cross(std::abs(up.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),up));
+    const glm::dmat3 frame(east,up,glm::cross(east,up));
+    const int count=int(mesh.size()/3);
+    for(const auto& rock:nearby){
+        const auto offset=rock.center-contacts.centre;
+        // The sole probes already cover gravel. Sweep the sides of boulders
+        // with the same per-instance scale and rotation as the vertex shader.
+        if(rock.size<.3f || glm::length(offset)>contacts.reach+rock.size*1.3)continue;
+        const auto v=rock.variation;
+        auto point=[&](int i){
+            const auto p=mesh[i].position;
+            return offset+frame*glm::dvec3(v.x*p.x-v.y*p.z,v.z*p.y,v.y*p.x+v.x*p.z)*double(rock.size);
+        };
+        for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3)
+            contacts.Triangle(point(i),point(i+1),point(i+2));
+    }
 }
 
 float MarsRocks::ContactHeight(glm::dvec3 direction,double radius) const {

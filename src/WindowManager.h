@@ -109,8 +109,10 @@ private:
     void InteractEndurance();
     void WalkEndurance(glm::vec2 input,float dt,bool run);
     void UpdatePlaybackControls();
+    bool WorldClockLocked() const;
+    void ResetWorldClock();
     void LeaveAstronaut();
-    void MoveAstronaut(glm::vec3 input,bool running,float dt);
+    void MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius=0);
     glm::mat3 LandingFrame() const;
     double LandingWater() const;
     Astronaut astronaut;
@@ -275,6 +277,7 @@ private:
     int interiorVehicle=0;
     glm::dmat3 lastCabinRotation=glm::dmat3(1);
     int quantumRateIndex = 2;
+    bool quantumPlaying = false;
     void* nativeMenu = nullptr;
     void* nativeViewMenu = nullptr;
     void* nativeChargeMenu = nullptr;

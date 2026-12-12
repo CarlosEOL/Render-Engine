@@ -25,11 +25,16 @@ struct EnduranceEva {
         const auto offset=eye-Hatch();
         return offset.z>=0 && glm::dot(offset,offset)<=16.f;
     }
-    void Move(glm::vec3 delta){
-        if(!active)return;
+    glm::vec3 Move(glm::vec3 delta){
+        if(!active)return {};
         // Leave room for a planted boot even at the chamfered corners.
         const glm::vec2 limit(4.8f,3.12f);
-        deck=glm::clamp(deck+Planar(delta),-limit,limit);
+        const auto target=deck+Planar(delta);
+        deck=glm::clamp(target,-limit,limit);
+        // Apply only the rejected travel. Differencing two positions on the
+        // rotating ring introduces enough roundoff to cancel a short stride.
+        const auto correction=deck-target;
+        return delta-Forward()*correction.x+Tangent()*correction.y;
     }
     float Floor(glm::vec3 offset)const{
         const glm::vec2 p=deck+Planar(offset);

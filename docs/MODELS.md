@@ -56,11 +56,38 @@ Puddles share the water reflection setting. Screen-space reflections fade where 
 
 Use `--precipitation-check <directory>` to capture the same rainy site with reflections disabled and enabled. DX12 also captures a hardware ray pass on supported GPUs.
 
+## Coastal water and cliffs
+
+Press **F3**, search **coastlines** and choose **Go** for the White Cliffs of Dover, Seven Sisters, the Faroe Islands or San Francisco's Sea Cliff. The English and Faroese cliffs use procedural rock profiles and offshore outcrops. Sea Cliff follows the city's elevation and shoreline data when available.
+
+On shallow beaches, successive breakers wash over the sand and leave a darker wet strip. At steep cliffs, whitewater gathers around the base of the rock. Wind changes the spacing and height of the crests.
+
+![Beach surf, Sea Cliff, Seven Sisters and the Faroe Islands in Render Engine](models/Coastlines.png)
+
+Run `--shoreline-check <directory>` to capture all four views and check the terrain heights, moving surf, diving and underwater lighting.
+
+## San Francisco
+
+In the object finder, search **SF** or **San Francisco** and choose **Go**. Separate views are available for Golden Gate Bridge, Bay Bridge, Twin Peaks, Coit Tower, the Ferry Building, Salesforce Tower, Transamerica Pyramid and San Francisco City Hall.
+
+![San Francisco in the engine](models/SanFrancisco.png)
+
+[Transamerica Pyramid, Salesforce Tower, City Hall and Coit Tower](models/SFLandmarks.png)
+
+[Bay Bridge, Ferry Building, Market Street and Twin Peaks](models/SFWaterfront.png)
+
+The exterior model uses real-world metres on the Earth sphere. It combines [DataSF building surveys, streets, elevation contours and shoreline](../assets/sf/CREDITS.md) with regional terrain around the bay. The city streams 256-metre tiles. Nearby buildings use the surveyed outer perimeter, distant buildings use oriented boxes, and landmark towers retain their custom silhouettes. Facades, street widths, bridge approaches and some heights are approximate. The model does not include interiors or the Yerba Buena tunnel.
+
+Run `--city-check <directory>` to exercise both New York and San Francisco, including landmark navigation, local relief, bridge water masks, distant rendering and astronaut movement on the Golden Gate Bridge.
+
 ## Interaction
 
 - [Endurance](ENDURANCE_MODEL.md) has a rotating EVA deck, a boarding hatch and a walkable flight cabin.
 - In the model viewer, **I** starts or resets the rigid-body preview. **J** applies an impulse. The preview fits the longest model dimension to one metre and uses a box collider and a static floor.
-- The astronaut and Explorer use swept collision shapes. Terrain, nearby loaded tree trunks, New York buildings and landmark walls act as fixed obstacles. A horizontal sweep covers the ship near the surface. It does not provide rooftop landing.
-- Remote poses act as moving obstacles. Wildlife uses separate flock or swimming behaviour. Individual leaves, blades and vehicle fittings have no independent rigid bodies.
+- Astronauts use a swept capsule for walking, jumping and swimming, including outside a parked Explorer. Streets, roofs, bridge decks and landmark geometry stay solid when the camera looks away. Entering astronaut mode from above a roof or bridge places the boots on it. The surface free camera ignores these obstacles.
+- Tree trunks, major branches, Martian boulders, seabed rocks and plant stems block the suit. Grass, leaves and thin twigs yield. Nearby birds, marine animals, other players and ships use simplified collision shapes. Contacts use the latest poses, so fast-moving animals can briefly overlap the suit.
+- The Explorer uses a horizontal sweep near the surface. Landing on a rooftop in the ship is unsupported.
+
+[Astronaut contact, swimming and boarding captures](models/Astronaut.png)
 
 Run `tests\RunSimulationChecks.cmd` for mesh, seam, flight and contact checks. The application flags `--planet-check <directory>` and `--weather-check <directory>` exercise boarding, lighting, vegetation and wildlife. Use `--shoreline-check <directory>` for the depth occlusion probe and `--raytracing-check <directory>` on DX12 for a blocker hidden from the raster image.

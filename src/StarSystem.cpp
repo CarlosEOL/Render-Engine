@@ -567,24 +567,37 @@ void StarSystem::PrepareFooting(){
         marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
 }
 
-glm::vec3 StarSystem::ConstrainAstronaut(glm::vec3 deltaMetres) const {
-    if(!landed || glm::dot(deltaMetres,deltaMetres)<1e-12f)return deltaMetres;
-    const auto& body=planets[landedPlanet];
-    if(!body.earthPoles && !(vegetationEnabled && body.HasMulticellularLife()))return deltaMetres;
+void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming){
+    if(planet<0 || planet>=int(planets.size()))return;
+    const auto& body=planets[planet];
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
-    const double surface=landing.radiusAu*Astronomy::metresPerAu+landing.DescentMetres()-Astronomy::observerLengthMetres*.5;
-    const bool swimming=landingWaterDepth>=1.48;
-    const double waist=surface+(swimming?-landing.DepthBelowWater():.88-landingWaterDepth);
-    SurfaceCollision contacts(landing.direction*waist,deltaMetres);
-    const bool urban=body.earthPoles && cityReliefTexture &&
-        glm::length(contacts.centre-NewYorkCity::Frame()[1]*radius)<14500;
+    const bool urban=body.earthPoles && UrbanArea(contacts.centre,radius);
+    if(solarSystem && planet==3){
+        marsRocks.PrepareContacts(contacts.up,radius);
+        marsRocks.SuitContacts(contacts);
+    }
     if(vegetationEnabled && body.HasMulticellularLife() && !swimming && !urban)
         vegetation.TrunkContacts(contacts,body.seed,radius);
     if(solarSystem && body.earthPoles){
+        newYork.PrepareContacts(contacts.up,radius);
+        sanFrancisco.PrepareContacts(contacts.up,radius);
+        earthWonders.PrepareContacts(contacts.up,radius);
         newYork.WallContacts(contacts,radius);
-        earthWonders.WallContacts(contacts,radius,landing.DepthBelowWater()>0);
+        sanFrancisco.WallContacts(contacts,radius);
+        earthWonders.WallContacts(contacts,radius,swimming);
     }
-    return contacts.Slide();
+    if(planet==wildlifePlanet){
+        if(birdsEnabled)birds.SuitContacts(contacts);
+        if(fishEnabled)fish.SuitContacts(contacts);
+        oceanPlants.SuitContacts(contacts);
+    }
+}
+
+bool StarSystem::UrbanArea(glm::dvec3 location,double radius) const {
+    if(cityReliefTexture && glm::length(location-NewYorkCity::Frame()[1]*radius)<14500)return true;
+    if(!sfReliefTexture)return false;
+    const auto local=glm::transpose(NewYorkCity::Frame(NewYorkCity::City::SanFrancisco))*location;
+    return std::abs(local.y-radius)<14500 && local.x>-8400 && local.x<5700 && local.z>-6750 && local.z<7600;
 }
 
 bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const {
@@ -595,7 +608,7 @@ bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dma
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
     const double altitude=glm::length(start)-radius;
     if(altitude>std::max(10000.,radius*.003+100.))return false;
-    const bool city=earth && cityReliefTexture && glm::length(start-NewYorkCity::Frame()[1]*radius)<14500;
+    const bool city=earth && UrbanArea(start,radius);
     const auto up=glm::normalize(start);
     const auto displacement=hull.position-start;
     const auto travel=displacement-up*glm::dot(displacement,up);
@@ -607,6 +620,7 @@ bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dma
     if(woods && !city)vegetation.TrunkContacts(contacts,body.seed,radius);
     if(earth){
         newYork.WallContacts(contacts,radius);
+        sanFrancisco.WallContacts(contacts,radius);
         earthWonders.WallContacts(contacts,radius,false);
     }
     const auto corrected=contacts.SlideMetres();
@@ -1035,20 +1049,24 @@ float marsHeightMetres(vec3 n){
 uniform vec3 surfPhase;
 uniform bool earthShoreDetail;
 uniform vec4 cliffShape,cliffBasis;
+bool surveyedCoast(){return cliffShape.z>0.0 && cliffShape.z<50.0 && cityMapped && cityExtent.x< -120.0;}
 // Same local section as CoastalRelief::Sample, with the anchor projected
 // in double precision before sending metre offsets to the GPU.
 vec2 coastalProfile(vec2 tangent,inout vec4 map,inout float sampled){
     if(!patchDrawing || cliffShape.z==0.0)return vec2(0);
     vec2 p=cliffShape.xy+cliffBasis.xy*tangent.x+cliffBasis.zw*tangent.y;
-    float x=p.x;
-    float d=p.y+32.0*sin(.012*x)+11.0*sin(.034*x)+3.0*sin(.119*x);
-    float weight=(1.0-smoothstep(1400.0,2650.0,abs(x)))*(1.0-smoothstep(550.0,1450.0,d))
-        *(1.0-smoothstep(cliffShape.z<50.0?9800.0:600.0,cliffShape.z<50.0?14000.0:1750.0,-d));
+    if(surveyedCoast())return vec2(0,1.0-smoothstep(620.0,1200.0,length(p)));
+    float x=p.x*(.8+.002*cliffShape.z);
+    float d=p.y+32.0*sin(.012*x)+11.0*sin((.022+.00013*cliffShape.z)*x)+3.0*sin(.119*x);
+    float weight=(1.0-smoothstep(1400.0,2650.0,abs(p.x)))*(1.0-smoothstep(550.0,1450.0,d))
+        *(1.0-smoothstep(600.0,1750.0,-d));
     if(weight<=0.0)return vec2(0);
     float crown=cliffShape.z*(1.0+.19*sin(.009*x)+.08*sin(.027*x)+.11*sin(.015*d));
     float cut=2.5*sin(.104*x+.18*d)+1.4*sin(.25*x-.34*d);
+    float offset=d+23.0+6.0*sin(.032*x);
+    float joint=sin(.111*x+.013*d);
     float reef=6.0+5.0*sin(.057*x)+2.0*sin(.217*x+.17*d)
-        -abs(d+23.0+6.0*sin(.032*x))-8.0*abs(sin(.111*x+.013*d));
+        -sqrt(offset*offset+1.0)-10.0*joint*joint;
     float shore=max(d,reef);
     float level=max(crown*smoothstep(0.0,cliffShape.w+cut,d),1.35*reef)-clamp(-shore*.43,0.0,70.0);
     float sea=clamp(.5-shore/(shore<0.0?175.0:20.0),0.0,1.0);
@@ -1092,7 +1110,7 @@ out vec3 relativePosition;
 out vec3 patchDeltaMetres;
 out vec2 patchTangentMetres;
 out vec3 patchSurfaceNormal;
-out vec3 patchCoast;
+out vec4 patchCoast;
 #ifdef WRITE_RAY_LIQUID_MASK
 uniform bool rayCaptureLiquid;
 out float rayLiquid;
@@ -1130,7 +1148,7 @@ void main() {
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
     patchSurfaceNormal=vec3(0);
-    patchCoast=vec3(0);
+    patchCoast=vec4(0);
     if(bodyKind==1 && patchDrawing){
         patchTangentMetres=position.xy;
         localPosition=surfacePatchDirection(position.xy);
@@ -1151,6 +1169,21 @@ void main() {
                 patchCoast.xy=vec2(east.w,north.w)/(2.0*spacing);
             }
             patchCoast.z=.5-geography.b;
+            // The city atlas has a binary shoreline at ~8 m spacing. Use a
+            // short transect to extend surf across the neighbouring wet cells.
+            // Measure from the site, so moving the camera offshore cannot
+            // leave the survey's 1200 m material footprint without distances.
+            if(surveyedCoast() && length(cliffShape.xy+cliffBasis.xy*position.x+cliffBasis.zw*position.y)<1600.0){
+                vec2 inland=vec2(cliffBasis.y,cliffBasis.w);
+                float side=geography.b>.5?-1.0:1.0;
+                float span=abs(patchCoast.z)*8.0;
+                for(int i=1;i<=5;++i){
+                    vec2 point=position.xy-inland*(side*float(i)*8.0);
+                    float mask=cityRelief(localPosition,earthPatchMapOffset(point),true).b;
+                    span+=8.0*(side<0.0?mask:1.0-mask);
+                }
+                patchCoast.w=side*span;
+            }
 #ifdef WRITE_RAY_LIQUID_MASK
             rayLiquid=water;
 #endif
@@ -1220,7 +1253,7 @@ in vec3 relativePosition;
 in vec3 patchDeltaMetres;
 in vec2 patchTangentMetres;
 in vec3 patchSurfaceNormal;
-in vec3 patchCoast;
+in vec4 patchCoast;
 layout(location=0) out vec4 color;
 #ifdef WRITE_RAY_WATER_NORMAL
 layout(location=1) out vec4 rayWaterNormal;
@@ -1460,6 +1493,7 @@ void main() {
             sampled=cityElevation(sampled,city);
             geography=cityWaterMask(geography,city);
             cliff=coastalProfile(patchTangentMetres,geography,sampled);
+            if(surveyedCoast())cliff.x=patchCoast.w;
             cityCoverage=city.a;
             height=mappedLandHeight(geography,sampled);
             depth=mappedWaterDepth(geography,sampled);
@@ -1576,6 +1610,11 @@ void main() {
             float localMeadow=1.0-smoothstep(240.0,1200.0,cameraDistance);
             material=mix(material,grasslandAlbedo(moistureHere),.83*grassCover*localMeadow);
             material=mix(material,mix(vec3(.076,.092,.057),material,.4),cityCoverage);
+            if(cityCoverage>.001 && cityExtent.x< -120.0){
+                vec2 degreesFromMarket=earthMapUv(radial)*vec2(360.0,180.0)-vec2(57.598,127.789);
+                float downtown=1.0-smoothstep(1300.0,3100.0,length(degreesFromMarket*vec2(87900,111195)));
+                material=mix(material,vec3(.144,.137,.123),cityCoverage*downtown*.86);
+            }
             float coast=geography.b;
             vec3 dx=dFdx(relativePosition)*149597870700.0,dy=dFdy(relativePosition)*149597870700.0;
             float footprint=max(length(dx),length(dy));
@@ -1613,8 +1652,9 @@ void main() {
                 if(cliff.y>.0){
                     float surge=.5+.5*cos(surfPhase.x+3.0*variation);
                     float impact=1.0-smoothstep(0.0,4.0+9.0*surge+7.0*(grain-.5),abs(coastDistance));
-                    float wash=clamp(impact*(.60+.58*grain)+1.45*(grain-.49)*sqrt(impact),0.0,1.0);
-                    surf.y=mix(surf.y,max(.31*surf.y,wash),cliff.y);
+                    float spindrift=groundLayer(wavePosition,1.0,footprint,vec3(sin(surfPhase.y))).w;
+                    float wash=clamp(impact*(.60+.58*grain)+(1.45*(grain-.49)+spindrift)*sqrt(impact),0.0,1.0);
+                    surf.y=mix(surf.y,max(.12*surf.y,wash),cliff.y);
                 }
                 float wet=1.0-smoothstep(1.7,6.2,coastDistance-.42*surf.x-grain);
                 vec3 drySand=mix(vec3(.52,.36,.185),vec3(.76,.61,.37),.34+.55*grain);
@@ -1710,13 +1750,17 @@ void main() {
             // wet edge so a narrow pixel band cannot become a row of spikes.
             float wetness=smoothstep(.12,.96,water);
             vec3 waves=weatherFilteredWaveGradient(wavePosition,radial,waveDx,waveDy);
-            if(patchDrawing && earthMapped && cameraDistance<450.0){
+            if(patchDrawing && earthMapped && cameraDistance<1600.0){
                 float pixel=max(length(waveDx),length(waveDy));
                 vec3 drift=.38*sin(surfPhase)+.19*cos(surfPhase.zxy);
-                vec3 chop=.044*groundLayer(wavePosition+drift,2.0,pixel,vec3(3)).xyz
+                vec3 chop=.30*groundLayer(wavePosition+3.0*drift,.25,pixel,vec3(13)).xyz
+                         +.12*groundLayer(wavePosition-1.8*drift,.8125,pixel,vec3(5)).xyz
+                         +.044*groundLayer(wavePosition+drift,2.0,pixel,vec3(3)).xyz
                          +.013*groundLayer(wavePosition-drift,7.0,pixel,vec3(17)).xyz
                          +.004*groundLayer(wavePosition+drift.yzx,21.0,pixel,vec3(29)).xyz;
-                waves+=(chop-radial*dot(chop,radial))*(1.0-smoothstep(220.0,450.0,cameraDistance));
+                float chopWeight=(.57+.43*smoothstep(0.0,12.0,weatherParameters.x))
+                    *(1.0-smoothstep(800.0,1600.0,cameraDistance));
+                waves+=(chop-radial*dot(chop,radial))*chopWeight;
             }
             vec3 waterNormal=normalize(radial-waves*waveEnergy-shoreGradient);
             if(wetness<1.0)groundDetail(material,normal,patchDeltaMetres,0.0,cameraDistance,phase);
@@ -1918,6 +1962,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         marsRocks.Clear();
         earthWonders.ResetVisibility();
         newYork.ResetVisibility();
+        sanFrancisco.ResetVisibility();
     }
     if (!program || planets.empty())
         return;
@@ -2135,7 +2180,6 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             BindEarthMaps();
         }
         glUniform1i(glGetUniformLocation(program,"earthMapped"),body.earthPoles && earthReliefTexture!=0);
-        glUniform1i(glGetUniformLocation(program,"cityMapped"),body.earthPoles && cityReliefTexture!=0);
         glUniform1f(glGetUniformLocation(program,"arcticWinter"),arcticWinter);
         glUniform1f(glGetUniformLocation(program, "terrainRelief"), .003f);
         glUniform1f(glGetUniformLocation(program, "waterWaveHeight"),
@@ -2143,6 +2187,17 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         glUniform3fv(glGetUniformLocation(program, "albedo"), 1, glm::value_ptr(body.color));
         const auto cameraRadial=glm::normalize(camera-center);
         const auto localDirection=glm::transpose(RotationDouble(planet,seconds))*cameraRadial;
+        // Both city atlases use unit 7. Only the nearest city needs the local terrain overlay.
+        const bool sf=body.earthPoles && glm::distance(localDirection,NewYorkCity::Frame(NewYorkCity::City::SanFrancisco)[1])<.04;
+        if(sf && !sfReliefTexture && NewYorkCity::HasCity(NewYorkCity::City::SanFrancisco))
+            sfReliefTexture=PlanetTerrain::LoadCityReliefTexture(true);
+        const auto cityTexture=sf?sfReliefTexture:cityReliefTexture;
+        glUniform1i(glGetUniformLocation(program,"cityMapped"),body.earthPoles && cityTexture!=0);
+        if(body.earthPoles && cityTexture){
+            const auto b=sf?NewYorkCity::sfBounds:NewYorkCity::reliefBounds;
+            glUniform4f(glGetUniformLocation(program,"cityExtent"),float(b.x),float(b.y),float(b.z-b.x),float(b.w-b.y));
+            glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,cityTexture);glActiveTexture(GL_TEXTURE0);
+        }
         double groundClearance=(glm::length(camera-center)-SurfaceRadius(planet,cameraRadial,seconds))*Astronomy::metresPerAu;
         const bool patch = !body.gas && groundClearance<20000.0;
         Astronaut::BindShadows(program,planet==landedPlanet?player:nullptr);
@@ -2282,8 +2337,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if(body.earthPoles && divePlanet>=0 && waterDepth<80.0f && earthReliefTexture)
             oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather,
                 vegetationEnabled && waterDepth<44.0f);
-        const bool urban=body.earthPoles && cityReliefTexture &&
-            glm::length((camera-centre)*Astronomy::metresPerAu-rotation*NewYorkCity::Frame()[1]*radiusMetres)<14500;
+        const bool urban=body.earthPoles && UrbanArea(glm::transpose(rotation)*(camera-centre)*Astronomy::metresPerAu,radiusMetres);
         if(vegetationEnabled && divePlanet<0 && !urban){
             vegetation.SetSunlight(light);
             vegetation.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.HasMulticellularLife(),body.earthPoles},
@@ -2315,6 +2369,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         earthWonders.Render(vp,RotationDouble(earth,seconds),centre-camera,
             planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),divePlanet==earth,earthFlash);
         newYork.Render(vp,RotationDouble(earth,seconds),centre-camera,
+            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
+        sanFrancisco.Render(vp,RotationDouble(earth,seconds),centre-camera,
             planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
     }
     if(player && !captureReflectionSky){
@@ -2550,12 +2606,14 @@ void StarSystem::Release()
     if(lunarReliefTexture)glDeleteTextures(1,&lunarReliefTexture);
     lunarColorTexture=lunarReliefTexture=0;lunarMapsLoaded=false;
     mercuryColorTexture=0;mercuryMapLoaded=false;
-    earthReliefTexture=earthColorTexture=earthDetailTexture=cityReliefTexture=0;
+    if(sfReliefTexture)glDeleteTextures(1,&sfReliefTexture);
+    earthReliefTexture=earthColorTexture=earthDetailTexture=cityReliefTexture=sfReliefTexture=0;
     earthMapsLoaded=marsMapsLoaded=false;
     marsReliefTexture=marsColorTexture=0;
     wormholeSkyCache.Release();
     earthWonders.Release();
     newYork.Release();
+    sanFrancisco.Release();
     vegetation.Release();
     birds.Release();
     fish.Release();

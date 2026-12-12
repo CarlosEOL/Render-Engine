@@ -40,6 +40,8 @@ public:
     bool Invite();
     void Leave();
     bool Active() const;
+    // A listening socket or a pending join alone doesn't restrict solo playback.
+    bool Connected() const;
     unsigned short BoundPort() const;
     bool Client() const;
     std::string Status() const;

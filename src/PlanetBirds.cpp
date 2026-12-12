@@ -348,19 +348,49 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
         const float birdTime=flock.age+residual;
         for(std::size_t i=0;i<flock.count;++i){
             const auto& bird=flock.members[i];
-            const auto relative=glm::vec3(centre+orientation*glm::dvec3(bird.position+bird.velocity*residual));
+            const auto local=glm::dvec3(bird.position+bird.velocity*residual);
+            const auto relative=glm::vec3(centre+orientation*local);
             if(glm::dot(relative,relative)>viewRange*viewRange)continue;
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
-            if(!rayBirds && (clip.w<=0 || std::abs(clip.x)>clip.w*1.06f || std::abs(clip.y)>clip.w*1.06f))continue;
+            const bool culled=!rayBirds && (clip.w<=0 || std::abs(clip.x)>clip.w*1.06f || std::abs(clip.y)>clip.w*1.06f);
+            const bool nearby=WildlifeContacts::Nearby(relative);
+            if(culled && !nearby)continue;
             const float flutter=index==1?8.f:index==2?3.1f:3.7f;
             const float glide=index==1?.9f:glm::smoothstep(-.60f,.4f,std::sin(birdTime*1.05f+bird.phase));
             const float stroke=std::sin(birdTime*flutter*glm::two_pi<float>()+bird.phase);
             const float span=spans[index]*bird.scale;
+            const auto heading=glm::dvec3(FlockSteering::Direction(bird.velocity));
+            const glm::vec4 pose(stroke*.46f*glide+.08f,stroke*.30f*glide,.86f+.14f*bird.scale,0);
+            if(nearby){
+                const auto base=flock.origin+flock.frame*local;
+                const auto forward=flock.frame*heading;
+                const auto side=glm::cross(forward,glm::dvec3(localUp));
+                const auto across=glm::dot(side,side)>1e-10?glm::normalize(side):flock.frame[2];
+                const auto vertical=glm::cross(across,forward);
+                const double c=std::cos(bird.bank),s=std::sin(bird.bank),scale=span;
+                const auto top=vertical*c+across*s,wing=across*c-vertical*s;
+                const bool goose=flock.species==Species::Goose;
+                bodies.Add(base-forward*(.1*scale),base+forward*(.075*scale),(goose?.09:.066)*scale);
+                bodies.Add(base+forward*(.08*scale),base+(forward*(goose?.33:.13)+top*.05)*scale,.05*scale);
+                // Two sections per wing follow the same shoulder pivot and
+                // feather flex as the vertex shader, including banking.
+                double prevWidth=.065,prevY=0,prevX=0;
+                for(double z:{.25,.45}){
+                    const double angle=pose.x+pose.y*(.12+.88*(z-.065)/.435);
+                    const double y=.03*std::cos(angle)+(z-.065)*std::sin(angle);
+                    const double width=.065+(z-.065)*std::cos(angle)-.03*std::sin(angle);
+                    const double x=z>.3?.115:.03;
+                    for(double sign:{-1.,1.})
+                        bodies.Add(base+(top*prevY+wing*(sign*prevWidth)-forward*prevX)*scale,
+                                   base+(top*y+wing*(sign*width)-forward*x)*scale,.043*scale);
+                    prevWidth=width;prevY=y;prevX=x;
+                }
+            }
+            if(culled)continue;
             const float nearRange=focal*span/.055f;
             const bool close=glm::dot(relative,relative)<nearRange*nearRange;
             visible[index+(close?0:speciesCount)].push_back({glm::vec4(relative,span),
-                glm::vec4(glm::vec3(orientation*glm::dvec3(FlockSteering::Direction(bird.velocity))),bird.bank),
-                {stroke*.46f*glide+.08f,stroke*.30f*glide,.86f+.14f*bird.scale,0}});
+                glm::vec4(glm::vec3(orientation*heading),bird.bank),pose});
         }
     }
     if(std::all_of(visible.begin(),visible.end(),[](const auto& batch){return batch.empty();}))return;

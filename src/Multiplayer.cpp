@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "Multiplayer.h"
+#include "WorldClock.h"
 #include "TcpChat.h"
 #include "WildlifeServer.h"
 #include <algorithm>
@@ -28,7 +29,6 @@ namespace Multiplayer {
 namespace {
 using Clock=std::chrono::steady_clock;
 using Token=std::uint64_t;
-constexpr double Rates[]={1,60,3600,86400,2592000,31557600};
 constexpr double PoseInterval=.05,AnimalInterval=.1;
 double Now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
 Token RandomToken(){std::random_device rd;return (Token(rd())<<32)|rd()|1;}
@@ -299,7 +299,7 @@ struct Session::State {
                     continue;
                 }
                 if(m.kind!=Snapshot || m.slot==self || m.seq<=peers[m.slot].seq ||
-                   !(std::abs(m.seconds)<1.e15) || m.rate< -1 || m.rate>=int(std::size(Rates)) || !Valid(m.Get<Pose>()))continue;
+                   !(std::abs(m.seconds)<1.e15) || m.rate< -1 || m.rate>WorldClock::soloLimit || !Valid(m.Get<Pose>()))continue;
                 peers[m.slot].Receive(m,now);
                 if(m.seq>clockSeq){epoch=m.seconds;rate=m.rate;clockSeq=m.seq;lastServer=now;}
             }
@@ -422,6 +422,12 @@ const std::vector<std::string>& Session::ChatHistory()const{
     return state?state->chat.history:empty;
 }
 bool Session::Active()const{return bool(state);}
+bool Session::Connected()const{
+    if(!state)return false;
+    if(!state->host)return state->clockSeq!=0;
+    // Hidden players still count while in the menu or another scene.
+    return std::any_of(state->peers.begin(),state->peers.end(),[](const Peer& p){return p.seq!=0;});
+}
 unsigned short Session::BoundPort()const{return state?state->port:0;}
 bool Session::Client()const{return state && !state->host;}
 std::string Session::Status()const{
@@ -459,11 +465,14 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         auto& p=s.peers[i];
         if(p.last && now-p.last>(p.seq?6.:2.)){p={};if(s.host)s.world.Forget(i);}
     }
-    if(!s.host){
+    if(s.host){
+        if(Connected())WorldClock::RequireRunning(rate,playing);
+    }else{
         if(s.ticket && now-s.lastServer>6){s.ticket=0;s.clockSeq=0;s.peers={};s.nonce=RandomToken();}
         if(s.clockSeq){
-            playing=s.rate>=0;rate=std::max(s.rate,0);
-            seconds=s.epoch+(playing?std::min(.3,now-s.lastServer)*Rates[rate]:0.);
+            rate=s.rate;
+            WorldClock::RequireRunning(rate,playing);
+            seconds=s.epoch+std::min(.3,now-s.lastServer)*WorldClock::rates[rate];
         }
     }
     if(!s.host && !s.ticket){
@@ -485,7 +494,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         m.Set(local);
         s.Send(s.server,m);return;
     }
-    m.kind=Snapshot;m.seconds=seconds;m.rate=playing?rate:-1;
+    m.kind=Snapshot;m.seconds=seconds;m.rate=rate;
     for(unsigned i=1;i<MaxPlayers;++i){
         const auto& dst=s.peers[i];
         if(!dst.seq)continue;
@@ -548,16 +557,20 @@ int Session::Check(){
         pa.mode=Pose::Camera;pa.position.x=1.25;pb.mode=Pose::Suit;pb.body=3;pb.bones.fill(glm::mat4(1));
         pa.candela=400;pb.candela=1600;pb.adaptiveLamp=1;
         ph.mode=dedicated?Pose::Hidden:Pose::Camera;
-        double server=4242,one=0,two=0;bool play=false,clientPlay=true;int rate=1,clientRate=0;
+        double server=4242,one=0,two=0;bool play=false,clientPlay=false;int rate=WorldClock::soloLimit,clientRate=0;
+        host.Tick(ph,server,rate,play);
+        if(host.Connected() || play || rate!=WorldClock::soloLimit)return 34;
         for(int i=0;i<60;++i){
             a.Tick(pa,one,clientRate,clientPlay);b.Tick(pb,two,clientRate,clientPlay);host.Tick(ph,server,rate,play);
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
-        if(one!=server || two!=server || clientPlay || host.Visitors().size()!=2 ||
+        if(!host.Connected() || !a.Connected() || !b.Connected() || !play || !clientPlay ||
+           rate!=WorldClock::liveLimit || clientRate!=rate || one<server || two<server || host.Visitors().size()!=2 ||
            a.Visitors().size()!=(dedicated?1:2) || b.Visitors().size()!=(dedicated?1:2) || b.Visitors().back().pose.position.x!=1.25 ||
            a.Visitors().back().pose.body!=3 || a.Visitors().back().pose.candela!=1600 ||
            !a.Visitors().back().pose.adaptiveLamp || b.Visitors().back().pose.candela!=400)return 3;
         pa.candela=pb.candela=0;
+        rate=0;play=false;
         const auto tick=[&]{
             host.Tick(ph,server,rate,play);
             a.Tick(pa,one,clientRate,clientPlay);b.Tick(pb,two,clientRate,clientPlay);
@@ -571,6 +584,7 @@ int Session::Check(){
         };
         for(int i=0;i<80 && (!lampOff(a,Pose::Suit) || !lampOff(b,Pose::Camera));++i)tick();
         if(!lampOff(a,Pose::Suit) || !lampOff(b,Pose::Camera))return 3;
+        if(!play || !clientPlay || clientRate!=0)return 35;
         if(a.SendChat("x\nx") || a.SendChat(std::string(257,'x')) || a.SendChat("\xff"))return 7;
         if(!a.SendChat("Meet at the reef") || !a.SendChat("Ocean \xf0\x9f\x90\xa2") || !b.SendChat("On my way"))return 8;
         if(!dedicated && !host.SendChat("Ready"))return 9;
@@ -650,7 +664,7 @@ int Session::Check(){
         play=false;
         for(int i=0;i<36;++i)tick();
         if(left.dead.joint==death.joint || left.dead.joint!=sample(b,reef).group.dead.joint)return 19;
-        std::cout<<"Shared flocks, hunting, articulated fish death, pause and late subscription passed\n";
+        std::cout<<"Shared flocks, hunting, articulated fish death and late subscription passed\n";
         pa.mode=Pose::Ship;pa.body=2;pa.throttle=.75f;pa.hatch=1;
         pa.walking=1;pa.crew={0,.1f,1};pa.bones.fill(glm::mat4(1));
         for(int i=0;i<32;++i)tick();
@@ -676,6 +690,14 @@ int Session::Check(){
         a.Leave();host.Tick(ph,server,rate,play);
         for(int i=0;i<80 && b.PlayerName(slot)==name;++i)tick();
         if(host.Visitors().size()!=1 || b.PlayerName(slot)==name || host.PlayerName(slot)==name)return 4;
+        if(!host.Connected())return 36;
+        b.Leave();
+        host.Tick(ph,server,rate,play);
+        if(host.Connected())return 37;
+        play=false;rate=WorldClock::soloLimit;
+        host.Tick(ph,server,rate,play);
+        if(play || rate!=WorldClock::soloLimit)return 38;
+        std::cout<<"Clock auto-resume, 1000x cap, slowdown and last disconnect passed\n";
         pb.position.x=NAN;
         if(Valid(pb))return 5;
         std::cout<<(dedicated?"Dedicated":"Player-hosted")<<" loopback passed with two clients\n";

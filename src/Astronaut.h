@@ -11,6 +11,18 @@ public:
     bool Begin(glm::vec3 localFront,glm::vec3 localUp,double water,double initialDepth,double radiusAu);
     void Jump(){if(swim<.5f)physics.Jump();}
     bool Airborne() const {return physics.Airborne();}
+    float Height() const {return physics.Height();}
+    bool SwimmingFully() const {return swim>=.99f;}
+    void ConstrainVertical(double rejected,bool swimming){
+        if(std::abs(rejected)<1e-6)return;
+        if(swimming){
+            depth=std::max(0.,depth+rejected);
+            if(vertical*rejected<0)vertical=0;
+        }else{
+            physics.ConstrainHeight(physics.Height()-float(rejected));
+            if(rejected>0)cameraHeight=std::min(cameraHeight,physics.Height());
+        }
+    }
     void ConstrainMotion(glm::vec3 attempted,glm::vec3 accepted){
         auto local=[&](glm::vec3 v){return glm::vec2(glm::dot(v,basis[0]),glm::dot(v,basis[2]));};
         physics.ConstrainMotion(local(attempted),local(accepted));

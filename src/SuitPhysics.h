@@ -23,6 +23,10 @@ public:
     const Foot& Boot(int side) const {return feet[side];}
     bool Airborne() const {return airborne;}
     float Height() const {return pelvis;}
+    void ConstrainHeight(float acceptedHeight){
+        if((pelvis-acceptedHeight)*verticalSpeed>0)verticalSpeed=0;
+        pelvis=acceptedHeight;
+    }
     float VerticalSpeed() const {return verticalSpeed;}
     glm::vec2 Velocity() const {return velocity;}
     // Advance already moved the planted feet relative to the proposed

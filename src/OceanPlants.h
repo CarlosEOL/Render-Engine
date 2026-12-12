@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlanetVegetation.h"
+#include "WildlifeContacts.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
 #endif
@@ -127,22 +128,25 @@ void main(){
             Populate(up,radius,seed);
             cacheCentre=surface;
         }
+        const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),up));
+        const auto north=glm::cross(up,east);
+        const glm::dmat3 localFrame(east,up,north);
+        const auto wind=glm::dvec3(PlanetWeather::SurfaceWind(weather,glm::vec3(up)));
+        const glm::vec2 flow(glm::dot(wind,east),glm::dot(wind,north));
+        const auto current=flow*(.036f/(1.f+glm::length(flow)*.065f));
+        const auto sway=static_cast<float>(std::remainder(seconds*1.13,glm::two_pi<double>()));
         for(auto& batch:batches)batch.clear();
         for(const auto& object:bedObjects){
             if(!vegetationEnabled && object.kind!=rockKind)continue;
             const auto relative=rotation*(object.root-localCamera);
+            if(WildlifeContacts::Nearby(glm::vec3(relative)))AddBody(object,localFrame,current,sway);
             const double limit=object.kind==rockKind?34.0:object.kind==2?54.0:42.0;
             if(glm::dot(relative,relative)>limit*limit || glm::dot(relative,glm::dvec3(front)) < -5.0)continue;
             auto& batch=batches[object.kind];
             if(batch.size()<320)batch.push_back({glm::vec4(glm::vec3(relative),object.scale),object.variation});
         }
         if(std::all_of(batches.begin(),batches.end(),[](const auto& batch){return batch.empty();}))return;
-        const auto east=glm::normalize(glm::cross(glm::dvec3(0,1,0),up));
-        const auto north=glm::cross(up,east);
-        const glm::mat3 frame(rotation*glm::dmat3(east,up,north));
-        const auto wind=glm::dvec3(PlanetWeather::SurfaceWind(weather,glm::vec3(up)));
-        const glm::vec2 flow(glm::dot(wind,east),glm::dot(wind,north));
-        const auto current=flow*(.036f/(1.f+glm::length(flow)*.065f));
+        const glm::mat3 frame(rotation*localFrame);
 
         const bool culling=glIsEnabled(GL_CULL_FACE)==GL_TRUE;
         glDisable(GL_CULL_FACE);
@@ -154,7 +158,7 @@ void main(){
         const auto submergedLight=-glm::refract(-light,worldUp,1.0f/1.333f);
         glUniform3fv(glGetUniformLocation(program,"lightDirection"),1,glm::value_ptr(submergedLight));
         glUniform2f(glGetUniformLocation(program,"current"),current.x,current.y);
-        glUniform1f(glGetUniformLocation(program,"swayPhase"),static_cast<float>(std::remainder(seconds*1.13,glm::two_pi<double>())));
+        glUniform1f(glGetUniformLocation(program,"swayPhase"),sway);
         glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.12f,.26f,sunElevation));
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER,instances);
@@ -183,7 +187,8 @@ void main(){
         if(culling)glEnable(GL_CULL_FACE);
     }
 
-    void ClearCount(){drawn=0;drawnKinds=0;drawnRocks=0;}
+    void ClearCount(){drawn=0;drawnKinds=0;drawnRocks=0;bodies.Clear();}
+    void SuitContacts(SurfaceCollision& contacts)const{bodies.Collect(contacts);}
     std::size_t Drawn() const {return drawn;}
     unsigned DrawnKinds() const {return drawnKinds;}
     std::size_t DrawnRocks() const {return drawnRocks;}
@@ -203,6 +208,41 @@ private:
     struct Vertex{glm::vec3 position,normal,color;glm::vec2 uv;};
     struct Instance{glm::vec4 rootScale,variation;};
     struct BedObject{glm::dvec3 root;glm::vec4 variation;float scale;unsigned kind;};
+    WildlifeContacts bodies;
+
+    void AddBody(const BedObject& object,const glm::dmat3& frame,glm::dvec2 current,double sway){
+        const double c=std::cos(object.variation.x),s=std::sin(object.variation.x);
+        const double scale=object.scale;
+        const glm::dmat2 turn(c,-s,s,c);
+        auto add=[&](glm::dvec2 horizontal,double height,double radius){
+            bodies.Add(object.root+frame*glm::dvec3(horizontal.x,height,horizontal.y)*scale,radius*scale);
+        };
+        if(object.kind==rockKind){
+            // Flattened, randomly rotated stones. Keep a low shoulder at the
+            // perimeter so the suit can clear the crest from above.
+            const double h=object.variation.y;
+            for(double x:{-.49,.11,.71})for(double z:{-.235,.235})
+                add(turn*glm::dvec2(x,z),.17*h,std::min(.36,.42*h));
+            add(turn*glm::dvec2(.14,-.09),.39*h,.37*h);
+            return;
+        }
+        // Follow the current-driven stem. Thin ribbon leaves can bend aside.
+        const bool kelp=object.kind==2;
+        const double height=kelp?3.65:.63;
+        const int samples=kelp?5:1;
+        const double pulse=sway+object.variation.y;
+        auto previous=object.root;
+        for(int i=1;i<=samples;++i){
+            const double t=double(i)/samples,y=height*t;
+            const auto centre=kelp?turn*(glm::dvec2(.25,-.14)*t+glm::dvec2(.07,.24)*(t*(1.-t))):glm::dvec2(0);
+            const auto bend=current*(.72+.38*std::sin(pulse))
+                +glm::dvec2(std::sin(pulse+y*.69),std::cos(pulse+y*.58))*.15;
+            const auto offset=centre+bend*(y*y/(.65+y));
+            const auto point=object.root+frame*glm::dvec3(offset.x,y,offset.y)*scale;
+            bodies.Add(previous,point,(kelp?.046:.092)*scale);
+            previous=point;
+        }
+    }
 
     void Populate(const glm::dvec3& up,double radius,unsigned seed){
         bedObjects.clear();

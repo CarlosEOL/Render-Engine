@@ -95,8 +95,9 @@ namespace {
         int width=0,height=0;
         std::unique_ptr<unsigned char,decltype(&stbi_image_free)> pixels{nullptr,stbi_image_free};
 
-        CityMap(){
-            const auto path=NewYorkCity::AssetPath("relief.png");
+        glm::dvec4 bounds;
+        CityMap(bool sf):bounds(sf?NewYorkCity::sfBounds:NewYorkCity::reliefBounds){
+            const auto path=NewYorkCity::AssetPath("relief.png",sf?NewYorkCity::City::SanFrancisco:NewYorkCity::City::NewYork);
             stbi_set_flip_vertically_on_load(true);
             int channels=0;
             pixels.reset(stbi_load(path.string().c_str(),&width,&height,&channels,4));
@@ -104,7 +105,7 @@ namespace {
 
         glm::vec3 Sample(const glm::vec3& n) const {
             if(!pixels)return glm::vec3(0);
-            const auto b=NewYorkCity::reliefBounds;
+            const auto b=bounds;
             const auto degrees=glm::degrees(glm::dvec2(std::atan2(-double(n.z),double(n.x)),std::asin(glm::clamp(double(n.y),-1.0,1.0))));
             const auto uv=(degrees-glm::dvec2(b))/glm::dvec2(b.z-b.x,b.w-b.y);
             if(uv.x<=0 || uv.y<=0 || uv.x>=1 || uv.y>=1)return glm::vec3(0);
@@ -121,8 +122,9 @@ namespace {
         }
     };
 
-    const CityMap& CityGeography(){
-        static const CityMap city;
+    const CityMap& CityGeography(bool sf){
+        if(sf){static const CityMap west(true);return west;}
+        static const CityMap city(false);
         return city;
     }
 
@@ -375,13 +377,17 @@ glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed
         geography.x=glm::mix(native,geography.x,glm::smoothstep(.25f,.5f,geography.z));
     }
     // Most Earth terrain samples are far outside the city.
-    if(direction.y>.647f && direction.y<.658f && direction.x>.202f && direction.x<.219f && direction.z>0){
-        const auto city=CityGeography().Sample(direction);
+    const bool sf=direction.x>-.43f && direction.x<-.415f && direction.y>.609f && direction.y<.616f && direction.z>0;
+    if(sf || (direction.y>.647f && direction.y<.658f && direction.x>.202f && direction.x<.219f && direction.z>0)){
+        const auto city=CityGeography(sf).Sample(direction);
         const float sampled=glm::mix(city.x,std::min(-.25f,geography.x),glm::smoothstep(.35f,.65f,city.y));
         geography=glm::mix(geography,glm::vec3(sampled,city.y,0),city.z);
     }
-    if(const auto* coast=CoastalRelief::Nearby(direction,15000))
-        geography=CoastalRelief::Sample(*coast,coast->Project((glm::dvec3(direction)-coast->up)*6371008.4),geography);
+    if(const auto* coast=CoastalRelief::Nearby(direction,3300)){
+        // Preserve surveyed elevations beneath the San Francisco buildings.
+        if(!coast->northFacing || !NewYorkCity::HasCity(NewYorkCity::City::SanFrancisco))
+            geography=CoastalRelief::Sample(*coast,coast->Project((glm::dvec3(direction)-coast->up)*6371008.4),geography);
+    }
     return geography;
 }
 
@@ -399,8 +405,8 @@ unsigned PlanetTerrain::LoadEarthReliefTexture(){
     return texture;
 }
 
-unsigned PlanetTerrain::LoadCityReliefTexture(){
-    const auto& city=CityGeography();
+unsigned PlanetTerrain::LoadCityReliefTexture(bool sanFrancisco){
+    const auto& city=CityGeography(sanFrancisco);
     if(!city.pixels)return 0;
     unsigned texture=0;
     glGenTextures(1,&texture);
@@ -605,7 +611,7 @@ void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const glm::dvec3&
         glUniform4f(glGetUniformLocation(program,"earthPatchEastNorth"),
             float(glm::dot(east,right)),float(glm::dot(east,up)),
             float(glm::dot(north,right)),float(glm::dot(north,up)));
-        const auto b=NewYorkCity::reliefBounds;
+        const auto b=anchor.x<0?NewYorkCity::sfBounds:NewYorkCity::reliefBounds;
         const auto geoDegrees=glm::degrees(glm::dvec2(std::atan2(-anchor.z,anchor.x),std::asin(anchor.y)));
         const auto uv=(geoDegrees-glm::dvec2(b))/glm::dvec2(b.z-b.x,b.w-b.y);
         glUniform2f(glGetUniformLocation(program,"cityPatchUv"),float(uv.x),float(uv.y));
@@ -644,6 +650,7 @@ uniform sampler2D earthDetailMap;
 #ifdef RENDER_EARTH_CITY
 uniform sampler2D cityReliefMap;
 uniform bool cityMapped;
+uniform vec4 cityExtent;
 uniform vec2 cityPatchUv;
 #endif
 uniform bool earthDetailed;
@@ -782,10 +789,10 @@ vec4 earthPatchGeography(vec2 uvOffset){
 
 #ifdef RENDER_EARTH_CITY
 vec4 cityRelief(vec3 direction,vec2 offset,bool useLocalCoordinates){
-    if(!cityMapped || direction.y<.647 || direction.y>.658 || direction.x<.202 || direction.x>.219 || direction.z<0.0)return vec4(0);
+    if(!cityMapped || direction.z<0.0 || direction.y<.609 || direction.y>.658)return vec4(0);
     vec2 geographic=earthMapUv(direction)*vec2(360.0,180.0)-vec2(180.0,90.0);
-    vec2 uv=useLocalCoordinates?cityPatchUv+offset*vec2(360.0/.65,180.0/.50):
-        (geographic-vec2(-74.30,40.455))/vec2(.65,.50);
+    vec2 uv=useLocalCoordinates?cityPatchUv+offset*vec2(360.0,180.0)/cityExtent.zw:
+        (geographic-cityExtent.xy)/cityExtent.zw;
     if(any(lessThanEqual(uv,vec2(0))) || any(greaterThanEqual(uv,vec2(1))))return vec4(0);
     ivec2 size=textureSize(cityReliefMap,0);
     vec2 pixel=uv*vec2(size)-.5;

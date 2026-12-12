@@ -28,6 +28,13 @@ void CheckBodyPhysics(){
     walker.position.z=-7;
     check(!PlayerContact(walker,axes,false,wall,axes,true,walker.position+V(0,0,-20)),
           "Suit can stop outside the hull");
+    walker=Suit({0,-1.37,-10.2},{-2,0,0});
+    const V beside{2,-1.37,-10.2};
+    check(!PlayerContact(walker,axes,false,wall,axes,true,beside),
+          "Retracted ramp leaves ground behind remote Explorer clear");
+    const Ramp ramp{{0,-1.05,-4.8},{0,-2.25,-10.8}};
+    check(PlayerContact(walker,axes,false,wall,axes,true,beside,ramp) && walker.position.x>1.35,
+          "Walking alongside the remote ramp collides beyond the hull radius");
     ExplorerFlight ship;
     ship.Spawn(2,1.,1.,0.,{0,6371003.,0},6371000.);
     ship.velocity={10,-2,0};

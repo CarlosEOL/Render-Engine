@@ -280,6 +280,32 @@ struct WallSurvey {
     }
 };
 
+const WallSurvey& GreatWallSurvey(){
+    static const WallSurvey survey;
+    return survey;
+}
+
+std::vector<std::pair<double,unsigned>> NearbyWallTiles(glm::dvec3 direction,double radius,double range){
+    const double latitude=glm::degrees(std::asin(std::clamp(direction.y,-1.0,1.0)));
+    const double longitude=glm::degrees(std::atan2(-direction.z,direction.x));
+    if(latitude<32.2 || latitude>50.6 || longitude<75 || longitude>131 || range<=1000)return {};
+    const auto& survey=GreatWallSurvey();
+    const double longitudeScale=std::cos(glm::radians(latitude));
+    const double latitudeWindow=glm::degrees(range/radius)+.0125;
+    const double longitudeWindow=latitudeWindow/longitudeScale;
+    const auto begin=std::lower_bound(survey.tiles.begin(),survey.tiles.end(),latitude-latitudeWindow,
+        [](const WallTile& tile,double value){return tile.latitude*microDegree<value;});
+    std::vector<std::pair<double,unsigned>> selected;
+    for(auto it=begin;it!=survey.tiles.end() && it->latitude*microDegree<=latitude+latitudeWindow;++it){
+        const double lon=it->longitude*microDegree+wallCellMidpoint;
+        if(std::abs(lon-longitude)>longitudeWindow)continue;
+        const double lat=it->latitude*microDegree+wallCellMidpoint;
+        const double distance=glm::radians(std::hypot(lat-latitude,(lon-longitude)*longitudeScale))*radius;
+        if(distance<range)selected.emplace_back(distance,static_cast<unsigned>(it-survey.tiles.begin()));
+    }
+    return selected;
+}
+
 void BuildWallTile(Builder& mesh,const WallSurvey& survey,const WallTile& tile,bool detailed) {
     const auto transform=glm::transpose(mesh.frame);
     const auto toLocal=[&](int latitude,int longitude){
@@ -616,20 +642,11 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
         const double longitude=glm::degrees(std::atan2(-cameraDirection.z,cameraDirection.x));
         const double longitudeScale=std::cos(glm::radians(latitude));
         const double groundRange=std::max(0.0,12000.0-std::abs(altitude)*.55);
-        if(latitude>=32.2 && latitude<=50.6 && longitude>=75 && longitude<=131 && groundRange>1000){
-            static const WallSurvey survey;
+        auto selected=NearbyWallTiles(cameraDirection,radius,groundRange);
+        if(!selected.empty() || !wallMeshes.empty()){
+            const auto& survey=GreatWallSurvey();
             const double latitudeWindow=glm::degrees(groundRange/radius)+.0125;
             const double longitudeWindow=latitudeWindow/longitudeScale;
-            const auto begin=std::lower_bound(survey.tiles.begin(),survey.tiles.end(),latitude-latitudeWindow,
-                [](const WallTile& tile,double value){return tile.latitude*microDegree<value;});
-            std::vector<std::pair<double,unsigned>> selected;
-            for(auto it=begin;it!=survey.tiles.end() && it->latitude*microDegree<=latitude+latitudeWindow;++it){
-                const double lon=it->longitude*microDegree+wallCellMidpoint;
-                if(std::abs(lon-longitude)>longitudeWindow)continue;
-                const double lat=it->latitude*microDegree+wallCellMidpoint;
-                const double distance=glm::radians(std::hypot(lat-latitude,(lon-longitude)*longitudeScale))*radius;
-                if(distance<groundRange)selected.emplace_back(distance,static_cast<unsigned>(it-survey.tiles.begin()));
-            }
             std::sort(selected.begin(),selected.end());
             constexpr size_t maxTiles=35;
             if(selected.size()>maxTiles)selected.resize(maxTiles);
@@ -679,16 +696,54 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
     }
 }
 
+void Renderer::PrepareContacts(glm::dvec3 direction,double radius){
+    const auto point=direction*radius;
+    if(glm::distance(lastContactPoint,point)<32.)return;
+    lastContactPoint=point;
+    // Keep the suit's meshes independent of the visible landmark slot and
+    // the per-frame GPU upload budget for Great Wall tiles.
+    std::erase_if(nearby,[&](const auto& pair){
+        return glm::distance(direction,pair.second.frame[1])*radius>1800.;
+    });
+    const auto cache=[&](unsigned key,const Site& site,const auto& build){
+        if(nearby.contains(key) || glm::distance(direction,site.Direction())*radius>1500.)return;
+        Builder builder{site};
+        build(builder);
+        auto& mesh=nearby[key];
+        mesh.frame=builder.frame;
+        mesh.elevation=builder.elevation;
+        mesh.submerged=site.submerged;
+        mesh.walls.Build(builder.vertices.data(),builder.vertices.size());
+    };
+    for(unsigned i=0;i<sites.size();++i)
+        if(models[i])cache(i,sites[i],models[i]);
+    for(unsigned i=0;i<std::size(landmarks);++i){
+        const auto& landmark=landmarks[i];
+        cache(static_cast<unsigned>(sites.size())+i,landmark.site,[&](Builder& builder){
+            BuildLandmark(builder,landmark.form,landmark.width,landmark.height,landmark.depth);
+        });
+    }
+    for(const auto& [distance,id]:NearbyWallTiles(direction,radius,1500.)){
+        const auto& survey=GreatWallSurvey();
+        const auto& tile=survey.tiles[id];
+        const Site site{nullptr,nullptr,nullptr,nullptr,tile.latitude*microDegree+wallCellMidpoint,
+                        tile.longitude*microDegree+wallCellMidpoint,{}, {},0};
+        cache(destinationCount+id,site,[&](Builder& builder){BuildWallTile(builder,survey,tile,true);});
+    }
+}
+
 void Renderer::WallContacts(SurfaceCollision& contacts,double radius,bool underwater) const {
-    const auto collect=[&](const Mesh& mesh,const glm::dmat3& frame){
+    const auto collect=[&](const auto& mesh,const glm::dmat3& frame){
         const auto origin=frame[1]*(radius+mesh.elevation);
         if(glm::length(contacts.centre-origin)<3000)mesh.walls.Collect(contacts,frame,origin);
     };
-    for(std::size_t i=0;i<sites.size();++i)
-        if(meshes[i].vertices && sites[i].submerged==underwater)collect(meshes[i],sites[i].Frame());
+    for(const auto& [key,mesh]:nearby)if(mesh.submerged==underwater)collect(mesh,mesh.frame);
+    for(unsigned i=0;i<sites.size();++i)
+        if(!nearby.contains(i) && meshes[i].vertices && sites[i].submerged==underwater)collect(meshes[i],sites[i].Frame());
     if(underwater)return;
-    if(landmarkIndex>=0)collect(landmarkMesh,landmarks[landmarkIndex].site.Frame());
-    for(const auto& entry:wallMeshes)collect(entry.mesh,entry.frame);
+    if(landmarkIndex>=0 && !nearby.contains(static_cast<unsigned>(sites.size())+landmarkIndex))
+        collect(landmarkMesh,landmarks[landmarkIndex].site.Frame());
+    for(const auto& entry:wallMeshes)if(!nearby.contains(destinationCount+entry.tile))collect(entry.mesh,entry.frame);
 }
 
 void Renderer::Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation,bool lighting) {
@@ -738,6 +793,8 @@ void Renderer::Free(Mesh& mesh) {
 }
 
 void Renderer::Release() {
+    lastContactPoint=glm::dvec3(0);
+    nearby.clear();
     for(auto& mesh:meshes)Free(mesh);
     for(auto& entry:wallMeshes)Free(entry.mesh);
     wallMeshes.clear();

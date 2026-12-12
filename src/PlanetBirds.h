@@ -1,5 +1,6 @@
 #pragma once
 #include "Wildlife.h"
+#include "WildlifeContacts.h"
 
 #include <glm/glm.hpp>
 #include <array>
@@ -20,7 +21,8 @@ public:
     bool Initialize();
     void Release();
     void Reset();
-    void ClearCounts() { visibleCount = 0; visibleSpecies = 0; }
+    void ClearCounts() { visibleCount = 0; visibleSpecies = 0; bodies.Clear(); }
+    void SuitContacts(SurfaceCollision& contacts) const { bodies.Collect(contacts); }
     std::size_t VisibleCount() const { return visibleCount; }
     unsigned VisibleSpecies() const { return visibleSpecies; }
 
@@ -55,6 +57,7 @@ private:
     unsigned program = 0, vao = 0, vertices = 0, instances = 0;
     std::array<int, batchCount> vertexStart{}, vertexCount{};
     std::array<std::vector<Instance>, batchCount> visible;
+    WildlifeContacts bodies;
     std::vector<Flock> flocks;
     glm::ivec3 cameraCell{};
     bool haveCell = false, haveTime = false, shared = false;

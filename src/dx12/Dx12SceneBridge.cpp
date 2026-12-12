@@ -197,8 +197,46 @@ UINT PixelBytes(DXGI_FORMAT f) {
          : f == DXGI_FORMAT_R32G32B32A32_FLOAT ? 16
                                                : 4;
 }
-Com<ID3DBlob> Compile(const std::string &source, const char *profile) {
+// Store portable DXBC in the OS-managed cache. The exact translated source
+// includes the generated shader interfaces and any enabled feature variants.
+struct SceneShaderCompiler {
+  Com<ID3D12ShaderCacheSession> cache;
+  unsigned reused = 0, compiled = 0;
+
+  void Initialize(ID3D12Device *device) {
+    Com<ID3D12Device9> modern;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&modern))))
+      return;
+    D3D12_SHADER_CACHE_SESSION_DESC desc{};
+    desc.Identifier = {0x4c80b743, 0xb8e3, 0x41fb, {0x81, 0x1e, 0x2c, 0x3c, 0x3a, 0x25, 0x76, 0xcc}};
+    desc.Mode = D3D12_SHADER_CACHE_MODE_DISK;
+    desc.Version = 1; // Increment if the entry point or compiler options change.
+    modern->CreateShaderCacheSession(&desc, IID_PPV_ARGS(&cache));
+  }
+
+  Com<ID3DBlob> Compile(const std::string &source, const char *profile);
+};
+
+Com<ID3DBlob> SceneShaderCompiler::Compile(const std::string &source, const char *profile) {
   Com<ID3DBlob> code, error;
+  std::string key;
+  if (cache) {
+    key.append(profile).push_back('\0');
+    key.append(source);
+    const UINT length = static_cast<UINT>(key.size());
+    UINT bytes = 0;
+    if (SUCCEEDED(cache->FindValue(key.data(), length, nullptr, &bytes)) &&
+        bytes >= 32 && bytes <= 16 * 1024 * 1024 && SUCCEEDED(D3DCreateBlob(bytes, &code))) {
+      auto *data = code->GetBufferPointer();
+      if (SUCCEEDED(cache->FindValue(key.data(), length, data, &bytes)) &&
+          bytes == code->GetBufferSize() && std::memcmp(data, "DXBC", 4) == 0) {
+        ++reused;
+        return code;
+      }
+      code.Reset();
+    }
+  }
+  // Cache support, availability and free space must never gate compilation.
   const auto result = D3DCompile(
       source.data(), source.size(), "shared scene", nullptr, nullptr, "main",
       profile, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
@@ -208,6 +246,10 @@ Com<ID3DBlob> Compile(const std::string &source, const char *profile) {
         error ? std::string(static_cast<char *>(error->GetBufferPointer()),
                             error->GetBufferSize())
               : "Cannot compile shared HLSL");
+  ++compiled;
+  if (cache)
+    cache->StoreValue(key.data(), static_cast<UINT>(key.size()),
+                      code->GetBufferPointer(), static_cast<UINT>(code->GetBufferSize()));
   return code;
 }
 void Reflect(ShaderStage &stage) {
@@ -294,6 +336,7 @@ public:
     UINT64 offset;
   };
   Renderer gpu;
+  SceneShaderCompiler compiler;
   HWND window = nullptr;
   bool recording = false, vsync = true;
   GLuint nextId = 1, boundBuffer = 0, boundVao = 0, boundFbo = 0,
@@ -343,6 +386,8 @@ public:
   std::map<std::string, D3D12_GPU_DESCRIPTOR_HANDLE> samplerTables;
   UINT rtvStride = 0, dsvStride = 0, srvStride = 0, samplerStride = 0;
   ~SceneBridge() {
+    if (sceneValidation)
+      std::cout << "Scene shaders reused=" << compiler.reused << " compiled=" << compiler.compiled << "\n";
     if (recording)
       Flush();
     gpu.WaitIdle();
@@ -469,6 +514,7 @@ void SceneBridge::Initialize(HWND hwnd) {
   GetClientRect(window, &size);
   gpu.Initialize(window, size.right, size.bottom, sceneWarp, false,
                  sceneValidation);
+  compiler.Initialize(gpu.device.Get());
   dlss.Initialize(gpu.device.Get());
   if (!sceneWarp && rays.Initialize(gpu.device.Get(), gpu.commands.Get()) && sceneValidation)
     std::cout << "DXR 1.1 surface ray tracing available\n";
@@ -928,8 +974,8 @@ void SceneBridge::Link(Program &program) {
     program.fragmentHlsl = translated.fragment;
     FreeTranslatedProgram(&translated);
     AlignStageInputs(program.vertexHlsl, program.fragmentHlsl);
-    program.vs.code = Compile(program.vertexHlsl, "vs_5_1");
-    program.ps.code = Compile(program.fragmentHlsl, "ps_5_1");
+    program.vs.code = compiler.Compile(program.vertexHlsl, "vs_5_1");
+    program.ps.code = compiler.Compile(program.fragmentHlsl, "ps_5_1");
     Reflect(program.vs);
     Reflect(program.ps);
     Com<ID3D11ShaderReflection> reflection;
@@ -1006,7 +1052,7 @@ void SceneBridge::Link(Program &program) {
             "corners[i]*size/"
             "viewport)*output.gl_Position.w;output.dxPointCoord=corners[i]*.5+."
             "5;stream.Append(output);}stream.RestartStrip();}";
-      program.gs = Compile(gs.str(), "gs_5_1");
+      program.gs = compiler.Compile(gs.str(), "gs_5_1");
     }
     program.linked = true;
   } catch (const std::exception &failure) {
@@ -1520,7 +1566,7 @@ Pixel main(uint id:SV_VertexID){Pixel p;p.uv=float2((id<<1)&2,id&2);p.position=f
         R"(Texture2D<float4> image:register(t0);Texture2D<float4> alphaImage:register(t1);SamplerState sampling:register(s0);cbuffer Options:register(b0){float flip;float preserveAlpha;};
 struct Pixel{float4 position:SV_Position;float2 uv:TEXCOORD0;};
 float4 main(Pixel p):SV_Target{float2 uv=float2(p.uv.x,flip>0?1-p.uv.y:p.uv.y);float4 color=image.SampleLevel(sampling,uv,0);if(preserveAlpha>0){uint w,h;alphaImage.GetDimensions(w,h);color.a=alphaImage.Load(int3(min(uint2(saturate(uv)*float2(w,h)),uint2(w-1,h-1)),0)).a;}return color;})";
-    const auto vs = Compile(source, "vs_5_1"), ps = Compile(pixel, "ps_5_1");
+    const auto vs = compiler.Compile(source, "vs_5_1"), ps = compiler.Compile(pixel, "ps_5_1");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
     p.pRootSignature = utilityRoot.Get();
     p.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};

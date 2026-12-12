@@ -11,25 +11,32 @@
 
 namespace NewYorkCity {
 
+enum class City { NewYork, SanFrancisco };
+inline constexpr glm::dvec4 sfBounds(-122.6225,37.6225,-122.2525,37.9125);
+
 inline constexpr double latitude = 40.7128;
 inline constexpr double longitude = -74.006;
 inline constexpr float detailMetres = 100.f;
 inline constexpr glm::dvec4 reliefBounds(-74.30,40.455,-73.65,40.955);
 
-glm::dmat3 Frame();
-std::filesystem::path AssetPath(const char* name);
-bool HasCity();
+glm::dmat3 Frame(City city=City::NewYork);
+std::filesystem::path AssetPath(const char* name,City city=City::NewYork);
+bool HasCity(City city=City::NewYork);
 
 class Renderer {
 public:
+    explicit Renderer(City location=City::NewYork):city(location){}
     void Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,
         const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning);
     void Release();
     void ResetVisibility() { drawnTiles=detailedTiles=0; streaming=false; }
     unsigned VisibleTiles() const { return drawnTiles; }
     unsigned DetailedTiles() const { return detailedTiles; }
+    std::size_t DistantBuildings() const {return visibleBoxes.size();}
+    unsigned InstanceUploads() const {return instanceUploads;}
     bool NeedsFrame() const { return streaming; }
     std::size_t BuildingFootprints() const { return footprintCount; }
+    void PrepareContacts(glm::dvec3 direction,double radius);
     void WallContacts(SurfaceCollision& contacts,double radius) const;
 
 private:
@@ -37,6 +44,8 @@ private:
     struct Tile {
         int column=0,row=0;
         unsigned buildings=0,roads=0,offset=0,bytes=0;
+        bool skyline=false;
+        unsigned firstBox=0;
     };
     struct TileMeshes {
         Mesh block,detail,roads;
@@ -50,9 +59,26 @@ private:
 #endif
     };
     bool Open();
-    void Build(const Tile& tile,TileMeshes& meshes,bool detail);
+    bool ReadArchive();
+    void BuildBridges(bool upload);
+    static void Upload(Mesh& mesh,const void* vertices,std::size_t count);
+    void Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contactsOnly=false);
     static void ReleaseMesh(Mesh& mesh);
 
+    City city;
+    struct Box {glm::vec4 placement,orientation;};
+    struct Candidate {std::size_t index;float distance;};
+    std::vector<Candidate> candidates;
+    std::vector<std::size_t> distant,uploadedTiles;
+    std::vector<Box> boxes,visibleBoxes;
+    std::vector<char> compressed,bytes;
+    Mesh unit;
+    unsigned instanceBuffer=0,instanceUploads=0;
+    Mesh bridges;
+    SurfaceWalls bridgeWalls;
+    bool bridgeContacts=false;
+    glm::dvec3 lastContactPoint{0};
+    std::unordered_map<std::size_t,SurfaceWalls> nearby;
     std::ifstream archive;
     std::vector<Tile> tiles;
     std::unordered_map<std::size_t,TileMeshes> resident;

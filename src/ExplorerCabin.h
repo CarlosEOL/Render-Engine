@@ -50,17 +50,27 @@ struct ExplorerCabin {
             return glm::mix(rampFoot,deck,(p.y-edge)/(sill-edge));
         return ground;
     }
+    using Sweep=std::function<glm::vec3(glm::vec3)>;
     template<class Terrain>
-    void Walk(float seconds,glm::vec2 input,glm::vec2 forward,bool run,float gravity,Terrain terrain){
+    void Walk(float seconds,glm::vec2 input,glm::vec2 forward,bool run,float gravity,Terrain terrain,
+              const Sweep& constrain={}){
         auto floor=[&](glm::vec2 delta){
             auto p=feet+delta;
             if(std::abs(p.x)<1.4f && p.y>=sill && p.y<=3.1f)return deck;
             return Floor(p,terrain(p));
         };
+        const auto start=Pelvis();
         auto delta=suit.Advance(seconds,input,forward,run,gravity,0,floor);
         auto accepted=delta;
-        if(!CanStand({feet.x+delta.x,feet.y}))accepted.x=0;
-        if(!CanStand({feet.x+accepted.x,feet.y+delta.y}))accepted.y=0;
+        if(seconds>0 && constrain){
+            const auto move=constrain({delta.x,suit.Height()-start.y,delta.y});
+            accepted={move.x,move.z};
+            const float height=start.y+move.y;
+            if(std::abs(height-suit.Height())>1e-6f)suit.ConstrainHeight(height);
+        }
+        // Retest the local hull after sliding along outside obstacles.
+        if(!CanStand({feet.x+accepted.x,feet.y}))accepted.x=0;
+        if(!CanStand({feet.x+accepted.x,feet.y+accepted.y}))accepted.y=0;
         suit.ConstrainMotion(delta,accepted);
         feet+=accepted;
         gait=std::fmod(gait+glm::length(accepted)*4.f,6.2831853f);

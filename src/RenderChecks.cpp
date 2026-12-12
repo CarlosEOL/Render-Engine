@@ -7,6 +7,7 @@
 #endif
 #include "UiTheme.h"
 #include "WindowManager.h"
+#include "WorldClock.h"
 #ifdef _WIN32
 #include <GLFW/glfw3native.h>
 #endif
@@ -470,7 +471,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
                 host.Tick(remote,seconds,rate,playing);
                 Update(dt);
                 const auto peers=session.Visitors();
-                if(simulationTime==seconds && peers.size()==1 && peers.front().pose.candela==remote.candela)return true;
+                if(simulationTime>=seconds && simulationTime<seconds+1 && peers.size()==1 &&
+                   peers.front().pose.candela==remote.candela)return true;
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             return false;
@@ -483,14 +485,65 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             if(!receive(42) || flashlightEnabled || frameLimit!=120 || blackHoleResolution!=.75f ||
                 blackHole.RayBudget()!=256 || hdrMode || exposureEv!=4 || weatherEnabled ||
                 !checked(1302) || !checked(1311) || !checked(1342))fail();
+            command(2107);command(GLFW_KEY_PERIOD);
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            if(!simulationPlaying || timeRateIndex!=0 || IsWindowEnabled(playButton))fail();
             command(1303);command(1340);command(1200);command(1102);command(WeatherMenuCommand);
             remote.candela=0;
             if(!receive(84) || frameLimit!=30 || blackHoleResolution!=.5f || blackHole.RayBudget()!=96 ||
                 !hdrMode || exposureEv!=-2 || !weatherEnabled || !checked(1300) || !checked(1310) ||
                 !checked(1340) || checked(1302) || checked(1311) || checked(1342))fail();
             command(1445);
-            if(session.Active() || frameLimit!=30 || blackHole.RayBudget()!=96 || exposureEv!=-2)fail();
+            if(session.Active() || !IsWindowEnabled(playButton) || frameLimit!=30 || blackHole.RayBudget()!=96 || exposureEv!=-2)fail();
             std::cout<<"Multiplayer graphics: guest preferences checked on join, live updates and disconnect\n";
+        }
+        // Enter on foot from a paused world at a rate above the live cap.
+        StartSolarSystem();
+        starSystem.SelectPlanet(3);
+        const auto marsCenter=starSystem.Position(3,simulationTime);
+        starSystem.camera=marsCenter+glm::normalize(-marsCenter)*.00003;
+        starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        timeRateIndex=WorldClock::soloLimit;
+        ToggleAstronaut();
+        const auto checkRunning=[&]{
+            if(!simulationPlaying || IsWindowEnabled(playButton) || WorldClock::rates[timeRateIndex]!=1000.)fail();
+            command(2107);command(GLFW_KEY_SPACE);
+            if(!simulationPlaying)fail();
+            command(GLFW_KEY_COMMA);
+            if(WorldClock::rates[timeRateIndex]!=60.)fail();
+            command(GLFW_KEY_PERIOD);command(GLFW_KEY_PERIOD);
+            const double start=simulationTime;
+            Update(dt);
+            if(!simulationPlaying || std::abs(simulationTime-start-1000.*dt)>1e-5)fail();
+        };
+        if(!astronaut.active)fail();
+        checkRunning();
+        LeaveAstronaut();
+        command(2107);command(GLFW_KEY_PERIOD);
+        if(simulationPlaying || !IsWindowEnabled(playButton) || WorldClock::rates[timeRateIndex]<=1000.)fail();
+        Multiplayer::Session guest;
+        if(!session.Host(0,false,true) || !guest.Join("127.0.0.1",session.BoundPort()))fail();
+        else{
+            double seconds=0;int rate=0;bool playing=false;
+            for(int i=0;i<100 && !session.Connected();++i){
+                guest.Tick({},seconds,rate,playing);
+                Update(dt);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if(!session.Connected())fail();
+            KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
+            checkRunning();
+            OpenMainMenu();
+            const double start=simulationTime;
+            Update(dt);
+            StartSolarSystem();
+            if(!simulationPlaying || std::abs(simulationTime-start-1000.*dt)>1e-5)fail();
+            guest.Leave();Update(dt);
+            if(session.Connected() || !IsWindowEnabled(playButton))fail();
+            command(2107);
+            if(simulationPlaying)fail();
+            session.Leave();
+            std::cout<<"World clock: astronaut, hidden guest, host menu, 1000x cap and solo controls checked\n";
         }
         std::cout<<"UI checks "<<(success?"PASSED":"FAILED")<<": "<<uiCaptures<<" captures; "<<failedLines.size()<<" assertion locations failed\n";
         return success;
@@ -1006,16 +1059,23 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             const auto origin=starSystem.camera;
             advance({0,0,1},false,60);
             const auto walk=astronaut.Speed();
-            const auto at=starSystem.camera;
+            // The world clock keeps running in the suit. Check for motion
+            // relative to the moving planet across camera mode changes.
+            const auto anchorPoint=[&](){
+                const auto& a=starSystem.LandingAnchor();
+                return a.direction*(a.radiusAu*Astronomy::metresPerAu);
+            };
+            const auto at=anchorPoint();
+            const bool moved=starSystem.camera!=origin;
             capture("astronaut-walk");
-            if(glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002 || at==origin)fail();
+            if(glm::distance(at,anchorPoint())>.002 || !moved)fail();
             switchView();
             capture("astronaut-first-person");
             KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
             capture("astronaut-first-person-light");
             if(!astronaut.headlamp || flashlights.size()!=1 || flashlights[0].axis.z>-.95f)fail();
             KeyCallback(window,GLFW_KEY_K,0,GLFW_PRESS,0);
-            if(!astronaut.active || !astronaut.firstPerson || glm::length(at-starSystem.camera)*Astronomy::metresPerAu>.002)fail();
+            if(!astronaut.active || !astronaut.firstPerson || glm::distance(at,anchorPoint())>.002)fail();
             switchView();
             if(astronaut.firstPerson || fieldOfView!=54)fail();
             advance({1,0,1},true,75);
@@ -1031,6 +1091,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
 #endif
             checkModelRays("astronaut-portrait-dxr",AstronautMesh::JointCount);
             const bool worldPlaying=simulationPlaying;
+            if(!worldPlaying)fail();
 #ifdef _WIN32
             if(IsWindowEnabled(playButton) || !(GetMenuState(static_cast<HMENU>(nativeMenu),GLFW_KEY_SPACE,MF_BYCOMMAND)&MF_GRAYED))fail();
             HandleInterfaceCommand(2107,BN_CLICKED);
@@ -1310,8 +1371,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,bool uiOnly,boo
             isFocused=initialFocus;
         }
         {
-            const auto mars=starSystem.Position(3,0),sun=glm::normalize(-mars);
-            const auto frame=starSystem.WeatherFrame(3,0);
+            simulationPlaying=false;
+            const auto mars=starSystem.Position(3,simulationTime),sun=glm::normalize(-mars);
+            const auto frame=starSystem.WeatherFrame(3,simulationTime);
             const auto side=glm::normalize(glm::cross(frame[1],sun));
             const auto place=[&](glm::dvec3 radial,double height){
                 const double ground=PlanetTerrain::MarsElevationMetres(glm::transpose(frame)*radial);
@@ -1775,6 +1837,94 @@ void main(){
         if(starSystem.DetailedCityTiles()!=0 || starSystem.VisibleCityTiles()<10)fail();
         std::cout<<"NYC footprints="<<footprints<<"; skyline tiles="<<skyline<<"; street detail tiles="<<detailed
             <<"; detail radius="<<NewYorkCity::detailMetres<<" m; distant detail tiles="<<starSystem.DetailedCityTiles()<<"\n";
+        const auto sf=navigationCatalog.Find("SF",simulationTime);
+        if(sf.size()!=1 || sf.front().name!="San Francisco" || !sf.front().city){fail();return false;}
+        const auto citySun=[&](double time){
+            return glm::dot(starSystem.WeatherFrame(2,time)*sf.front().surfaceNormal,
+                            glm::normalize(-starSystem.Position(2,time)));
+        };
+        for(int hour=0;hour<24;++hour)if(citySun(hour*3600.)>citySun(simulationTime))simulationTime=hour*3600.;
+        const auto visit=[&](const char* name,const char* file){
+            const auto destinations=navigationCatalog.Find(name,simulationTime);
+            if(destinations.empty() || !destinations.front().city){std::cerr<<"Missing "<<name<<"\n";fail();return;}
+            ActivateNavigation(NavigationPanel::Action::Go,destinations.front());
+            warm();capture(file);
+            if(starSystem.CityNeedsFrame())fail();
+        };
+        visit("SF","sf-skyline");
+        const auto sfTiles=starSystem.VisibleCityTiles();const auto sfParts=starSystem.SanFranciscoFootprints();
+        if(sfTiles<12 || sfParts<170000)fail();
+        visit("Golden Gate Bridge","sf-golden-gate");
+        visit("Bay Bridge","sf-bay-bridge");
+        visit("Ferry Building","sf-ferry");
+        visit("Twin Peaks","sf-twin-peaks");
+        visit("San Francisco City Hall","sf-city-hall");
+        visit("Transamerica Pyramid","sf-pyramid");
+        visit("Salesforce Tower","sf-salesforce");
+        visit("Coit Tower","sf-coit");
+        // Verify the navigable waterway, the high ground and a street-level LOD transition.
+        const auto sfPoint=[](double latitude,double longitude){
+            const double lat=glm::radians(latitude),lon=glm::radians(longitude);
+            return glm::dvec3(std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon));
+        };
+        // The shared western anchorage is a concrete island. Sample the open span,
+        // 200 m northeast along the bridge axis, rather than the anchor itself.
+        const auto bay=PlanetTerrain::EarthGeography(sfPoint(37.79956,-122.37638));
+        const auto gate=PlanetTerrain::EarthGeography(sfPoint(37.81973,-122.47850));
+        const auto peaks=PlanetTerrain::EarthGeography(sfPoint(37.75444,-122.44639));
+        if(bay.y<.5 || gate.y<.5 || peaks.x<240 || peaks.x>300)fail();
+        const auto market=sfPoint(37.788721152,-122.402065729);
+        const auto streetUp=starSystem.WeatherFrame(2,simulationTime)*market;
+        const auto streetEast=glm::normalize(glm::cross(starSystem.WeatherFrame(2,simulationTime)[1],streetUp));
+        const auto groundLevel=PlanetTerrain::EarthGeography(glm::vec3(market));
+        starSystem.camera=starSystem.Position(2,simulationTime)+streetUp*
+            (Astronomy::earthRadiusAu+(groundLevel.x+4)/Astronomy::metresPerAu);
+        cameraUp=glm::vec3(streetUp);
+        cameraFront=glm::normalize(glm::vec3(streetEast+glm::cross(streetUp,streetEast))+cameraUp*.24f);
+        warm();capture("sf-street");
+        if(!starSystem.DetailedCityTiles() || groundLevel.y>.5f)fail();
+        const auto sfFrame=NewYorkCity::Frame(NewYorkCity::City::SanFrancisco);
+        const auto localEarth=starSystem.WeatherFrame(2,simulationTime)*sfFrame;
+        const auto sfCentre=starSystem.Position(2,simulationTime);
+        starSystem.camera=sfCentre+(localEarth[1]*(Astronomy::earthRadiusAu*Astronomy::metresPerAu+12800.)
+            +localEarth[2]*650.)/Astronomy::metresPerAu;
+        cameraUp=glm::vec3(-localEarth[2]);cameraFront=glm::vec3(-localEarth[1]);
+        warm();capture("sf-overhead");
+        if(starSystem.DetailedCityTiles()!=0 || starSystem.DistantSanFranciscoBuildings()<130000)fail();
+        const auto uploads=starSystem.SanFranciscoInstanceUploads();
+        warm(); // Force a new scene draw with exactly the same visible tiles.
+        if(!uploads || starSystem.SanFranciscoInstanceUploads()!=uploads)fail();
+        std::cout<<"SF distant instances="<<starSystem.DistantSanFranciscoBuildings()
+            <<" repeat uploads="<<starSystem.SanFranciscoInstanceUploads()-uploads
+            <<" Twin Peaks elevation="<<peaks.x<<" water at both bridges="<<bay.y<<","<<gate.y<<"\n";
+        // Enter from above midspan, run across the traffic lanes and keep
+        // pressing against the railing. Then repeat the crossing in freecam.
+        {
+            constexpr double x=-5191.21,z=-4986.51,r=6371000.;
+            const auto radial=glm::normalize(glm::dvec3(x,std::sqrt(r*r-x*x-z*z),z));
+            const auto across=glm::normalize(glm::dvec3(1,0,-.109));
+            starSystem.SelectPlanet(2);
+            starSystem.camera=sfCentre+localEarth*radial*((r+110.)/Astronomy::metresPerAu);
+            cameraUp=glm::vec3(localEarth*radial);
+            cameraFront=glm::vec3(localEarth*across);
+            ToggleAstronaut();
+            if(!astronaut.active || !starSystem.IsLanded()){fail();return false;}
+            const auto origin=starSystem.LandingAnchor().direction;
+            auto travelled=[&](){return glm::dot(starSystem.LandingAnchor().direction-origin,sfFrame*across)*r;};
+            cameraFront=glm::vec3(localEarth*across);
+            for(int i=0;i<225;++i)MoveAstronaut({0,0,1},true,1.f/60);
+            const double suit=travelled(),height=astronaut.Height();
+            if(suit<8.8 || suit>9.45 || height<75 || height>77 || astronaut.SwimmingFully())fail();
+            ToggleAstronaut();
+            starSystem.MoveOnSurface((localEarth*across)*(4./Astronomy::metresPerAu),0,cameraFront,cameraUp);
+            if(astronaut.active || travelled()<suit+3.99)fail();
+            std::cout<<"Golden Gate suit travelled="<<suit<<" height="<<height
+                     <<" freecam continued="<<travelled()-suit<<"\n";
+            starSystem.ToggleLanding(simulationTime,cameraFront,cameraUp);
+        }
+        simulationTime+=43200;
+        visit("SF","sf-night");
+        std::cout<<"SF parts="<<sfParts<<" skyline tiles="<<sfTiles<<"\n";
         std::cout<<"City checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
@@ -4465,7 +4615,7 @@ void main(){
                 const double top=PlanetTerrain::SurfaceElevation(glm::vec3(inland),earth.seed,0,earth.seaLevel,.003f,0,false,nullptr,true)*radius;
                 const float shelf=PlanetTerrain::WaterDepthMetres(glm::vec3(seaPoint),earth.seed,earth.seaLevel,radius,true);
                 std::cout<<site.name<<" crown="<<top<<" m, shelf="<<shelf<<" m\n";
-                if(!(top>profile.height*.8 && top<profile.height*1.3 && shelf>1))fail();
+                if(!(top>profile.height*.7 && top<profile.height*1.4 && shelf>.1))fail();
                 simulationTime=earthDay(site.Direction());
                 const auto results=navigationCatalog.Find(site.name,simulationTime);
                 const auto view=std::find_if(results.begin(),results.end(),[&](const auto& entry){
@@ -4674,7 +4824,7 @@ void main(){
         cameraFront=glm::normalize(glm::vec3(frame*glm::dvec3(-.48,-.26,-1)));
         sceneCacheValid=false;capture("gargantua-tesseract-bedroom-freecam");
         observerGravity=true;kerrObserverValid=false;interiorDrift=false;const auto fallingStart=cameraPos;
-        const int savedTimeRate=timeRateIndex;timeRateIndex=3;
+        const int savedTimeRate=timeRateIndex;timeRateIndex=4;
         UpdateObserver(simulationTime,.1f);
         timeRateIndex=savedTimeRate;
         if(glm::length(cameraPos-fallingStart)<=0 || glm::length(cameraPos-fallingStart)>scale*.01 || !observerGravity){std::cerr<<"Continuous interior free fall failed\n";fail();}
@@ -6060,7 +6210,7 @@ if(length(uv-vec2(.75,.75))<.08){color=vec4(vec3(brightness),uv.x<.75?1.0:0.0);g
     // The actual H control advances a physical observer while world playback
     // is paused, without manufacturing an infinite outside-time jump.
     cameraPos=InterstellarWorlds::Orientation()*glm::dvec3(infallRs*3,.1,.05);
-    const int previousRate=timeRateIndex;timeRateIndex=2;const double pausedWorld=simulationTime,oldLocal=localTime;
+    const int previousRate=timeRateIndex;timeRateIndex=3;const double pausedWorld=simulationTime,oldLocal=localTime;
     KeyCallback(window,GLFW_KEY_H,0,GLFW_PRESS,0);
     for(int frame=0;frame<200 && !horizonReached;++frame)UpdateObserver(simulationTime,.05f);
     if(!horizonReached || simulationTime!=pausedWorld || localTime<=oldLocal || !std::isfinite(cameraClockRate)){

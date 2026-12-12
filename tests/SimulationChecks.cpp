@@ -246,6 +246,12 @@ void CheckEndurance(){
     Require(!eva.AtHatch(),"Spawned inside the boarding trigger");
     eva.Move(EnduranceEva::Forward()*6.8f);
     Require(eva.AtHatch(),"Cannot reach exterior hatch");
+    eva.Begin();
+    const auto step=EnduranceEva::Forward()*.016f;
+    for(int i=0;i<360 && !eva.AtHatch();++i)
+        Require(eva.Move(step)==step,"EVA cancelled an unobstructed step");
+    Require(eva.AtHatch(),"Short strides cannot reach the hatch");
+    Require(glm::length(eva.Move(EnduranceEva::Forward()*15.f))<6.f,"EVA deck edge missed");
     auto p=EnduranceEva::Hatch();
     const auto axis=EnduranceEva::Up();
     Require(EnduranceEva::CanBoard(p+axis*2.f) && !EnduranceEva::CanBoard(p-axis),"Hatch approach");
@@ -325,6 +331,7 @@ void CheckSuitPhysics();
 void CheckBodyPhysics();
 void CheckModelPhysics();
 void CheckSurfaceCollision();
+void CheckCityCollision();
 int main()
 {
 #ifdef _MSC_VER
@@ -343,6 +350,7 @@ int main()
     CheckBodyPhysics();
     CheckModelPhysics();
     CheckSurfaceCollision();
+    CheckCityCollision();
     CheckMarineModels();
     CheckSuitPhysics();
     Require(Astronomy::gargantuaHorizonAu>1.97 && Astronomy::gargantuaHorizonAu<1.98,"Black hole mass-to-horizon scale incorrect");

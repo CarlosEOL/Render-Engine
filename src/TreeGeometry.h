@@ -16,6 +16,9 @@ struct Vertex {
     glm::vec3 normal{};
 };
 
+// One shared set per species, taken from the same curve samples as the bark.
+struct WoodSegment {glm::vec3 a,b;float radius;};
+
 inline float Random(std::uint32_t value) {
     value=(value^(value>>16))*0x7feb352du;
     value=(value^(value>>15))*0x846ca68bu;
@@ -29,6 +32,7 @@ inline glm::vec3 Bezier(glm::vec3 start,glm::vec3 bend,glm::vec3 end,float t) {
 class Builder {
 public:
     std::vector<Vertex> vertices;
+    std::vector<WoodSegment>* wood=nullptr;
 
     void Branch(glm::vec3 start,glm::vec3 bend,glm::vec3 end,float base,float tip,
         int sections,int sides,glm::vec3 bark) {
@@ -36,10 +40,17 @@ public:
     }
 
     template<class Curve>
-    void Tube(const Curve& curve,float base,float tip,int sections,int sides,glm::vec3 bark) {
+    void Tube(const Curve& curve,float base,float tip,int sections,int sides,glm::vec3 bark,bool rigid=true) {
         const auto axisReference=glm::normalize(curve(1)-curve(0));
         const auto reference=std::abs(axisReference.y)>.85f?glm::vec3(1,0,0):glm::vec3(0,1,0);
         const float length=glm::length(curve(1)-curve(0));
+        const auto taper=[=](float t){return glm::mix(tip,base,std::pow(1-t,1.34f));};
+        if(wood && rigid)for(int row=0;row<sections;++row){
+            const float t=float(row)/sections,next=float(row+1)/sections;
+            const float radius=taper((t+next)*.5f);
+            if(radius<.035f)break; // Fine twigs yield to a passing suit.
+            wood->push_back({curve(t),curve(next),radius});
+        }
         const auto point=[&](int section,int side){
             const float t=float(section)/sections,u=float(side)/sides,angle=u*glm::two_pi<float>();
             const auto axis=glm::normalize(curve(std::min(1.f,t+.002f))-curve(std::max(0.f,t-.002f)));
@@ -47,7 +58,7 @@ public:
             const auto normal=std::cos(angle)*right+std::sin(angle)*glm::cross(axis,right);
             const float phase=5*angle+t*.7f;
             const float ridge=.93f+.07f*std::cos(phase);
-            const float radius=glm::mix(tip,base,std::pow(1-t,1.34f))*ridge;
+            const float radius=taper(t)*ridge;
             // Tilt the lighting normal along the taper and around the flutes.
             // Coarse branches cannot resolve all five ridges.
             const float slope=1.34f*(base-tip)*std::pow(1-t,.34f)*ridge/std::max(length,.001f);
@@ -197,7 +208,7 @@ inline void Palm(Builder& tree,bool detailed) {
         const float angle=frond*2.39996f,reach=3.0f+2.2f*Random(seed),lift=1.34f+1.62f*Random(seed+1);
         const auto out=Radial(angle),across=Radial(angle+glm::half_pi<float>());
         const auto curve=[&](float t){return crown+out*(reach*t)+glm::vec3(0,lift*std::sin(t*glm::pi<float>())-1.65f*t*t,0);};
-        tree.Tube(curve,.071f,.008f,detailed?20:12,6,light*.75f);
+        tree.Tube(curve,.071f,.008f,detailed?20:12,6,light*.75f,false);
         const int pairs=detailed?23:13;
         for(int i=0;i<pairs;++i){
             const float t=.14f+.84f*i/(pairs-1);
@@ -212,8 +223,10 @@ inline void Palm(Builder& tree,bool detailed) {
     }
 }
 
-inline std::vector<Vertex> Make(int species,bool detailed) {
+inline std::vector<Vertex> Make(int species,bool detailed,std::vector<WoodSegment>* wood=nullptr) {
     Builder tree;
+    if(wood)wood->clear();
+    tree.wood=wood;
     if(species==0)Broadleaf(tree,detailed);
     else if(species==1)Conifer(tree,detailed);
     else Palm(tree,detailed);

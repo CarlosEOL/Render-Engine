@@ -125,14 +125,31 @@ inline constexpr Box shipBoxes[]={
 };
 inline constexpr Box suitBox{{0,0,0},{.32,.91,.32}};
 
-inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool otherShip,V start){
+struct Ramp { V sill{},tip{}; };
+inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool otherShip,V start,Ramp ramp={}){
     const V travel=a.position-start;
     const double t=glm::clamp(glm::dot(b.position-start,travel)/std::max(1e-15,glm::dot(travel,travel)),0.,1.);
-    if(glm::distance(start+travel*t,b.position)>(ship?9.:1.1)+(otherShip?9.:1.1))return false;
+    const bool extended=otherShip && ramp.tip.z<ramp.sill.z;
+    const double reach=extended?std::max(9.,glm::length(ramp.tip)+1.1):otherShip?9.:1.1;
+    if(glm::distance(start+travel*t,b.position)>(ship?9.:1.1)+reach)return false;
+    // The telescoping ramp follows the hatch animation and the local
+    // terrain. Add it to the same earliest-hit sweep as the rigid hull.
+    Axes slope(1);
+    V middle{};
+    Box panel{};
+    if(extended){
+        const V along=ramp.sill-ramp.tip;
+        const double length=glm::length(along);
+        const V forward=along/length;
+        slope=basis*Axes(V(1,0,0),glm::cross(forward,V(1,0,0)),forward);
+        middle=b.position+basis*((ramp.tip+ramp.sill)*.5);
+        panel.half={1.045,.115,length*.5};
+    }
     Detail::Hit hit;
     auto test=[&](Box hull){
         if(otherShip){
             for(const auto& other:shipBoxes)Detail::Sweep(start,travel,axes,hull,b.position,basis,other,hit,!ship);
+            if(extended)Detail::Sweep(start,travel,axes,hull,middle,slope,panel,hit,!ship);
         }else Detail::Sweep(start,travel,axes,hull,b.position,basis,suitBox,hit,!ship);
     };
     if(ship){for(const auto& hull:shipBoxes)test(hull);}

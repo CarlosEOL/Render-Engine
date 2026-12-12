@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
+#include <unordered_map>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -82,9 +83,10 @@ inline const auto coastViews=[]{
     for(unsigned i=0;i<views.size();++i){
         const auto& c=CoastalRelief::sites[i];
         const double h=c.height;
-        const glm::dvec3 eye=c.westFacing?glm::dvec3(-146,83,108):glm::dvec3(1.64*h,1.39*h,1.67*h);
-        views[i]={c.key,c.name,c.aliases,"Earth coast / procedural terrain",c.latitude,c.longitude,
-                  eye,{0,.52*h,0},h*2};
+        const glm::dvec3 eye=c.northFacing?glm::dvec3(-130,165,-292):glm::dvec3(1.64*h,1.39*h,1.67*h);
+        const glm::dvec3 target=c.northFacing?glm::dvec3(92,39,35):glm::dvec3(0,.52*h,0);
+        views[i]={c.key,c.name,c.aliases,c.northFacing?"Earth coast / Sea Cliff":"Earth coast / procedural terrain",
+                  c.latitude,c.longitude,eye,target,h*2};
     }
     return views;
 }();
@@ -110,6 +112,7 @@ public:
     unsigned VisibleLandmarks() const { return visibleLandmarks; }
     unsigned VisibleWallTiles() const { return visibleWallTiles; }
     bool NeedsFrame() const { return pendingWallTiles; }
+    void PrepareContacts(glm::dvec3 direction,double radius);
     void WallContacts(SurfaceCollision& contacts,double radius,bool underwater) const;
     void ResetVisibility() { visibleSites = visibleLandmarks = visibleWallTiles = 0; pendingWallTiles=false; }
     void Release();
@@ -132,6 +135,14 @@ private:
         Mesh mesh;
         bool detailed=false;
     };
+    struct ContactMesh {
+        glm::dmat3 frame{1};
+        double elevation=0;
+        SurfaceWalls walls;
+        bool submerged=false;
+    };
+    glm::dvec3 lastContactPoint{0};
+    std::unordered_map<unsigned,ContactMesh> nearby;
     static void Upload(Mesh& mesh,const void* vertices,unsigned count,double elevation,bool lighting);
     static void Free(Mesh& mesh);
     std::array<Mesh,sites.size()> meshes{};

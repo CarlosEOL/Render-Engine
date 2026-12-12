@@ -4,6 +4,7 @@
 #include <vector>
 
 class Astronaut;
+class SurfaceCollision;
 class MarsRocks {
 public:
     bool Initialize();
@@ -14,6 +15,7 @@ public:
     int Focus() const {return focus;}
     glm::vec3 NearbyTarget() const {return target;}
     void PrepareContacts(glm::dvec3 direction,double radius);
+    void SuitContacts(SurfaceCollision& contacts)const;
     float ContactHeight(glm::dvec3 direction,double radius) const;
     static const char* Composition(int kind);
 private:

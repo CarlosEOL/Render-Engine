@@ -6,8 +6,14 @@ Use the same build on every computer. Direct IP sessions have no account authent
 
 | Choose this mode | Who can play | Who controls time |
 | --- | --- | --- |
-| [Host and play](../README.md#host-or-join-from-the-menu) | The host and up to seven guests | The host can pause or change the time scale. |
+| [Host and play](../README.md#host-or-join-from-the-menu) | The host and up to seven guests | The host uses **< / >** to select 1×, 60× or 1,000× while guests are connected. |
 | Dedicated server | Up to seven players, including anyone who joins from the server computer | The server runs in real time without a graphics window. |
+
+## World clock
+
+The first guest joining starts a paused clock and caps faster speeds at 1,000×. The world keeps running even when the host opens the main menu. Guests follow the host's speed. A dedicated server runs at 1×.
+
+Astronaut mode applies the same limit when playing alone. **Space** jumps. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
 
 ## Graphics on each computer
 

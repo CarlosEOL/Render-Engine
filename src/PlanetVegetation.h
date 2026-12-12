@@ -294,7 +294,7 @@ void main(){
         program=compileShaderProgram(vertex,fragment.c_str());int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
         for(int species=0;species<3;++species){
-            Upload(meshes[species],TreeGeometry::Make(species,true));
+            Upload(meshes[species],TreeGeometry::Make(species,true,&wood[species]));
             Upload(meshes[species+3],TreeGeometry::Make(species,false));
             Upload(meshes[species+6],Cards(false,species));
         }
@@ -303,7 +303,7 @@ void main(){
     void Render(const Profile& p,const glm::dmat3& rotation,const glm::dvec3& centreRelativeAu,
         const glm::mat4& vp,const glm::vec3& worldFront,double seconds,const PlanetWeather::State& weather,
         const glm::vec4& surfaceFlash,float airDensity){
-        lastTrees=lastGrass=0;if(!program || !p.life)return;
+        ClearCounts();if(!program || !p.life)return;
         const auto cameraLocal=glm::transpose(rotation)*(-centreRelativeAu)*Astronomy::metresPerAu;
         const auto normal=glm::normalize(cameraLocal);
         const auto here=Sample(p,normal);
@@ -313,7 +313,8 @@ void main(){
         if(cachedSeed!=p.seed || cachedRadius!=p.radiusMetres || key!=cachedKey){Generate(p,normal);cachedKey=key;cachedSeed=p.seed;cachedRadius=p.radiusMetres;}
         const auto ref=std::abs(normal.y)<.999999?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
         const auto east=glm::normalize(glm::cross(ref,normal)),north=glm::cross(normal,east);
-        const glm::mat3 frame(rotation*glm::dmat3(east,normal,north));
+        treeFrame=glm::dmat3(east,normal,north);
+        const glm::mat3 frame(rotation*treeFrame);
         const auto surfaceWind=glm::dvec3(PlanetWeather::SurfaceWind(weather,glm::vec3(normal)));
         const glm::vec2 wind(glm::dot(surfaceWind,east),glm::dot(surfaceWind,north));
         const float speed=glm::length(wind);
@@ -328,9 +329,14 @@ void main(){
         const auto submit=[&](const Plant& plant,bool grass){
             const auto relative=rotation*(plant.root-cameraLocal);const double distance=glm::length(relative);
             const double renderDistance=grass?85.:900.;if(distance>renderDistance)return;
-            if(glm::dot(relative,glm::dvec3(worldFront))<-(grass?2.:18.))return;
-            const auto clip=vp*glm::vec4(glm::vec3(relative/Astronomy::metresPerAu),1);
-            if(clip.w>0 && (std::abs(clip.x)>clip.w*1.18 || std::abs(clip.y)>clip.w*1.35))return;
+            // Keep the suit's neighbourhood independent of view direction. A
+            // 20 m tree can touch the player even with a 9 m camera boom.
+            const bool nearby=!grass && distance<36.;
+            if(!nearby){
+                if(glm::dot(relative,glm::dvec3(worldFront))<-(grass?2.:18.))return;
+                const auto clip=vp*glm::vec4(glm::vec3(relative/Astronomy::metresPerAu),1);
+                if(clip.w>0 && (std::abs(clip.x)>clip.w*1.18 || std::abs(clip.y)>clip.w*1.35))return;
+            }
             if(!grass && lastTrees>=2000)return;
             glm::vec2 bend(0);
             if(load>0){
@@ -362,7 +368,10 @@ void main(){
                 const float fade=1-glm::smoothstep(650.f,900.f,metres);
                 submitted=emit(plant.species+6,medium>0?-medium:fade)||submitted;
             }
-            if(submitted)++lastTrees;
+            if(submitted){
+                if(nearby)nearTrees.push_back({plant,bend});
+                ++lastTrees;
+            }
         };
         for(const auto& plant:trees)submit(plant,false);for(const auto& plant:grass)submit(plant,true);
         const bool culling=glIsEnabled(GL_CULL_FACE)==GL_TRUE;
@@ -394,7 +403,25 @@ void main(){
     }
     void TrunkContacts(SurfaceCollision& contacts,unsigned seed,double radius)const{
         if(cachedSeed!=seed || cachedRadius!=radius)return;
-        // Use the planet-fixed placement cache, independent of camera culling.
+        if(contacts.IsSuit()){
+            for(const auto& [tree,bend]:nearTrees){
+                const auto root=tree.root-contacts.centre;
+                const double reach=contacts.reach+16.*tree.scale+1.;
+                if(glm::dot(root,root)>reach*reach)continue;
+                // Match the vertex shader's yaw and quadratic wind displacement.
+                const float c=std::cos(tree.angle),s=std::sin(tree.angle);
+                const auto point=[&](glm::vec3 p){
+                    const float flex=std::max(p.y,0.f)/(tree.species==1?15.6f:13.3f);
+                    const auto shift=bend*(flex*flex);
+                    const glm::dvec3 local(c*p.x+s*p.z+shift.x,p.y,c*p.z-s*p.x+shift.y);
+                    return root+treeFrame*(local*double(tree.scale));
+                };
+                for(const auto& part:wood[tree.species])
+                    contacts.Capsule(point(part.a),point(part.b),part.radius*tree.scale);
+            }
+            return;
+        }
+        // Large vehicle hulls keep their trunk-only broad collision shape.
         for(const auto& tree:trees){
             const auto root=tree.root-contacts.centre;
             if(glm::dot(root,root)>625.)continue;
@@ -406,13 +433,17 @@ void main(){
     }
     void SetSunlight(const glm::vec3& value){lightDirection=value;}
     size_t LastTrees()const{return lastTrees;}size_t LastGrass()const{return lastGrass;}
-    void ClearCounts(){lastTrees=lastGrass=0;}
+    void ClearCounts(){lastTrees=lastGrass=0;nearTrees.clear();}
     void Release(){for(auto& mesh:meshes){if(mesh.vao)glDeleteVertexArrays(1,&mesh.vao);if(mesh.vertices)glDeleteBuffers(1,&mesh.vertices);if(mesh.instances)glDeleteBuffers(1,&mesh.instances);mesh={};}if(program)glDeleteProgram(program);program=0;trees.clear();grass.clear();cachedSeed=~0u;}
 private:
     using Vertex=TreeGeometry::Vertex;
     struct Instance{glm::vec4 centreScale,variation;glm::vec2 bend;};
     struct Mesh{unsigned vao=0,vertices=0,instances=0;int count=0;};
     struct Plant{glm::dvec3 root;float scale,angle,phase,tint;int species;};
+    struct NearbyTree{Plant tree;glm::vec2 bend;};
+    std::array<std::vector<TreeGeometry::WoodSegment>,3> wood;
+    std::vector<NearbyTree> nearTrees;
+    glm::dmat3 treeFrame{1};
     static glm::dvec3 Face(int face,double u,double v){
         if(u*u+v*v>=1)return glm::dvec3(0);const double a=std::sqrt(1-u*u-v*v)*(face%2?-1:1);
         switch(face/2){case 0:return {a,u,v};case 1:return {u,a,v};default:return {u,v,a};}

@@ -20,7 +20,7 @@ namespace PlanetTerrain {
     bool HasEarthMap();
     glm::vec3 EarthGeography(const glm::vec3& direction,bool detailed=true);
     unsigned LoadEarthReliefTexture();
-    unsigned LoadCityReliefTexture();
+    unsigned LoadCityReliefTexture(bool sanFrancisco=false);
     void BindEarthReliefDetail(unsigned program,const glm::vec3& direction,unsigned& texture,glm::ivec2& origin);
     float ArcticWinter(double seconds);
     float WaterCoverage(const glm::vec3& direction,unsigned seed,float height,float seaLevel,bool earth,float arcticWinter);

@@ -108,7 +108,7 @@ class StarSystem
     std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
     const MarsRocks& MartianSurface() const {return marsRocks;}
     void PrepareFooting();
-    glm::vec3 ConstrainAstronaut(glm::vec3 deltaMetres) const;
+    void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming);
     bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
     float LandingFloor(glm::dvec3 direction) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
@@ -140,10 +140,13 @@ class StarSystem
     unsigned VisibleGreatWallTiles() const {return earthWonders.VisibleWallTiles();}
     bool EarthWondersNeedFrame() const {return earthWonders.NeedsFrame();}
     size_t DrawnAsteroidMarkers() const {return drawnAsteroidMarkers;}
-    unsigned VisibleCityTiles() const {return newYork.VisibleTiles();}
-    unsigned DetailedCityTiles() const {return newYork.DetailedTiles();}
-    bool CityNeedsFrame() const {return newYork.NeedsFrame();}
+    unsigned VisibleCityTiles() const {return newYork.VisibleTiles()+sanFrancisco.VisibleTiles();}
+    unsigned DetailedCityTiles() const {return newYork.DetailedTiles()+sanFrancisco.DetailedTiles();}
+    bool CityNeedsFrame() const {return newYork.NeedsFrame() || sanFrancisco.NeedsFrame();}
     std::size_t CityBuildingFootprints() const {return newYork.BuildingFootprints();}
+    std::size_t SanFranciscoFootprints() const {return sanFrancisco.BuildingFootprints();}
+    std::size_t DistantSanFranciscoBuildings() const {return sanFrancisco.DistantBuildings();}
+    unsigned SanFranciscoInstanceUploads() const {return sanFrancisco.InstanceUploads();}
     bool CanDive() const {return landed && landingWaterDepth>.40;}
     int LandingBody() const {return landed?landedPlanet:-1;}
     double LandingWaterDepth() const {return landed?landingWaterDepth:0;}
@@ -263,7 +266,8 @@ class StarSystem
     bool lunarMapsLoaded=false;
     bool mercuryMapLoaded=false;
     bool marsMapsLoaded=false;
-    unsigned earthDetailTexture=0,cityReliefTexture=0;
+    unsigned earthDetailTexture=0,cityReliefTexture=0,sfReliefTexture=0;
+    bool UrbanArea(glm::dvec3 location,double radius) const;
     glm::ivec2 earthDetailOrigin{0};
     bool weatherEnabled=true;
     bool oceanReflectionsEnabled=true;
@@ -319,6 +323,7 @@ class StarSystem
     Atmosphere atmosphere;
     EarthWonders::Renderer earthWonders;
     NewYorkCity::Renderer newYork;
+    NewYorkCity::Renderer sanFrancisco{NewYorkCity::City::SanFrancisco};
     StellarActivity stellarActivity;
     SaturnRings saturnRings;
     KerrWormhole wormhole;

@@ -67,6 +67,10 @@ if not exist "$(OutDir)assets\nyc" mkdir "$(OutDir)assets\nyc"
 copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(OutDir)assets\nyc\city.bin" &gt;nul
 copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(OutDir)assets\nyc\relief.png" &gt;nul
 copy /Y "$(ProjectDir)assets\nyc\CREDITS.md" "$(OutDir)assets\nyc\CREDITS.md" &gt;nul
+if not exist "$(OutDir)assets\sf" mkdir "$(OutDir)assets\sf"
+copy /Y "$(ProjectDir)assets\sf\city.bin" "$(OutDir)assets\sf\city.bin" &gt;nul
+copy /Y "$(ProjectDir)assets\sf\relief.png" "$(OutDir)assets\sf\relief.png" &gt;nul
+copy /Y "$(ProjectDir)assets\sf\CREDITS.md" "$(OutDir)assets\sf\CREDITS.md" &gt;nul
 if not exist "$(OutDir)assets\great-wall" mkdir "$(OutDir)assets\great-wall"
 copy /Y "$(ProjectDir)assets\great-wall\routes.bin" "$(OutDir)assets\great-wall\routes.bin" &gt;nul
 copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(OutDir)assets\great-wall\CREDITS.md" &gt;nul
@@ -82,7 +86,7 @@ copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(OutDir)" &gt;
   <Target Name="BuildSurfaceRays" BeforeTargets="ClCompile"
           Inputs="$(ProjectDir)src\dx12\shaders\SurfaceRays.hlsl" Outputs="$(IntDir)SurfaceRays.generated.h">
     <PropertyGroup>
-      <SurfaceSdkVersion>$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0'))</SurfaceSdkVersion>
+      <SurfaceSdkVersion Condition="'$(SurfaceSdkVersion)'=='' and '$(SurfaceDxcPath)'==''">$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0'))</SurfaceSdkVersion>
       <SurfaceDxcPath Condition="'$(SurfaceDxcPath)'==''">$(WindowsSdkDir)bin\$(SurfaceSdkVersion)\x64\dxc.exe</SurfaceDxcPath>
     </PropertyGroup>
     <MakeDir Directories="$(IntDir)" />

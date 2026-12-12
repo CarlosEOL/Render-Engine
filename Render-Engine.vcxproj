@@ -198,8 +198,10 @@
     <ClCompile Include="src\SystemFlight.cpp" />
     <ClCompile Include="src\Multiplayer.cpp" />
     <ClInclude Include="src\Multiplayer.h" />
+    <ClInclude Include="src\WorldClock.h" />
     <ClInclude Include="src\TcpChat.h" />
     <ClInclude Include="src\Wildlife.h" />
+    <ClInclude Include="src\WildlifeContacts.h" />
     <ClInclude Include="src\WildlifeServer.h" />
     <ClInclude Include="src\ExplorerFlight.h" />
     <ClInclude Include="src\ExplorerCabin.h" />
@@ -240,6 +242,7 @@
     <ClInclude Include="src\EarthLandmarkModels.inl" />
     <ClInclude Include="src\EarthLandmarkSites.inl" />
     <ClInclude Include="src\NewYorkCity.h" />
+    <ClInclude Include="src\SanFranciscoBridges.h" />
     <ClInclude Include="src\PlanetBirds.h" />
     <ClInclude Include="src\UniverseCatalog.h" />
     <ClInclude Include="src\MilkyWayModel.h" />
@@ -320,6 +323,10 @@ if not exist "$(TargetDir)assets\nyc" mkdir "$(TargetDir)assets\nyc"
 copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(TargetDir)assets\nyc\city.bin"
 copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(TargetDir)assets\nyc\relief.png"
 copy /Y "$(ProjectDir)assets\nyc\CREDITS.md" "$(TargetDir)assets\nyc\CREDITS.md"
+if not exist "$(TargetDir)assets\sf" mkdir "$(TargetDir)assets\sf"
+copy /Y "$(ProjectDir)assets\sf\city.bin" "$(TargetDir)assets\sf\city.bin"
+copy /Y "$(ProjectDir)assets\sf\relief.png" "$(TargetDir)assets\sf\relief.png"
+copy /Y "$(ProjectDir)assets\sf\CREDITS.md" "$(TargetDir)assets\sf\CREDITS.md"
 if not exist "$(TargetDir)assets\great-wall" mkdir "$(TargetDir)assets\great-wall"
 copy /Y "$(ProjectDir)assets\great-wall\routes.bin" "$(TargetDir)assets\great-wall\routes.bin"
 copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(TargetDir)assets\great-wall\CREDITS.md"

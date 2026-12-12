@@ -228,7 +228,7 @@ void ScenePanel::SetPlayback(bool playing,const std::string& clock){
     if(!parent)return;
     const auto window=static_cast<HWND>(parent);
     const auto button=GetDlgItem(window,2107);
-    const auto label=!IsWindowEnabled(button)?L"Shift + V    Return to surface":playing?L"Pause    Space":L"Play    Space";
+    const auto label=!IsWindowEnabled(button)?L"World clock running":playing?L"Pause    Space":L"Play    Space";
     if(UiTheme::Label(button)!=label)SetDlgItemTextW(window,2107,label);
     SetDlgItemTextA(window,2108,clock.c_str());
 #endif
