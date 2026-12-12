@@ -1539,7 +1539,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         // Miller is entirely ocean. Its wave mesh is a receiver but does not
         // supply opaque mirror hits on neighboring wave facets.
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,
-            NativeDX12::RaySpace::RelativeAu,color,.03f,planet!=0,planet==0 && depthBelowMiller<=0,
+            NativeDX12::RaySpace::RelativeAu,color,0.f,planet!=0,planet==0 && depthBelowMiller<=0,
             planet==1?.19f:planet==0?0.f:.012f};
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif

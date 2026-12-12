@@ -264,7 +264,7 @@ void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm:
         glUniform3fv(glGetUniformLocation(program,"albedo"),1,glm::value_ptr(pigment[i]));
         glBufferData(GL_ARRAY_BUFFER,batch.size()*sizeof(Instance),batch.data(),GL_DYNAMIC_DRAW);
 #ifdef RENDER_ENGINE_DX12
-        NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,pigment[i],.01f});
+        NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,pigment[i],0.f});
 #endif
         glDrawArraysInstanced(GL_TRIANGLES,i*count,count,static_cast<GLsizei>(batch.size()));
     }

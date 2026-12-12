@@ -327,6 +327,11 @@ vec3 weatherFilteredWaveGradient(vec3 metres,vec3 n,vec3 dx,vec3 dy){
     }
     return gradient-n*dot(gradient,n);
 }
+// Shallow water follows gravity, with small capillary ripples instead of ocean swell.
+vec3 puddleNormal(vec3 metres,vec3 up){
+    vec3 tilt=.008*sin(mod(metres,1.0)*25.132741+weatherPhases.xyz);
+    return normalize(up+tilt-up*dot(up,tilt));
+}
 vec3 weatherWaveGradient(vec3 metres,vec3 n,bool filtering){
     return weatherFilteredWaveGradient(metres,n,filtering?dFdx(metres):vec3(0),filtering?dFdy(metres):vec3(0));
 }

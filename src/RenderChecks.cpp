@@ -85,7 +85,12 @@ bool WindowManager::RunAstronautPerformanceCheck(){
     const auto step=timeMs([&]{for(int i=0;i<180;++i)walk();})/180;
     std::cout<<"Moving physics and terrain "<<step<<" ms/step\n";
     measure("walking",[&]{walk();frame();});
-    return astronaut.active && starSystem.IsLanded();
+    ToggleAstronaut();
+    if(astronaut.active)return false;
+    frame();glFinish();
+    const double repeat=timeMs([&]{ToggleAstronaut();frame();glFinish();});
+    std::cout<<"Suit re-entry including first frame "<<repeat<<" ms\n";
+    return astronaut.active && starSystem.IsLanded() && glGetError()==GL_NO_ERROR;
 }
 
 bool WindowManager::RunSolarPerformanceCheck(){
@@ -2073,6 +2078,42 @@ void main(){
             if(score>shaftScore){shaftScore=score;shaftDate=time;}
         }
         if(rain<.55f || snow<.43f || shaftScore<.5f)fail();
+        // Find rainy lowland away from ocean, grass and snow. Keep camera,
+        // weather and exposure fixed while switching the reflection path.
+        const auto& earthBody=starSystem.Planets()[2];
+        const PlanetVegetation::Profile land{earthBody.seed,6371000.,earthBody.temperature,earthBody.seaLevel,true,true};
+        SpherePoint plain{};
+        double showerDate=0;
+        float plainRain=0;
+        for(int lat=-30;lat<=30 && plainRain<.78f;lat+=2){
+            for(int lon=-178;lon<180 && plainRain<.78f;lon+=3){
+                const auto site=normal(lat,lon);
+                const auto map=PlanetTerrain::EarthGeography(glm::vec3(site),false);
+                if(map.x<8 || map.x>180 || std::max(map.y,map.z)>.01f || PlanetVegetation::Sample(land,site).suitable)continue;
+                for(int i=0;i<480;++i){
+                    const double time=i*1800.;
+                    const auto storm=localWeather(site,time,1.6f);
+                    if(storm.rain<=plainRain || storm.flash>0 || storm.snow>0)continue;
+                    const auto sun=glm::dot(starSystem.WeatherFrame(2,time)*site,glm::normalize(-starSystem.Position(2,time)));
+                    if(sun>.20 && sun<.74){plain=site;plainRain=storm.rain;showerDate=time;}
+                }
+            }
+        }
+        if(plainRain<.55f)fail();
+        else{
+            setCamera(plain,showerDate,1.6,true);
+            cameraFront=glm::normalize(cameraFront-.40f*cameraUp);
+            SyncCameraAngles();
+            starSystem.SetOceanReflections(false);
+            const auto matte=capture("rain-puddles-off");
+            starSystem.SetOceanReflections(true);sceneCacheValid=false;
+            const auto reflected=capture("rain-puddles-ssr");
+            if(matte==reflected)fail();
+            std::cout<<"Rain on bare ground="<<plainRain<<", SSR changed frame="<<(matte!=reflected)<<"\n";
+#ifdef RENDER_ENGINE_DX12
+            checkModelRays("rain-puddles-dxr",0);
+#endif
+        }
         setCamera(tropical,rainDate,96,false);
         const auto rainFrame=capture("weather-tropical-rain");
         setCamera(tropical,rainDate+.18,96,false);

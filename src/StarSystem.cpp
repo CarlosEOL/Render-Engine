@@ -1196,6 +1196,7 @@ uniform float saturnSunAngularRadius;
 uniform int surfacePalette;
 uniform int surfaceSunModel;
 uniform float surfaceAirDensity;
+uniform float groundRain;
 uniform float bodyRadiusKm;
 uniform bool lifeBearing;
 uniform bool waterRefraction;
@@ -1354,6 +1355,7 @@ void main() {
     vec3 waveDy=dFdy(waveDelta);
     vec3 material=albedo;
     float water=0, shoreFoam=0, waveEnergy=1.0, shoreOptics=1.0;
+    float puddle=0.0,grassCover=0.0,damp=0.0;
     vec3 heatGlow=vec3(0);
 #ifdef WRITE_RAY_WATER_NORMAL
     float rayBathymetry=0.0;
@@ -1504,8 +1506,18 @@ void main() {
             oceanCoverage=1.0-smoothstep(seaLevel-shoreWidth,seaLevel+shoreWidth,height);
             water=oceanCoverage;
         }
+        // Match PlanetVegetation::Sample even when grass instances fade out.
+        float moistureHere=vegetationMoisture(radial,terrainSeed);
+        float altitude=max(0.0,(height-seaLevel)*.003*bodyRadiusKm*1000.0);
+        float climate=temperature+8.0-28.0*radial.y*radial.y-altitude*.005;
+        bool dryLand=earthMapped?max(geography.b,geography.a)<.15:height>seaLevel+.006;
+        bool habitat=lifeBearing && dryLand && height<max(.18,seaLevel+.11)
+            && altitude<2200.0 && climate>265.0 && climate<312.0 && moistureHere>.30;
+        if(habitat)grassCover=smoothstep(.30,.42,moistureHere)*(1.0-smoothstep(.65,.82,moistureHere))*(1.0-cityCoverage);
         if(earthMapped){
             material=pow(texture(earthColorMap,earthMapUv(radial)).rgb,vec3(2.2));
+            float localMeadow=1.0-smoothstep(240.0,1200.0,cameraDistance);
+            material=mix(material,grasslandAlbedo(moistureHere),.83*grassCover*localMeadow);
             material=mix(material,mix(vec3(.076,.092,.057),material,.4),cityCoverage);
             float coast=geography.b;
             vec3 dx=dFdx(relativePosition)*149597870700.0,dy=dFdy(relativePosition)*149597870700.0;
@@ -1554,14 +1566,7 @@ void main() {
         material=mix(vec3(.55,.46,.31),material,smoothstep(seaLevel,seaLevel+.04,height));
         material=mix(material,vec3(.34,.32,.30),smoothstep(.15,.35,height));
         material=mix(material,vec3(.9),smoothstep(.25,.45,height+.15*pow(abs(radial.y),4.0)));
-        if(lifeBearing){
-            float wet=vegetationMoisture(radial,terrainSeed);
-            float altitude=max(0.0,(height-seaLevel)*.003*bodyRadiusKm*1000.0);
-            float climate=temperature+8.0-28.0*radial.y*radial.y-altitude*.005;
-            bool habitat=height>seaLevel+.006 && height<max(.18,seaLevel+.11)
-                && altitude<2200.0 && climate>265.0 && climate<312.0 && wet>.30;
-            if(habitat)material=mix(vec3(.32,.29,.10),vec3(.10,.25,.045),smoothstep(.30,.48,wet));
-        }
+        if(habitat)material=grasslandAlbedo(moistureHere);
         material*=.80+.35*(.5+.5*terrainNoise(radial*400.0));
         vec3 ocean=mix(vec3(.02,.30,.36),vec3(.003,.015,.05),
             1.0-exp(-15.0*max(seaLevel-height,0.0)));
@@ -1584,6 +1589,19 @@ void main() {
             }
         }
         }
+        // Rain pools in local depressions. Never turn the solid floor into
+        // ocean geometry or let the shallow film refract through the mesh.
+        if(patchDrawing && groundRain>.012 && cameraDistance<90.0 && !seabedRendering
+            && terrainOcean<.01 && water<.01 && surfacePalette==0){
+            vec3 metres=patchTextureOrigin+patchDeltaMetres;
+            damp=smoothstep(.012,.78,groundRain)*(1.0-smoothstep(50.0,90.0,cameraDistance));
+            float level=smoothstep(.984,.999,dot(normal,radial));
+            float basin=.62*groundNoise(metres*.25)+.28*groundNoise(metres*.8125)+.10*groundNoise(metres*3.0);
+            float rim=.027+min(.07,fwidth(basin));
+            float fill=mix(.18,.47,damp);
+            puddle=damp*level*(1.0-smoothstep(.12,.72,grassCover))*(1.0-smoothstep(fill-rim,fill+rim,basin));
+            material*=1.0-damp*mix(.24,.10,grassCover)-.27*puddle;
+        }
         if(water>.08 && weatherParameters.w>0.0){
             // Form land and water normals separately, then blend through the
             // wet edge so a narrow pixel band cannot become a row of spikes.
@@ -1592,6 +1610,7 @@ void main() {
             if(wetness<1.0)groundDetail(material,normal,patchDeltaMetres,0.0,cameraDistance,phase);
             normal=normalize(mix(normal,waterNormal,wetness));
         }else groundDetail(material,normal,patchDeltaMetres,water,cameraDistance,phase);
+        if(puddle>.001)normal=normalize(mix(normal,puddleNormal(patchTextureOrigin+patchDeltaMetres,radial),sqrt(puddle)));
         if(waterRefraction && water>.5){
             material=mix(material,refractedSeabed(material,radial,normal,depth),smoothstep(.5,.97,water));
         }
@@ -1664,12 +1683,14 @@ void main() {
     float diffuse=max(dot(normal,light),0.0);
     float highlight=max(dot(normal,normalize(light+view)),0.0);
     float specular=water*shoreOptics*(.82*pow(highlight,100.0)+.18*pow(highlight,27.0));
+    specular+=puddle*.45*pow(highlight,180.0)+grassCover*damp*.006*pow(highlight,8.0);
     float foam=max(shoreFoam,water*waveEnergy*weatherFilteredOceanFoam(wavePosition,radial,waveDx,waveDy));
     material=mix(material,vec3(.72,.80,.82),foam);specular*=1.0-.85*foam;
     // The lower water tag carries partial optical coverage at the beach.
     // Fully wet pixels retain the specular channel used by the sky reflection.
     float optics=smoothstep(.35,.97,water)*shoreOptics;
     float waterTag=optics<.002?0.0:optics<.998?.05+.048*optics:.1+.3*specular;
+    if(puddle>.001)waterTag=-puddle; // Negative coverage distinguishes rain film from deep water.
     vec3 flash=lightningIllumination(relativePosition*149597870700.0,normal);
     color=vec4(material*(.012+diffuse*sunlight+flash)+specular*sunlight+heatGlow,waterTag);
     color.rgb*=explorerShadow(relativePosition,normalize(-model[3].xyz),light);
@@ -1677,6 +1698,7 @@ void main() {
     // Keep coverage and the normalized direction. The normal's magnitude
     // also carries the mapped depth when this is an Earth water pixel.
     if(optics>.002)rayWaterNormal=vec4(normal*(1.0+rayBathymetry),optics);
+    else if(puddle>.001)rayWaterNormal=vec4(normal,puddle);
 #endif
 }
 )";
@@ -1943,18 +1965,22 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
                 -2.4f+static_cast<float>(std::remainder(seconds/300000000,glm::two_pi<double>())));
         }
         const bool seabed=planet==divePlanet;
-        if(body.earthPoles && body.atmosphere && weatherEnabled && earthCloudsEnabled && !seabed && !captureReflectionSky){
+        float groundRain=0;
+        if(body.HasSurfaceLiquid() && body.atmosphere && weatherEnabled && earthCloudsEnabled
+            && weather.parameters.w>0 && !seabed && !captureReflectionSky){
             const auto orientation=RotationDouble(planet,seconds);
             const auto storm=PlanetWeather::ConditionsAtView(weather,camera-center,radius,orientation,seconds);
-            earthFlash=glm::vec4(glm::vec3(orientation*glm::dvec3(storm.bolt)),storm.flash);
+            groundRain=storm.rain;
+            if(body.earthPoles)earthFlash=glm::vec4(glm::vec3(orientation*glm::dvec3(storm.bolt)),storm.flash);
 #ifdef RENDER_ENGINE_DX12
-            if(rayScene && earthFlash.w>.008f){
+            if(body.earthPoles && rayScene && earthFlash.w>.008f){
                 NativeDX12::SetRayWeatherLight({glm::vec4(glm::vec3(earthFlash),1341.6408f),glm::vec4(0,0,0,16000),
                     glm::vec4(glm::vec3(.69f,.80f,1.f)*earthFlash.w,16e6f*glm::pi<float>())});
                 earthFlash=glm::vec4(0); // The ray pass handles occlusion and applies this flash once.
             }
 #endif
         }
+        glUniform1f(glGetUniformLocation(program,"groundRain"),groundRain);
         const glm::vec4 surfaceFlash=body.earthPoles?earthFlash:glm::vec4(0);
         glUniform4fv(flashUniform,1,glm::value_ptr(surfaceFlash));
         glUniform1i(glGetUniformLocation(program,"seabedRendering"),seabed);
@@ -2035,7 +2061,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const float transport=frozenRayArea || body.palette==Planet::Palette::Ice?.19f:
             body.earthPoles?.035f:body.palette==Planet::Palette::Climate && !mars?.024f:.008f;
         const NativeDX12::RayMaterial raySurface{NativeDX12::RayKind::Surface,NativeDX12::RaySpace::RelativeAu,
-            body.color,body.earthPoles?0.f:.02f,true,traceWater,transport};
+            body.color,0.f,true,traceWater,transport};
         if(rayBody && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
         glDrawArrays(GL_TRIANGLES, 0, sphereCount);

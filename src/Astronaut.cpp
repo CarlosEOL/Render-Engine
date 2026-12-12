@@ -351,12 +351,20 @@ void main(){
         starts.fill(0);
         starts.front()=int(indices.size());
         if(mesh.indices.empty()){Release();return false;}
+        std::array<glm::vec3,AstronautMesh::JointCount> low{},high{};
         for(unsigned i:mesh.indices){
-            const int joint=int(mesh.vertices[i].joint);
+            const auto& vertex=mesh.vertices[i];
+            const int joint=int(vertex.joint);
             if(joint<0 || joint>=AstronautMesh::JointCount){Release();return false;}
+            if(!starts[joint+1])low[joint]=high[joint]=vertex.position;
+            low[joint]=glm::min(low[joint],vertex.position);
+            high[joint]=glm::max(high[joint],vertex.position);
             ++starts[joint+1];
         }
-        for(int j=0;j<AstronautMesh::JointCount;++j)starts[j+1]+=starts[j];
+        for(int j=0;j<AstronautMesh::JointCount;++j){
+            model->bounds[j]={(high[j]+low[j])*.5f,(high[j]-low[j])*.5f+glm::vec3(.001f)};
+            starts[j+1]+=starts[j];
+        }
         auto cursor=starts;
         indices.resize(starts.back());
         const unsigned base=static_cast<unsigned>(batch.size());
@@ -475,11 +483,28 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
 #ifdef RENDER_ENGINE_DX12
     const NativeDX12::RayMaterial suit{NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,{.69f,.71f,.7f},.085f};
     NativeDX12::SetRayMaterial(suit);
+    const bool captureRays=NativeDX12::CapturingRayScene();
+#else
+    constexpr bool captureRays=false;
 #endif
+    // Test the posed joint boxes against the side planes in metres. The
+    // helmet view often sees only the hands. Offscreen limbs still cast
+    // shadows and appear in reflections during a ray geometry capture.
+    const glm::vec4 planes[]={rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1]};
     const auto draw=[&](const ModelRanges& model,int j,const glm::mat4& pose){
         const auto& starts=model.joints;
+        if(!captureRays){
+            const auto& box=model.bounds[j];
+            const auto center=glm::vec3(pose*glm::vec4(box.center,1));
+            const auto transpose=glm::transpose(glm::mat3(pose));
+            for(const auto& plane:planes){
+                const glm::vec3 n(plane);
+                const float distance=glm::dot(n,center)+plane.w*float(Astronomy::metresPerAu);
+                if(distance<0 && distance+glm::dot(glm::abs(transpose*n),box.extent)<0)return;
+            }
+        }
 #ifdef RENDER_ENGINE_DX12
-        if(j==AstronautMesh::Head && NativeDX12::CapturingRayScene()){
+        if(j==AstronautMesh::Head && captureRays){
             auto helmet=suit;
             // Include the shell radius. The shader clips individual pixels.
             const glm::vec3 center=glm::vec3(pose*glm::vec4(0,1.755f,0,1));

@@ -44,6 +44,8 @@ private:
     std::vector<Ship> ships;
     struct ModelRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
+        struct Bounds { glm::vec3 center,extent; };
+        std::array<Bounds,AstronautMesh::JointCount> bounds{};
         int shipStart=0,doors=0,ramp=0,shipEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;

@@ -25,12 +25,15 @@ unsigned int compileShaderProgram(const char*,const char*);
 class PlanetVegetation {
 public:
     struct Profile {unsigned seed;double radiusMetres,temperature;float seaLevel;bool life;bool earthPoles=false;};
-    struct Habitat {float elevation=0,grass=0,forest=0;int species=0;bool suitable=false;};
+    struct Habitat {float elevation=0,grass=0,forest=0;int species=0;bool suitable=false;float moisture=0;};
     static float Unit(unsigned value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;return (value&0xffffffu)/16777215.f;}
     static const char* ShaderFunctions(){return R"(
 float vegetationMoisture(vec3 n,float seed){
  return .53+.22*sin(n.x*13.0+seed*.001)*cos(n.z*17.0-seed*.0007)
-  +.12*sin(n.y*31.0+n.z*8.0)-.16*exp(-pow((abs(n.y)-.43)/.12,2.0));
+  +.12*sin(n.y*31.0+n.z*8.0)-.16*exp(-pow(abs(abs(n.y)-.43)/.12,2.0));
+}
+vec3 grasslandAlbedo(float wet){
+ return mix(vec3(.23,.205,.105),vec3(.105,.161,.069),smoothstep(.30,.54,wet));
 }
 )";}
     static Habitat Sample(const Profile& p,const glm::dvec3& direction){
@@ -44,6 +47,7 @@ float vegetationMoisture(vec3 n,float seed){
         const double temperature=p.temperature+8-28*n.y*n.y-std::max(altitude,0.)*.005;
         const float moisture=.53f+.22f*std::sin(n.x*13+p.seed*.001f)*std::cos(n.z*17-p.seed*.0007f)
             +.12f*std::sin(n.y*31+n.z*8)-.16f*std::exp(-std::pow((std::abs(n.y)-.43f)/.12f,2));
+        h.moisture=moisture;
         const bool mapped=p.earthPoles && PlanetTerrain::HasEarthMap();
         const auto geography=mapped?PlanetTerrain::EarthGeography(n,false):glm::vec3(0);
         const bool dryLand=mapped?std::max(geography.y,geography.z)<.15f:height>p.seaLevel+.006f;
@@ -65,7 +69,7 @@ layout(location=7) in vec2 windBend;
 uniform mat4 viewProjection;uniform mat3 localFrame;uniform int species;
 uniform vec4 plantWeather;
 out vec3 material,relativeMetres,worldNormal;out vec2 spriteUv;out float mode,fade;
-out float plantHeight;
+out float plantHeight,ambientVisibility;
 void main(){
  vec3 p=position*centreScale.w;
  vec3 n=vertexNormal;
@@ -75,6 +79,14 @@ void main(){
  float height=grass?1.15:(species==1?15.6:13.3);
  float flex=max(position.y,0.0)/height;
  plantHeight=clamp(flex,0.0,1.0);
+ // Occlusion is attached to the unbent crown and follows the gust.
+ // Conifer tiers narrow toward the leader. Palm fronds shade their bases.
+ float radius=species==1?max(.4,4.0*(1.-plantHeight)):4.6;
+ float edge=smoothstep(.06,1.,length(position.xz)/radius);
+ float top=smoothstep(.54,1.,plantHeight);
+ ambientVisibility=.44+.56*mix(edge,1.,top);
+ if(card>2.5)ambientVisibility*=mix(.62,1.,uv.y);
+ if(card<.5)ambientVisibility*=mix(.57,1.,smoothstep(0.,.12,plantHeight));
  if(card>2.5){
   // Keep the petiole attached while gusts curl the tip. The phase is
   // anchored in the unbent canopy, independent of camera motion.
@@ -104,9 +116,9 @@ void main(){
  worldNormal=localFrame*n;material=color*variation.z;spriteUv=uv;mode=card;fade=variation.w;
 })";
         const auto fragment=std::string("#version 330 core\n")+PlanetWeather::LightningShaderFunctions()
-            +Atmosphere::SunlightShaderFunctions()+R"(
+            +Atmosphere::SunlightShaderFunctions()+ShaderFunctions()+R"(
 in vec3 material,relativeMetres,worldNormal;in vec2 spriteUv;in float mode,fade;
-in float plantHeight;
+in float plantHeight,ambientVisibility;
 uniform vec4 plantWeather;
 uniform vec3 sunlight,radial;uniform int species;out vec4 result;
 uniform vec3 plantAir; // Planet radius (km), local height fraction, density
@@ -138,6 +150,8 @@ void main(){
  bool wood=mode<.5;
  vec3 shadingNormal=worldNormal;
  vec3 albedo=material;
+ vec3 meadow=grasslandAlbedo(plantWeather.z);
+ float visibility=ambientVisibility;
  if(mode>.5 && mode<3.5){
   vec2 q=spriteUv;float coverage=0;bool trunk=false;
   if(mode<1.5){
@@ -166,8 +180,9 @@ void main(){
    shadingNormal+=lateral*(.43*across+.17*(vigor-.5));
    float vein=(1.-smoothstep(.0,.23,abs(across)))*(1.-smoothstep(.01,.12,aa));
    float dryTip=smoothstep(.62,1.,along)*(1.-vigor)*(1.-plantWeather.x);
-   albedo*=mix(vec3(.46,.56,.37),vec3(1.16,1.09,.90),along);
-   albedo*=mix(vec3(1.),vec3(1.54,.90,.63),dryTip)+.18*vein;
+   visibility=mix(.28,1.,smoothstep(0.,.82,along))*(.91+.09*abs(across));
+   albedo*=meadow*mix(vec3(.74,.78,.76),vec3(1.18,1.14,1.05),along);
+   albedo*=mix(vec3(1.),vec3(1.29,.94,.82),dryTip)+.11*vein;
   }else if(mode<2.5){
    float x=q.x-.5,y=q.y;
    trunk=abs(x)<mix(.034,.010,y) && y<.78;
@@ -186,7 +201,8 @@ void main(){
     coverage=max(coverage,ellipse(vec2(x-.18,y-.68),vec2(.27,.23)));
     coverage=max(coverage,ellipse(vec2(x+.034,y-.80),vec2(.29,.19)));
    }
-   vec3 foliage=species==1?vec3(.095,.225,.097):vec3(.16,.31,.078);
+   vec3 foliage=species==1?vec3(.068,.114,.065):vec3(.098,.164,.069);
+   visibility=.54+.46*max(smoothstep(.44,.98,y),smoothstep(.07,.42,abs(x)));
    float mottling=.86+.10*sin(x*53.0+y*21.0)*sin(y*38.0-x*19.0);
    float openings=sin(x*58.0+y*27.0)*sin(y*75.0-x*34.0);
    coverage-=.58*smoothstep(.23,.80,openings)*(1.0-smoothstep(.16,.94,1.0-y));
@@ -226,6 +242,7 @@ void main(){
  vec3 normal=normalize(shadingNormal);
  bool grass=mode>.5 && mode<1.5;
  bool distantTree=mode>1.5 && mode<2.5;
+ if(!grass && !wood)albedo=mix(albedo,meadow*(species==1?.72:.94),.24);
  if(grass)normal=normalize(normal+up*.65);
  if(distantTree)normal=normalize(normal*.32+up);
  vec3 sun=normalize(sunlight);
@@ -235,7 +252,7 @@ void main(){
  // contributes blue fill at twilight and a faint base level at night.
  float sky=smoothstep(-.17,.37,sunHeight);
  float storm=clamp(plantWeather.x+plantWeather.y,0.0,1.0);
- float exposure=grass?mix(.52,1.0,spriteUv.y):mix(.63,1.0,smoothstep(.06,.9,plantHeight));
+ float exposure=visibility;
  // Snow can collect on either face of a leaf.
  float slope=dot(normalize(worldNormal),up);
  float catchment=wood?max(slope,0.0):abs(slope);
@@ -259,9 +276,9 @@ void main(){
   float transmitted=max(0.,abs(diffuse)-incidence)*(.68+.32*scatter)*(1.-snow);
   vec3 leaf=vec3(incidence)+transmitted*vec3(.65,.88,.40)*(species==1?.78:1.);
   if(grass || distantTree)leaf=mix(leaf,vec3(max(sunHeight,0.)),grass?.57:.74);
-  light+=direct*leaf;
+  light+=direct*leaf*mix(.67,1.,visibility);
  }else{
-  light+=direct*incidence;
+  light+=direct*incidence*mix(.78,1.,visibility);
  }
  if(weatherLightning.w>.008){
   vec3 flash=lightningIllumination(relativeMetres,normal);
@@ -270,7 +287,7 @@ void main(){
  }
  float glint=max(dot(reflect(-sun,normal),view),0.0);
  float specular=pow(glint,mix(wood?7.0:18.0,72.0,water))*incidence;
- specular*=mix(wood?.009:.046,.38,water)*(1.0-.85*snow);
+ specular*=mix(wood?.009:grass?.013:.026,.29,water)*(1.0-.85*snow)*visibility;
  result=vec4(albedo*light+direct*specular,0);
  gl_FragDepth=clamp(log2(1.0+length(relativeMetres)/149597870700.0*1e12)/log2(1.0+20000.0*1e12),0.0,.999998);
 })";
@@ -363,7 +380,7 @@ void main(){
         glUniform4fv(glGetUniformLocation(program,"weatherLightning"),1,glm::value_ptr(surfaceFlash));
         glUniform3f(glGetUniformLocation(program,"plantAir"),float(p.radiusMetres*.001),float(here.elevation),airDensity);
         glUniform4f(glGetUniformLocation(program,"plantWeather"),localWeather.rain,localWeather.snow,
-            0.f,static_cast<float>(flutterPhase));
+            here.moisture,static_cast<float>(flutterPhase));
         for(int batch=0;batch<10;++batch){
             auto& visible=batches[batch];if(visible.empty())continue;
             auto& mesh=meshes[batch];
@@ -424,16 +441,30 @@ private:
                     if(!grassPatch){
                         if(Unit(hash+23)>std::min(1.f,(h.forest+.12f)/static_cast<float>(std::abs(n[axis]))))continue;
                         trees.push_back({n*(p.radiusMetres*(1+h.elevation)-.25),.7f+.65f*Unit(hash+29),Unit(hash+31)*glm::two_pi<float>(),Unit(hash+37)*6.28f,.8f+.35f*Unit(hash+41),h.species});
+                        // Smaller trees cluster near a mature tree in wetter stands.
+                        if(Unit(hash+47)<h.forest){
+                            const double angle=Unit(hash+49)*glm::two_pi<double>();
+                            const auto q=glm::normalize(n+(east*std::cos(angle)+north*std::sin(angle))*
+                                ((5.+6.*Unit(hash+51))/p.radiusMetres));
+                            const auto sapling=Sample(p,q);
+                            if(sapling.suitable && std::abs(sapling.elevation-h.elevation)*p.radiusMetres<3.)
+                                trees.push_back({q*(p.radiusMetres*(1+sapling.elevation)-.15),.41f+.35f*Unit(hash+53),
+                                    Unit(hash+57)*6.28f,Unit(hash+61)*6.28f,.83f+.24f*Unit(hash+65),sapling.species});
+                        }
                     }else if(h.grass>.05f){
-                        for(int j=0;j<8;++j)for(int i=0;i<8;++i){
-                            const unsigned seed=hash+i*71+j*1777;
+                        // A shifted low-discrepancy sequence fills each patch
+                        // evenly without rows lining up across patch boundaries.
+                        const double shiftX=Unit(hash+11),shiftZ=Unit(hash+15);
+                        for(unsigned i=0;i<176;++i){
+                            const unsigned seed=hash+i*71;
                             if(Unit(seed+9)>std::min(1.f,h.grass/static_cast<float>(std::abs(n[axis]))))continue;
-                            const double x=(i-3.5)*2+(Unit(seed+19)-.5)*1.5,z=(j-3.5)*2+(Unit(seed+43)-.5)*1.5;
+                            const double x=(glm::fract(shiftX+i*.754877666)-.5)*spacing;
+                            const double z=(glm::fract(shiftZ+i*.569840291)-.5)*spacing;
                             const auto q=Face(face,u+x/p.radiusMetres,v+z/p.radiusMetres);
                             if(glm::length(q)<.5 || std::abs(q[axis])+1e-12<std::max({std::abs(q.x),std::abs(q.y),std::abs(q.z)}))continue;
                             const auto delta=(q-n)*p.radiusMetres;
                             const double elevation=h.elevation+(slopeE*glm::dot(delta,east)+slopeN*glm::dot(delta,north))/p.radiusMetres;
-                            grass.push_back({q*(p.radiusMetres*(1+elevation)-.06),.45f+.65f*Unit(seed+59),Unit(seed+13)*6.28f,Unit(seed+61)*6.28f,.75f+.5f*Unit(seed+67),0});
+                            grass.push_back({q*(p.radiusMetres*(1+elevation)-.06),.46f+.56f*Unit(seed+59),Unit(seed+13)*6.28f,Unit(seed+61)*6.28f,.86f+.28f*Unit(seed+67),0});
                         }
                     }
                 }
@@ -442,7 +473,7 @@ private:
         }
     }
     static std::vector<Vertex> Cards(bool grass,int species){
-        const float width=grass?1.7f:species==1?9.f:12.f;
+        const float width=grass?1.96f:species==1?9.f:12.f;
         const float height=grass?1.15f:species==1?15.6f:13.3f;
         const float mode=grass?1.f:2.f;
         std::vector<Vertex> result;
@@ -455,7 +486,7 @@ private:
             for(int row=0;row<segments;++row)for(auto q:uv){
                 q.y=(row+q.y)/segments;
                 result.push_back({right*((q.x-.5f)*width)+glm::vec3(0,q.y*height,0),
-                    grass?glm::vec3(.26,.40,.095):glm::vec3(1),q,mode,normal});
+                    glm::vec3(1),q,mode,normal});
             }
         }
         return result;

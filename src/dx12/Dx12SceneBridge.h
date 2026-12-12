@@ -12,6 +12,7 @@ void InitializeSceneBridge(void *window);
 void PresentScene();
 // With the mesh VAO bound, prepare the opaque HDR pipeline before its first frame.
 void PrepareOpaqueMesh(unsigned program);
+void PrepareOverlay(unsigned program);
 void DrawPointRanges(std::span<const VertexRange> ranges,int instances);
 void SetSceneSwapInterval(int interval);
 void ReleaseSceneBridge();

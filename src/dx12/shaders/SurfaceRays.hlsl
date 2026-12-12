@@ -462,7 +462,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (rasterZ < .99999) {
         const float3 direction = ViewDirection(id.xy);
         const bool waterTag = original.a >= .049 && original.a <= .405;
-        const float4 wave = waterTag ? waterNormal[pixel] : 0;
+        const bool puddle = original.a < -.001;
+        const float4 wave = waterTag || puddle ? waterNormal[pixel] : 0;
         const bool rasterWater = wave.a > 0;
         const float rasterRange = RasterDistance(rasterZ,direction);
         // Underwater, a centimetre-scale mismatch can move a shadow from a
@@ -569,9 +570,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                     if (!openIce && b.distance >= 0) bounced += Radiance(b, exterior, second);
                     color += bounced * .11 * material.color;
                 }
-                const float f0 = water ? .0204 : glass ? .04 : material.reflectivity;
+                // Dry terrain is diffuse. Even a small F0 creates a mirror at grazing angles.
+                const float f0 = water ? .0204 : glass ? .04 : material.kind == Surface ? 0 : material.reflectivity;
                 const float fresnel = f0 + (1 - f0) * pow(1 - saturate(dot(normal, -direction)), 5);
-                if (options.w != 0 && (water || glass) && geometryInfluence > 0) {
+                if (options.w != 0 && ((water && !puddle) || glass) && geometryInfluence > 0) {
                     const float3 bent = refract(direction, normal, water ? 1.0 / 1.333 : 1.0 / 1.5);
                     const Hit through = Trace(interior, bent, water ? 110.0 : lightRange.w, Transmitted);
                     if (through.distance >= 0) {
@@ -594,7 +596,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     }
                 }
                 if (options.z != 0 && (water || glass || f0 > .001)) {
-                    const float weight = influence * fresnel * (water ? .94 * waterCoverage : glass ? .94 : .50);
+                    const float weight = influence * fresnel * (water ? (puddle ? .78 : .94) * waterCoverage : glass ? .94 : .50);
                     reflectionGuide[pixel] = float4(normal,water ? -weight : weight);
                     if (((id.x + id.y) & 1) == 0) {
                         const float3 reflected = reflect(direction, normal);
@@ -627,7 +629,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         // Cutout vegetation is rasterized to preserve individual gaps. Its
         // visible fragments receive occlusion from actual scene geometry.
-        if(!waterTag && options.y==0 && rasterRange>.015 && rasterRange<32 &&
+        if(!waterTag && !puddle && options.y==0 && rasterRange>.015 && rasterRange<32 &&
            (surface.distance<0 || abs(surface.distance-rasterRange)>primarySlack)){
             const float3 location=direction*rasterRange;
             const float3 n=ReceiverNormal(id.xy,location,direction);

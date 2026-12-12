@@ -456,11 +456,12 @@ vec3 auroralLight(vec3 origin,vec3 direction,float finish){
 vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
     if(!oceanReflections || z>=.99999)return background;
     float waterMask=texture(scene,screenPosition*.5+.5).a;
-    if(waterMask<.049 || waterMask>.405)return background;
-    float wetEdge=waterMask<.099?clamp((waterMask-.05)/.048,0.0,1.0):1.0;
+    bool puddle=waterMask<-.001;
+    if(!puddle && (waterMask<.049 || waterMask>.405))return background;
+    float wetEdge=puddle?clamp(-waterMask,0.0,1.0):waterMask<.099?clamp((waterMask-.05)/.048,0.0,1.0):1.0;
     float distance=depthDistance(z);
     vec3 water=origin+direction*distance;
-    // Only the ocean receiver, never the sky or foreground spacecraft.
+    // Only liquid receivers, never the sky or foreground spacecraft.
     if(abs(length(water)-planetRadius)>planetRadius*.0025)return background;
     vec3 radial=normalize(water);
     // Depth reconstruction includes the actual large ocean waves. Add the
@@ -474,19 +475,23 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
     // spurious slopes and let the continuous material waves supply fine detail.
     if(dot(n,radial)<.995)n=radial;else n=normalize(mix(radial,n,.15));
     vec3 surface=waterOriginMetres+cloudFrame*(direction*distance*149597870700.0);
-    vec3 gradient=weatherWaveGradient(surface,normalize(cloudFrame*radial),true);
-    gradient=transpose(cloudFrame)*gradient;gradient-=radial*dot(gradient,radial);
-    n=normalize(n-gradient);
+    if(puddle)n=transpose(cloudFrame)*puddleNormal(surface,normalize(cloudFrame*radial));
+    else{
+        vec3 gradient=weatherWaveGradient(surface,normalize(cloudFrame*radial),true);
+        gradient=transpose(cloudFrame)*gradient;gradient-=radial*dot(gradient,radial);
+        n=normalize(n-gradient);
+    }
     vec3 reflected=reflect(direction,n);
     if(dot(reflected,normalize(water))<=0.0)return background;
     // Concentrate depth samples near the water so adjacent shores and objects
     // can be reflected as well as the background sky.
     vec2 hitUv=vec2(-1);float confidence=0.0;
-    vec3 start=cameraPosition+direction*distance+n*(1.0/149597870700.0);
+    vec3 start=cameraPosition+direction*distance+n*((puddle?.025:1.0)/149597870700.0);
     float previousTravel=0.0;
     for(int i=0;i<24;++i){
         float u=float(i+1)/24.0;
-        float travel=planetRadius*.5*u*u*u*u;
+        // Centimetre-scale steps near a puddle, planet-scale reach at sea.
+        float travel=puddle?(36.0/149597870700.0)*u*u:planetRadius*.5*u*u*u*u;
         vec3 point=start+reflected*travel;
         vec4 clip=viewProjection*vec4(point,1);
         if(clip.w<=0.0)break;
@@ -495,11 +500,11 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
         float sampleDepth=texture(sceneDepth,uv).r;
         float rayDistance=length(point-cameraPosition);
         float gap=rayDistance-depthDistance(sampleDepth);
-        float thickness=max(20.0/149597870700.0,travel-previousTravel);
+        float thickness=max((puddle?.035:20.0)/149597870700.0,travel-previousTravel);
         previousTravel=travel;
         if(sampleDepth<.99999 && gap>=0.0 && gap<thickness){
             float receiver=texture(scene,uv).a;
-            if(receiver>=.049 && receiver<=.405)continue; // No reflected copy of the same water/specular stripe.
+            if(receiver<-.001 || (receiver>=.049 && receiver<=.405))continue;
             hitUv=uv;confidence=1.0;break;
         }
     }
@@ -515,7 +520,8 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
     float border=min(min(hitUv.x,hitUv.y),min(1.0-hitUv.x,1.0-hitUv.y));
     confidence*=smoothstep(0.0,.055,border);
     confidence*=smoothstep(0.0,.025,dot(reflected,radial));
-    confidence*=1.0-.85*weatherOceanFoam(surface,normalize(cloudFrame*radial));
+    if(puddle)confidence*=.78;
+    else confidence*=1.0-.85*weatherOceanFoam(surface,normalize(cloudFrame*radial));
     confidence*=1.0-smoothstep(1.12,1.32,length(origin)/planetRadius);
     confidence*=wetEdge;
     vec2 texel=1.0/vec2(textureSize(scene,0));
@@ -841,16 +847,17 @@ void main() {
     if(depthBelowWater>0.0){
         fragColor=underwaterScene(source,viewOrigin,direction,opaqueDepth);return;
     }
-    bool waterReceiver=source.a>=.049 && source.a<=.405 && opaqueDepth<.99999;
+    bool waterReceiver=(source.a<-.001 || (source.a>=.049 && source.a<=.405)) && opaqueDepth<.99999;
     if(reflectionOnly){
         if(!waterReceiver){fragColor=source;return;}
         background=oceanReflection(background,viewOrigin,direction,opaqueDepth);
-        if(!deferWaterAtmosphere){fragColor=vec4(background,source.a);return;}
+        if(!deferWaterAtmosphere){fragColor=vec4(background,max(source.a,0.0));return;}
     }else if(deferWaterAtmosphere && waterReceiver){
         // Keep the surface signal available while we finish the sky it will
         // reflect. The return path through the air is integrated afterwards.
         fragColor=source;return;
     }
+    source.a=max(source.a,0.0);
     if(auroraFlattening>1.0){
         // Trace the aurora in ellipsoid-scaled coordinates. The cloud deck
         // supplies the orbital color and scene depth.

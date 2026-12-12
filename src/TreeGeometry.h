@@ -105,8 +105,8 @@ private:
 inline glm::vec3 Radial(float angle) {return {std::cos(angle),0,std::sin(angle)};}
 
 inline void Broadleaf(Builder& tree,bool detailed) {
-    const glm::vec3 bark(.225f,.14f,.086f),dark(.094f,.218f,.047f),light(.203f,.369f,.071f);
-    const glm::vec3 lightTop(.255f,.424f,.105f);
+    const glm::vec3 bark(.165f,.111f,.078f),dark(.060f,.106f,.045f),light(.137f,.209f,.087f);
+    const glm::vec3 lightTop(.155f,.227f,.106f);
     const auto trunk=[](float t){return Bezier({0,-.12f,0},{-.56f,5.0f,.19f},{.28f,10.8f,.12f},t);};
     tree.Tube(trunk,.52f,.045f,detailed?10:5,detailed?16:8,bark);
     if(detailed)for(int root=0;root<5;++root){
@@ -156,7 +156,7 @@ inline void Broadleaf(Builder& tree,bool detailed) {
 }
 
 inline void Conifer(Builder& tree,bool detailed) {
-    const glm::vec3 bark(.203f,.123f,.077f),deep(.047f,.146f,.080f),tip(.144f,.286f,.132f);
+    const glm::vec3 bark(.151f,.101f,.070f),deep(.038f,.078f,.046f),tip(.091f,.153f,.086f);
     const auto trunk=[](float t){return Bezier({0,-.1f,0},{-.18f,6.9f,.17f},{.12f,14.9f,.09f},t);};
     tree.Tube(trunk,.38f,.016f,detailed?12:6,detailed?14:8,bark);
     const int levels=detailed?14:11;
@@ -189,7 +189,7 @@ inline void Conifer(Builder& tree,bool detailed) {
 
 inline void Palm(Builder& tree,bool detailed) {
     const glm::vec3 base(0,-.12f,0),bend(.2f,5.1f,-.4f),crown(1.03f,10.8f,-.31f);
-    const glm::vec3 bark(.262f,.194f,.127f),deep(.104f,.237f,.046f),light(.256f,.393f,.079f);
+    const glm::vec3 bark(.202f,.157f,.114f),deep(.058f,.115f,.048f),light(.154f,.224f,.080f);
     tree.Branch(base,bend,crown,.35f,.145f,detailed?17:8,detailed?14:8,bark);
     const int fronds=detailed?16:12;
     for(int frond=0;frond<fronds;++frond){

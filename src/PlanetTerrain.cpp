@@ -980,49 +980,94 @@ vec3 terrainNormal(vec3 point,vec3 radial){
     slope/=magnitude;
     return dot(slope,radial)<0.0?-slope:slope;
 }
-float groundNoise(vec3 p){
-    vec3 cell=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
-    float a=mix(mix(terrainHash(mod(cell,256.0)),terrainHash(mod(cell+vec3(1,0,0),256.0)),f.x),
-                mix(terrainHash(mod(cell+vec3(0,1,0),256.0)),terrainHash(mod(cell+vec3(1,1,0),256.0)),f.x),f.y);
-    float b=mix(mix(terrainHash(mod(cell+vec3(0,0,1),256.0)),terrainHash(mod(cell+vec3(1,0,1),256.0)),f.x),
-                mix(terrainHash(mod(cell+vec3(0,1,1),256.0)),terrainHash(mod(cell+vec3(1,1,1),256.0)),f.x),f.y);
-    return mix(a,b,f.z);
+// Analytic XYZ slope and value from the same eight samples. Differentiating
+// the filtered height in screen space would also differentiate LOD fades.
+vec4 groundField(vec3 p){
+    vec3 a=mod(floor(p),256.0),b=mod(a+1.0,256.0),f=fract(p);
+    vec3 t=f*f*(3.0-2.0*f);
+    vec4 lo=vec4(terrainHash(a),terrainHash(vec3(b.x,a.yz)),
+                 terrainHash(vec3(a.x,b.y,a.z)),terrainHash(vec3(b.xy,a.z)));
+    vec4 hi=vec4(terrainHash(vec3(a.xy,b.z)),terrainHash(vec3(b.x,a.y,b.z)),
+                 terrainHash(vec3(a.x,b.yz)),terrainHash(b));
+    vec4 plane=mix(lo,hi,t.z);
+    vec2 row=mix(plane.xz,plane.yw,t.x);
+    vec4 dz=hi-lo;
+    vec2 rise=mix(dz.xz,dz.yw,t.x);
+    vec3 slope=vec3(mix(plane.y-plane.x,plane.w-plane.z,t.y),row.y-row.x,mix(rise.x,rise.y,t.y));
+    return vec4(slope*6.0*f*(1.0-f),mix(row.x,row.y,t.y));
 }
-vec2 groundMicrostructure(vec3 p,float footprint,float clearance){
+float groundNoise(vec3 p){return groundField(p).w;}
+// Frequencies are multiples of 1/16 so the 256-cell field repeats exactly
+// when the planet-fixed texture origin wraps at 4096 metres.
+vec4 groundLayer(vec3 p,float frequency,float footprint,vec3 offset){
+    float weight=1.0-smoothstep(.24,.62,footprint*frequency);
+    if(weight<=0.0)return vec4(0);
+    vec4 layer=groundField(p*frequency+offset);
+    return vec4(layer.xyz*frequency,layer.w-.5)*weight;
+}
+vec2 groundMicrostructure(vec3 p,float footprint,float clearance,out vec3 slope){
+    slope=vec3(0);
     float nearWeight=1.0-smoothstep(18.0,25.0,clearance);
     if(nearWeight<=0.0 || footprint>=.10)return vec2(0);
-    vec3 frequency=vec3(8.0,32.0,64.0);
-    vec3 octaveWeight=1.0-smoothstep(vec3(.26),vec3(.66),footprint*frequency);
-    vec3 layers=vec3(groundNoise(p*frequency.x+vec3(29,7,61)),
-        groundNoise(p*frequency.y+vec3(4,57,18)),groundNoise(p*frequency.z+vec3(19,3,35)))-.5;
-    layers*=octaveWeight*nearWeight;
-    return vec2(dot(layers,vec3(.013,.0045,.0012)),dot(layers,vec3(.29,.25,.14)));
+    // Rotate the fine lattice away from the larger rock layers. The matrix
+    // has orthogonal columns of length three and preserves the wrap period.
+    const mat3 frame=mat3(2,-2,1, 1,2,2, -2,-1,2);
+    vec3 q=frame*p;
+    vec4 grit=groundLayer(q,2.625,3.0*footprint,vec3(29,7,61));
+    vec4 sand=groundLayer(q,10.75,3.0*footprint,vec3(4,57,18));
+    vec4 dust=groundLayer(q,21.125,3.0*footprint,vec3(19,3,35));
+    vec4 relief=(.013*grit+.0045*sand+.0012*dust)*nearWeight;
+    slope=transpose(frame)*relief.xyz;
+    return vec2(relief.w,(.29*grit.w+.25*sand.w+.14*dust.w)*nearWeight);
+}
+vec2 groundMicrostructure(vec3 p,float footprint,float clearance){
+    vec3 slope;
+    return groundMicrostructure(p,footprint,clearance,slope);
 }
 void groundDetail(inout vec3 material,inout vec3 normal,vec3 delta,float water,float cameraDistance,float phase){
-    if(!patchDrawing || cameraDistance>=100.0)return;
+    if(!patchDrawing)return;
+    vec3 dx=dFdx(delta),dy=dFdy(delta);
+    if(cameraDistance>=100.0)return;
     float fade=1.0-smoothstep(80.0,100.0,cameraDistance);
     vec3 p=patchTextureOrigin+delta;
-    float footprint=max(length(dFdx(p)),length(dFdy(p)));
-    vec3 resolved=1.0-smoothstep(vec3(.35),vec3(.8),footprint*vec3(16.0,2.0,.25));
-    float grain=groundNoise(p*16.0);
-    float pebbles=mix(.5,groundNoise(p*2.0),resolved.y);
-    float strata=mix(.5,groundNoise(p*.25),resolved.z);
-    vec2 micro=groundMicrostructure(p,footprint,groundClearanceMetres);
-    float height=(pebbles*.035+strata*.10+grain*.006*resolved.x+micro.x)*(1.0-water);
+    float footprint=max(length(dx),length(dy));
     if(water>.5 && weatherParameters.w>0.0){
         normal=normalize(normal-weatherWaveGradient(p,normal,true)*fade);
         return;
     }
-    if(water>.5)height=.025*(sin(dot(p,vec3(.7,.1,.5))*2.0+phase)+.4*sin(dot(p,vec3(-.3,.2,.8))*5.0-phase));
-    vec3 dx=dFdx(delta),dy=dFdy(delta);
-    vec3 r1=cross(dy,normal),r2=cross(normal,dx);
-    float determinant=dot(dx,r1);
-    if(abs(determinant)>1e-12){
-        vec3 gradient=sign(determinant)*(dFdx(height)*r1+dFdy(height)*r2);
-        normal=normalize(abs(determinant)*normal-gradient*fade);
+    vec4 strata=groundLayer(p,.25,footprint,vec3(0));
+    vec4 stones=groundLayer(p,2.0,footprint,vec3(0));
+    vec4 grain=groundLayer(p,16.0,footprint,vec3(0));
+    vec3 fineSlope;
+    vec2 micro=groundMicrostructure(p,footprint,groundClearanceMetres,fineSlope);
+    vec3 chroma=material/max(max(material.r,material.g),max(material.b,.025));
+    float turf=smoothstep(.04,.32,chroma.g-max(chroma.r,chroma.b));
+    float oxide=smoothstep(.21,.56,chroma.r-chroma.g);
+    // Rounded clasts break through the soil. Grass softens the bedrock
+    // relief while preserving the tighter clumps in the top layer.
+    float clast=clamp((stones.w+.08)*3.0,0.0,1.0);
+    float rise=clast*(1.0-clast)*18.0;
+    vec3 gradient=(.11*strata.xyz+(.022+.014*rise)*stones.xyz)*(1.0-.63*turf);
+    gradient+=.005*grain.xyz+fineSlope;
+    float variation=.95+.20*strata.w+.23*stones.w+.08*grain.w+micro.y;
+    variation+=.09*(smoothstep(-.08,.253,stones.w)-.5);
+    // Fine wind ripples in iron-rich dust, broken up by larger deposits.
+    if(oxide>0.0 && footprint<.25){
+        const vec3 k=vec3(1.75,.4375,2.625);
+        float ripple=6.2831853*fract(dot(p,k))+4.0*strata.w+1.25*stones.w;
+        float strength=oxide*(1.0-smoothstep(.06,.19,footprint))*(.6-.8*stones.w);
+        gradient+=strength*.005*cos(ripple)*(6.2831853*k+4.0*strata.xyz+1.25*stones.xyz);
+        variation+=strength*.057*sin(ripple);
     }
-    float variation=.70+.32*pebbles+.18*strata+.08*(grain-.5)*resolved.x+micro.y;
-    material*=mix(1.0,variation,fade*(1.0-water));
+    gradient*=1.0-water;
+    if(water>.5){
+        vec3 a=vec3(.7,.1,.5)*2.0,b=vec3(-.3,.2,.8)*5.0;
+        gradient=.025*(a*cos(dot(p,a)+phase)+.4*b*cos(dot(p,b)-phase));
+    }
+    gradient-=normal*dot(normal,gradient);
+    normal=normalize(normal-gradient*fade);
+    vec3 tint=vec3(variation)+turf*vec3(.12,-.045,.085)*(strata.w+stones.w);
+    material*=mix(vec3(1),tint,fade*(1.0-water));
 }
 )";
     return source.c_str();

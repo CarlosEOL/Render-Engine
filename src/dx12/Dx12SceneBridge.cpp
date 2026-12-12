@@ -8,6 +8,7 @@
 #include <d3d11shader.h>
 #include <algorithm>
 #include <bit>
+#include <compare>
 #include <cmath>
 #include <cctype>
 #include <cstring>
@@ -72,7 +73,8 @@ struct Attribute {
   bool enabled = false;
 };
 struct VertexArray {
-  std::array<Attribute, 16> attributes;
+  static constexpr unsigned slotCount=16;
+  std::array<Attribute, slotCount> attributes;
   GLuint elements = 0;
 };
 struct Attachment {
@@ -108,6 +110,26 @@ struct UniformValue {
   std::array<unsigned char, 256> data{};
   UINT bytes = 0;
 };
+struct RasterState {
+  DXGI_FORMAT format;
+  bool depth, test, write, blending, culling;
+  GLenum fill, compare;
+  GLenum src=GL_ONE,dst=GL_ZERO,srcAlpha=GL_ONE,dstAlpha=GL_ZERO;
+  auto operator<=>(const RasterState&) const = default;
+};
+struct PipelineKey {
+  struct Input {
+    DXGI_FORMAT format;
+    UINT offset, divisor;
+    auto operator<=>(const Input&) const = default;
+  };
+  RasterState raster;
+  GLenum mode;
+  bool waterNormals, rayOnly;
+  int stream, liquid;
+  std::array<Input, VertexArray::slotCount> layout{};
+  auto operator<=>(const PipelineKey&) const = default;
+};
 struct Program {
   std::vector<GLuint> shaders;
   std::string log, vertexHlsl, fragmentHlsl;
@@ -120,7 +142,7 @@ struct Program {
   std::vector<std::string> uniformNames;
   std::map<std::string, GLint> locations;
   std::map<std::string, UniformValue> values;
-  std::unordered_map<std::string, Com<ID3D12PipelineState>> pipelines;
+  std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
   std::array<int,3> raySemantics{-2,-2,-2};
   int rayLiquidSemantic=-2;
 };
@@ -421,12 +443,7 @@ public:
   D3D12_GPU_VIRTUAL_ADDRESS Constants(const ShaderStage &stage,
                                       const Program &program);
   D3D12_GPU_DESCRIPTOR_HANDLE BindTextures(const Program &program, bool vertex=false);
-  struct RasterState {
-    DXGI_FORMAT format;
-    bool depth, test, write, blending, culling;
-    GLenum fill, compare;
-  };
-  Com<ID3D12PipelineState> Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state);
+  ID3D12PipelineState* Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state);
   std::vector<unsigned char> Read(Texture &texture, UINT level, UINT layer,
                                   UINT &pitch);
   void GetTexture(GLenum target, GLint level, GLenum format, GLenum type,
@@ -932,6 +949,8 @@ void SceneBridge::Link(Program &program) {
       const DXGI_FORMAT formats[] = {
           DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32G32_FLOAT,
           DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT};
+      if(parameter.SemanticIndex>=VertexArray::slotCount)
+        throw std::runtime_error("Scene shader input exceeds vertex attribute slots");
       program.inputs.push_back({"TEXCOORD", parameter.SemanticIndex,
                                 formats[components], parameter.SemanticIndex, 0,
                                 D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
@@ -1166,29 +1185,34 @@ D3D12_BLEND Blend(GLenum value) {
   }
 }
 } // namespace
-Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state) {
-  std::ostringstream key;
-  key << mode << '/' << state.format << '/' << state.depth << '/'
-      << state.test << state.write << state.blending << state.culling << state.fill;
-  if(state.blending)key << '/' << sourceRgb << '/' << destRgb << '/' << sourceAlpha << '/' << destAlpha;
-  key << '/' << state.compare << '/' << waterNormals
-      << '/' << streamSemantic << '/' << liquidSemantic << '/' << rayOnly;
-  auto &vao = arrays[boundVao];
-  auto inputs = program.inputs;
+ID3D12PipelineState* SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state) {
+  // Keep per-draw cache hits allocation-free. Disabled blend factors cannot
+  // affect the result, even when the last draw used a different blend mode.
+  if(!state.blending){
+    state.src=state.srcAlpha=GL_ONE;
+    state.dst=state.dstAlpha=GL_ZERO;
+  }
+  PipelineKey key{state,mode,waterNormals,rayOnly,streamSemantic,liquidSemantic};
+  const auto &vao = arrays[boundVao];
   constexpr DXGI_FORMAT floatFormats[]{DXGI_FORMAT_UNKNOWN,DXGI_FORMAT_R32_FLOAT,
       DXGI_FORMAT_R32G32_FLOAT,DXGI_FORMAT_R32G32B32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT};
-  for (auto &input : inputs) {
+  for (const auto &input : program.inputs) {
     const auto &attribute = vao.attributes[input.InputSlot];
-    if(attribute.enabled && attribute.components>=1 && attribute.components<=4)
-      input.Format=floatFormats[attribute.components];
-    input.AlignedByteOffset = static_cast<UINT>(attribute.offset);
-    input.InputSlotClass=attribute.divisor?D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA:D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
-    input.InstanceDataStepRate=attribute.divisor;
-    key << '/' << attribute.offset << ':' << attribute.divisor << ':' << input.Format;
+    const auto format=attribute.enabled && attribute.components>=1 && attribute.components<=4
+        ? floatFormats[attribute.components] : input.Format;
+    key.layout[input.InputSlot]={format,static_cast<UINT>(attribute.offset),attribute.divisor};
   }
-  const auto existing = program.pipelines.find(key.str());
+  const auto existing = program.pipelines.find(key);
   if (existing != program.pipelines.end())
-    return existing->second;
+    return existing->second.Get();
+  auto inputs=program.inputs;
+  for(auto &input:inputs){
+    const auto& slot=key.layout[input.InputSlot];
+    input.Format=slot.format;
+    input.AlignedByteOffset=slot.offset;
+    input.InputSlotClass=slot.divisor?D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA:D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA;
+    input.InstanceDataStepRate=slot.divisor;
+  }
   D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
   p.pRootSignature = root.Get();
   p.VS = {program.vs.code->GetBufferPointer(),
@@ -1214,11 +1238,11 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
   p.DSVFormat = !rayOnly && state.depth ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
   auto &b = p.BlendState.RenderTarget[0];
   b.BlendEnable = state.blending;
-  b.SrcBlend = Blend(sourceRgb);
-  b.DestBlend = Blend(destRgb);
+  b.SrcBlend = Blend(state.src);
+  b.DestBlend = Blend(state.dst);
   b.BlendOp = D3D12_BLEND_OP_ADD;
-  b.SrcBlendAlpha = Blend(sourceAlpha);
-  b.DestBlendAlpha = Blend(destAlpha);
+  b.SrcBlendAlpha = Blend(state.srcAlpha);
+  b.DestBlendAlpha = Blend(state.dstAlpha);
   b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
   b.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
   p.NumRenderTargets = rayOnly ? 0 : 1;
@@ -1247,8 +1271,7 @@ Com<ID3D12PipelineState> SceneBridge::Pipeline(Program &program, GLenum mode, bo
               << " format=" << p.RTVFormats[0] << "\n";
   }
   Check(result, "Create shared scene pipeline");
-  program.pipelines.emplace(key.str(), pipeline);
-  return pipeline;
+  return program.pipelines.emplace(key,std::move(pipeline)).first->second.Get();
 }
 void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
                        GLsizei instances, std::span<const VertexRange> remainingPoints, bool indexed) {
@@ -1292,7 +1315,8 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   if(!program.vertexSamplers.empty())
     gpu.commands->SetGraphicsRootDescriptorTable(5, BindTextures(program,true));
   gpu.commands->SetPipelineState(Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,
-      {Color().format,Depth()!=nullptr,depthTest,depthMask,blend,cull,polygon,depthFunction}).Get());
+      {Color().format,Depth()!=nullptr,depthTest,depthMask,blend,cull,polygon,depthFunction,
+       sourceRgb,destRgb,sourceAlpha,destAlpha}));
   const D3D12_VIEWPORT vp{static_cast<float>(viewport[0]),
                           static_cast<float>(viewport[1]),
                           static_cast<float>(viewport[2]),
@@ -2296,12 +2320,18 @@ void PresentScene() { C().Present(); }
 void PrepareOpaqueMesh(unsigned program) {
   auto& scene=C();
   auto& shader=scene.programs.at(program);
-  const SceneBridge::RasterState opaque{DXGI_FORMAT_R16G16B16A16_FLOAT,true,true,true,false,false,GL_FILL,GL_LESS};
+  const RasterState opaque{DXGI_FORMAT_R16G16B16A16_FLOAT,true,true,true,false,false,GL_FILL,GL_LESS};
   scene.Pipeline(shader,GL_TRIANGLES,false,-1,-1,opaque);
   if(HardwareRaysAvailable()){
     const int stream=scene.RayStreamSemantic(shader,RaySpace::RelativeMetres);
     if(stream>=0)scene.Pipeline(shader,GL_TRIANGLES,false,stream,-1,opaque);
   }
+}
+void PrepareOverlay(unsigned program) {
+  auto& scene=C();
+  const RasterState overlay{scene.defaultColor.format,true,false,false,true,false,GL_FILL,GL_LESS,
+      GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA};
+  scene.Pipeline(scene.programs.at(program),GL_TRIANGLES,false,-1,-1,overlay);
 }
 void DrawPointRanges(std::span<const VertexRange> ranges,int instances) {
   if(ranges.empty())return;

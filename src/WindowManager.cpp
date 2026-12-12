@@ -3177,6 +3177,10 @@ void main() {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(2 * sizeof(float)));
+#ifdef RENDER_ENGINE_DX12
+    // The first surface interaction can also be the first status overlay.
+    NativeDX12::PrepareOverlay(overlayProgram);
+#endif
     glBindVertexArray(0);
     glGenTextures(1, &overlayTexture);
     glBindTexture(GL_TEXTURE_2D, overlayTexture);
