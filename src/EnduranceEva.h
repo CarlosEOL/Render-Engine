@@ -125,12 +125,16 @@ private:
         }
         const int link=int(std::round(angle/step));
         const auto q=local({std::cos(step*link),std::sin(step*link),0});
+        if(link%6==0){
+            EnduranceModel::DockBraces([&](glm::vec3 a,glm::vec3 b,float radius){
+                d=glm::min(d,Strut(q,a,b,radius));
+            });
+            return glm::min(d,glm::max(std::abs(glm::length(glm::vec2(q))-1.545f)-.205f,std::abs(q.z+2.05f)-.75f));
+        }
         for(float side:{-1.f,1.f}){
             d=glm::min(d,Strut(q,{0,-4.6f,side*1.8f},{0,4.6f,side*1.8f},.37f));
             d=glm::min(d,Strut(q,{-.5f,-4.6f,side*1.8f},{-.5f,4.6f,-side*1.8f},.15f));
         }
-        if(link%6==0)
-            return glm::min(d,glm::max(std::abs(glm::length(glm::vec2(q))-1.545f)-.205f,std::abs(q.z+2.05f)-.75f));
         return glm::min(d,glm::max(glm::length(glm::vec2(q)-glm::vec2(.8f,0))-1.36f,std::abs(q.z+.15f)-2.65f));
     }
 };

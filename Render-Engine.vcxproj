@@ -211,6 +211,7 @@
     <ClInclude Include="src\SurfaceCollision.h" />
     <ClInclude Include="src\EnduranceEva.h" />
     <ClInclude Include="src\EnduranceModel.h" />
+    <ClInclude Include="src\RangerModel.h" />
     <ClCompile Include="src\SystemFlight.cpp" />
     <ClCompile Include="src\Multiplayer.cpp" />
     <ClCompile Include="src\EngineMenu.cpp" />

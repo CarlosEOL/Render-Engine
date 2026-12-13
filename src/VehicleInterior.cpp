@@ -112,10 +112,34 @@ void main(){
       for (const auto &f : faces)
         quad(point(f[0]), point(f[1]), point(f[2]), point(f[3]), finish);
     };
+    const glm::vec3 X(1,0,0), Y(0,1,0), Z(0,0,1);
+    const Finish seal{{.009,.014,.017},.89f};
+    // A raised face on a local panel. Its unseen back stays embedded in the
+    // substrate, so even small switch caps only need five faces.
+    const auto relief = [&](glm::vec3 base, glm::vec3 right, glm::vec3 up,
+                            float width, float height, float rise, float bevel,
+                            Finish paint, bool display = false) {
+      const auto outward = glm::cross(right, up);
+      const auto corner = [&](int i, float inset, float offset) {
+        const float dx = (width * .5f - inset) * (i == 0 || i == 3 ? -1 : 1);
+        const float dy = (height * .5f - inset) * (i < 2 ? -1 : 1);
+        return base + right * dx + up * dy + outward * offset;
+      };
+      glm::vec3 front[4], back[4];
+      for (int i = 0; i < 4; ++i) {
+        front[i] = corner(i, bevel, rise);
+        back[i] = corner(i, 0, 0);
+      }
+      quad(front[0], front[1], front[2], front[3], paint, display);
+      for (int i = 0; i < 4; ++i) {
+        const int j = (i + 1) % 4;
+        quad(back[i], back[j], front[j], front[i], display ? seal : paint);
+      }
+    };
     const bool ranger = type == 1;
     const float half = cabinHalfWidth(ranger);
     const Finish wall{{.12,.14,.16},.72f}, trim{{.26,.29,.30},.40f,1.f},
-        dark{{.035,.045,.05},.61f}, seal{{.009,.014,.017},.89f},
+        dark{{.035,.045,.05},.61f}, ceramic{{.57,.59,.56},.44f},
         cover{{.002,.004,.005},.31f}, upholstery{{.035,.045,.05},.88f},
         panel{ranger ? glm::vec3(.085,.108,.13) : glm::vec3(.18,.175,.16),.53f},
         accent{ranger ? glm::vec3(.72,.24,.055) : glm::vec3(.09,.38,.38),.38f};
@@ -123,9 +147,32 @@ void main(){
     box({0, 1.25f, .5f}, {half * 2, .15f, 3.8f}, wall);
     box({0, 0, 2.25f}, {half * 2, 2.6f, .15f}, wall);
     for (int side : {-1, 1}) {
-      box({side * half, 0, .9f}, {.10f, 2.5f, 2.8f}, wall);
+      // Quilt the pressure liner back into the wall. Its face still ends
+      // exactly at the existing cabin collision plane.
+      const float s = static_cast<float>(side);
+      const float liner = s * (half - .012f);
+      box({s * (half + .019f), 0, .9f}, {.062f, 2.5f, 2.8f}, dark);
+      for (int bay = 0; bay < 4; ++bay) {
+        const float z = -.15f + .65f * bay;
+        for (float y : {-.54f,.38f})
+          relief({liner,y,z}, Z*s, Y, .635f, y < 0 ? .82f : .97f, .038f, .042f,
+                 y < 0 ? panel : upholstery);
+        relief({liner,1.004f,z}, Z*s, Y, .635f, .24f, .038f, .026f, panel);
+        relief({s*(half-.05f),1.004f,z}, Z*s, Y, .31f, .024f, .002f, .002f,
+               bay == 0 ? accent : trim);
+      }
+      // Seal the lower quarter-light and support the switch shelf.
+      box({s*(half-.045f),-.643f,-.99f}, {.085f,.686f,.98f}, panel);
+      box({s*(half-.048f),.42f,-.50f}, {.10f,1.5f,.052f}, seal);
       box({side * (half - .04f), -.65f, -.45f}, {.24f, .6f, 1.1f}, trim);
+      box({s*(half-.11f),-.335f,-.55f}, {.21f,.034f,.49f}, panel);
       box({side * (half - .12f), -.31f, -.55f}, {.25f, .025f, .45f}, dark);
+      for (int key = 0; key < 4; ++key) {
+        const glm::vec3 pad(s*(half-.14f),-.2975f,-.70f+.096f*key);
+        relief(pad, X, -Z, .125f, .074f, .009f, .005f, seal);
+        relief(pad+Y*.009f, X, -Z, .085f, .049f, .019f, .006f,
+               key == 0 ? accent : ceramic);
+      }
     }
     // Continuous coaming behind the instruments, up to the windshield seal.
     box({0, -.67f, -1.37f}, {half * 2, .66f, .40f}, dark);
@@ -140,27 +187,20 @@ void main(){
       const auto plate = [&](float x, float y, float width, float height,
                              float depth, float rise, float bevel,
                              Finish paint, bool display = false) {
-        const auto base = origin + glm::vec3(x, 0, 0) + up * y + towardSeat * depth;
-        const auto corner = [&](int i, float inset, float offset) {
-          const float dx = (width * .5f - inset) * (i == 0 || i == 3 ? -1 : 1);
-          const float dy = (height * .5f - inset) * (i < 2 ? -1 : 1);
-          return base + glm::vec3(dx, 0, 0) + up * dy + towardSeat * offset;
-        };
-        glm::vec3 front[4], back[4];
-        for (int i = 0; i < 4; ++i) {
-          front[i] = corner(i, bevel, rise);
-          back[i] = corner(i, 0, 0);
-        }
-        quad(front[0], front[1], front[2], front[3], paint, display);
-        for (int i = 0; i < 4; ++i) {
-          const int j = (i + 1) % 4;
-          quad(back[i], back[j], front[j], front[i], display ? seal : paint);
-        }
+        relief(origin + X*x + up*y + towardSeat*depth, X, up, width, height,
+               rise, bevel, paint, display);
       };
       plate(0, 0, pitch - .018f, .39f, -.15f, .15f, .013f, panel);
       plate(0, .03f, pitch - .065f, .273f, 0, .018f, .009f, seal);
       plate(0, .03f, pitch - .106f, .23f, .018f, .002f, 0, cover, true);
       plate(0, -.143f, pitch - .08f, .053f, 0, .006f, .004f, dark);
+      // Narrow brow and marker tabs leave the whole display exposed.
+      plate(0, .174f, pitch-.056f, .014f, 0, .041f, .004f, dark);
+      for (float s : {-1.f,1.f}) {
+        const float edge = s*(pitch*.5f-.047f);
+        plate(edge, .03f, .009f, .17f, .018f, .004f, .001f, trim);
+        plate(edge, .10f, .007f, .025f, .022f, .003f, .001f, accent);
+      }
       for (int key = 0; key < 6; ++key) {
         const float spacing = (pitch - .11f) / 6;
         plate((key - 2.5f) * spacing, -.143f, spacing * .74f, .034f,
@@ -186,16 +226,39 @@ void main(){
         mullion(side * .70f, .04f);
     box({0, 1.18f, -1.47f}, {half * 2, .07f, .18f}, dark);
     box({0, -.22f, -1.5f}, {half * 2, .055f, .12f}, dark);
+    // Two angled switch banks sit above the top edge of the windshield,
+    // forward of the zero-g movement envelope.
+    const glm::vec3 slope(0,.60f,.80f), down = glm::cross(X,slope);
+    for (float s : {-1.f,1.f}) {
+      const glm::vec3 origin(s*.317f,1.107f,-1.115f);
+      box(origin+Y*.045f, {.614f,.115f,.264f}, dark);
+      const auto face = origin+down*.066f;
+      relief(origin-down*.066f, X, slope, .612f, .264f, .132f, .022f, panel);
+      relief(face, X, slope, .505f, .154f, .009f, .007f, seal);
+      for (int i = 0; i < 6; ++i) {
+        const auto mount = face + X*((i-2.5f)*.078f) + down*.009f;
+        relief(mount, X, slope, .059f, .112f, .010f, .004f, trim);
+        const auto rocker = mount + slope*(i == 0 ? -.015f : .015f) + down*.010f;
+        relief(rocker, X, slope, .045f, .068f, .026f, .005f, i == 0 ? accent : dark);
+        relief(rocker+down*.026f, X, slope, .027f, .008f, .002f, .001f, ceramic);
+      }
+    }
     box({0, -.25f, .85f}, {.65f, 1.1f, .3f}, upholstery);
     box({0, -.75f, .45f}, {.65f, .16f, .65f}, upholstery);
-    if (!ranger) {
+    {
       // Keep the headrest and pedestal inside the pilot seat footprint.
       box({0, -.89f, .51f}, {.44f, .21f, .49f}, trim);
       box({0, .31f, .83f}, {.42f, .24f, .25f}, seal);
+      relief({0,.31f,.705f}, -X,Y,.41f,.235f,.056f,.039f,upholstery);
+      relief({0,.31f,.955f}, X,Y,.34f,.17f,.031f,.026f,panel);
+      for (int row = 0; row < 5; ++row)
+        relief({0,-.557f+.16f*row,.70f}, -X,Y,.35f,.154f,.039f,.018f,upholstery);
       for (int side : {-1, 1}) {
         box({side * .29f, -.54f, .47f}, {.065f, .27f, .50f}, panel);
         box({side * .21f, -.19f, .696f}, {.058f, .86f, .016f}, trim);
-        box({side * .72f, EnduranceCabin::floorY + .002f, .59f},
+        relief({side*.21f,.093f,.688f}, -X,Y,.055f,.13f,.012f,.005f,accent);
+        relief({side*.29f,-.405f,.47f}, X,-Z,.065f,.49f,.022f,.011f,upholstery);
+        box({side * (ranger?.53f:.72f), EnduranceCabin::floorY + .002f, .59f},
             {.032f, .005f, 2.84f}, accent);
       }
 
@@ -221,6 +284,14 @@ void main(){
         box({-.49f, y, 2.06f}, {.17f, .09f, .12f}, dark);
       box({0, .03f, 2.065f}, {.46f, .12f, .08f}, dark);
       box({0, .03f, 2.02f}, {.37f, .053f, .048f}, trim);
+      // Recessed identification band and two locking dogs. The compact
+      // Ranger hatch has no boarding control.
+      relief({0,.75f,2.10f}, -X,Y,.57f,.084f,.009f,.007f,dark);
+      relief({0,.75f,2.091f}, -X,Y,.42f,.033f,.004f,.003f,accent);
+      for (float y : {-.47f,.61f})
+        relief({.457f,y,2.10f}, -X,Y,.123f,.11f,.068f,.016f,trim);
+    }
+    if (!ranger) {
       const auto pad = EnduranceCabin::HatchPad();
       box(pad + glm::vec3(0, 0, .07f), {.20f, .27f, .10f}, seal);
       box(pad + glm::vec3(0, 0, .01f), {.13f, .14f, .02f}, accent);

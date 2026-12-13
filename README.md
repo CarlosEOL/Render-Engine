@@ -416,11 +416,11 @@ Saturn's ring system in the physical Solar preset:
 
 ![Saturn with its banded ice rings](assets/screenshots/saturn-rings.png)
 
-Endurance and Ranger interiors:
+Endurance and Ranger flight decks with a simulated orbital backdrop
 
 | Endurance | Ranger |
 | --- | --- |
-| ![Endurance interior](assets/screenshots/endurance-interior.png) | ![Ranger interior](assets/screenshots/ranger-interior.png) |
+| [![Endurance cockpit with overhead switches and a three-panel windshield](assets/screenshots/endurance-interior.png)](assets/screenshots/endurance-interior.png) | [![Ranger cockpit with a split windshield and orange-trimmed controls](assets/screenshots/ranger-interior.png)](assets/screenshots/ranger-interior.png) |
 
 See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the earlier change log](docs/SIMULATION_CHANGES.md) and [DX12 migration status](docs/DX12_MIGRATION.md).
 

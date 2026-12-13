@@ -12,6 +12,7 @@
 #include "StarSystem.h"
 #include "InterstellarWorlds.h"
 #include "EnduranceModel.h"
+#include "RangerModel.h"
 #include "SurfaceMaterial.h"
 #include "KerrSpacetime.h"
 #include "WormholePhysics.h"
@@ -181,7 +182,6 @@ in float sourceTemperature;
 in float sourceLuminosity;
 in vec3 craftFinish;
 uniform vec2 craftDisk;
-uniform float rangerRoughness;
 layout(location=0) out vec4 fragColor;
 #ifdef WRITE_RAY_WATER_NORMAL
 layout(location=1) out vec4 rayWaterNormal;
@@ -341,10 +341,10 @@ void main() {
         vec3 tint=blackbody(craftDisk.x);
         tint/=max(max(tint.r,tint.g),max(tint.b,1e-8));
         vec3 irradiance=mix(vec3(1),tint,.55)*sqrt(craftDisk.y/6.4);
-        float roughness=surface==9?craftFinish.x:rangerRoughness;
-        float visibility=surface==9?craftFinish.y:1.0;
-        float metallic=surface==9?craftFinish.z:0.0;
-        vec3 material=surface==9?photonColor:bodyColor;
+        float roughness=craftFinish.x;
+        float visibility=craftFinish.y;
+        float metallic=craftFinish.z;
+        vec3 material=photonColor;
         vec3 ambient=pbrAmbient(material,roughness,metallic,.04,normal,viewDirection);
         vec3 direct=pbrDirect(material,roughness,metallic,.04,normal,viewDirection,lightDirection);
         // Opaque hulls must clear the stellar flare mask, even on bright highlights.
@@ -901,8 +901,7 @@ bool BlackHole::Initialize() {
         glEnableVertexAttribArray(0);
     };
     sphere.Upload(PlanetTerrain::SphereVertices(64,96));
-    const auto uploadRing=[](Mesh& mesh,bool detailed){
-        const auto vertices=EnduranceModel::Build(detailed);
+    const auto uploadCraft=[](Mesh& mesh,const std::vector<EnduranceModel::Vertex>& vertices){
         mesh.vertexCount=static_cast<int>(vertices.size());
         glGenVertexArrays(1,&mesh.vao);glGenBuffers(1,&mesh.buffer);
         glBindVertexArray(mesh.vao);glBindBuffer(GL_ARRAY_BUFFER,mesh.buffer);
@@ -913,13 +912,12 @@ bool BlackHole::Initialize() {
         glVertexAttribPointer(6,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,roughnessVisibilityMetallic)));
         glEnableVertexAttribArray(6);
     };
-    uploadRing(craftRing,true);
-    uploadRing(craftRingFar,false);
-    {
-        // A compact, tapered Ranger silhouette, expressed in physical metres.
-        const glm::vec3 p[]={{-2,-1,-4},{2,-1,-4},{-3,-1,3},{3,-1,3},{-1,1.5,-1},{1,1.5,-1},{-2,1,3},{2,1,3}};
-        const int faces[]={0,1,4,1,5,4,0,4,2,2,4,6,1,3,5,3,7,5,4,5,6,5,7,6,2,6,3,3,6,7,0,2,1,1,2,3};
-        std::vector<glm::vec3> vertices;for(int index:faces)vertices.push_back(p[index]);upload(rangerMesh,vertices);
+    for(bool detailed:{true,false}){
+        uploadCraft(detailed?craftRing:craftRingFar,EnduranceModel::Build(detailed));
+        const auto geometry=RangerModel::Build(detailed);
+        auto& meshes=detailed?rangerNear:rangerFar;
+        uploadCraft(meshes.hull,geometry.hull);
+        uploadCraft(meshes.glass,geometry.glass);
     }
     glGenVertexArrays(1, &photonPackets.vao);
     glGenBuffers(1, &photonPackets.buffer);
@@ -1202,7 +1200,11 @@ BlackHole::VehiclePose BlackHole::CockpitPose(int vehicle,double seconds) const 
     }
     const auto state=RangerAt(seconds,glm::clamp(vehicle-2,0,1));
     if(rangersDetached && seconds>=rangerSeparationTime)rotation=glm::dmat3(AttitudeAlong(glm::vec3(state.velocity)));
-    return {state.position+rotation*glm::dvec3(0,.35/Astronomy::metresPerAu,-1/Astronomy::metresPerAu),state.velocity,rotation};
+    const auto seat=state.position+rotation*glm::dvec3(RangerModel::pilot)/Astronomy::metresPerAu;
+    // The cabin camera looks down -Z while AttitudeAlong maps +Z to velocity.
+    rotation[0]=-rotation[0];
+    rotation[2]=-rotation[2];
+    return {seat,state.velocity,rotation};
 }
 
 glm::dvec3 BlackHole::PlanetPosition(double seconds, int planet) {
@@ -1587,6 +1589,10 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     const auto observed = glm::distance(cameraPosition,spacecraft.position)*Astronomy::metresPerAu<60.
         ? FlightAt(seconds) : ObservedFlight(cameraPosition,seconds);
     glUniform2f(glGetUniformLocation(program,"craftDisk"),DiskAppearance().y,diskBrightness);
+    const float focalScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
+    const auto ringFrame=AttitudeAlong(glm::vec3(observed.state.position))*
+        glm::rotate(identity,static_cast<float>(std::remainder(observed.properTime*.4,glm::two_pi<double>())),
+                    glm::vec3(0,0,1));
     if (!observed.captured) {
         glUniform1i(surfaceLocation, 4);
         glUniform3f(colorLocation, 0.22f, 0.65f, 0.82f);
@@ -1601,17 +1607,13 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         if(interiorVehicle!=1){
         // Attitude guidance keeps the ring axis radial while the engine thrusts prograde.
         if(craftOffsets)(*craftOffsets)[0]=observed.state.position-cameraPosition;
-        auto craftModel = glm::translate(identity, glm::vec3(observed.state.position-cameraPosition))
-            * AttitudeAlong(glm::vec3(observed.state.position));
-        craftModel = glm::rotate(craftModel, static_cast<float>(std::remainder(observed.properTime * 0.4, glm::two_pi<double>())),
-            glm::vec3(0.0f, 0.0f, 1.0f));
+        auto craftModel = glm::translate(identity,glm::vec3(observed.state.position-cameraPosition))*ringFrame;
         craftModel=glm::scale(craftModel,glm::vec3(1.0f/static_cast<float>(Astronomy::metresPerAu)));
         glUniform1i(surfaceLocation, 9);
         glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(craftModel));
         glUniform3f(colorLocation, 0.75f, 0.80f, 0.84f);
         // Keep the detailed mesh when zoomed in. Both passes use the same LOD.
         const double rangeMetres=glm::length(observed.state.position-cameraPosition)*Astronomy::metresPerAu;
-        const float focalScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
         const auto& ring=rangeMetres<glm::max(80.f,360.f*focalScale)?craftRing:craftRingFar;
         glBindVertexArray(ring.vao);
 #ifdef RENDER_ENGINE_DX12
@@ -1639,34 +1641,42 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         }
     }
     }
-    const int rangerRoughness=glGetUniformLocation(program,"rangerRoughness");
+    const bool detached=rangersDetached && observed.time>=rangerSeparationTime;
     glDisable(GL_BLEND);
     for(int ranger=0;ranger<2;++ranger){
         if(interiorVehicle==ranger+2)continue;
-        const auto state=ObservedRanger(cameraPosition,seconds,ranger);
-        if(craftOffsets && rangersDetached && observed.time>=rangerSeparationTime)
-            (*craftOffsets)[ranger+1]=state.position-cameraPosition;
-        auto model=glm::translate(identity,glm::vec3(state.position-cameraPosition));
-        model*=(!rangersDetached || observed.time<rangerSeparationTime)?glm::mat4(TargetRotation(9,observed.time))
-            :AttitudeAlong(glm::vec3(state.velocity));
+        // Use one emission time and one frame for the whole docked assembly.
+        // Independent light-time solutions can visibly pull a berth apart.
+        auto frame=ringFrame;
+        auto relative=observed.state.position-cameraPosition;
+        if(detached){
+            const auto state=ObservedRanger(cameraPosition,seconds,ranger);
+            relative=state.position-cameraPosition;
+            frame=AttitudeAlong(glm::vec3(state.velocity));
+            if(craftOffsets)(*craftOffsets)[ranger+1]=relative;
+        }else{
+            const double dock=(ranger==0?-1.:1.)*EnduranceModel::moduleRadiusMetres;
+            relative+=glm::dvec3(frame[0])*(dock/Astronomy::metresPerAu);
+        }
+        const double range=glm::length(relative)*Astronomy::metresPerAu;
+        const auto& meshes=range<glm::max(25.f,105.f*focalScale)?rangerNear:rangerFar;
+        auto model=glm::translate(identity,glm::vec3(relative))*frame;
         model=glm::scale(model,glm::vec3(1.0f/static_cast<float>(Astronomy::metresPerAu)));
-        glUniform1i(surfaceLocation,5);glUniform3f(colorLocation,.82f,.85f,.86f);
-        glUniform1f(rangerRoughness,.55f);
+        glUniform1i(surfaceLocation,5);
         glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(model));
 #ifdef RENDER_ENGINE_DX12
-        const bool rayRanger=rayScene && glm::length(state.position-cameraPosition)*Astronomy::metresPerAu<125000;
+        const bool rayRanger=rayScene && range<125000;
         if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,
-            {.82f,.85f,.86f},.25f,true,false,0.f,.55f,0.f});
+            {.48f,.51f,.52f},.25f,true,false,0.f,.54f,.18f});
 #endif
-        glBindVertexArray(rangerMesh.vao);glDrawArrays(GL_TRIANGLES,0,rangerMesh.vertexCount);
-        auto cockpit=glm::translate(model,glm::vec3(0,1.2,-1));cockpit=glm::scale(cockpit,glm::vec3(1.2,.5,1.6));
-        glUniform3f(colorLocation,.04f,.16f,.22f);glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(cockpit));
-        glUniform1f(rangerRoughness,.14f);
+        glBindVertexArray(meshes.hull.vao);
+        glDrawArrays(GL_TRIANGLES,0,meshes.hull.vertexCount);
 #ifdef RENDER_ENGINE_DX12
         if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Glass,NativeDX12::RaySpace::RelativeAu,
-            {.04f,.16f,.22f},.04f,true,false,0.f,.14f,0.f});
+            {.027f,.10f,.155f},.04f,true,false,0.f,.095f,0.f});
 #endif
-        sphere.Draw();
+        glBindVertexArray(meshes.glass.vao);
+        glDrawArrays(GL_TRIANGLES,0,meshes.glass.vertexCount);
 #ifdef RENDER_ENGINE_DX12
         if(rayRanger)NativeDX12::SetRayMaterial({});
 #endif
@@ -2089,7 +2099,9 @@ void BlackHole::Release() {
     galaxies.Release();
     sphere.Release();
     waterPatch.Release();
-    for (auto* mesh : {&backgroundStars, &streamedStars, &craftRing, &craftRingFar, &rangerMesh, &craftTrail, &photonPackets, &guides}) {
+    for (auto* mesh : {&backgroundStars,&streamedStars,&craftRing,&craftRingFar,
+                       &rangerNear.hull,&rangerNear.glass,&rangerFar.hull,&rangerFar.glass,
+                       &craftTrail,&photonPackets,&guides}) {
         if (mesh->vao)
             glDeleteVertexArrays(1, &mesh->vao);
         if (mesh->buffer)

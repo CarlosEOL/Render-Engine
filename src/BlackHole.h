@@ -212,7 +212,8 @@ private:
     void UploadStream(const glm::dvec3& camera) const;
     Mesh craftRing;
     Mesh craftRingFar;
-    Mesh rangerMesh;
+    struct RangerMeshes { Mesh hull,glass; };
+    RangerMeshes rangerNear,rangerFar;
     Mesh craftTrail;
     Mesh photonPackets;
     Mesh guides;

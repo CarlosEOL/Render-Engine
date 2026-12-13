@@ -17,8 +17,21 @@ inline glm::vec3 ModuleAxis(int module){
     return {std::cos(angle),std::sin(angle),0};
 }
 
+// The Ranger berths need a clear approach along +Z. Tie both module ends
+// into the outside of the capture sleeve, leaving its bore unobstructed.
+// Arguments are radial, tangential and axial metres relative to the link.
+template<typename Emit>
+inline void DockBraces(Emit emit){
+    for(float side:{-1.f,1.f}){
+        const glm::vec3 lug(0,side*1.59f,-1.93f);
+        emit(lug,glm::vec3(0,side*4.6f,-1.93f),.32f);
+        for(float edge:{-1.f,1.f})
+            emit(lug,glm::vec3(edge*1.8f,side*4.6f,-2.55f),.17f);
+    }
+}
+
 inline std::vector<Vertex> Build(bool detailed=true){
-    std::vector<Vertex> vertices;vertices.reserve(detailed?40000:5000);
+    std::vector<Vertex> vertices;vertices.reserve(detailed?64000:5000);
     struct Finish {
         glm::vec3 tint;
         float roughness,metallic=0;
@@ -29,6 +42,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
     const Finish hull{{.77f,.79f,.78f},.62f},frame{{.36f,.40f,.42f},.48f,1.f},panel{{.045f,.061f,.069f},.82f};
     const Finish foil{{.90f,.64f,.23f},.31f,1.f},trim{{.65f,.68f,.68f},.36f,1.f},black{{.017f,.022f,.025f},.91f};
     const Finish glass{{.035f,.095f,.14f},.13f};
+    const Finish ceramic{{.155f,.184f,.193f},.54f},copper{{.72f,.33f,.13f},.38f,.94f};
     glm::vec3 origin(0),x(1,0,0),y(0,1,0),z(0,0,1);
     const auto transform=[&](const glm::vec3& p){return origin+x*p.x+y*p.y+z*p.z;};
     // Bake a local visibility approximation once in metres. Recesses lose sky
@@ -94,12 +108,31 @@ inline std::vector<Vertex> Build(bool detailed=true){
             else quad(centre+p*inner,centre+p*outer,centre+q*outer,centre+q*inner,color);
         }
     };
-    // A module is a hard-sided pressure/equipment box, rather than a sphere.
+    // A chamfered shoulder catches grazing light at both ends of each
+    // pressure shell. The outer envelope stays fixed at the EVA dimensions.
+    const auto shell=[&](const Finish& tint,float taper){
+        const auto rim=[](int i,float inset,float axial){
+            constexpr float outlineX[]={-4.75f,4.75f,5.4f,5.4f,4.75f,-4.75f,-5.4f,-5.4f};
+            constexpr float outlineY[]={-3.75f,-3.75f,-3.1f,3.1f,3.75f,3.75f,3.1f,-3.1f};
+            const float u=outlineX[i],v=outlineY[i];
+            return glm::vec3(u-std::copysign(inset,u),v-std::copysign(inset,v),axial);
+        };
+        const float shoulder=3.9f-taper;
+        for(int i=0;i<8;++i){
+            const int j=(i+1)%8;
+            quad(rim(i,0,-shoulder),rim(j,0,-shoulder),rim(j,0,shoulder),rim(i,0,shoulder),tint);
+            for(float side:{-1.f,1.f}){
+                const auto a=rim(i,.21f,side*3.9f),b=rim(j,.21f,side*3.9f);
+                quad(rim(i,0,side*shoulder),rim(j,0,side*shoulder),b,a,tint*.89f);
+                triangle(a,b,z*(side*3.9f),tint);
+            }
+        }
+    };
     for(int module=0;module<12;++module){
         x=ModuleAxis(module);y={-x.y,x.x,0};z={0,0,1};origin=x*moduleRadiusMetres;
         const auto tint=hull*(module%3==0?.96f:module%3==1?1.f:1.035f);
-        beveledBox({0,0,0},{10.8f,7.5f,7.8f},.65f,tint);
         if(!detailed){
+            beveledBox({0,0,0},{10.8f,7.5f,7.8f},.65f,tint);
             // At distance the slats and mullions collapse to a single inset.
             const bool window=module%3==0;
             const float h=window?1.18f:2.72f;
@@ -111,6 +144,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
             }
             continue;
         }
+        shell(tint,module%3==0?.58f:.34f);
         // Axial equipment faces: recessed dark radiators, bright perimeter rails,
         // seam strips, hatches and small service boxes on both faces.
         for(float side:{-1.f,1.f}){
@@ -118,10 +152,26 @@ inline std::vector<Vertex> Build(bool detailed=true){
             if(module%3==0){
                 // Four observation bays break up the repeating radiator pattern.
                 beveledBox({-.15f,0,side*4.08f},{7.1f,4.95f,.28f},.56f,tint);
-                beveledBox({-.15f,0,side*4.25f},{6.5f,2.35f,.16f},.42f,glass);
-                for(float post:{-1.65f,0.f,1.65f})
-                    box({post-.15f,0,side*4.34f},{.19f,2.42f,.25f},trim);
+                beveledBox({-.15f,0,side*4.25f},{6.65f,2.42f,.16f},.41f,black);
+                // Four separately raked panes. The outer panes fold back
+                // towards the shell and share a polished weather strip.
+                const auto pane=[&](int k,float v){
+                    const bool end=k==0 || k==4;
+                    return glm::vec3(-.15f+(k-2)*1.55f,v*(end?.86f:1.1f),
+                                     side*(end?4.34f:4.42f));
+                };
+                for(int k=0;k<4;++k){
+                    const auto a=pane(k,-1),b=pane(k+1,-1),c=pane(k+1,1),d=pane(k,1);
+                    quad(a,b,c,d,glass);
+                    quad(a,b,b-z*side*.10f,a-z*side*.10f,ceramic);
+                    quad(d,c,c-z*side*.10f,d-z*side*.10f,trim);
+                }
+                for(int k=1;k<4;++k)
+                    box({pane(k,0).x,0,side*4.39f},{.12f,2.32f,.15f},trim);
                 box({-.15f,-1.32f,side*4.27f},{6.5f,.22f,.24f},foil);
+                box({-.15f,1.38f,side*4.31f},{6.42f,.21f,.27f},ceramic);
+                for(float edge:{-1.f,1.f})
+                    box({-.15f+edge*2.32f,1.8f,side*4.24f},{1.45f,.39f,.08f},frame);
             }else{
                 box({-.15f,0,side*4.025f},{6.7f,5.2f,.06f},panel);
                 // Sloping louvres span the panel between its two raised jambs.
@@ -134,6 +184,16 @@ inline std::vector<Vertex> Build(bool detailed=true){
                 }
                 for(float edge:{-1.f,1.f})
                     box({-.15f+edge*3.38f,0,side*4.1f},{.13f,5.24f,.27f},trim);
+                // Single and twin coolant headers distinguish the two banks.
+                // Their caps stay flush with the ridges of the EVA deck.
+                const int headers=module%3;
+                for(int i=0;i<headers;++i){
+                    const float u=-.15f+(i-.5f*(headers-1))*2.24f;
+                    box({u,0,side*4.12f},{.21f,5.26f,.18f},ceramic);
+                    box({u,0,side*4.20f},{.068f,5.16f,.03f},copper);
+                    for(float end:{-1.f,1.f})
+                        box({u,end*2.51f,side*4.15f},{.37f,.20f,.13f},trim);
+                }
             }
             for(float edge:{-1.f,1.f}){
                 box({-.15f,edge*2.87f,side*4.07f},{7.65f,.23f,.17f},tint*1.08f);
@@ -170,13 +230,31 @@ inline std::vector<Vertex> Build(bool detailed=true){
         box({5.45f,0,.85f},{.16f,5.75f,3.9f},frame);
         for(float door:{-1.f,1.f})
             box({5.55f,door*1.35f,.85f},{.12f,2.55f,3.55f},tint*.87f);
+        // Recessed tracks and split access panels on the exposed outer rim.
+        for(float end:{-1.f,1.f}){
+            box({5.56f,end*2.72f,.85f},{.10f,.12f,3.82f},trim);
+            box({5.52f,end*1.72f,-2.28f},{.045f,1.7f,.73f},ceramic);
+            for(float h:{-.12f,.12f})
+                box({5.55f,end*1.72f,-2.28f+h},{.037f,1.46f,.065f},black);
+            box({-5.51f,end*1.48f,0},{.12f,.18f,3.97f},foil);
+        }
 
         // Seat the antenna on the inboard sill, clear of the engines.
         if(module==7){
             const glm::vec3 mast(-4.62f,-.62f,4.3f);
             beveledBox({mast.x,mast.y,4.1f},{1.28f,1.7f,.54f},.22f,frame);
             tube(mast,mast+z*3.9f,.18f,.12f,trim);
-            tube(mast+z*3.9f,mast+z*4.45f,.20f,1.55f,hull,20);
+            // Parabolic reflector with a rolled rim and a supported feed.
+            const auto dish=[&](float r){return mast+z*(3.89f+.23f*r*r);};
+            tube(dish(.20f),dish(.74f),.20f,.74f,hull,20);
+            tube(dish(.74f),dish(1.18f),.74f,1.18f,hull,20);
+            tube(dish(1.18f),dish(1.55f),1.18f,1.55f,hull,20);
+            tube(dish(1.55f),dish(1.55f)+z*.036f,1.55f,1.55f,trim,20);
+            for(int i=0;i<4;++i){
+                const float a=glm::half_pi<float>()*i;
+                const glm::vec3 edge(std::cos(a),std::sin(a),0);
+                tube(dish(1.55f)+edge*1.54f,mast+z*5.20f,.033f,.022f,frame,5);
+            }
             plate(mast+z*3.9f,0,.20f,frame,20);
             tube(mast+z*3.9f,mast+z*5.29f,.07f,.07f,frame,8);
             tube(mast+z*5.12f,mast+z*5.35f,.21f,.13f,foil,8);
@@ -190,14 +268,33 @@ inline std::vector<Vertex> Build(bool detailed=true){
     for(int link=0;link<12;++link){
         const float a=glm::two_pi<float>()*link/12;
         const auto radial=glm::vec3(std::cos(a),std::sin(a),0),tangent=glm::vec3(-radial.y,radial.x,0);
+        if(link%6==0){
+            const auto centre=radial*moduleRadiusMetres;
+            const auto dockPoint=[&](glm::vec3 p){return centre+radial*p.x+tangent*p.y+z*p.z;};
+            DockBraces([&](glm::vec3 p,glm::vec3 q,float r){
+                if(detailed || r>.2f)tube(dockPoint(p),dockPoint(q),r,r,trim,detailed?8:4);
+            });
+            const int facets=detailed?16:8;
+            const auto back=centre-z*2.8f,front=centre-z*1.3f;
+            tube(back,front,1.75f,1.75f,frame,facets);
+            tube(back,front,1.34f,1.34f,black,facets);
+            plate(back,1.34f,1.75f,foil,facets);
+            plate(front,1.34f,1.75f,hull,facets);
+            if(detailed){
+                for(int k=0;k<8;++k){
+                    const float theta=k*glm::quarter_pi<float>();
+                    const auto lug=front+glm::vec3(std::cos(theta),std::sin(theta),0)*1.54f;
+                    box(lug-z*.01f,{.18f,.18f,.06f},k%2?trim:foil);
+                }
+            }
+            continue;
+        }
         if(!detailed){
             const auto c=radial*moduleRadiusMetres;
             tube(c-tangent*4.6f,c+tangent*4.6f,.54f,.54f,trim,4);
-            if(link!=0 && link!=6){
-                const auto engine=radial*25.8f;
-                tube(engine-z*2.8f,engine+z*2.5f,1.f,1.36f,trim,6);
-                plate(engine+z*2.5f,0,1.36f,black,6);
-            }
+            const auto engine=radial*25.8f;
+            tube(engine-z*2.8f,engine+z*2.5f,1.f,1.36f,trim,6);
+            plate(engine+z*2.5f,0,1.36f,black,6);
             continue;
         }
         for(float axial:{-1.8f,1.8f}){
@@ -206,22 +303,18 @@ inline std::vector<Vertex> Build(bool detailed=true){
         }
         tube(radial*24.5f-tangent*4.6f+glm::vec3(0,0,-1.8f),radial*24.5f+tangent*4.6f+glm::vec3(0,0,1.8f),.15f,.15f,frame);
         tube(radial*24.5f-tangent*4.6f+glm::vec3(0,0,1.8f),radial*24.5f+tangent*4.6f+glm::vec3(0,0,-1.8f),.15f,.15f,frame);
-        if(link!=0 && link!=6){
+        {
             // Engine throat, flared nozzle and dark open mouth in each gap.
             const auto centre=radial*25.8f;
             tube(centre+glm::vec3(0,0,-2.8f),centre+glm::vec3(0,0,-.5f),1.0f,1.0f,hull);
-            tube(centre+glm::vec3(0,0,-.5f),centre+glm::vec3(0,0,2.5f),.72f,1.36f,trim);
-            tube(centre+glm::vec3(0,0,2.5f),centre+glm::vec3(0,0,1.65f),1.36f,.70f,black);
+            tube(centre-z*.5f,centre+z*.16f,.72f,.79f,copper);
+            tube(centre+z*.16f,centre+z*2.32f,.79f,1.34f,ceramic);
+            tube(centre+z*2.32f,centre+z*2.5f,1.34f,1.36f,trim);
+            plate(centre+z*2.5f,1.22f,1.36f,trim);
+            tube(centre+z*2.5f,centre+z*1.65f,1.22f,.70f,black);
             plate(centre-z*2.8f,0,1.f,frame);
             plate(centre-z*.5f,.72f,1.f,foil);
             plate(centre+z*1.65f,0,.70f,black);
-        }else{
-            // These two clear ports retain the existing +/-25m Ranger docks.
-            const auto centre=radial*moduleRadiusMetres;
-            tube(centre+glm::vec3(0,0,-2.8f),centre+glm::vec3(0,0,-1.3f),1.75f,1.75f,trim);
-            plate(centre-z*2.8f,1.34f,1.75f,foil);
-            plate(centre-z*1.3f,1.34f,1.75f,hull);
-            tube(centre-z*2.8f,centre-z*1.3f,1.34f,1.34f,frame);
         }
     }
     if(!detailed){
@@ -239,18 +332,44 @@ inline std::vector<Vertex> Build(bool detailed=true){
             const float a=side*(2.5f+section*4.5f),b=a+side*4.5f;
             tube({-.75f,a,-2.2f},{.75f,b,-2.2f},.13f,.13f,frame,6);
             tube({.75f,a,-2.2f},{-.75f,b,-2.2f},.13f,.13f,frame,6);
+            if(section<4){
+                box({0,b,-2.2f},{1.50f,.21f,.28f},trim);
+                for(float edge:{-1.f,1.f})
+                    box({edge*.75f,b,-2.2f},{.59f,.32f,.59f},section%2?frame:foil);
+            }
         }
     }
     // Recess the central hatches into flared capture collars on both ends.
-    tube({0,0,-4.1f},{0,0,3.f},1.45f,1.45f,hull,16);
+    tube({0,0,-4.1f},{0,0,3.f},1.39f,1.39f,hull,16);
+    for(float at:{-3.58f,-1.1f,.15f,1.4f,2.65f}){
+        const auto band=z*at;
+        tube(band-z*.08f,band+z*.08f,1.45f,1.45f,frame,16);
+        for(float edge:{-1.f,1.f})plate(band+z*(edge*.08f),1.39f,1.45f,trim,16);
+    }
     for(float side:{-1.f,1.f}){
         const auto root=z*(side>0?3.f:-4.1f),axis=z*side;
         const auto shoulder=root+axis*.58f,lip=root+axis;
+        plate(root,1.39f,1.45f,frame,16);
         tube(root,shoulder,1.45f,2.05f,trim,16);
         tube(shoulder,lip,2.05f,2.05f,frame,16);
         plate(lip,1.32f,2.05f,hull,16);
         tube(lip,root,1.32f,1.18f,frame,16);
         plate(root,0,1.18f,black,16);
+        // Stepped seal, hatch glazing and four diagonal capture guides.
+        const auto hatch=root+axis*.11f;
+        tube(root,hatch,.99f,.93f,trim,16);
+        plate(hatch,.39f,.93f,ceramic,16);
+        tube(hatch,hatch+axis*.05f,.39f,.36f,foil,16);
+        plate(hatch+axis*.05f,0,.36f,glass,16);
+        for(int i=0;i<4;++i){
+            const float theta=(i+.5f)*glm::half_pi<float>();
+            const glm::vec3 out(std::cos(theta),std::sin(theta),0);
+            const glm::vec3 along(-out.y,out.x,0);
+            const auto p=lip+out*1.65f;
+            const auto q=p-out*.24f+axis*.08f;
+            quad(p-along*.25f,p+along*.25f,q+along*.14f,q-along*.14f,frame);
+            quad(q-along*.14f,q+along*.14f,q+along*.14f-axis*.09f,q-along*.14f-axis*.09f,copper);
+        }
         for(float edge:{-1.f,1.f}){
             box(lip+x*edge*1.7f,{.46f,.69f,.31f},foil);
             box(lip+y*edge*1.7f,{.69f,.46f,.31f},trim);
