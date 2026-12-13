@@ -318,6 +318,25 @@ Astronaut::Bounds Astronaut::Bounds::Fit(std::span<const AstronautMesh::Vertex> 
     return {(low+high)*.5f,(high-low)*.5f+glm::vec3(.001f)};
 }
 
+glm::vec3 Astronaut::HoldAnimal(){
+    // The ragdoll constrains its grabbed joint to the glove, not the view.
+    const glm::vec3 palm(-.39f,1.20f,.535f);
+    Reach(pose,1,palm);
+    return glm::vec3(root*pose[AstronautMesh::Body]*glm::vec4(palm,1));
+}
+
+void Astronaut::StrikePose(float phase,bool heavy){
+    using namespace AstronautMesh;
+    if(phase<=0 || phase>=1)return;
+    // Wind up, extend, then blend back to the moving hand from the walk pose.
+    const auto wrist=glm::inverse(pose[Body])*pose[ForearmX]*glm::vec4(.355f,.85f,.016f,1);
+    const glm::vec3 guard=heavy?glm::vec3(.40f,1.65f,.25f):glm::vec3(.32f,1.33f,.31f);
+    const float peak=heavy?.44f:.30f;
+    const auto target=glm::mix(guard,glm::vec3(.22f,1.32f,.60f),glm::smoothstep(.13f,peak,phase));
+    const float weight=glm::smoothstep(0.f,.14f,phase)*(1.f-glm::smoothstep(peak,1.f,phase));
+    Reach(pose,0,glm::mix(glm::vec3(wrist),target,weight));
+}
+
 glm::mat4 Astronaut::HoldPickup(int model){
     const auto kind=PickupMesh::Kind(model-PickupMesh::first);
     const auto binding=PickupMesh::mount(kind);
@@ -389,6 +408,29 @@ void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float
     ++parkedCount;
 }
 
+void Astronaut::UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain){
+    if(!full){
+        suitBlood=suitWater=glm::vec4(0);
+        return;
+    }
+    const float dt=std::max(0.f,elapsedRealSeconds);
+    immersion=glm::clamp(immersion,0.f,1.f);
+    rain=glm::clamp(rain,0.f,1.f);
+    // A single spatter remains for 2–4 real minutes. An immersed region
+    // washes clean in 12 seconds without washing the dry upper suit.
+    const float deposit=splatter>0?.25f+.75f*std::sqrt(std::min(1.f,splatter)):0.f;
+    for(int i=0;i<4;++i){
+        const float submerged=glm::smoothstep(.25f*i,.25f*(i+1),immersion);
+        const float wash=dt*(1.f/240.f+submerged/12.f+rain/50.f);
+        suitBlood[i]=std::min(1.f,std::max(0.f,suitBlood[i]-wash)+deposit);
+        // Wet fabric dries over three minutes. Light rain reaches a lower
+        // equilibrium than a downpour and does not erase previous soaking.
+        float& water=suitWater[i];
+        water=std::max(submerged,water-dt/180.f);
+        water+=std::max(0.f,rain-water)*(1.f-std::exp(-dt*.32f));
+    }
+}
+
 bool Astronaut::Prepare(){
     if(program)return true;
     const char* vertex=R"(#version 330 core
@@ -418,6 +460,7 @@ uniform bool shipModel;
 uniform bool wayfarer;
 uniform vec3 vehicleSize;
 uniform vec2 vehicleWearDamage;
+uniform vec4 suitBlood,suitWater;
 uniform vec4 visorLight;
 uniform mat4 bone;
 uniform sampler2D wovenNormal;
@@ -441,6 +484,54 @@ vec3 fabricNormal(vec3 n,out float visibility){
     vec2 dz=(2.*c.xy-1.)/max(.35,2.*c.z-1.);
     vec3 g=w.x*vec3(0,dx.y,dx.x)+w.y*vec3(dy.x,0,dy.y)+w.z*vec3(dz,0);
     return normalize(n+.62*(g-n*dot(n,g)));
+}
+// Interpolate the four immersion bands in bind space. The stain follows
+// the limb through an IK reach and never slides with the world or camera.
+float exposureAt(vec4 levels,float height){
+    float a=mix(levels.x,levels.y,smoothstep(.22,.72,height));
+    a=mix(a,levels.z,smoothstep(.72,1.20,height));
+    return mix(a,levels.w,smoothstep(1.20,1.72,height));
+}
+float suitDrops(vec2 uv,float density){
+    vec3 h=fract(floor(uv).xyx*vec3(.1031,.1030,.0973));
+    h+=dot(h,h.yzx+33.33);
+    h=fract((h.xxy+h.yzz)*h.zyx);
+    vec2 d=fract(uv)-.5-(h.xy-.5)*.32;
+    d.x+=.22*d.y*(h.z-.5);
+    float radius=.06+.26*h.z*h.z;
+    float aa=max(.014,.48*length(fwidth(uv)));
+    return (1.-smoothstep(radius-aa,radius+aa,length(d)))*
+        smoothstep(1.-density-.12,1.-density,h.z)*(1.-smoothstep(.15,.58,aa));
+}
+void coatSuit(inout vec3 base,inout float roughness,inout float metallic,inout float f0,
+              inout vec3 ambient,vec3 n,vec3 v,float sun){
+    vec3 p=restPosition;
+    float wet=exposureAt(suitWater,p.y);
+    float stain=exposureAt(suitBlood,p.y);
+    vec2 uv=vec2(p.x+.63*p.z,p.y-.32*p.z+.12*p.x);
+    if(wet>0.){
+        float beads=suitDrops(uv*vec2(98.,67.),.43);
+        float coat=wet*(.80+.20*beads);
+        base*=1.-coat*(finish>3.5?.43:.20);
+        roughness=mix(roughness,.23-.10*beads,coat);
+        float horizon=smoothstep(-.18,.37,dot(reflect(-v,n),radial));
+        ambient+=sun*coat*horizon*vec3(.10,.17,.27);
+    }
+    if(stain>0.){
+        // Larger daubs on gloves and chest, finer mist at the margins.
+        float cuffs=smoothstep(.21,.32,abs(p.x))*(1.-smoothstep(1.,1.35,p.y));
+        float front=smoothstep(-.21,.12,p.z);
+        float amount=stain*max(.28+.72*front,cuffs);
+        vec2 splash=uv+vec2(.009*sin(64.*uv.y),.006*sin(80.*uv.x));
+        float paint=suitDrops(splash*vec2(9.,6.),.62*amount);
+        float mist=suitDrops(uv*vec2(34.,27.)+9.3,.44*amount);
+        float film=clamp((paint+.81*mist)*amount*1.38,0.,1.);
+        vec3 red=mix(vec3(.18,.008,.012),vec3(.56,.019,.024),.7*stain+.3*mist);
+        base=mix(base,red,film);
+        metallic*=1.-film;
+        f0=mix(f0,.028,film);
+        roughness=mix(roughness,.68-.34*max(stain,wet),film);
+    }
 }
 // Project a nearby round volume onto the visible hemisphere. The closest
 // point on each bind-space axis gives a soft capsule approximation.
@@ -683,6 +774,8 @@ void main(){
             metallic=mix(metallic,.72,chip)*(1.-scorch);
             emission*=1.-damage;
         }
+        if(dot(suitBlood+suitWater,vec4(1))>0. && (finish<2.5 || abs(finish-4.)<.5))
+            coatSuit(base,roughness,metallic,f0,ambient,n,v,sun);
         c=emission+ambient*(ao*visibility)*pbrAmbient(base,roughness,metallic,f0,n,v)
                   +direct*pbrDirect(base,roughness,metallic,f0,n,v,light);
     }
@@ -958,9 +1051,18 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     glUniform1i(lamp,headlamp);
     glUniform4fv(visor,1,glm::value_ptr(visorLight));
     const auto& local=detail(root,1.94f,150.f);
-    if(active)for(int j=0;j<AstronautMesh::JointCount;++j){
-        if(helmetView && j==AstronautMesh::Head)continue;
-        draw(local,j,root*pose[j]);
+    if(active){
+        const auto blood=glGetUniformLocation(program,"suitBlood");
+        const auto water=glGetUniformLocation(program,"suitWater");
+        glUniform4fv(blood,1,glm::value_ptr(suitBlood));
+        glUniform4fv(water,1,glm::value_ptr(suitWater));
+        for(int j=0;j<AstronautMesh::JointCount;++j){
+            if(helmetView && j==AstronautMesh::Head)continue;
+            draw(local,j,root*pose[j]);
+        }
+        // Subsequent draws share this program with the local suit.
+        glUniform4f(blood,0,0,0,0);
+        glUniform4f(water,0,0,0,0);
     }
     for(const auto& guest:visitors){
         glUniform1i(lamp,guest.headlamp);
@@ -1081,6 +1183,7 @@ void Astronaut::Release(){
         if(mesh.vbo)glDeleteBuffers(1,&mesh.vbo);
     }
     vehicleMeshes.clear();
+    suitBlood=suitWater=glm::vec4(0);
     parkedCount=0;
     exhaust.Release();
     pulses.Release();

@@ -15,6 +15,7 @@
 #include "Astronaut.h"
 #include "SurfaceCollision.h"
 #include "ExplorerFlight.h"
+#include "WormholePassageRenderer.h"
 #include "ExplorerCabin.h"
 #include "ExplorerDrop.h"
 #include "VehiclePhysics.h"
@@ -138,7 +139,7 @@ private:
     void ResetWorldClock();
     void LeaveAstronaut();
     void MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius=0);
-    double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion);
+    double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion,bool includeAnimals=true);
     glm::mat3 LandingFrame() const;
     double LandingWater() const;
     Astronaut astronaut;
@@ -185,6 +186,7 @@ private:
     bool VehiclePresent(int body) const;
     void ShowParkedVehicle(glm::dvec3 eye);
     ExplorerFlight pilot;
+    WormholePassageRenderer passageRenderer;
     ExplorerDrop fallingSuit;
     VehiclePhysics::Condition hullCondition;
     VehicleSlots fleetSlots;
@@ -208,6 +210,7 @@ private:
     void SelectShipSystem(int system);
     bool SpawnAtMouth();
     void TransitShip(glm::dvec3 before,double previousTime,float realSeconds);
+    bool EnterWormhole(glm::dvec3 before,double previousTime,double& seconds);
     Multiplayer::ShipState ShipSnapshot()const;
     ExplorerFlight ShipMotion(const Multiplayer::ShipState& s)const;
     void RestoreShip(const Multiplayer::ShipState& s);
@@ -256,7 +259,8 @@ private:
     };
     std::vector<ShipContact> shipContacts;
     std::array<glm::dvec3,3> missionOffsets{}; // Endurance and detached Rangers, AU
-    std::array<ShipTag,Multiplayer::MaxShips+3> shipTags{};
+    static constexpr unsigned saturnTag=Multiplayer::MaxShips+3;
+    std::array<ShipTag,saturnTag+1> shipTags{};
     unsigned markerDiamond=0,markerStem=0;
     bool InChaseView() const;
     void DrawShipMarkers(int width,int height);
@@ -266,6 +270,13 @@ private:
     bool itemFocus=false;
     glm::vec2 pickupUV{-1.f};
     glm::dvec3 SuitInteractionPoint() const;
+    bool AnimalInteraction(float damage);
+    bool CanHoldAnimal() const;
+    void VehicleAnimalImpact(float dt);
+    void UpdateSuitFinish(float elapsed);
+    glm::dvec3 animalAimOrigin{},animalAimDirection{};
+    double nextAnimalStrike=0;
+    float animalStrikeDuration=0;
     bool CanReachItem(bool requireAim);
     bool BeginItemFocus();
     void UseItemControl(ShipAction action,bool requireAim=true);
@@ -400,6 +411,7 @@ private:
     void SelectCatalogue(int id);
     void EnterSelectedSystem(bool overview,bool continuousFlight=false);
     bool BeginSystemFlight(const NavigationEntry* destination=nullptr,bool piloted=false,bool engage=false);
+    bool SaturnApproachSelected()const;
     void PlanDeparture(double standOff);
     void EngageFTL();
     bool FlightReady();
@@ -457,7 +469,7 @@ private:
     StarSystem previewSystem;
     SystemFlight flight;
     struct FlightView {
-        bool fixed=false,surface=false;
+        bool fixed=false,surface=false,saturnApproach=false;
         int craft=0;
         NavigationEntry site;
         glm::dvec3 eye{};
@@ -506,6 +518,8 @@ private:
     static constexpr int FlashlightAdaptiveCommand = 1392;
     static constexpr int FlashlightStaticCommand = 1393;
     static constexpr int HideGeneratedCommand = 1394;
+    static constexpr int WildlifeGoreCommand = 1396;
+    int wildlifeGore=1;
     bool flashlightEnabled=false, flashlightAdaptive=true;
     int flashlightBrightness=1, flashlightReach=2;
     void UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu={});

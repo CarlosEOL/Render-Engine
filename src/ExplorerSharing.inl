@@ -45,7 +45,8 @@ Multiplayer::ShipState WindowManager::ShipSnapshot()const{
     s.pilot=cabin.walking?Multiplayer::MaxPlayers:session.Self();
     s.system=inStarSystem?activeSystemTarget:0;s.body=pilot.body;
     s.position=pilot.position;s.velocity=pilot.velocity;s.axes=heading;
-    s.orbitNormal=pilot.orbitNormal;s.angularVelocity=pilot.angularVelocity;
+    s.orbitNormal=pilot.body==WormholeTransit::MouthBody?pilot.passage.Pack():pilot.orbitNormal;
+    s.angularVelocity=pilot.angularVelocity;
     s.thrust=glm::vec3(glm::transpose(heading)*pilot.thrustDirection);
     s.fuel=pilot.fuel;s.speedLimit=pilot.speedLimit;s.throttle=pilot.throttle;
     s.hatch=cabin.door;s.rampFoot=cabin.rampFoot;s.grounded=pilot.grounded;
@@ -63,7 +64,9 @@ static ExplorerFlight RestoreFlight(const Multiplayer::ShipState& s,double radiu
     if(s.body==WormholeTransit::MouthBody)flight.body=s.body;
     else flight.Spawn(s.body,radius,mass,pressure,s.position,0.);
     flight.position=s.position;flight.velocity=s.velocity;
-    flight.orbitNormal=s.orbitNormal;flight.angularVelocity=s.angularVelocity;
+    if(s.body==WormholeTransit::MouthBody)flight.passage=WormholePassage::Unpack(s.orbitNormal);
+    else flight.orbitNormal=s.orbitNormal;
+    flight.angularVelocity=s.angularVelocity;
     flight.fuel=s.fuel;flight.speedLimit=s.speedLimit;flight.throttle=s.throttle;
     flight.thrustDirection=glm::dmat3(s.axes)*glm::dvec3(s.thrust);
     flight.grounded=s.grounded!=0;flight.assist=ExplorerFlight::Assist(s.assist);
@@ -278,6 +281,9 @@ void WindowManager::LandSuit(int body,glm::dvec3 position,bool firstPerson){
 }
 
 void WindowManager::LeaveHull(bool destroy){
+    if(!destroy && pilot.passage.Active()){
+        ShowStatusToast("Wait for wormhole exit before leaving the ship");return;
+    }
     const auto body=pilot.body;
     const bool ground=pilot.grounded,first=cabin.walking?!cabin.thirdPerson:cockpitView;
     const auto offset=heading*glm::dvec3(cabin.walking?cabin.Pelvis():glm::vec3(0,0,ExplorerCabin::helmsman));
@@ -387,6 +393,7 @@ void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float
         if(life.Destroyed()){ForgetShip(slot);return;}
         s.health=float(life.Health());s.wear=float(life.wear);
         s.velocity=motion.velocity;s.position=motion.position;s.grounded=motion.grounded;
+        if(motion.body==WormholeTransit::MouthBody)s.orbitNormal=motion.passage.Pack();
         s.thrust=glm::transpose(s.axes)*glm::vec3(motion.thrustDirection);
         s.assist=unsigned(motion.assist);s.fuel=motion.fuel;s.throttle=motion.throttle;
         s.stabilizing=motion.stabilizing;s.angularVelocity=motion.angularVelocity;

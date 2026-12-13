@@ -2,6 +2,7 @@
 #include "Astronomy.h"
 #include "BodyPhysics.h"
 #include "KeplerCoast.h"
+#include "WormholePassage.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -18,6 +19,7 @@ struct ExplorerFlight {
     double radius=0,mu=0,density=0,fuel=capacityKg;
     double impactSpeed=0; // Largest change of velocity from a surface impulse in this step, m/s.
     glm::dvec3 position{},velocity{},orbitNormal{},angularVelocity{};
+    WormholePassage passage{};
     Assist assist=Assist::Manual;
     float throttle=0;
     glm::dvec3 thrustDirection{}; // Actual burn in the planet frame, excluding gravity and drag.

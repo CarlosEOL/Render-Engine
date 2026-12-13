@@ -1,4 +1,4 @@
-// Included by WindowManager.cpp. Project after the chase boom and free look
+// Included by WindowManager.cpp. Project after the seat, chase boom and free look
 // have been applied, using the final output viewport rather than the DLSS input.
 void WindowManager::ToggleShipMarkers(){
     showShipMarkers=!showShipMarkers;
@@ -74,23 +74,42 @@ void WindowManager::DrawShipMarkers(int width,int height){
         const unsigned char line[]={5,15,24,135,103,243,231,229,5,15,24,135};
         upload(markerStem,3,1,line);
     }
-    // Give the nearer craft first choice of label position. At dense
-    // bearings leave the diamond visible even when no text fits.
-    auto range=[&](const ShipContact& c){return glm::distance(c.fromEye,fromEye);};
+    // Reserve the approach cue first, then prioritize the nearer craft.
+    auto range=[&](const ShipContact& c){
+        const double centre=glm::distance(c.fromEye,fromEye);
+        return c.slot==saturnTag?std::max(0.,centre-WormholePhysics::ThroatRadiusKm*1000.):centre;
+    };
     std::sort(shipContacts.begin(),shipContacts.end(),[&](const auto& a,const auto& b){
+        if((a.slot==saturnTag)!=(b.slot==saturnTag))return a.slot==saturnTag;
         return range(a)<range(b);
     });
     std::vector<glm::vec4> occupied;
     const float top=speedToastUntil>now?.10f*height:4.f;
     for(const auto& contact:shipContacts){
         const auto point=view*glm::dvec4(contact.fromEye,0);
-        if(!(-point.z>.01))continue;
-        const double magnification=focal/-point.z;
-        const auto x=float(.5*width+point.x*magnification),y=float(.5*height-point.y*magnification);
-        if(!(x>=0 && x<width && y>=0 && y<height))continue;
+        const bool portal=contact.slot==saturnTag;
+        const double magnification=focal/std::max(.01,-point.z);
+        float x=float(.5*width+point.x*magnification),y=float(.5*height-point.y*magnification);
+        const char* cue="";
+        if(portal){
+            // Pin offscreen bearings to the safe edge. Keep horizontal and
+            // vertical signs in view space even when looking away from it.
+            const auto halfX=std::max(1.,.5*width-22*scale);
+            const auto halfY=std::max(1.,.5*height-top-22*scale);
+            if(point.z>=0 || std::abs(x-.5*width)>halfX || std::abs(y-.5*height)>halfY){
+                glm::dvec2 direction(point.x,-point.y);
+                if(glm::length(direction)<glm::length(contact.fromEye)*1e-5)direction={0,1};
+                direction/=std::max(std::abs(direction.x)/halfX,std::abs(direction.y)/halfY);
+                x=float(.5*width+direction.x);
+                y=float(.5*height+direction.y);
+                cue=point.z>=0?"   Behind":std::abs(direction.x)>std::abs(direction.y)?
+                    (direction.x>0?"   Right":"   Left"):(direction.y>0?"   Below":"   Above");
+            }
+        }else if(!(-point.z>.01 && x>=0 && x<width && y>=0 && y<height))continue;
         auto& tag=shipTags[contact.slot];
         if(tag.model!=contact.name || tag.dpi!=dpi || now>=tag.nextUpdate){
-            const auto label=std::string(contact.name)+"   "+ShipRange(range(contact));
+            const auto label=std::string(contact.name)+"   "+ShipRange(range(contact))+
+                (portal?" to entry":"")+cue;
             if(tag.label!=label || tag.dpi!=dpi){
                 std::vector<unsigned char> pixels;
                 if(!BuildToastTexture(label,dpi,tag.width,tag.height,pixels,15))continue;

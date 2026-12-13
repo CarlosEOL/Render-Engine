@@ -335,6 +335,7 @@ void StarSystem::SetHost(Star updated) {
 }
 
 void StarSystem::InvalidateCaches() {
+    mammals.Reset();
     birds.Reset();
     fish.Reset();
     wildlifePlanet=-1;
@@ -568,7 +569,7 @@ void StarSystem::PrepareFooting(){
         marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
 }
 
-void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming){
+void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals){
     if(planet<0 || planet>=int(planets.size()))return;
     const auto& body=planets[planet];
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
@@ -588,6 +589,7 @@ void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool s
         earthWonders.WallContacts(contacts,radius,swimming);
     }
     if(planet==wildlifePlanet){
+        if(includeAnimals)mammals.SuitContacts(contacts);
         if(birdsEnabled)birds.SuitContacts(contacts);
         if(fishEnabled)fish.SuitContacts(contacts);
         oceanPlants.SuitContacts(contacts);
@@ -1963,7 +1965,7 @@ void main(){
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     if (!atmosphere.Initialize() || !stellarActivity.Initialize() || !saturnRings.Initialize() || !wormhole.Initialize()
-        || !vegetation.Initialize() || !birds.Initialize() || !fish.Initialize() || !oceanPlants.Initialize()
+        || !vegetation.Initialize() || !birds.Initialize() || !mammals.Initialize() || !fish.Initialize() || !oceanPlants.Initialize()
         || !marsRocks.Initialize()) {
         Release();
         return false;
@@ -2005,6 +2007,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     if(!captureReflectionSky){
         vegetation.ClearCounts();
         birds.ClearCounts();
+        mammals.ClearContacts();
         fish.ClearCount();
         oceanPlants.ClearCount();
         marsRocks.Clear();
@@ -2373,7 +2376,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     }
     if(!captureReflectionSky && livingPlanet>=0 && planets[livingPlanet].HasMulticellularLife()){
         sync.body=livingPlanet;
-        if(livingPlanet!=wildlifePlanet){birds.Reset();fish.Reset();wildlifePlanet=livingPlanet;}
+        if(livingPlanet!=wildlifePlanet){birds.Reset();fish.Reset();mammals.Reset();wildlifePlanet=livingPlanet;}
         const auto& body=planets[livingPlanet];
         const auto centre=Position(livingPlanet,seconds);
         const auto light=glm::normalize(glm::vec3(-centre));
@@ -2390,6 +2393,11 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
                 rotation,centre-camera,vp,front,seconds,weather,body.earthPoles?earthFlash:glm::vec4(0),
                 body.AtmosphericDensity(solarSystem));
         }
+        if(body.atmosphere && divePlanet<0 && !urban)
+            mammals.Render(body.seed,radiusMetres,body.temperature,body.seaLevel,
+                float(9.81*body.massEarth/(body.radiusEarth*body.radiusEarth)),body.earthPoles,!solarSystem,
+                rotation,camera-centre,vp,light,seconds);
+        else mammals.Drop();
         if(birdsEnabled && body.atmosphere && divePlanet<0)
             birds.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.earthPoles,!solarSystem},
                 rotation,camera-centre,vp,light,seconds,weather,sync);
@@ -2662,6 +2670,7 @@ void StarSystem::Release()
     sanFrancisco.Release();
     vegetation.Release();
     birds.Release();
+    mammals.Release();
     fish.Release();
     oceanPlants.Release();
     marsRocks.Release();

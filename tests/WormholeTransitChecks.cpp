@@ -48,17 +48,47 @@ void CheckWormholeTransit(){
     // A few micrometres/s² of tidal acceleration over a 10 ms frame can
     // tilt a 30 m/s approach by a nanoradian, or 2 mm across the throat.
     constexpr double tidalOffset=.003;
-    Check(AdvanceUnpiloted(adrift,axes,system,1.,.01) && system==0 &&
+    Check(AdvanceUnpiloted(adrift,axes,system,1.,.01) && system==-2 &&
+          adrift.passage.Active() && adrift.passage.fraction>0. && adrift.passage.fraction<.01,
+          "Ship skipped the throat or discarded the fractional entry frame");
+    const double duration=adrift.passage.Duration(adrift.position,adrift.Speed());
+    Check(duration>5 && duration<8,"Unexpected transit duration");
+    const auto snapshot=WormholePassage::Unpack(adrift.passage.Pack());
+    Check(glm::distance(snapshot.axis,adrift.passage.axis)<1.e-10 &&
+          std::abs(snapshot.fraction-adrift.passage.fraction)<1.e-12,"Transit snapshot lost progress");
+    auto split=adrift;auto splitAxes=axes;int splitSystem=system;
+    for(int i=1;i<=377;++i)
+        AdvanceUnpiloted(split,splitAxes,splitSystem,1.+i*duration/377.,duration/377.);
+    Check(AdvanceUnpiloted(adrift,axes,system,1.+duration,duration) && system==0 &&
+          !adrift.passage.Active() && splitSystem==system &&
+          glm::distance(split.position,adrift.position)<1.e-6 &&
           glm::distance(adrift.position,turn*glm::dvec3(radius+.25,0,0))<tidalOffset &&
           glm::distance(adrift.velocity,turn*glm::dvec3(30,0,0))<1.e-5 &&
           glm::distance(adrift.angularVelocity,turn*glm::dvec3(0,0,.45))<1.e-10 &&
           glm::distance(axes[2],glm::vec3(turn[2]))<1.e-6f && adrift.fuel==7123,
           "An unattended ship lost state during a crossing");
     adrift.velocity=-adrift.velocity;
-    Check(AdvanceUnpiloted(adrift,axes,system,1.01,.01) && system==-2 &&
+    Check(AdvanceUnpiloted(adrift,axes,system,1.01+duration,.01) && system==0 &&
+          adrift.passage.Active() &&
+          AdvanceUnpiloted(adrift,axes,system,1.01+2*duration,duration) && system==-2 &&
           glm::distance(adrift.position,glm::dvec3(-radius-.05,0,0))<2*tidalOffset &&
           glm::distance(axes[2],glm::vec3(0,0,1))<1.e-6f,
           "An unattended ship failed to return with its original orientation");
+    const auto chord=Intersect(start,end,radius);
+    WormholePassage path{chord.direction};
+    const double speed=glm::length(velocity);
+    double last=-1.;
+    for(int i=0;i<=100;++i){
+        path.fraction=i/100.;
+        const auto p=path.Point(chord.entry,speed);
+        Check(std::abs(glm::length(p)-radius)<1.e-6 && std::abs(p.y-.6*radius)<1.e-6 &&
+              std::abs(p.z)<1.e-6 && p.w>=0 && p.x>last*radius,
+              "Oblique four-dimensional path lost its embedding or reversed");
+        if(i==50)Check(std::abs(p.w-.8*radius)<1.e-6,"Center never entered the fourth dimension");
+        last=p.x/radius;
+    }
+    Check(glm::distance(glm::dvec3(path.Point(chord.entry,speed)),chord.entry+2.*chord.half*path.axis)<1.e-6,
+          "Exit failed to rejoin the opposite mouth");
     for(bool solar:{false,true}){
         // Compare the translating-frame solution with the difference of
         // two independently propagated inertial trajectories at 1x.

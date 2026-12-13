@@ -258,6 +258,7 @@
     <ClInclude Include="src\AstronautMesh.h" />
     <ClCompile Include="src\StarSystem.cpp" />
     <ClCompile Include="src\PlanetBirds.cpp" />
+    <ClCompile Include="src\PlanetMammals.cpp" />
     <ClCompile Include="src\StellarActivity.cpp" />
     <ClCompile Include="src\ControlsPanel.cpp" />
     <ClCompile Include="src\NavigationCatalog.cpp" />
@@ -291,6 +292,13 @@
     <ClInclude Include="src\NewYorkCity.h" />
     <ClInclude Include="src\SanFranciscoBridges.h" />
     <ClInclude Include="src\PlanetBirds.h" />
+    <ClInclude Include="src\PlanetMammals.h" />
+    <ClInclude Include="src\MammalRig.h" />
+    <ClInclude Include="src\MammalGait.h" />
+    <ClInclude Include="src\MammalGrowth.h" />
+    <ClInclude Include="src\MammalMesh.h" />
+    <ClInclude Include="src\MammalSkin.h" />
+    <ClInclude Include="src\MammalRagdoll.h" />
     <ClInclude Include="src\UniverseCatalog.h" />
     <ClInclude Include="src\MilkyWayModel.h" />
     <ClInclude Include="src\GalacticCore.h" />
@@ -302,6 +310,9 @@
     <ClInclude Include="src\Precipitation.h" />
     <ClInclude Include="src\SaturnRings.h" />
     <ClInclude Include="src\WormholePhysics.h" />
+    <ClInclude Include="src\WormholePassage.h" />
+    <ClInclude Include="src\WormholePassageRenderer.h" />
+    <ClInclude Include="src\WormholeTransit.h" />
     <ClInclude Include="src\KerrWormhole.h" />
     <ClInclude Include="src\VehicleInterior.h" />
     <ClInclude Include="src\CameraOptics.h" />

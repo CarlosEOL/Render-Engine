@@ -23,6 +23,7 @@
 #include "PlanetTerrain.h"
 #include "NearbyGalaxies.h"
 #include "WormholePhysics.h"
+#include "WormholeTransit.h"
 #include "TesseractSpace.h"
 #include "CameraZoom.h"
 #include "FlightUnits.h"
@@ -1082,6 +1083,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         fly();
         if(!inStarSystem || !starSystem.IsSolarSystem() || pilot.body!=2 ||
            std::abs(glm::length(pilot.position)/pilot.radius-5.)>1e-5)fail();
+        const auto saturnRoute=navigationCatalog.Object(-2,WormholePhysics::SaturnIndex,simulationTime);
+        ActivateNavigation(NavigationPanel::Action::Go,saturnRoute);
+        if(!flight.Piloted() || !flightView.saturnApproach || !flight.switched)return false;
+        go();AdvanceSystemFlight(.05);
+        KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
+        if(flight.active || pilot.body!=2 || !pilot.Active())fail();
         // Target a seeded star, letting the computer choose an arrival body.
         for(int i=0;i<32 && !flight.active;++i){
             SelectCatalogue(Universe::StarId(i));
@@ -1091,7 +1098,25 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         const int targetSystem=flight.system;
         fly();
         if(!inStarSystem || activeSystemTarget!=targetSystem || pilot.body!=flight.body)fail();
-        std::cout<<"FTL: assist, cancellation, Earth to Miller, solar return and generated star checked\n";
+        ActivateNavigation(NavigationPanel::Action::Go,saturnRoute);
+        go();fly();
+        if(!inStarSystem || !starSystem.IsSolarSystem() || pilot.body!=127 ||
+           std::abs(glm::length(pilot.position)-WormholePhysics::ThroatRadiusKm*1000.-20000.)>.1 ||
+           glm::dot(glm::normalize(-pilot.position),glm::dvec3(cameraFront))<.9999)return false;
+        scenePanel.SetVisible(false);ResizeInterface();
+        cockpitView=true;fieldOfView=73.f;nextFlightStatus=glfwGetTime()+5.;
+        capture("saturn-ftl-cockpit");
+        if(shipContacts.size()!=1 || shipContacts.front().slot!=saturnTag ||
+           shipTags[saturnTag].label.find("20.0 km to entry")==std::string::npos)fail();
+        ToggleShipMarkers();
+        capture("saturn-ftl-marker-off");
+        if(!shipContacts.empty())fail();
+        ToggleShipMarkers();
+        cockpitView=false;fieldOfView=54.f;cameraFront=-cameraFront;
+        shipTags[saturnTag].nextUpdate=0;
+        capture("saturn-ftl-behind");
+        if(shipTags[saturnTag].label.find("Behind")==std::string::npos)fail();
+        std::cout<<"FTL: assist, cancellation, Earth to Miller, solar return, generated star and Saturn approach checked\n";
         std::cout<<"Explorer checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
     }
@@ -4807,6 +4832,52 @@ void main(){
         UpdateWormholeTransit(saturnMouth+glm::dvec3(0,0,throat*2),0,.016f);
         if(!inStarSystem){std::cerr<<"Wormhole arrival cooldown did not prevent bounce\n";fail();}
         wormholeCooldown=0;
+        // Exercise the actual piloted handoff. The free camera above uses
+        // the direct path and cannot catch a skipped interior or lost hull.
+        const bool oldCockpit=cockpitView;
+        cockpitView=false;
+        starSystem.camera=saturnMouth+glm::dvec3(0,0,throat+2./Astronomy::metresPerAu);
+        cameraFront={0,0,-1};cameraUp={0,1,0};
+        ToggleShip();
+        if(pilot.body!=WormholeTransit::MouthBody){std::cerr<<"Cannot launch at mouth\n";fail();return;}
+        const auto fuel=pilot.fuel;
+        const auto initialHeading=heading;
+        const auto coast=[&](double seconds){
+            while(seconds>1.e-7){
+                const float dt=float(std::min(.04,seconds));
+                const auto start=pilot.position;
+                FlyShip(dt);
+                TransitShip(start,simulationTime,dt);
+                seconds-=dt;
+            }
+        };
+        for(const bool solar:{true,false}){
+            pilot.velocity=-glm::normalize(pilot.position)*200.;
+            pilot.inertial=true;
+            coast(.1);
+            if(inStarSystem!=solar || !pilot.passage.Active()){std::cerr<<"Premature ship exit\n";fail();break;}
+            const auto duration=pilot.passage.Duration(pilot.position,pilot.Speed());
+            coast(duration*.24);
+            if(solar){
+                const auto early=capture("wormhole-ship-entry");
+                coast(duration*.24);
+                const auto middle=capture("wormhole-ship-fold");
+                if(early==middle || !solarPortalSky || !gargantuaPortalSky || !pilot.passage.Active()){
+                    std::cerr<<"Ship sky did not evolve through the throat\n";fail();
+                }
+                cockpitView=true;fieldOfView=73;
+                capture("wormhole-cockpit-fold");
+                cockpitView=false;fieldOfView=54;
+            }
+            coast(duration*.8);
+            if(inStarSystem==solar || pilot.passage.Active() || pilot.body!=WormholeTransit::MouthBody ||
+               std::abs(pilot.Speed()-200.)>.02 || pilot.fuel!=fuel || glm::dot(pilot.position,pilot.velocity)<=0.){
+                std::cerr<<"Ship failed to emerge intact\n";fail();break;
+            }
+            capture(solar?"wormhole-ship-gargantua":"wormhole-ship-saturn");
+        }
+        if(glm::distance(heading[2],initialHeading[2])>1.e-5)fail();
+        LeaveAstronaut();ForgetShip(activeShipSlot);cockpitView=oldCockpit;
         std::cout<<"Wormhole checks "<<(success?"PASSED":"FAILED")<<": "<<failedLines.size()<<" failed locations\n";
     };
     if(check==RenderCheck::Wormhole){checkWormhole();return success;}

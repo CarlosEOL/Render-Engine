@@ -44,13 +44,9 @@ bool WindowManager::SpawnAtMouth(){
     return true;
 }
 
-void WindowManager::TransitShip(glm::dvec3 before,double previousTime,float realSeconds){
-    if(!pilot.Active() || pilot.grounded || realSeconds<=0)return;
-    const bool solar=inStarSystem && starSystem.IsSolarSystem();
-    if(!solar && (inStarSystem || !showBlackHole))return;
+bool WindowManager::EnterWormhole(glm::dvec3 before,double previousTime,double& seconds){
     constexpr int mouth=WormholeTransit::MouthBody;
     constexpr double metres=Astronomy::metresPerAu;
-    const auto rotation=WormholeTransit::Rotation(solar);
     // Stay in local metres all the way through a slow crossing. Converting
     // the start to absolute AU and back would quantize it by millimetres.
     auto relative=[&](glm::dvec3 offset,double time){
@@ -63,35 +59,48 @@ void WindowManager::TransitShip(glm::dvec3 before,double previousTime,float real
     // the two local offsets to allow any turn of the planet-fixed frame.
     constexpr double throat=WormholePhysics::ThroatRadiusKm*1000.;
     if(pilot.body!=mouth && glm::length(end)>throat+glm::length(before)+glm::length(pilot.position)+
-       2*std::abs(simulationTime-previousTime)*Astronomy::lightSpeedAu*metres)return;
+       2*std::abs(simulationTime-previousTime)*Astronomy::lightSpeedAu*metres)return false;
     const auto start=relative(before,previousTime);
-    auto crossing=WormholeTransit::Sweep(start,end,{},{},{},rotation,
-        throat,shipFrame*pilot.velocity);
-    if(!crossing.entered)return;
+    const auto hit=WormholeTransit::Intersect(start,end,throat);
+    if(!hit.half)return false;
 
     // A craft arriving directly from a planet carries its parent's motion
     // and surface rotation. Differentiate the *relative* frame in physical
     // seconds so that clock acceleration cannot multiply the exit velocity.
-    if(pilot.body!=mouth){
-        crossing.velocity+=rotation*(relative(pilot.position,simulationTime+.5)-
-                                     relative(pilot.position,simulationTime-.5));
-    }
-    const auto transform=rotation*shipFrame;
-    const auto front=rotation*glm::dvec3(cameraFront);
-    const auto up=rotation*glm::dvec3(cameraUp);
-    SelectShipSystem(solar?0:-2);
-    WormholeTransit::Transfer(pilot,crossing,transform);
-    heading=transform*heading;
+    auto velocity=shipFrame*pilot.velocity;
+    if(pilot.body!=mouth)
+        velocity+=relative(pilot.position,simulationTime+.5)-relative(pilot.position,simulationTime-.5);
+    WormholeTransit::Transfer(pilot,{true,hit.entry,velocity},shipFrame);
+    pilot.passage={hit.direction};
+    pilot.CutThrust();
+    heading=shipFrame*heading;
     shipFrame=glm::dmat3(1);
-    shipAxes=glm::mat3(heading);
-    cameraFront=glm::vec3(front);
-    cameraUp=glm::vec3(up);
+    seconds*=hit.remaining;
+    nextFlightStatus=0;
+    return true;
+}
+
+void WindowManager::TransitShip(glm::dvec3 before,double previousTime,float realSeconds){
+    if(!pilot.Active() || pilot.grounded || realSeconds<=0)return;
+    const bool solar=inStarSystem && starSystem.IsSolarSystem();
+    if(!solar && (inStarSystem || !showBlackHole))return;
+    double seconds=realSeconds;
+    if(!pilot.passage.Active() && !EnterWormhole(before,previousTime,seconds))return;
+    const bool arrived=WormholeTransit::AdvancePassage(pilot,solar,simulationTime,seconds);
+    if(arrived){
+        const auto rotation=WormholeTransit::Rotation(solar);
+        SelectShipSystem(solar?0:-2);
+        heading=rotation*heading;
+        shipAxes=glm::mat3(heading);
+        cameraFront=glm::vec3(rotation*glm::dvec3(cameraFront));
+        cameraUp=glm::vec3(rotation*glm::dvec3(cameraUp));
+        SyncCameraAngles();
+        ShowStatusToast(solar?"Through the wormhole to Gargantua":"Through the wormhole to Saturn");
+        nextFlightStatus=glfwGetTime()+1.5;
+    }
     auto& eye=inStarSystem?starSystem.camera:cameraPos;
-    eye=ShipCenter(mouth,simulationTime)+(pilot.position+
-        (cabin.walking?heading*glm::dvec3(cabin.Eye()):glm::dvec3(0)))/metres;
+    eye=ShipCenter(WormholeTransit::MouthBody,simulationTime)+(pilot.position+
+        (cabin.walking?heading*glm::dvec3(cabin.Eye()):glm::dvec3(0)))/Astronomy::metresPerAu;
     sceneCacheValid=false;
     navigationSelectionValid=false;
-    SyncCameraAngles();
-    ShowStatusToast(solar?"Through the wormhole to Gargantua":"Through the wormhole to Saturn");
-    nextFlightStatus=glfwGetTime()+1.5;
 }

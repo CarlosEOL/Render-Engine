@@ -54,6 +54,7 @@ public:
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep);
     void Draw(const glm::mat4& viewProjection,glm::vec3 light) const;
+    void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
     void LightVisors(const glm::mat3& view,std::span<const CameraOptics::Flashlight> lights);
     bool HasModels()const{return active || !visitors.empty() || !ships.empty() || !rocks.empty() || parkedCount!=0 || !pulses.Empty();}
     void ClearVisitors(){
@@ -63,6 +64,8 @@ public:
     }
     void AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear=0,float health=1);
     glm::mat4 HoldPickup(int model);
+    glm::vec3 HoldAnimal();
+    void StrikePose(float phase,bool heavy);
     SuitInventory inventory;
     void ShowInventory(){if(active)AddWorn(inventory,root,pose,helmetView);}
     void AddRock(int material,glm::vec3 relative,glm::mat3 axes,float radius);
@@ -84,6 +87,8 @@ public:
 private:
     struct Guest {glm::mat4 transform;SuitPhysics::Pose joints;bool headlamp=false;glm::vec4 visorLight{};};
     glm::vec4 visorLight{};
+    // Exposure at boots, thighs, chest and helmet, from bottom to top.
+    glm::vec4 suitBlood{},suitWater{};
     std::vector<Guest> visitors;
     struct Ship {
         glm::mat4 transform;

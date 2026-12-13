@@ -62,6 +62,7 @@ void WindowManager::DismissOldest(){
 // A seated pilot transfers to the new seat with matching inertial velocity.
 // Walking astronauts stay on their current deck.
 void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
+    if(pilot.passage.Active()){ShowStatusToast("Wait for wormhole exit before deploying ships");return;}
     if(!pilot.Active()){ToggleShip(fighter,carrier,variant);return;}
     const unsigned slot=fleetSlots.Next();
     if(slot>=VehicleSlots::capacity){ShowStatusToast("20 vehicles deployed   Z removes the oldest");return;}

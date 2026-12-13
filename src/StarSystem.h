@@ -12,6 +12,7 @@
 #include "KerrWormhole.h"
 #include "PlanetVegetation.h"
 #include "PlanetBirds.h"
+#include "PlanetMammals.h"
 #include "OceanFish.h"
 #include "OceanPlants.h"
 #include "MarsRocks.h"
@@ -109,7 +110,21 @@ class StarSystem
     std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
     const MarsRocks& MartianSurface() const {return marsRocks;}
     void PrepareFooting();
-    void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming);
+    void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals=true);
+    std::string AnimalAction(int planet,glm::dvec3 origin,glm::dvec3 direction,float damage,float reach=3.f){
+        return planet==wildlifePlanet?mammals.Action(origin,direction,damage,reach):std::string{};
+    }
+    void AnimalObserver(int planet,glm::dvec3 p){if(planet==wildlifePlanet)mammals.Observer(p);}
+    void AnimalGrip(int planet,glm::dvec3 p){
+        if(planet<0 || planet!=wildlifePlanet)mammals.Drop();
+        else mammals.Grip(p);
+    }
+    void AnimalImpact(int planet,glm::dvec3 centre,glm::dvec3 velocity,float radius){
+        if(planet==wildlifePlanet)mammals.Impact(centre,velocity,radius);
+    }
+    bool HoldingAnimal()const{return mammals.Holding();}
+    void SetWildlifeGore(int level){mammals.SetGore(level);}
+    float ConsumeAnimalSplatter(){return mammals.ConsumeSplatter();}
     bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
     float LandingFloor(glm::dvec3 direction) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
@@ -334,4 +349,5 @@ class StarSystem
     OceanPlants oceanPlants;
     MarsRocks marsRocks;
     PlanetBirds birds;
+    PlanetMammals mammals;
 };

@@ -66,6 +66,7 @@ void WormholeTransit::AdvanceDrop(glm::dvec3& position,glm::dvec3& velocity,bool
 bool WormholeTransit::AdvanceNearMouth(ExplorerFlight& ship,bool solar,double time,double seconds,glm::dvec3 thrust){
     if(ship.body!=MouthBody)return false;
     ship.impactSpeed=0;
+    if(ship.passage.Active())return true;
     if(!(seconds>0) || !std::isfinite(seconds))return true;
     // Apply the same finite engine and fuel budget as ordinary flight.
     // Assist tracks velocity relative to the moving mouth. With assist off
@@ -94,6 +95,7 @@ void WormholeTransit::Transfer(ExplorerFlight& ship,const Crossing& crossing,con
         ship.requestedVelocity={};
     }
     ship.body=MouthBody;
+    ship.orbitNormal={};
     ship.radius=ship.mu=ship.density=0.;
     ship.position=crossing.position;
     ship.velocity=crossing.velocity;
@@ -104,17 +106,42 @@ void WormholeTransit::Transfer(ExplorerFlight& ship,const Crossing& crossing,con
     ship.landingMode=false;
 }
 
+bool WormholeTransit::AdvancePassage(ExplorerFlight& ship,bool solar,double time,double seconds){
+    auto& path=ship.passage;
+    if(!path.Active() || !(seconds>=0.) || !std::isfinite(seconds))return false;
+    const double duration=path.Duration(ship.position,ship.Speed());
+    const double remaining=duration*(1.-path.fraction);
+    if(seconds<remaining){
+        path.fraction+=seconds/duration;
+        return false;
+    }
+    path.fraction=1.;
+    const auto rotation=Rotation(solar);
+    const auto exit=glm::dvec3(path.Point(ship.position,ship.Speed()));
+    path={};
+    Transfer(ship,{true,rotation*exit,rotation*ship.velocity},rotation);
+    // The last frame can straddle emergence. Integrate the unused time
+    // in the destination frame only, including the destination's tides.
+    AdvanceNearMouth(ship,!solar,time,seconds-remaining,{});
+    return true;
+}
+
 bool WormholeTransit::AdvanceUnpiloted(ExplorerFlight& motion,glm::mat3& axes,int& system,double time,double dt){
     const bool solar=system==-2;
     if(!solar && system!=0)return false;
-    const auto start=motion.position;
-    if(!AdvanceNearMouth(motion,solar,time,dt,{}))return false;
-    const auto rotation=Rotation(solar);
-    const auto crossing=Sweep(start,motion.position,{},{},{},rotation,
-                              WormholePhysics::ThroatRadiusKm*1000.,motion.velocity);
-    if(crossing.entered){
-        Transfer(motion,crossing,rotation);
-        axes=glm::mat3(rotation)*axes;
+    if(motion.body!=MouthBody)return false;
+    if(!motion.passage.Active()){
+        const auto start=motion.position;
+        AdvanceNearMouth(motion,solar,time,dt,{});
+        const auto hit=Intersect(start,motion.position,WormholePhysics::ThroatRadiusKm*1000.);
+        if(!hit.half)return true;
+        motion.position=hit.entry;
+        motion.passage={hit.direction};
+        motion.CutThrust();
+        dt*=hit.remaining;
+    }
+    if(AdvancePassage(motion,solar,time,dt)){
+        axes=glm::mat3(Rotation(solar))*axes;
         system=solar?0:-2;
     }
     return true;

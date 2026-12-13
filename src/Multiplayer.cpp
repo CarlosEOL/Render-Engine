@@ -13,6 +13,8 @@
 #include "SessionConsole.h"
 #include "FighterGame.h"
 #include "Astronomy.h"
+#include "WormholePassage.h"
+#include "WormholePhysics.h"
 #include "WorldClock.h"
 #include "TcpChat.h"
 #include "WildlifeServer.h"
@@ -317,23 +319,38 @@ bool ValidHull(unsigned fighter,unsigned carrier,unsigned variant){
 bool HasPassengerSeats(const ShipState& ship){
     return !ship.fighter && !ship.variant;
 }
-bool FtlReady(const ShipState& ship){
+bool FtlReady(const ShipState& ship,bool arriving=false){
+    // The approach ends at rest outside the throat. No assisted departure
+    // from a moving mouth or re-entry into an in-progress passage.
+    if(ship.body==127 && !(arriving && ship.system==-2 && ship.orbitNormal==glm::dvec3(0) &&
+        glm::length(ship.position)>WormholePhysics::ThroatRadiusKm*1000.))return false;
     return ship.HasFtl() && ship.powered && !ship.inertial && !ship.grounded &&
-           !ship.open && !ship.hatch && !ship.cargoOpen && ship.health>.25f && ship.body!=127;
+           !ship.open && !ship.hatch && !ship.cargoOpen && ship.health>.25f;
 }
 bool (*generatedBodyCheck)(int,int)=nullptr;
 bool FtlDestination(int system,int body){
     if(body<0)return false;
     if(system==0)return body<3;
-    if(system==-2)return body<4 || (body>=8 && body<20); // Giants 4..7, wormhole 20.
+    if(system==-2)return body<4 || (body>=8 && body<20) || body==127; // Mouth frame, never the gas giant.
     // Generated systems have at most ten primaries with three moons each.
     if(body>=40 || !((system>=4 && system<=8) || Universe::IsStar(system)))return false;
     return generatedBodyCheck && generatedBodyCheck(system,body);
 }
+// Mouth-local ships have no orbit assist. During a passage that field
+// encodes the inward unit tangent scaled by .5 + .5 * progress.
+bool InPassage(const ShipState& s){
+    return s.body==127 && s.orbitNormal!=glm::dvec3(0);
+}
+bool ValidPassage(const ShipState& s){
+    if(!InPassage(s))return true;
+    const auto path=WormholePassage::Unpack(s.orbitNormal);
+    return path.Active() && path.Radius(s.position)>0. &&
+        std::abs(glm::length(s.position)-WormholePhysics::ThroatRadiusKm*1000.)<1.;
+}
 bool Valid(const ShipState& s){
     const auto mass=std::uint64_t(s.minerals[0])+s.minerals[1]+s.minerals[2];
     return s.owner<MaxShips && s.pilot<=MaxPlayers && s.body>=0 && s.body<128 &&
-        (s.body!=127 || ((s.system==-2 || s.system==0) && !s.grounded)) &&
+        (s.body!=127 || ((s.system==-2 || s.system==0) && !s.grounded && ValidPassage(s))) &&
         ValidTransform(s.position,s.axes) && glm::length(s.position)>1. &&
         glm::length(s.velocity)<1.e9 && glm::length(s.angularVelocity)<100 &&
         glm::length(s.orbitNormal)<1.01 && glm::length(s.thrust)<1.01f &&
@@ -522,7 +539,8 @@ struct ShipRecord {
     void Update(const ShipFrame& next,unsigned sequence,double now){
         if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;}
         previous=current.generation==next.generation && current.authority==next.authority &&
-            current.ship.body==next.ship.body && current.ship.system==next.ship.system?
+            current.ship.body==next.ship.body && current.ship.system==next.ship.system &&
+            InPassage(current.ship)==InPassage(next.ship)?
             current.ship:next.ship;
         current=next;
         seq=sequence;
@@ -539,7 +557,13 @@ struct ShipRecord {
         auto ship=current.ship;
         if(ship.pilot==self || (ShipPlayer(ship.owner)==self && ship.pilot==MaxPlayers))return ship;
         const double t=std::clamp((now-received)/PoseInterval,0.,1.);
-        ship.position=glm::mix(previous.position,ship.position,t);
+        if(InPassage(ship)){
+            // Preserve the exact intersection and axis. Interpolate only
+            // the traversal clock while both samples are in the throat.
+            auto path=WormholePassage::Unpack(ship.orbitNormal);
+            path.fraction=glm::mix(WormholePassage::Unpack(previous.orbitNormal).fraction,path.fraction,t);
+            ship.orbitNormal=path.Pack();
+        }else ship.position=glm::mix(previous.position,ship.position,t);
         ship.axes=glm::mat3_cast(glm::slerp(glm::quat_cast(previous.axes),glm::quat_cast(ship.axes),float(t)));
         ship.hatch=glm::mix(previous.hatch,ship.hatch,float(t));
         return ship;
@@ -827,15 +851,17 @@ struct Session::State {
             const auto& ship=frame.ship;
             if(frame.generation!=update.generation || frame.authority!=update.authority ||
                seq<=entry.seq || slot!=(ship.pilot==MaxPlayers?player:ship.pilot))return;
-            const bool transit=update.ship.body==127 &&
+            const bool enteringPassage=update.ftlOrigin==-1 && ship.body!=127 &&
+                ship.system==update.ship.system && InPassage(update.ship);
+            const bool transit=update.ftlOrigin==-1 && update.ship.body==127 &&
                 ((ship.system==-2 && update.ship.system==0) || (ship.system==0 && update.ship.system==-2));
-            if(!transit && (update.ship.body!=ship.body || update.ship.system!=ship.system)){
+            if(!enteringPassage && !transit && (update.ship.body!=ship.body || update.ship.system!=ship.system)){
                 const auto& to=update.ship;
                 const auto& pilot=requests[slot];
-                if(to.system==ship.system || update.ftlOrigin!=ship.system ||
+                if((to.system==ship.system && to.body!=127) || update.ftlOrigin!=ship.system ||
                    pilot.helm!=owner || pilot.helmGeneration!=frame.generation ||
                    to.pilot!=slot || to.variant!=ship.variant || to.carrier!=ship.carrier ||
-                   !FtlReady(to) || to.assist || !to.stabilizing || to.landingMode ||
+                   !FtlReady(to,true) || to.assist || !to.stabilizing || to.landingMode ||
                    to.throttle || to.velocity!=glm::dvec3(0) || to.fuel>ship.fuel ||
                    !CanDepart(slot,ship) || !FtlDestination(to.system,to.body))return;
             }
@@ -1010,6 +1036,7 @@ struct Session::State {
                     entry.Update(frame,m.seq,now);
                     auto& pending=outgoing[m.slot];
                     if(pending.ftlOrigin!=-1 && (frame.ship.system!=pending.ftlOrigin ||
+                       (frame.ship.system==pending.ship.system && frame.ship.body==pending.ship.body) ||
                        frame.authority!=pending.authority || frame.generation!=pending.generation))
                         pending={};
                     const auto& event=packet.event;
@@ -1514,8 +1541,9 @@ void Session::PublishShip(const ShipState& ship){
     if(update.ftlOrigin!=-1 && update.ship.system==ship.system && update.ship.body==ship.body &&
        ship.pilot==self && s.input.helm==ship.owner)return;
     update={ship,player==self?generation:current.generation,current.authority};
-    if(current.generation && current.ship.system!=ship.system && player==self &&
-       ship.pilot==self && FtlReady(ship) && ship.stabilizing && ship.velocity==glm::dvec3(0))
+    if(current.generation && current.ship.body!=127 && player==self && ship.pilot==self &&
+       (current.ship.system!=ship.system || ship.body==127) &&
+       FtlReady(ship,true) && ship.stabilizing && ship.velocity==glm::dvec3(0))
         update.ftlOrigin=current.ship.system;
     // Republish the same input serial for several unreliable updates. Bind
     // it to the seat and hull on which the player actually pressed fire.
@@ -1706,6 +1734,40 @@ int Session::Check(){
     burn.throttle=0;
     burn.SetShipThrust({0,0,1});
     if(burn.candela || burn.adaptiveLamp || burn.ShipThrust()!=glm::vec3(0))return 50;
+    for(int system:{-2,0}){
+        auto arena=std::make_unique<State>();
+        auto& request=arena->requests[1];
+        request.helm=request.helmGeneration=request.spawned[0]=1;
+        ShipState hull{};
+        hull.owner=hull.pilot=1;
+        hull.system=system;hull.body=2;hull.position.y=7000000.;
+        arena->ApplyShip(1,{hull,1,0},1,1.);
+        const auto& record=arena->ships[1];
+        hull.body=127;hull.position.y=WormholePhysics::ThroatRadiusKm*1000.;
+        // A change of parent by itself is not a physical entry.
+        arena->ApplyShip(1,{hull,1,1},2,2.);
+        if(record.current.ship.body!=2)return 159;
+        for(double bad:{-.4,-1.001,.75}){
+            hull.orbitNormal.y=bad;
+            if(Valid(hull))return 160;
+        }
+        hull.orbitNormal.y=-.5;
+        hull.position.y+=100.;
+        if(Valid(hull))return 160;
+        hull.position.y-=100.;
+        arena->ApplyShip(1,{hull,1,1},3,3.);
+        if(record.Sample(2,3.).orbitNormal!=hull.orbitNormal)return 161;
+        hull.orbitNormal.y=-1.;
+        arena->ApplyShip(1,{hull,1,1},4,4.);
+        const auto midway=record.Sample(2,4.+.5*PoseInterval);
+        if(std::abs(midway.orbitNormal.y+.75)>1.e-10 || midway.position!=hull.position)return 162;
+        hull.system=system==-2?0:-2;
+        hull.position.y=-hull.position.y;
+        hull.orbitNormal={};
+        arena->ApplyShip(1,{hull,1,1},5,5.);
+        const auto arrival=record.Sample(2,5.);
+        if(arrival.system!=hull.system || arrival.position!=hull.position || InPassage(arrival))return 163;
+    }
     {
         auto pose=burn;
         ShipState miner{};
@@ -1767,6 +1829,28 @@ int Session::Check(){
         if(tryJump(invalid) || tryJump(source,0,3) || tryJump(source,9,0) ||
            tryJump(source,47,40) || FtlDestination(-2,20) || FtlDestination(-2,5))return 153;
         if(!tryJump(source) || record.previous.system!=0 || !record.current.ship.carrier)return 154;
+    }
+    for(int origin:{-2,0}){
+        auto arena=std::make_unique<State>();
+        auto& request=arena->requests[1];
+        request.helm=request.helmGeneration=request.spawned[0]=1;
+        ShipState hull{};
+        hull.owner=hull.pilot=1;hull.system=origin;hull.body=2;
+        hull.position.y=7200000.;hull.powered=hull.stabilizing=1;
+        arena->ApplyShip(1,{hull,1,0},1,1.);
+        const auto& record=arena->ships[1];
+        hull.system=-2;hull.body=127;
+        hull.position.y=WormholePhysics::ThroatRadiusKm*1000.;
+        arena->ApplyShip(1,{hull,1,1,0,origin},2,2.);
+        if(record.current.ship.body!=2)return 164; // FTL must drop outside.
+        hull.position.y+=20000.;
+        arena->seats[2].ship=1;
+        arena->ApplyShip(1,{hull,1,1,0,origin},3,3.);
+        if(record.current.ship.body!=2)return 165;
+        arena->seats[2]={};
+        arena->ApplyShip(1,{hull,1,1,0,origin},4,4.);
+        if(record.current.ship.body!=127 || record.current.ship.system!=-2 ||
+           record.current.ship.position!=hull.position || FtlReady(record.current.ship))return 166;
     }
     {
         // Deliberately exercise the host with no renderer or network clock.
