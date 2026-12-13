@@ -34,28 +34,29 @@ glm::vec3 Tangent(glm::vec3 v,glm::vec3 up){
 }
 float Swimming(double water){return glm::smoothstep(.82f,1.48f,float(water));}
 
-// Bind the hands under the passenger's thighs, or around the hanging arm
-// and legs of a shoulder carry. Solve in torso space so the supports stay
-// with the passenger as the carrier turns, breathes and shifts weight.
-void SupportPassenger(SuitPhysics::Pose& pose,bool shoulderCarry){
+// Solve in torso space so carried objects follow breathing and gait.
+void Reach(SuitPhysics::Pose& pose,int i,glm::vec3 grip){
     using namespace AstronautMesh;
+    const float side=i?-1.f:1.f;
+    const glm::vec3 shoulder(.29f*side,1.48f,0),elbow(.34f*side,1.16f,0),palm(.355f*side,.85f,.016f);
+    const float upper=glm::distance(shoulder,elbow),lower=glm::distance(elbow,palm);
+    const float distance=glm::distance(shoulder,grip);
+    const auto axis=(grip-shoulder)/distance;
+    const glm::vec3 pole(side,-1,.6f);
+    const float along=(upper*upper+distance*distance-lower*lower)/(2*distance);
+    const auto bend=shoulder+axis*along+glm::normalize(pole-axis*glm::dot(axis,pole))*
+        std::sqrt(std::max(0.f,upper*upper-along*along));
+    const auto align=[&](glm::vec3 start,glm::vec3 end,glm::vec3 bind,glm::vec3 tip){
+        const glm::quat rotation(glm::normalize(tip-bind),glm::normalize(end-start));
+        return glm::translate(glm::translate(pose[Body],start)*glm::mat4_cast(rotation),-bind);
+    };
+    pose[ArmX+2*i]=align(shoulder,bend,shoulder,elbow);
+    pose[ForearmX+2*i]=align(bend,grip,elbow,palm);
+}
+void SupportPassenger(SuitPhysics::Pose& pose,bool shoulderCarry){
     for(int i=0;i<2;++i){
         const float side=i?-1.f:1.f;
-        const glm::vec3 shoulder(.29f*side,1.48f,0),elbow(.34f*side,1.16f,0),palm(.355f*side,.85f,.016f);
-        const glm::vec3 grip=shoulderCarry?glm::vec3(.53f*side,1.36f,-.22f):glm::vec3(.42f*side,.94f,-.24f);
-        const float upper=glm::distance(shoulder,elbow),lower=glm::distance(elbow,palm);
-        const float distance=glm::distance(shoulder,grip);
-        const auto axis=(grip-shoulder)/distance;
-        const glm::vec3 pole(side,-1,.6f);
-        const float along=(upper*upper+distance*distance-lower*lower)/(2*distance);
-        const auto bend=shoulder+axis*along+glm::normalize(pole-axis*glm::dot(axis,pole))*
-            std::sqrt(std::max(0.f,upper*upper-along*along));
-        const auto align=[&](glm::vec3 start,glm::vec3 end,glm::vec3 bind,glm::vec3 tip){
-            const glm::quat rotation(glm::normalize(tip-bind),glm::normalize(end-start));
-            return glm::translate(glm::translate(pose[Body],start)*glm::mat4_cast(rotation),-bind);
-        };
-        pose[ArmX+2*i]=align(shoulder,bend,shoulder,elbow);
-        pose[ForearmX+2*i]=align(bend,grip,elbow,palm);
+        Reach(pose,i,shoulderCarry?glm::vec3(.53f*side,1.36f,-.22f):glm::vec3(.42f*side,.94f,-.24f));
     }
 }
 
@@ -315,6 +316,51 @@ Astronaut::Bounds Astronaut::Bounds::Fit(std::span<const AstronautMesh::Vertex> 
         high=glm::max(high,v.position);
     }
     return {(low+high)*.5f,(high-low)*.5f+glm::vec3(.001f)};
+}
+
+glm::mat4 Astronaut::HoldPickup(int model){
+    const auto kind=PickupMesh::Kind(model-PickupMesh::first);
+    const auto binding=PickupMesh::mount(kind);
+    const bool card=kind<=PickupMesh::Kind::Command;
+    const glm::vec3 palm(-.22f,binding.onSide?1.35f:1.45f,.52f);
+    Reach(pose,1,palm);
+    const auto offset=binding.onSide || kind==PickupMesh::Kind::Sheath?glm::vec3(.044f,.01f,.01f):
+        card?glm::vec3(.046f,.068f,.005f):glm::vec3(.026f,.115f,.015f);
+    auto grip=glm::translate(root*pose[AstronautMesh::Body],palm+offset);
+    if(card)grip=glm::rotate(grip,-.72f,glm::vec3(1,0,0));
+    return glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
+}
+
+void Astronaut::AddWorn(const SuitInventory& items,const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet){
+    using V=glm::vec3;
+    using namespace AstronautMesh;
+    const V x(1,0,0),y(0,1,0),z(0,0,1);
+    for(int slot=helmet?2:0;slot<SuitInventory::count;++slot){
+        const int model=items.Item(slot);
+        if(model<0)continue;
+        const float side=(slot&1)?-1.f:1.f;
+        const V half=Fleet::models[model].halfSize;
+        const int joint=slot<4?Body:slot==4?ThighX:ThighNegX;
+        auto mount=transform*bones[joint];
+        if(slot<2){
+            // Lie flat against the telemetry panel or life-support pack.
+            mount=glm::translate(mount,V(0,slot?1.29f:1.26f,slot?-.432f:.237f));
+            mount=glm::rotate(mount,slot?-.96f:.32f,z);
+            mount*=glm::mat4(glm::mat3(-y,side*z,-side*x));
+        }else if(slot<4){
+            // Seat each sample on the belt clip, in front of the wrist's arc.
+            mount=glm::translate(mount,V(.213f*side,.928f,.190f));
+            mount=glm::rotate(mount,.56f*side,y);
+        }else{
+            // The thigh pouch moves independently of the torso when kneeling.
+            mount=glm::translate(mount,V(.316f*side,.667f,.063f));
+            if(model==PickupMesh::first+int(PickupMesh::Kind::Sheath)){
+                mount*=glm::mat4(glm::mat3(-side*z,y,side*x));
+                mount=glm::translate(mount,V(0,-half.y,half.z));
+            }else mount*=glm::mat4(glm::mat3(-side*z,side*x,-y));
+        }
+        AddVehicle(model,mount);
+    }
 }
 
 void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear,float health){
@@ -752,6 +798,7 @@ void Astronaut::Export(Multiplayer::Pose& target)const {
     target.axes=glm::mat3(root);
     target.position+=glm::dvec3(root[3])/Astronomy::metresPerAu;
     target.bones=pose;
+    target.inventory=inventory;
     target.mode=Multiplayer::Pose::Suit;
 }
 
@@ -764,9 +811,16 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
     if(visitor.mode==Multiplayer::Pose::Ship){
         ships.push_back({transform,visitor.radial,visitor.throttle,visitor.hatch,visitor.rampFoot,
                          thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,platformOffset});
-        if(!self && visitor.walking)visitors.push_back({glm::translate(transform,visitor.crew),visitor.bones});
+        if(!self && visitor.walking){
+            const auto occupant=glm::translate(transform,visitor.crew);
+            visitors.push_back({occupant,visitor.bones});
+            AddWorn(visitor.inventory,occupant,visitor.bones);
+        }
     }
-    else visitors.push_back({transform,visitor.bones,visitor.candela>0});
+    else{
+        visitors.push_back({transform,visitor.bones,visitor.candela>0});
+        AddWorn(visitor.inventory,transform,visitor.bones);
+    }
 }
 
 void Astronaut::AddRock(int material,glm::vec3 relative,glm::mat3 axes,float radius){

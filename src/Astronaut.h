@@ -62,6 +62,9 @@ public:
         parkedCount=0;
     }
     void AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear=0,float health=1);
+    glm::mat4 HoldPickup(int model);
+    SuitInventory inventory;
+    void ShowInventory(){if(active)AddWorn(inventory,root,pose,helmetView);}
     void AddRock(int material,glm::vec3 relative,glm::mat3 axes,float radius);
     void ExtractBeam(glm::vec3 origin,glm::mat3 axes,glm::vec3 end,bool industrial,float age);
     void AddPulse(glm::vec3 origin,glm::mat3 axes,glm::vec3 endpoint,float age,bool hit);
@@ -98,7 +101,8 @@ private:
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
     std::vector<Ship> ships;
-    static constexpr unsigned MaxParked=(Multiplayer::VehiclesPerPlayer+1)*Multiplayer::MaxPlayers;
+    void AddWorn(const SuitInventory& items,const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet=false);
+    static constexpr unsigned MaxParked=(Multiplayer::VehiclesPerPlayer+1+SuitInventory::count)*Multiplayer::MaxPlayers;
     struct VehicleInstance {
         glm::mat4 transform;
         float wear,damage;

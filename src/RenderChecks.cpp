@@ -886,7 +886,17 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             ship.carrier=carrier;
             ship.hatch=hatch;
             astronaut.ClearVisitors();
-            if(vehicle>=0)astronaut.AddVehicle(vehicle,glm::translate(glm::mat4(1),-eye));
+            if(vehicle==-2){
+                Multiplayer::Pose wearer{};
+                wearer.mode=Multiplayer::Pose::Suit;
+                wearer.bones.fill(glm::mat4(1));
+                using K=PickupMesh::Kind;
+                for(K kind:{K::Pulse,K::Miner,K::Quartz,K::Amethyst,K::Sheath,K::Science}){
+                    int item=PickupMesh::first+int(kind);
+                    if(!wearer.inventory.Exchange(wearer.inventory.Available(item),item))fail();
+                }
+                astronaut.AddVisitor(wearer,-eye);
+            }else if(vehicle>=0)astronaut.AddVehicle(vehicle,glm::translate(glm::mat4(1),-eye));
             else astronaut.AddVisitor(ship,-eye,true,thrust,density,1.e6f,carrier?hatch:0.f,sticks,holo);
             if(seated){
                 Multiplayer::Pose passenger{};
@@ -927,6 +937,15 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             });
         };
         const V up(0,1,0),ahead(0,0,1);
+        view("inventory-front",{1.7f,1.24f,2.35f},{0,1.04f,0},up,41,0,ahead,0,0,{.6f,.52f,.8f},-2);
+        view("inventory-back",{-1.7f,1.24f,-2.35f},{0,1.04f,0},up,41,0,ahead,0,0,{-.6f,.52f,-.8f},-2);
+        for(int id=PickupMesh::first;id<PickupMesh::end;++id){
+            const auto size=Fleet::models[id].halfSize;
+            const V focus(0,size.y,0);
+            const auto direction=glm::normalize(size.y<.01f?V(-.15f,1,-.55f):V(-.46f,1,-.57f));
+            const auto name="pickup-"+std::to_string(id-PickupMesh::first);
+            view(name.c_str(),focus+direction*(3.65f*glm::length(size)),focus,up,35,0,ahead,0,0,{-.38f,.85f,-.45f},id);
+        }
         view("explorer-side",{-38,0,.4f},{0,0,.4f},up,13);
         view("explorer-top",{0,42,0},{},ahead,21);
         const V bow(-10,6,16);
@@ -1810,6 +1829,75 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             sceneCacheValid=false;
             astronaut.range=oldRange;
             auto shipKey=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
+            shipKey(GLFW_KEY_TAB);
+            for(const char ch:std::string("#pickup quartz"))AppendChat(ch);
+            shipKey(GLFW_KEY_ENTER);
+            auto& sample=surfaceVehicles[cargoSlot];
+            if(sample.model!=PickupMesh::first+int(PickupMesh::Kind::Quartz))fail();
+            capture("astronaut-item-ground");
+            const auto releaseItem=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
+            shipKey(GLFW_KEY_F);
+            if(!itemFocus)fail();
+            capture("astronaut-item-actions",true);
+            shipFocusStart=glfwGetTime()-1;
+            releaseItem();
+            if(itemFocus || sample.held)fail();
+            shipKey(GLFW_KEY_F);
+            releaseItem();
+            if(!sample.held || itemFocus)fail();
+            shipKey(GLFW_KEY_F);
+            if(!itemFocus)fail();
+            capture("astronaut-item-held");
+            EndShipFocus();
+            UseItemControl(ShipAction::PlaceItem);
+            if(sample.held || glm::length(sample.velocity)>.001)fail();
+            shipKey(GLFW_KEY_E);
+            if(!sample.held)fail();
+            shipKey(GLFW_KEY_Q);
+            if(sample.model!=-1 || astronaut.inventory.Item(2)!=PickupMesh::first+int(PickupMesh::Kind::Quartz))fail();
+            shipKey(GLFW_KEY_I);
+            capture("astronaut-inventory");
+            {
+                auto& slots=astronaut.inventory;
+                const auto original=slots;
+                using K=PickupMesh::Kind;
+                const auto mount=[&](int slot,K kind){
+                    int item=PickupMesh::first+int(kind);
+                    if(!slots.Exchange(slot,item) || item!=-1)fail();
+                };
+                mount(1,K::Miner);
+                mount(3,K::Amethyst);
+                mount(4,K::Science);
+                capture("astronaut-inventory-mixed");
+                auto dragGear=[&](int from,int to){inventoryHud.pressed=from;InventoryRelease(to);};
+                dragGear(4,5);
+                if(slots.Item(4)!=-1 || slots.Item(5)!=PickupMesh::first+int(K::Science))fail();
+                dragGear(5,0);
+                if(slots.Item(0)!=-1 || slots.Item(5)<0)fail();
+                dragGear(5,4);
+
+                // With quartz in hand, the left hip can store it and the right can swap it.
+                dragGear(2,SuitInventory::count);
+                const int quartz=original.Item(2),amethyst=PickupMesh::first+int(K::Amethyst);
+                if(!inventoryOpen || !sample.held || sample.model!=quartz ||
+                   slots.Available(quartz)!=2 || slots.Item(3)!=amethyst)fail();
+                capture("astronaut-inventory-held");
+                dragGear(SuitInventory::count,3);
+                if(!sample.held || sample.model!=amethyst || slots.Item(3)!=quartz)fail();
+                shipKey(GLFW_KEY_4);
+                shipKey(GLFW_KEY_3);
+                if(sample.model!=-1 || slots.Item(2)!=quartz || slots.Item(3)!=amethyst)fail();
+                slots=original;
+            }
+            shipKey(GLFW_KEY_3);
+            shipKey(GLFW_KEY_I);
+            if(inventoryOpen || !sample.held || astronaut.inventory.Item(2)!=-1)fail();
+            capture("astronaut-pickup");
+            const auto dropOrigin=sample.position;
+            shipKey(GLFW_KEY_E);
+            UpdateVehicles(.08f);
+            if(sample.held || glm::length(sample.position)>=glm::length(dropOrigin))fail();
+            DismissVehicle(cargoSlot);
             auto shipOrigin=(starSystem.camera-starSystem.Position(3,simulationTime))*Astronomy::metresPerAu;
             auto startUp=glm::normalize(shipOrigin);
             std::cout<<"Ship site altitude "<<glm::length(shipOrigin)-FlightSurface(3,startUp)

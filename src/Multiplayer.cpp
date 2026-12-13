@@ -346,7 +346,7 @@ bool Valid(const ShipState& s){
 }
 bool Valid(const VehiclePose& v){
     if(v.driver>MaxPlayers)return false;
-    return v.model==-1 || (v.model>=0 && v.model<=7 && v.body>=0 && v.body<128 &&
+    return v.model==-1 || (v.model>=0 && v.model<PickupMesh::end && v.body>=0 && v.body<128 &&
         ValidTransform(v.position,v.axes) && glm::length(v.velocity)<1.e9f &&
         v.health>=0 && v.health<=1 && v.wear>=0 && v.wear<=1);
 }
@@ -1826,6 +1826,8 @@ int Session::Check(){
         if(a.DirectHost() || !a.LocalAddresses().empty())return 42;
         Pose pa{},pb{},ph{};
         pa.mode=Pose::Camera;pa.position.x=1.25;pb.mode=Pose::Suit;pb.body=3;pb.bones.fill(glm::mat4(1));
+        int card=PickupMesh::first;
+        if(!pb.inventory.Exchange(4,card))return 79;
         pa.candela=400;pb.candela=1600;pb.adaptiveLamp=1;
         ph.mode=dedicated?Pose::Hidden:Pose::Camera;
         double server=4242,one=0,two=0;bool play=false,clientPlay=false;int rate=WorldClock::soloLimit,clientRate=0;
@@ -1841,6 +1843,7 @@ int Session::Check(){
            a.Visitors().back().pose.body!=3 || a.Visitors().back().pose.candela!=1600 ||
            !a.Visitors().back().pose.adaptiveLamp || b.Visitors().back().pose.candela!=400)return 3;
         pa.candela=pb.candela=0;
+        if(a.Visitors().back().pose.inventory.Item(4)!=PickupMesh::first)return 80;
         rate=0;play=false;
         const auto tick=[&]{
             host.Tick(ph,server,rate,play);

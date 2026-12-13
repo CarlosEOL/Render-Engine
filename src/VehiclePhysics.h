@@ -1,5 +1,6 @@
 #pragma once
 #include "BodyPhysics.h"
+#include "PickupItems.h"
 #include <glm/gtc/quaternion.hpp>
 #include <array>
 
@@ -64,9 +65,9 @@ struct State {
         constexpr std::array<double,8> kg{3250,1450,310,420,5800,115,95,185};
         static constexpr std::array<double,8> speed{26,32,48,52,16,7,0,0};
         const auto i=std::clamp(model,0,int(kg.size())-1);
-        mass=kg[i];
+        mass=PickupMesh::IsItem(model)?PickupMesh::massKg[model-PickupMesh::first]:kg[i];
         maxSpeed=speed[i];
-        half=glm::max(V(.01),halfSize);
+        half=glm::max(V(PickupMesh::IsItem(model)?.003:.01),halfSize);
         position=feet;
         axes=glm::mat3_cast(glm::normalize(glm::quat_cast(orientation)));
         previous=Center();

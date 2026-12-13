@@ -6,7 +6,8 @@
 // astronomical world position so a keypad stays pickable at interstellar scales.
 struct ExplorerInteraction {
     enum class Action { None, Hatch, Sit, Power, Leave, Land, Mode, Gravity,
-                        CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers };
+                        CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
+                        GrabItem, StowItem, PlaceItem, DropItem, ItemInventory };
     struct Target {
         Action action;
         glm::vec2 pixel;

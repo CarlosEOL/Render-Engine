@@ -581,6 +581,7 @@ void CheckExplorerDrop();
 void CheckExplorerOrbit();
 void CheckWormholeTransit();
 void CheckVehiclePhysics();
+void CheckPickups();
 void CheckSuitRagdoll();
 void CheckModelPhysics();
 void CheckSurfaceCollision();
@@ -600,6 +601,7 @@ int main()
     CheckExplorerOrbit();
     CheckWormholeTransit();
     CheckVehiclePhysics();
+    CheckPickups();
     CheckSuitRagdoll();
     CheckSystemFlight();
     CheckFlightModels(true);

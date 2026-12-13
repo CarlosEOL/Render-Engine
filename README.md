@@ -121,7 +121,14 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 | Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. The camera pulls in around obstacles, switches to helmet view in tight spaces and returns to your chosen distance when clear. |
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. |
+| Interact with gear | On dry ground, open **Tab**, search for **#pickup** and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |
+| Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
+| Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
 | Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
+
+Large equipment rides on the chest and backpack (**1–2**), mineral samples on the hips (**3–4**), and keycards or a sheathed utility knife on the thighs (**5–6**). Gear stays on your suit for the current session. The handheld models are decorative.
+
+While holding gear, hold **F** and choose **Place on ground** to set it down on a clear, level patch ahead of you. **Drop** releases it from your hand. Let go of **F** without clicking to dismiss the menu after a long press.
 
 Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
 

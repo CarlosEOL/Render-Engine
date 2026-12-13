@@ -145,6 +145,7 @@ private:
     struct ParkedVehicle : VehiclePhysics::State {
         int model=-1,system=0,body=-1;
         unsigned seed=0,driver=Multiplayer::MaxPlayers;
+        bool held=false;
         Multiplayer::VehiclePose Snapshot() const;
     };
     // Cargo has its own slot and does not consume the vehicle allowance.
@@ -153,6 +154,18 @@ private:
     std::array<ParkedVehicle,surfaceStride> surfaceVehicles;
     std::vector<ParkedVehicle> remoteVehicles=std::vector<ParkedVehicle>(surfaceStride*Multiplayer::MaxPlayers);
     SpawnCatalog spawnMenu;
+    bool inventoryOpen=false;
+    struct InventoryHud {
+        std::array<int,SuitInventory::count+1> items{};
+        int width=0,height=0,hover=-1,drag=-1,pressed=-1;
+        bool restoreMouse=false;
+        unsigned texture=0;
+    } inventoryHud;
+    void UseInventory(int slot);
+    void SetInventoryOpen(bool open);
+    void InventoryMouse(int button,int action);
+    void InventoryRelease(int hit);
+    void DrawInventory();
     bool driving=false,drivingRemote=false;
     std::array<double,Multiplayer::MaxPlayers> pushedAt{};
     Multiplayer::VehicleControl vehicleControls;
@@ -160,6 +173,7 @@ private:
     double vehicleActionUntil=0;
     double nextVehicleStatus=0;
     void CycleVehicle(bool pack,int requested=-1);
+    void DeploySurfaceModel(int index,bool placing);
     void DismissVehicle(unsigned slot);
     void PublishSurfaceFleet();
     bool InteractVehicle();
@@ -249,6 +263,12 @@ private:
     glm::vec4 flightSticks{};
     bool holographicSticks=false;
     bool shipFocus=false,shipPowered=false;
+    bool itemFocus=false;
+    glm::vec2 pickupUV{-1.f};
+    glm::dvec3 SuitInteractionPoint() const;
+    bool CanReachItem(bool requireAim);
+    bool BeginItemFocus();
+    void UseItemControl(ShipAction action,bool requireAim=true);
     double shipFocusStart=0,leaveSeatStart=-1;
     glm::vec2 shipCursor{},gripStart{},gripInput{};
     ShipAction heldGrip=ShipAction::None;
@@ -329,7 +349,7 @@ private:
     static INT_PTR CALLBACK AddressProcedure(HWND dialog,UINT message,WPARAM w,LPARAM l);
 #endif
     bool typingChat=false;
-    bool EditingText()const{return typingChat || spawnMenu.open;}
+    bool EditingText()const{return typingChat || spawnMenu.open || inventoryOpen;}
     std::string chatDraft,chatPanel;
     unsigned chatTexture=0,chatRevision=0;
     int chatWidth=0,chatHeight=0,chatDpi=0;

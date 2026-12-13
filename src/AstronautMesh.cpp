@@ -527,6 +527,11 @@ void Suit::torso(){
         cylinder(port+.082f*Z,port+.085f*Z,.013f,grey,12);
         box({s*.11f,1.012f,.161f},{.067f,.092f,.043f},.01f,ivory);
         box({s*.11f,1.012f,.186f},{.018f,.080f,.013f},.004f,grey);
+        // Belt-mounted specimen clips sit just clear of the return hoses.
+        box({s*.205f,.977f,.139f},{.092f,.124f,.056f},.012f,graphite);
+        box({s*.213f,.918f,.184f},{.128f,.023f,.102f},.008f,rim,Metal);
+        box({s*.213f,.926f,.231f},{.112f,.035f,.016f},.005f,graphite);
+        box({s*.213f,.929f,.241f},{.052f,.012f,.005f},.001f,red);
     }
 }
 

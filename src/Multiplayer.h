@@ -1,5 +1,6 @@
 #pragma once
 #include "SuitPhysics.h"
+#include "PickupItems.h"
 #include "Wildlife.h"
 #include <array>
 #include <cstdint>
@@ -62,6 +63,7 @@ struct Pose {
     // Keep the flags together so an eight-player snapshot fits one datagram.
     std::uint8_t ragdoll=0,rescuable=0,fighter=0,carrier=0;
     unsigned variant=0;
+    SuitInventory inventory{};
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
 };
