@@ -121,12 +121,14 @@ inline void HorseTail(Sculpt& mesh,const Pose& joint,float w){
     if(mesh.fine)for(int i=0;i<19;++i){
         const float a=i*glm::two_pi<float>()/19;
         const V radial(std::cos(a),0,std::sin(a));
-        const V p=root+V(mid*w,-.376f*drop,0)+radial*w*.101f;
-        const V q=root+V(tip*w,-.731f*drop,0)+radial*w*.179f;
-        const V r=joint[Tip]+V(.095f*w,drop*(.008f+.101f*std::sin(7*a)),0)+radial*w*(.083f+.044f*std::sin(3*a));
+        const V p=root+V(mid*w,-.386f*drop,0)+radial*w*.106f;
+        const V r=joint[Tip]+V(.095f*w,drop*(.008f+.101f*std::sin(7*a)),0)+radial*w*(.091f+.044f*std::sin(3*a));
         const V tint=hair*(.92f+.4f*std::sin(5*a));
-        mesh.rod(Tip,q,r,.041f*w,.009f*w,tint);
-        mesh.rod(Tip,p,glm::mix(p,q,1.08f),.038f*w,.042f*w,tint);
+        const Frame strand(r-p);
+        const float bend=glm::dot(radial,strand.y)*.103f-.088f;
+        const Ring lock[]={{0,0,0},{.195f,.052f,.055f,bend*.63f},{.484f,.052f,.046f,bend},
+            {.702f,.042f,.044f,bend*.77f},{.913f,.027f,.025f,bend*.24f},{1,0,0}};
+        mesh.loft(Tip,p,r-p,strand.y*w,strand.z*w,lock,6,[&](float t,float,float){return tint*(.87f+.181f*t);});
     }
 }
 
@@ -151,10 +153,10 @@ inline void HorseLeg(Sculpt& mesh,const Pose& j,int i,float w,V coat){
         band(glm::mix(b,c,.17f),hind?.188f:.078f,.077f,middle),
         band(glm::mix(b,c,.39f),hind?.171f:.069f,.064f,middle),
         band(glm::mix(b,c,.75f),hind?.107f:.072f,.067f,middle),
-        band(c,hind?.111f:.095f,.082f,middle),
-        band(glm::mix(c,fetlock,.431f)+V(0,hind?0.f:-.002f,0),hind?.075f:.094f,.079f,foot),
-        band(fetlock+V(0,hind?0.f:-.004f,0),.095f,.088f,foot),
-        band(glm::mix(fetlock,d,.483f),.074f,.073f,foot),
+        band(hind?c:glm::mix(b,c,.875f),hind?.111f:.079f,.076f,middle),
+        band(hind?glm::mix(c,fetlock,.431f):glm::mix(b,c,.967f),hind?.075f:.092f,.081f,hind?foot:middle),
+        band(hind?fetlock:glm::mix(c,d,.124f),.093f,.088f,foot),
+        band(glm::mix(fetlock,d,.517f),.074f,.073f,foot),
         band(d,.087f,.09f,foot),band(d-V(0,.37f*d.y,0),0,0,foot)};
     mesh.loft(upper,a,V(0,-1,0),V(1,0,0),V(0,0,1),limb,mesh.fine?14:7,
         [&](float t,float x,float z){
@@ -186,8 +188,10 @@ inline void BlackBearLeg(Sculpt& mesh,const Pose& j,int i,float w,V coat){
         band(b,hind?.273f:.22f,upper),
         band(glm::mix(b,c,.232f),hind?.258f:.20f,middle),
         band(glm::mix(b,c,.58f),hind?.217f:.181f,middle),
-        band(glm::mix(b,c,.855f),hind?.174f:.15f,middle),
-        band(c,.147f,middle),band(glm::mix(c,d,.55f),.133f,foot),
+        band(glm::mix(b,c,.824f),hind?.169f:.15f,middle),
+        band(glm::mix(b,c,.916f),hind?.145f:.141f,middle),
+        band(glm::mix(c,d,.116f),hind?.124f:.133f,foot),
+        band(glm::mix(c,d,.55f),.129f,foot),
         band(d,.125f,foot),band(d-V(0,d.y*.628f,0),0,foot)};
     mesh.loft(upper,a,V(0,-1,0),V(1,0,0),V(0,0,1),limb,mesh.fine?14:7,
         [&](float t,float x,float){return coat*(.98f-.287f*t/a.y+.075f*x);});
@@ -413,13 +417,13 @@ inline std::vector<Vertex> Build(Species s,bool detailed){
             }
         }
         const bool round=bear || s==Cougar || s==Raccoon;
-        const float ear=s==Horse?.419f:s==BlackBear?.581f:bunny?(s==Hare?1.82f:1.48f):round?.29f:s==Fox?.592f:canine?.467f:cervid?.446f:.34f;
+        const float ear=s==Horse?.419f:s==BlackBear?.526f:bunny?(s==Hare?1.82f:1.48f):round?.29f:s==Fox?.592f:canine?.467f:cervid?.446f:.34f;
         const V root=s==Horse?mark(-.119f,.211f,side*.129f):mark(-.126f,.596f*cheek,side*.61f*cheek);
-        const float splay=cervid || s==Sheep || s==Bison?.89f:bunny?.29f:.39f;
+        const float splay=s==BlackBear?.551f:cervid || s==Sheep || s==Bison?.89f:bunny?.29f:.39f;
         const V axis=glm::normalize(V(s==Horse?.113f:s==BlackBear?-.076f:-.29f,s==Sheep?.057f:1.f,splay*side));
-        const V screen(1,0,side*(bunny?.638f:.38f));
+        const V screen(1,0,side*(bunny?.638f:s==BlackBear?.611f:.38f));
         const V front=glm::normalize(screen-axis*glm::dot(axis,screen)),edge=glm::cross(axis,front);
-        const float width=(s==Horse?.097f:s==BlackBear?.165f:round?.191f:bunny?.222f:s==Fox?.196f:.159f)*h;
+        const float width=(s==Horse?.097f:s==BlackBear?.203f:round?.191f:bunny?.222f:s==Fox?.196f:.159f)*h;
         const Ring pinna[]={{-.28f,0,0},{0,.41f,.89f},{.25f,.47f,1.08f},
             {.49f,.386f,bunny?1.09f:round?.971f:.745f},{.78f,.306f,round?.81f:bunny?.867f:.399f},
             {.933f,.116f,round?.485f:.198f},{1,0,0}};

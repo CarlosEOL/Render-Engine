@@ -23,6 +23,14 @@ uniform vec3 mouth;
 uniform float radius;
 uniform bool diagnostic;
 )" )+WormholePhysics::RayShaderFunctions()+R"(
+bool foreground(vec2 coord,float along){
+    float depth=texture(sceneDepth,coord).r;
+    if(depth>=.9999999)return false;
+    float distance=(exp2(depth*log2(1.0+20000.0*1e12))-1.0)/1e12;
+    // The weak-field patch can envelop the observer. Keep the immediate
+    // local frame (1 km for these mouths) intact even at the crossing.
+    return distance<max(radius*.001,along-radius*2.5);
+}
 void main(){
     vec4 original=texture(scene,uv);color=original;
     vec4 unprojected=inverseVP*vec4(uv*2.0-1.0,1,1);
@@ -31,11 +39,7 @@ void main(){
     vec3 ray=normalize(unprojected.xyz);
     float along=dot(mouth,ray),impact=length(mouth-ray*along)/radius;
     if(along<=0.0 || impact>5.0)return;
-    float foregroundDepth=texture(sceneDepth,uv).r;
-    if(foregroundDepth<.9999999){
-        float distance=(exp2(foregroundDepth*log2(1.0+20000.0*1e12))-1.0)/1e12;
-        if(distance<max(0.0,along-radius*2.5))return;
-    }
+    if(foreground(uv,along))return;
     // Ecliptic +Y is the metric's spin axis (+Z).
     vec3 camera=-mouth/radius,dir=ray;
     camera=camera.xzy;dir=dir.xzy;
@@ -50,7 +54,8 @@ void main(){
     }else{
         vec4 projected=viewProjection*vec4(escaped,0);
         vec2 sampleUV=projected.xy/max(projected.w,.000001)*.5+.5;
-        if(projected.w>0.0 && all(greaterThanEqual(sampleUV,vec2(0))) && all(lessThanEqual(sampleUV,vec2(1))))
+        if(projected.w>0.0 && all(greaterThanEqual(sampleUV,vec2(0))) && all(lessThanEqual(sampleUV,vec2(1)))
+            && !foreground(sampleUV,along))
             result=texture(scene,sampleUV);
         else result=vec4(texture(sky,escaped).rgb,0);
     }

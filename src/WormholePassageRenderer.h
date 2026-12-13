@@ -79,11 +79,13 @@ void main(){
     float width=.04+min(.4,fwidth(fold));
     float caustic=width/(width*width+fold*fold);
     float veils=.02/(.055+abs(haze))+.012/(.04+abs(ribbon));
-    float light=inside*smoothstep(.10,.48,aperture);
+    float light=inside*smoothstep(.015,.22,aperture);
     vec3 tint=mix(vec3(.36,.64,1.0),vec3(1.0,.68,.39),smoothstep(-.85,.85,ribbon));
     // Limit very bright, repeatedly imaged suns only inside the passage.
     sky/=1.0+.16*inside*max(sky.r,max(sky.g,sky.b));
-    vec3 scatter=tint*(.011+.08*veils+.004*caustic*(.35+veils));
+    float innerFold=abs(sin(phase*2.2+.12*haze+.07*ribbon-.35*bend));
+    float filaments=.0012/(.012+innerFold+fwidth(innerFold));
+    vec3 scatter=tint*(.009+.1*veils+(.007*caustic+filaments)*(.35+veils));
     color=vec4(sky+scatter*light,0);
 }
 )";

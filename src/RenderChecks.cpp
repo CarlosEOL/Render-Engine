@@ -4869,7 +4869,9 @@ void main(){
                 capture("wormhole-cockpit-fold");
                 cockpitView=false;fieldOfView=54;
             }
-            coast(duration*.8);
+            // Finish just outside the mouth so the reverse leg can enter
+            // in its first 100 ms, independent of the capture cadence.
+            coast(duration*(1.-pilot.passage.fraction)+.04);
             if(inStarSystem==solar || pilot.passage.Active() || pilot.body!=WormholeTransit::MouthBody ||
                std::abs(pilot.Speed()-200.)>.02 || pilot.fuel!=fuel || glm::dot(pilot.position,pilot.velocity)<=0.){
                 std::cerr<<"Ship failed to emerge intact\n";fail();break;

@@ -183,6 +183,8 @@ The **Explorer**, **Wayfarer**, **Aurelia** and **Nocturne** have a fictional fa
 2. Select a star or solid planet in another system with **F3**. Choose **Go to** or press **G** to set the course. The ship holds position and turns towards the destination.
 3. Press **G** again to engage FTL. **Ctrl+G** starts immediately with a destination selected. **V** switches between cockpit and chase view. **Esc** or **WASD** drops you back into manual control at your current position.
 
+For the wormhole route, select **Saturn** or **Saturn Kerr Wormhole** in **F3**, even from Earth. FTL brings you to rest 20 km from the entrance. Follow the **Saturn wormhole** marker and fly forward with **W**. It shows the distance to the entrance and moves to the edge of the screen when you look away. **Ctrl+M** toggles markers in cockpit and chase views.
+
 When you select a star, the ship approaches the first solid world available. Selecting the Sun takes you to Earth and selecting Gargantua takes you to Miller's Planet. The drive disengages above the destination with zero relative velocity. Use **O** for orbit or **L** for landing. In multiplayer, the host verifies the ship and destination before accepting the transfer.
 
 From either mode, **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the key or apply manual thrust to cancel. Hold **Shift** during an automated manoeuvre to run flight physics at 20×. Flight continues while the world clock is paused.
@@ -497,6 +499,6 @@ The renderer now distinguishes captured, escaped, emitting and unfinished rays. 
 
 ## Connected wormholes and explorable interiors
 
-The Saturn and Gargantua wormholes now connect in both directions. Find either mouth in the object finder, use **Go to selection**, and fly into its throat. The destination view and camera transport share the same orientation; speed and world time carry through. [Connection details](docs/PAIRED_WORMHOLES.md).
+The Saturn and Gargantua wormholes connect in both directions. Fly a ship through either entrance to see both skies bend around you as the ship crosses a fourth spatial dimension. You can look around during the crossing. The ship emerges with its speed relative to the moving mouth preserved. [Connection details](docs/PAIRED_WORMHOLES.md).
 
 All black-hole horizons can be entered. Gargantua reveals an original tesseract continuously as you descend, preserving the camera and allowing free flight or **L** landing on its decks; **Home** returns outside. Living worlds receive three tree forms and instanced sprite grass, and oceans have wind-driven crests, fine ripples and whitecaps. [Controls, appearance and validation](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md).

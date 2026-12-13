@@ -566,6 +566,7 @@ float ambientVisibility(vec3 p,vec3 n){
     }
     return 1.-min(.66,.49*shade);
 }
+)"+R"(
 // The mesh has a solid pressure shell directly behind the glass. Trace
 // the transmitted ray in helmet space instead of blending in that shell.
 vec3 helmetInterior(vec3 v,vec3 n){

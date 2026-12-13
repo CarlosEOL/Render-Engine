@@ -8,6 +8,16 @@ The view through each mouth uses a cached floating-point destination environment
 
 The authored exterior rotation is shared between optical rendering and camera transport; the reverse mouth uses its transpose. Local foreground occlusion is compared against the engine's logarithmic depth encoding. The remote view remains nonemissive, so the mouth does not acquire a star's camera flare.
 
-Fly into either throat to travel to its partner. A swept segment test detects crossings even if the camera moves across the entire mouth in one frame, including motion of the source mouth. View direction and up are transformed by the shared exterior rotation; flight speed, field of view and world time carry across. Arrival is outside the other throat, with a brief cooldown to prevent immediate return. A bounded remainder prevents a single warp-speed frame from skipping far past the destination. Passing beside a mouth does not trigger transport.
+## Flying the route
+
+In an FTL-capable ship, select **Saturn** or **Saturn Kerr Wormhole** with **F3**. Set the course with **G**, then press **G** again to engage. You can also use **Ctrl+G** to engage immediately. The drive stops 20 km short of the moving entrance. The marker gives the remaining distance to the surface of the throat. Use **Ctrl+M** to toggle it and **V** to switch between the cockpit and chase camera. Fly through the entrance under normal power.
+
+Inside, you can turn and look back at Saturn or look ahead into the Gargantua system. The ship coasts through automatically. Thrust resumes at the exit. To return, turn around and fly back through the same opening. Any ship that reaches an entrance can cross, including a drifting ship without a pilot.
+
+## Transit model
+
+The engine tests the entire movement segment against the moving mouth, so a fast approach cannot skip the entrance. A grazing miss stays outside. Free cameras and detached suits cross directly. A spacecraft follows a finite path in four spatial coordinates. For a mouth radius R and lateral offset b, the path bends through a half circle of radius √(R² − b²) in the plane of travel and the extra coordinate. The lateral offset stays fixed. The fourth coordinate rises from zero, peaks halfway through, then falls to zero at the other mouth.
+
+The simulated geometry accelerates the ship through the first half of the arc and decelerates it through the second. A typical head-on crossing takes about six seconds of flight time. The destination frame rotates the ship, its view and its velocity together. The effect uses the two sky captures and an approximate light path through the bend. This is a fictional extension to the exterior optical model. It does not solve the gravitational field of the ship.
 
 The object finder exposes **Saturn Kerr Wormhole** under Saturn and **Gargantua Wormhole** under Gargantua. Select a mouth and use **Go to selection** to approach it, then fly forward. These scene connections are fictional and separate from black-hole horizon entry.
