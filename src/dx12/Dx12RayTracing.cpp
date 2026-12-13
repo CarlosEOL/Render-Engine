@@ -59,8 +59,9 @@ struct GpuMaterial {
     unsigned kind;
     float diffusionMetres;
     float roughness, metallic;
+    unsigned capturesFinish;
 };
-static_assert(sizeof(GpuMaterial) == 40);
+static_assert(sizeof(GpuMaterial) == 44);
 
 struct GpuView {
     glm::mat4 projection, inverseProjection;
@@ -205,7 +206,7 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
         std::memcpy(transform + i * 12, matrix.data(), sizeof(matrix));
         const auto kind = static_cast<unsigned>(g.material.kind);
         material[i] = {g.material.color,g.material.reflectivity,g.firstVertex,scale,kind,
-            g.material.diffusionMetres,g.material.roughness,g.material.metallic};
+            g.material.diffusionMetres,g.material.roughness,g.material.metallic,g.material.capturesFinish};
         ++tracedKinds[kind];
         auto& geo = triangles[i];
         geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
@@ -317,10 +318,12 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
     const float scale = view.logarithmic ? static_cast<float>(Astronomy::metresPerAu) : 1.f;
     const glm::vec3 submergedSun=submerged
         ?-glm::refract(-view.light,glm::vec3(view.sky),1.0f/1.333f):glm::vec3(0);
+    const bool shipLights=std::any_of(lights.begin(),lights.begin()+lightCount,
+        [](const RayAreaLight& source){return source.positionRadius.w<0;});
     const GpuView config{view.viewProjection, glm::inverse(view.viewProjection), glm::vec4(view.eye, scale),
         glm::vec4(view.light, submerged?std::min(view.range,60.f):view.range), glm::vec4(submergedSun,view.waterDepth), viewport,
         glm::uvec4((view.logarithmic ? 1u : 0u) | (sky ? 2u : 0u) |
-            (sky && view.marineWater ? 4u : 0u), submerged, reflections, view.refraction),view.sky,
+            (sky && view.marineWater ? 4u : 0u) | (shipLights ? 8u : 0u), submerged, reflections, view.refraction),view.sky,
         glm::uvec4(lightCount,weatherLight.radianceArea.w>0?1:0,packIce?1:0,visorRangeMetres),lights,weatherLight};
     const auto constants = allocateUpload(sizeof(config));
     std::memcpy(constants.data, &config, sizeof(config));

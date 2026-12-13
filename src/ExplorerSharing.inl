@@ -104,9 +104,20 @@ void WindowManager::PublishShip(){
         session.PublishShip(ShipSnapshot());
 }
 
+static Multiplayer::Pose HullPose(const Multiplayer::ShipState& s){
+    Multiplayer::Pose p;
+    p.mode=Multiplayer::Pose::Ship;p.body=s.body;p.system=s.system;
+    p.fighter=s.fighter;p.variant=s.variant;p.carrier=s.carrier;
+    p.position=s.position/Astronomy::metresPerAu;p.axes=s.axes;
+    p.radial=s.body==WormholeTransit::MouthBody?s.axes[1]:glm::vec3(glm::normalize(s.position));
+    p.hatch=s.hatch;p.rampFoot=s.rampFoot;p.throttle=s.throttle;
+    p.SetShipThrust(s.thrust);
+    return p;
+}
+
 // Pose::walking is one plus the ship slot for attached suits. Resolve the
 // offset with the displayed hull rather than interpolating a second path.
-std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors()const{
+std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors(std::vector<Multiplayer::ShipState> ships)const{
     auto visitors=session.Visitors();
     // Rebuild the passenger from the carrier's latest displayed bones. The
     // passenger's independently delayed packet would otherwise trail behind.
@@ -120,10 +131,26 @@ std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors()const{
            source->system==v.pose.system && !source->ragdoll)
             Astronaut::CarryPose(v.pose,*source,unsigned(session.CarryStyle(v.id)));
     }
-    auto ships=WorldShips();
     if(pilot.Active() && fighterHull && !session.Active() && fighterView.practice.body>=0)
         ships.push_back(fighterView.practice);
     const auto active=ShipOwner();
+    // The entry anchor is only a reference frame. It must never leave a
+    // stationary hull or passenger in the path of the next approaching ship.
+    if(pilot.passage.Active()){
+        ships.clear();
+        std::erase_if(visitors,[&](const auto& v){return v.pose.walking!=active+1;});
+    }else{
+        std::array<bool,Multiplayer::MaxShips> crossing{};
+        const auto hidden=std::erase_if(ships,[&](const auto& s){
+            if(!s.InPassage())return false;
+            if(s.owner<crossing.size())crossing[s.owner]=true;
+            return true;
+        });
+        if(hidden)std::erase_if(visitors,[&](const auto& v){
+            const unsigned slot=v.pose.walking-1;
+            return slot<crossing.size() && crossing[slot];
+        });
+    }
     for(auto& visitor:visitors){
         auto& p=visitor.pose;
         if(p.mode!=Multiplayer::Pose::Suit || !p.walking)continue;
@@ -140,17 +167,59 @@ std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors()const{
     }
     for(const auto& s:ships){
         if((pilot.Active() && s.owner==active) || s.health<=0)continue;
-        Multiplayer::Pose p;
-        p.mode=Multiplayer::Pose::Ship;p.body=s.body;p.system=s.system;
-        p.fighter=s.fighter;p.variant=s.variant;
-        p.carrier=s.carrier;
-        p.position=s.position/Astronomy::metresPerAu;p.axes=s.axes;
-        p.radial=s.body==WormholeTransit::MouthBody?s.axes[1]:glm::vec3(glm::normalize(s.position));
-        p.hatch=s.hatch;p.rampFoot=s.rampFoot;p.throttle=s.throttle;
-        p.SetShipThrust(s.thrust);
-        visitors.push_back({s.owner,p,float(s.cargoOpen)});
+        visitors.push_back({s.owner,HullPose(s),float(s.cargoOpen)});
     }
     return visitors;
+}
+
+// Transmitted light is local to the observer. No visitors, lights, contacts
+// or HUD markers are sent back through the reverse mouth.
+void WindowManager::ShowTransmittedShips(const std::vector<Multiplayer::ShipState>& ships,glm::dvec3 eye,double focal){
+    const int here=inStarSystem?activeSystemTarget:0;
+    if(pilot.passage.Active() || (here!=-2 && here!=0)){
+        wormholeSightlines.clear();
+        return;
+    }
+    const int other=here==-2?0:-2;
+    const auto observer=(eye-ShipCenter(WormholeTransit::MouthBody,simulationTime))*Astronomy::metresPerAu;
+    std::array<bool,Multiplayer::MaxShips> tracked{};
+    for(const auto& s:ships){
+        if(s.body!=WormholeTransit::MouthBody || s.owner>=tracked.size() || s.health<=0 ||
+           (pilot.Active() && s.owner==ShipOwner()))continue;
+        const bool entering=s.InPassage();
+        if(s.system!=(entering?here:other))continue;
+        const auto generation=session.ShipGeneration(s.owner);
+        auto it=std::find_if(wormholeSightlines.begin(),wormholeSightlines.end(),
+            [&](const auto& link){return link.owner==s.owner;});
+        double progress=1.;
+        glm::dvec3 beyond{};
+        glm::dmat3 turn(1);
+        if(entering){
+            const auto path=WormholePassage::Unpack(s.orbitNormal);
+            if(!path.Active())continue;
+            if(it==wormholeSightlines.end()){
+                wormholeSightlines.emplace_back();
+                it=std::prev(wormholeSightlines.end());
+            }
+            *it={s.owner,generation,here,s.position,path.axis};
+            progress=path.ArcFraction(s.position,glm::length(s.velocity));
+        }else{
+            // Never mirror arbitrary traffic near the opposite mouth. Retain
+            // the optical path only for this deployment's outgoing crossing.
+            if(it==wormholeSightlines.end() || it->source!=here || it->generation!=generation)continue;
+            turn=WormholeTransit::Rotation(other==-2);
+            beyond=turn*s.position-it->Exit();
+        }
+        tracked[s.owner]=true;
+        glm::dvec3 image;
+        if(!it->Project(observer,progress,beyond,image))continue;
+        auto pose=HullPose(s);
+        pose.axes=glm::mat3(turn)*s.axes;
+        pose.radial=pose.axes[1];
+        if(!WormholeSightline::Fit(image,pose.axes,focal,s.carrier!=0))continue;
+        astronaut.AddVisitor(pose,glm::vec3(image),false,s.thrust,0,1.e6f,float(s.cargoOpen));
+    }
+    std::erase_if(wormholeSightlines,[&](const auto& link){return !tracked[link.owner];});
 }
 
 void WindowManager::SetRamp(bool open){

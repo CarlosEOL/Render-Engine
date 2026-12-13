@@ -1447,7 +1447,7 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   }
   if(rayOnly && streamSemantic<0)return;
   const bool waterNormals = !rayOnly && streamSemantic>=0 &&
-                            (rayMaterial.capturesWaterNormal || rayMaterial.kind==RayKind::Helmet) &&
+                            (rayMaterial.capturesWaterNormal || rayMaterial.capturesFinish || rayMaterial.kind==RayKind::Helmet) &&
                             program.writesWaterNormal && Color().layers == 1 && Target().level == 0;
   if(rayOnly)gpu.commands->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
   else BindTargets(waterNormals);

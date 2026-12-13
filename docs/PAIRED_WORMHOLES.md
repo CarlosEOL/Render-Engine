@@ -14,6 +14,12 @@ In an FTL-capable ship, select **Saturn** or **Saturn Kerr Wormhole** with **F3*
 
 Inside, you can turn and look back at Saturn or look ahead into the Gargantua system. The ship coasts through automatically. Thrust resumes at the exit. To return, turn around and fly back through the same opening. Any ship that reaches an entrance can cross, including a drifting ship without a pilot.
 
+## Watching another ship
+
+Watch from the entrance to see the ship shrink into the opening. After it emerges, its image follows its actual flight on the far side. The view is directional. Looking back from the exit shows the sky beyond the entrance without a duplicate ship or crew. Nearby observers at the destination see the physical ship once it emerges.
+
+The entrance view uses a compressed optical distance to keep a small hull visible against a 1,000 km throat. The image has no collision volume or separate tracking marker.
+
 ## Transit model
 
 The engine tests the entire movement segment against the moving mouth, so a fast approach cannot skip the entrance. A grazing miss stays outside. Free cameras and detached suits cross directly. A spacecraft follows a finite path in four spatial coordinates. For a mouth radius R and lateral offset b, the path bends through a half circle of radius √(R² − b²) in the plane of travel and the extra coordinate. The lateral offset stays fixed. The fourth coordinate rises from zero, peaks halfway through, then falls to zero at the other mouth.

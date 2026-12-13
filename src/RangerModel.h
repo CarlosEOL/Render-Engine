@@ -18,6 +18,11 @@ inline Geometry Build(bool detailed){
         titanium{{.46f,.52f,.55f},.32f,.94f,1},alloy{{.21f,.24f,.27f},.45f,.78f,1},
         ochre{{.85f,.225f,.042f},.49f},glass{{.027f,.10f,.155f},.095f,.92f,0,true},
         foil{{.83f,.51f,.17f},.35f,.88f,1};
+    // Negative visibility selects self-lit lenses in the solid pass. Keep
+    // the dark canopy in the dedicated glass batch, even beside a cabin lamp.
+    const Finish port{{1.f,.022f,.01f},.24f,-3.2f},starboard{{.012f,1.f,.19f},.24f,-3.2f},
+        cabin{{1.f,.59f,.26f},.28f,-1.05f},work{{.65f,.86f,1.f},.19f,-3.6f},
+        guidance{{.12f,.74f,1.f},.29f,-1.75f};
     const auto tri=[&](V a,V b,V c,const Finish& f){
         auto& batch=f.glazing?mesh.glass:mesh.hull;
         for(V p:{a,b,c})batch.push_back({p,f.tint,{f.roughness,f.ao,f.metal}});
@@ -77,6 +82,15 @@ inline Geometry Build(bool detailed){
                 if(windscreen || sideWindow){
                     const V recess=windscreen?V(0,-.022f,-.02f):V(-side*.026f,0,0);
                     panel(p,q,r,s,recess,seal,glass,windscreen?.047f:.076f);
+                    if(sideWindow && i==2 && detailed){
+                        // A pair of short overhead strips stops at the rear
+                        // cabin window to keep the pilot's sightline clear.
+                        const auto lamp=[&](float u,float v){
+                            return glm::mix(glm::mix(p,q,u),glm::mix(s,r,u),v)+recess*.48f;
+                        };
+                        for(float v:{.14f,.53f})
+                            quad(lamp(.126f,v),lamp(.18f,v),lamp(.18f,v+.33f),lamp(.126f,v+.33f),cabin);
+                    }
                 }else if(!detailed || k==3 || i==6){
                     quad(p,q,r,s,k>=3 || i==6?heat:enamel);
                 }else{
@@ -91,7 +105,20 @@ inline Geometry Build(bool detailed){
                 const V centre(0,(end[0].y+end[6].y)*.5f,end[0].z);
                 for(int j=0;j<6;++j)tri(centre,end[j],end[j+1],i==0?alloy:heat);
             }
-            if(!detailed)continue;
+            // The tip lens wraps around the chine at the widest section.
+            // +Z is forward and the pilot's right points along -X.
+            if(i==0 || i==1){
+                const auto& nav=side>0?port:starboard;
+                const auto lens=[&](float v,int edge){
+                    const V tip=glm::mix(a[3],b[3],v);
+                    if(edge==0)return glm::mix(tip,glm::mix(a[2],b[2],v),.053f)+V(0,.032f,0);
+                    if(edge==1)return tip+V(side*.025f,.021f,0);
+                    return glm::mix(tip,glm::mix(a[4],b[4],v),.49f)+V(side*.022f,0,0);
+                };
+                const float start=i==0?.86f:0.f,end=i==0?1.f:.43f;
+                for(int edge=0;edge<2;++edge)
+                    quad(lens(start,edge),lens(end,edge),lens(end,edge+1),lens(start,edge+1),nav);
+            }
             // Recessed louvres and the rescue stripe follow the swept wing.
             const auto wing=[&](float u,float v,float rise){
                 return glm::mix(glm::mix(a[2],a[3],u),glm::mix(b[2],b[3],u),v)+V(0,rise,0);
@@ -99,6 +126,16 @@ inline Geometry Build(bool detailed){
             const auto stripe=[&](float u,float v,float w,float h,float rise,const Finish& f){
                 quad(wing(u,v,rise),wing(w,v,rise),wing(w,h,rise),wing(u,h,rise),f);
             };
+            if(i==5){
+                // A slanted white lens faces forward over a dark recess.
+                const auto a0=wing(.54f,.69f,.056f),a1=wing(.94f,.69f,.056f);
+                const auto b0=wing(.54f,.81f,.145f),b1=wing(.94f,.81f,.145f);
+                const auto c0=wing(.54f,.85f,.056f),c1=wing(.94f,.85f,.056f);
+                quad(a0,a1,b1,b0,heat);
+                tri(a0,b0,c0,alloy);tri(a1,c1,b1,alloy);
+                panel(b0,b1,c1,c0,V(0,.004f,.006f),seal,work,.12f);
+            }
+            if(!detailed)continue;
             if(i<6){
                 stripe(.78f,0,.94f,1,.037f,heat);
                 stripe(.81f,0,.897f,1,.045f,ochre);
@@ -154,6 +191,9 @@ inline Geometry Build(bool detailed){
     hub(-1.30f,1.415f,-1.30f,1.015f,pearl);
     hub(-1.30f,1.015f,-.71f,.91f,heat);
     hub(-.71f,.91f,-.71f,0,alloy);
+    hub(-.71f,.88f,-.731f,.859f,seal);
+    hub(-.731f,.859f,-.731f,.811f,guidance);
+    hub(-.731f,.811f,-.71f,.795f,seal);
     if(detailed){
         hub(-.72f,.79f,-.76f,.74f,titanium);
         hub(-.76f,.74f,-.76f,0,pearl);

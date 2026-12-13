@@ -16,6 +16,7 @@
 #include "SurfaceCollision.h"
 #include "ExplorerFlight.h"
 #include "WormholePassageRenderer.h"
+#include "WormholeSightline.h"
 #include "ExplorerCabin.h"
 #include "ExplorerDrop.h"
 #include "VehiclePhysics.h"
@@ -214,7 +215,10 @@ private:
     Multiplayer::ShipState ShipSnapshot()const;
     ExplorerFlight ShipMotion(const Multiplayer::ShipState& s)const;
     void RestoreShip(const Multiplayer::ShipState& s);
-    std::vector<Multiplayer::Visitor> WorldVisitors()const;
+    std::vector<Multiplayer::Visitor> WorldVisitors()const{return WorldVisitors(WorldShips());}
+    std::vector<Multiplayer::Visitor> WorldVisitors(std::vector<Multiplayer::ShipState> ships)const;
+    std::vector<WormholeSightline> wormholeSightlines;
+    void ShowTransmittedShips(const std::vector<Multiplayer::ShipState>& ships,glm::dvec3 eye,double focal);
     void SyncShip();
     void AdvanceUnattended(float seconds);
     bool BoardNearby(bool interact);
@@ -370,7 +374,7 @@ private:
     Multiplayer::Pose localPlayer{};
     std::vector<CameraOptics::Flashlight> flashlights;
     unsigned lastVisitor=0;
-    void ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset);
+    void ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset,int height);
     bool ResolveVisitor(Multiplayer::Pose& pose) const;
     void MeetPlayer(unsigned playerNumber=0);
     int priorLens=0;

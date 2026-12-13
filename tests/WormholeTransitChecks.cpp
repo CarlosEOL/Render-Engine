@@ -1,4 +1,5 @@
 #include "WormholeTransit.h"
+#include "WormholeSightline.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -89,6 +90,29 @@ void CheckWormholeTransit(){
     }
     Check(glm::distance(glm::dvec3(path.Point(chord.entry,speed)),chord.entry+2.*chord.half*path.axis)<1.e-6,
           "Exit failed to rejoin the opposite mouth");
+    const WormholeSightline sight{0,1,-2,chord.entry,path.axis};
+    const auto observer=chord.entry-path.axis*20000.;
+    glm::dvec3 image;
+    Check(sight.Project(observer,0.,{},image) &&
+          glm::distance(image,WormholeSightline::Approach(chord.entry-observer))<1.e-6,
+          "Image jumped at the entry");
+    double previousRange=glm::length(image);
+    for(int i=1;i<=100;++i){
+        Check(sight.Project(observer,i/100.,{},image) && glm::length(image)>previousRange,
+              "Ship image disappeared or reversed during an oblique crossing");
+        previousRange=glm::length(image);
+    }
+    const auto after=glm::transpose(turn)*(turn*sight.Exit())-sight.Exit();
+    glm::dvec3 emerged;
+    Check(sight.Project(observer,1.,after,emerged) && glm::distance(image,emerged)<1.e-6 &&
+          sight.Project(observer,1.,after+path.axis*200.,image) && glm::length(image)>previousRange,
+          "Ship image failed to recede smoothly after exit");
+    Check(!sight.Project(-observer,.5,{},image),"Image leaked through the back of the mouth");
+    glm::mat3 apparentAxes(1);
+    image={0,0,-300000};
+    Check(WormholeSightline::Fit(image,apparentAxes,10000.,false) &&
+          std::abs(glm::length(image)/glm::length(apparentAxes[0])-300000.)<.05,
+          "Zooming into a distant image changed its angular size or prematurely culled it");
     for(bool solar:{false,true}){
         // Compare the translating-frame solution with the difference of
         // two independently propagated inertial trajectories at 1x.

@@ -62,12 +62,7 @@ vec3 salonSurface(vec3 pigment,vec3 p,vec3 normal,vec3 eye,float id,float sunlig
         base+=vec3(.17,.127,.091)*pow(1.-abs(clamp(dot(eye,normal),-1.,1.)),3.);
         rough=.48;
     }
-    // Local cove light, skylight and nearest ceiling fitting. The bedside
-    // lamp and the galley task strip replace the pendant in the aft bay.
-    vec3 bulb=vec3(sign(p.x)*2.1,2.33,-.71);
-    if(p.z<-1.97)bulb=p.x<0.?vec3(-3.16,1.87,-3.24):vec3(3.09,1.68,-3.16);
-    vec3 toLight=bulb-p;
-    float pool=max(0.,dot(normal,normalize(toLight+vec3(.00001))))/(.52+.45*dot(toLight,toLight));
+    // Indirect fill only. Fittings and task lamps are shared with the crew.
     float strip=exp(-2.9*length(vec2(abs(p.x)-3.54,p.y-2.24)));
     float wash=exp(-1.65*abs(abs(p.x)-1.31));
     float roof=exp(-.72*abs(p.x))*smoothstep(-2.9,-1.9,p.z)*(1.-smoothstep(1.,1.8,p.z));
@@ -78,9 +73,9 @@ vec3 salonSurface(vec3 pigment,vec3 p,vec3 normal,vec3 eye,float id,float sunlig
     ao=(1.-.59*contact*exp(-6.*abs(p.y)))*(1.-.34*exp(-4.5*min(abs(3.73-abs(p.x)),abs(4.65+p.z))));
     vec3 golden=night?vec3(1.,.53,.27):vec3(1.,.758,.486);
     vec3 sky=night?vec3(.22,.27,.51):vec3(.36,.44,.56);
-    ambient=(night?vec3(.148,.14,.17):vec3(.27,.259,.235))
-             +golden*(.17+.89*pool+.87*strip+.21*wash)
-             +sky*(max(normal.y,0.)*.22+roof*(.25+.88*sunlight));
+    ambient=(night?vec3(.076,.067,.085):vec3(.12,.114,.105))
+             +golden*(.045+.56*strip+.11*wash)
+             +sky*sunlight*(max(normal.y,0.)*.22+roof*.88);
     direct*=.075+.55*roof;
     if(metallic>.5 || rough<.40){
         vec3 reflected=reflect(-eye,normal);

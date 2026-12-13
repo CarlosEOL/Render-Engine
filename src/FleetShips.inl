@@ -30,6 +30,7 @@ std::vector<Multiplayer::ShipState> WindowManager::WorldShips() const {
 
 void WindowManager::ForgetShip(unsigned slot){
     if(!fleetSlots.IsShip(slot))return;
+    std::erase_if(wormholeSightlines,[&](const auto& link){return link.owner==LocalShipId(slot);});
     freight.Remove(LocalShipId(slot));
     session.DismissShip(LocalShipId(slot));
     unattended[slot]={};

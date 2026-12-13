@@ -10,11 +10,13 @@
 #include "MineField.h"
 #include "SurfaceFleet.h"
 #include "SurfaceMaterial.h"
+#include "ShipLighting.h"
 #include "Astronomy.h"
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
+#include "dx12/ShipEmitters.h"
 #endif
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -450,7 +452,8 @@ void main(){
     finish=surface;
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 })";
-    const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+LuxuryMesh::finishes+R"(
+    const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+
+        ShipLighting::lamp+ShipLighting::fleet+LuxuryMesh::finishes+R"(
 in vec3 relativeMetres,N,tint,restPosition;
 flat in float finish;
 uniform vec3 light,radial;
@@ -676,6 +679,7 @@ void main(){
         // term's place, so no light should scatter off an opaque substrate.
         c=fresnel*(vec3(.024,.029,.04)+sun*environment)*ao;
         c+=direct*pbrSpecular(roughness,reflectance,n,v,light);
+        c+=ao*fleetLighting(relativeMetres,n,v,reflectance,vec3(roughness,1.,.04));
         if(shipModel)c+=(1.-fresnel)*tint*(.16+.68*sun)*ao;
         if(!shipModel){
             // Negative alpha distinguishes the visor from the water normals
@@ -713,16 +717,7 @@ void main(){
             base*=.09;roughness=.23;
             if(headlamp)emission=vec3(1.,.967,.905)*(4.+12.*max(0.,dot(v,mat3(bone)[2])));
         }else if(finish>5.5){
-            // Warm coves, overhead diffusers and low-level deck lighting.
-            vec3 p=restPosition;
-            vec3 d=vec3(sign(p.x)*.91,1.52,clamp(p.z,-4.2,2.15))-p;
-            float r2=dot(d,d);
-            float facing=max(0.,dot(localNormal,d)*inversesqrt(.01+r2));
-            float pool=(.26+1.85*facing)/(.85+.63*r2);
-            float cove=exp(-2.6*length(vec2(abs(p.x)-1.42,p.y-1.35)));
-            float foot=exp(-4.*length(vec2(abs(p.x)-1.23,p.y+.94)));
-            ambient=vec3(.28,.32,.39)+vec3(.93,1.,1.1)*pool+
-                    vec3(1.5,.78,.32)*cove+vec3(.23,.71,1.)*foot;
+            ambient=vec3(.104,.121,.148)+sun*vec3(.08,.1,.13);
             direct*=.12;roughness=.53;
         }else if(finish>4.5){
             float radius=length(vec2(abs(restPosition.x)-2.52,restPosition.y-.03));
@@ -739,14 +734,8 @@ void main(){
         }
         if(wayfarer && restPosition.y>8.17 && restPosition.y<11.7 && abs(restPosition.x)<8.05 &&
            restPosition.z>=-18. && restPosition.z<=6.){
-            // Fixed cabin lighting in the hull frame keeps the quarters
-            // usable in eclipse. Pools follow the pendants and bedside lights.
+            // Contact darkening under furniture and against the cabin lining.
             vec3 p=vec3(abs(restPosition.x),restPosition.y-8.2,restPosition.z);
-            vec3 lampPos=p.z<-10.?vec3(4.86,2.8,-16.):p.z<-5.7?
-                vec3(4.55,2.27,-7.18):vec3(4.4,3.12,-.9);
-            vec3 d=lampPos-p;
-            float pool=max(.0,dot(normalize(d+vec3(0,.001,0)),localNormal))/(1.+.15*dot(d,d));
-            float track=exp(-1.3*abs(p.x-1.29));
             float edge=min(8.-p.x,min(p.z+18.,6.-p.z));
             float toe=1.-smoothstep(.0,.36,p.y);
             float baseboard=1.-smoothstep(.0,.65,edge);
@@ -754,7 +743,7 @@ void main(){
             foot=min(max(foot,vec2(0.)),max(abs(p.xz-vec2(4.86,-16.35))-vec2(1.06,1.35),vec2(0.)));
             float contact=1.-smoothstep(.0,.34,length(foot));
             ao*=1.-toe*min(.54,.43*baseboard+.34*contact);
-            ambient=vec3(.33,.35,.38)+vec3(1.,.72,.46)*(.23+.94*pool+.18*track)
+            ambient=vec3(.19,.16,.13)
                   +vec3(.22,.36,.47)*sun*smoothstep(-6.,5.,p.z);
             direct*=.34;
         }
@@ -777,7 +766,12 @@ void main(){
         }
         if(dot(suitBlood+suitWater,vec4(1))>0. && (finish<2.5 || abs(finish-4.)<.5))
             coatSuit(base,roughness,metallic,f0,ambient,n,v,sun);
-        c=emission+ambient*(ao*visibility)*pbrAmbient(base,roughness,metallic,f0,n,v)
+        vec3 spill=fleetLighting(relativeMetres,n,v,base,vec3(roughness,metallic,f0));
+        // DXR shares this target with water (>0) and visor coatings (-1..0).
+        // Preserve the visible finish even when a whole deck is one draw.
+        if(shipModel)rayNormal=vec4(base,dot(emission,emission)>.001?-6.:
+                                      (metallic>.5?-4.:-2.)-roughness);
+        c=emission+(ao*visibility)*(spill+ambient*pbrAmbient(base,roughness,metallic,f0,n,v))
                   +direct*pbrDirect(base,roughness,metallic,f0,n,v,light);
     }
     color=vec4(c,0);
@@ -1047,12 +1041,36 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     const auto visor=glGetUniformLocation(program,"visorLight");
     const auto shipModel=glGetUniformLocation(program,"shipModel");
     const auto vehicleSize=glGetUniformLocation(program,"vehicleSize");
+    const auto fixtureType=glGetUniformLocation(program,"fixtureType");
+    const auto fixtureFrame=glGetUniformLocation(program,"fixtureFrame");
+    const auto fixtureThrust=glGetUniformLocation(program,"fixtureThrust");
+    glUniform1f(glGetUniformLocation(program,"fixtureGain"),captureRays?.65f:1.f);
+    const auto bindLights=[&](const Ship* ship){
+        if(!ship){glUniform1i(fixtureType,0);return;}
+        const int rig=ship->carrier?2:ship->fighter?5:ship->variant==1?3:ship->variant==2?4:1;
+        glUniform1i(fixtureType,rig);
+        glUniformMatrix4fv(fixtureFrame,1,GL_FALSE,glm::value_ptr(ship->transform));
+        glUniform2f(fixtureThrust,ship->throttle*std::max(0.f,ship->thrust.z),
+                    ship->throttle*std::max(0.f,ship->thrust.y));
+    };
+    const auto lightOccupant=[&](const glm::mat4& object){
+        const Ship* nearest=nullptr;
+        float best=1e9f;
+        for(const auto& ship:ships){
+            const auto p=glm::transpose(glm::mat3(ship.transform))*glm::vec3(object[3]-ship.transform[3]);
+            const auto delta=ship.carrier?p-glm::clamp(p,glm::vec3(-20,-2,-59),glm::vec3(20,11,6)):p;
+            float distance2=glm::dot(delta,delta);
+            if(distance2<100.f && distance2<best){nearest=&ship;best=distance2;}
+        }
+        bindLights(nearest);
+    };
     glUniform3f(vehicleSize,0,0,0);
     glUniform1i(shipModel,0);
     glUniform1i(lamp,headlamp);
     glUniform4fv(visor,1,glm::value_ptr(visorLight));
     const auto& local=detail(root,1.94f,150.f);
     if(active){
+        lightOccupant(root);
         const auto blood=glGetUniformLocation(program,"suitBlood");
         const auto water=glGetUniformLocation(program,"suitWater");
         glUniform4fv(blood,1,glm::value_ptr(suitBlood));
@@ -1066,6 +1084,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glUniform4f(water,0,0,0,0);
     }
     for(const auto& guest:visitors){
+        lightOccupant(guest.transform);
         glUniform1i(lamp,guest.headlamp);
         glUniform4fv(visor,1,glm::value_ptr(guest.visorLight));
         glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(guest.transform[1]));
@@ -1074,7 +1093,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     }
 #ifdef RENDER_ENGINE_DX12
     NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,
-        {.45f,.53f,.62f},.17f,true,false,0,.49f,.32f});
+        {.45f,.53f,.62f},.17f,true,false,0,.49f,.32f,true});
 #endif
     glUniform1i(shipModel,1);
     if(parkedCount){
@@ -1090,6 +1109,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
                 const auto& instance=mesh.instances[i];
                 const auto& pose=instance.transform;
                 if(outsideView(mesh.bounds,pose))continue;
+                lightOccupant(pose);
                 const bool nearView=&detail(pose,2.f*std::max(size.x,size.z),165.f)==&closeModel;
                 glUniform2f(condition,instance.wear,instance.damage);
                 glUniform3fv(radial,1,glm::value_ptr(pose[1]));
@@ -1100,6 +1120,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glBindVertexArray(vao);
         glUniform3f(vehicleSize,0,0,0);
     }
+    bindLights(nullptr);
     for(const auto& rock:rocks){
         const auto& range=detail(rock.transform,rock.radius*2,175.f).deposits[rock.material];
         if(outsideView(range.bounds,rock.transform))continue;
@@ -1107,6 +1128,13 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glDrawArrays(GL_TRIANGLES,range.start,range.count);
     }
     for(const auto& ship:ships){
+        bindLights(&ship);
+#ifdef RENDER_ENGINE_DX12
+        const auto origin=glm::vec3(ship.transform[3]);
+        if(captureRays && glm::dot(origin,origin)<800.f*800.f)
+            NativeDX12::ShipEmitters{origin,glm::mat3(ship.transform)}.fleet(ship.carrier,ship.fighter,
+                ship.variant,ship.throttle*ship.thrust.z,ship.throttle*ship.thrust.y);
+#endif
         const auto& lod=detail(ship.transform,ship.carrier?70.f:ship.fighter?16.4f:13.4f,220.f);
         const auto& model=ship.carrier?lod.carrier:ship.fighter?lod.fighter:
             ship.variant && ship.variant<=lod.variants.size()?lod.variants[ship.variant-1]:lod.explorer;

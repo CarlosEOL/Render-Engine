@@ -4832,6 +4832,49 @@ void main(){
         UpdateWormholeTransit(saturnMouth+glm::dvec3(0,0,throat*2),0,.016f);
         if(!inStarSystem){std::cerr<<"Wormhole arrival cooldown did not prevent bounce\n";fail();}
         wormholeCooldown=0;
+        // A stationary observer should watch the same hull recede before,
+        // during and after the switch. Unrelated traffic on the far side
+        // must not leak through the reverse view.
+        {
+            const float savedField=fieldOfView;
+            fieldOfView=7.f;
+            const double rim=WormholePhysics::ThroatRadiusKm*1000.;
+            starSystem.camera=saturnMouth+glm::dvec3(0,0,rim+260.)/Astronomy::metresPerAu;
+            cameraFront={0,0,-1};cameraUp={0,1,0};sceneCacheValid=false;
+            const auto empty=capture("observer-empty");
+            auto& hull=unattended.back();
+            const auto saved=hull;
+            hull={};hull.body=WormholeTransit::MouthBody;hull.system=-2;
+            hull.position={0,0,rim+20.};hull.velocity={0,0,-200.};
+            hull.axes=glm::mat3(-1,0,0,0,1,0,0,0,-1);
+            const auto visible=[&](const char* name){
+                sceneCacheValid=false;
+                const auto pixels=capture(name);
+                size_t changed=0;
+                for(size_t i=0;i<pixels.size();++i)changed+=std::abs(int(pixels[i])-int(empty[i]))>8;
+                if(changed<60 || !astronaut.HasModels()){std::cerr<<name<<" lost the hull\n";fail();}
+                return changed;
+            };
+            const auto beforeEntry=visible("observer-approach");
+            const unsigned slot=unsigned(unattended.size()-1);
+            AdvanceOneShip(hull,slot,.12f,{});
+            if(!hull.InPassage())fail();
+            const auto path=WormholePassage::Unpack(hull.orbitNormal);
+            const double duration=path.Duration(hull.position,glm::length(hull.velocity));
+            AdvanceOneShip(hull,slot,float(.5*duration),{});
+            const auto midway=visible("observer-halfway");
+            AdvanceOneShip(hull,slot,float(.5*duration),{});
+            if(hull.InPassage() || hull.system!=0)fail();
+            const auto emerged=visible("observer-emerged");
+            AdvanceOneShip(hull,slot,2.f,{});
+            const auto leaving=visible("observer-receding");
+            std::cout<<"Observer hull coverage: "<<beforeEntry<<", "<<midway<<", "<<emerged<<", "<<leaving<<"\n";
+            if(!(beforeEntry>midway && midway>emerged && emerged>leaving))fail();
+            wormholeSightlines.clear();
+            sceneCacheValid=false;
+            if(capture("observer-unrelated-traffic")!=empty || astronaut.HasModels())fail();
+            hull=saved;fieldOfView=savedField;
+        }
         // Exercise the actual piloted handoff. The free camera above uses
         // the direct path and cannot catch a skipped interior or lost hull.
         const bool oldCockpit=cockpitView;
@@ -4858,6 +4901,20 @@ void main(){
             if(inStarSystem!=solar || !pilot.passage.Active()){std::cerr<<"Premature ship exit\n";fail();break;}
             const auto duration=pilot.passage.Duration(pilot.position,pilot.Speed());
             coast(duration*.24);
+            const auto insideHull=ShipSnapshot();
+            const auto otherSlot=(activeShipSlot+1)%unattended.size();
+            auto& otherHull=unattended[otherSlot];
+            const auto savedHull=otherHull;
+            const auto otherVisible=[&](){
+                const auto visitors=WorldVisitors();
+                return std::any_of(visitors.begin(),visitors.end(),[&](const auto& v){
+                    return v.pose.mode==Multiplayer::Pose::Ship && v.id==LocalShipId(unsigned(otherSlot));
+                });
+            };
+            otherHull=insideHull;
+            otherHull.orbitNormal={};
+            if(otherVisible()){std::cerr<<"Exterior hull visible inside passage\n";fail();}
+            otherHull=savedHull;
             if(solar){
                 const auto early=capture("wormhole-ship-entry");
                 coast(duration*.24);
@@ -4876,6 +4933,11 @@ void main(){
                std::abs(pilot.Speed()-200.)>.02 || pilot.fuel!=fuel || glm::dot(pilot.position,pilot.velocity)<=0.){
                 std::cerr<<"Ship failed to emerge intact\n";fail();break;
             }
+            otherHull=insideHull;
+            if(otherVisible()){std::cerr<<"Transit anchor left a solid hull outside\n";fail();}
+            otherHull=ShipSnapshot();
+            if(!otherVisible()){std::cerr<<"Emerging ship remained hidden\n";fail();}
+            otherHull=savedHull;
             capture(solar?"wormhole-ship-gargantua":"wormhole-ship-saturn");
         }
         if(glm::distance(heading[2],initialHeading[2])>1.e-5)fail();

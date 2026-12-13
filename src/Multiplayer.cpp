@@ -336,13 +336,8 @@ bool FtlDestination(int system,int body){
     if(body>=40 || !((system>=4 && system<=8) || Universe::IsStar(system)))return false;
     return generatedBodyCheck && generatedBodyCheck(system,body);
 }
-// Mouth-local ships have no orbit assist. During a passage that field
-// encodes the inward unit tangent scaled by .5 + .5 * progress.
-bool InPassage(const ShipState& s){
-    return s.body==127 && s.orbitNormal!=glm::dvec3(0);
-}
 bool ValidPassage(const ShipState& s){
-    if(!InPassage(s))return true;
+    if(!s.InPassage())return true;
     const auto path=WormholePassage::Unpack(s.orbitNormal);
     return path.Active() && path.Radius(s.position)>0. &&
         std::abs(glm::length(s.position)-WormholePhysics::ThroatRadiusKm*1000.)<1.;
@@ -540,7 +535,7 @@ struct ShipRecord {
         if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;}
         previous=current.generation==next.generation && current.authority==next.authority &&
             current.ship.body==next.ship.body && current.ship.system==next.ship.system &&
-            InPassage(current.ship)==InPassage(next.ship)?
+            current.ship.InPassage()==next.ship.InPassage()?
             current.ship:next.ship;
         current=next;
         seq=sequence;
@@ -557,7 +552,7 @@ struct ShipRecord {
         auto ship=current.ship;
         if(ship.pilot==self || (ShipPlayer(ship.owner)==self && ship.pilot==MaxPlayers))return ship;
         const double t=std::clamp((now-received)/PoseInterval,0.,1.);
-        if(InPassage(ship)){
+        if(ship.InPassage()){
             // Preserve the exact intersection and axis. Interpolate only
             // the traversal clock while both samples are in the throat.
             auto path=WormholePassage::Unpack(ship.orbitNormal);
@@ -852,7 +847,7 @@ struct Session::State {
             if(frame.generation!=update.generation || frame.authority!=update.authority ||
                seq<=entry.seq || slot!=(ship.pilot==MaxPlayers?player:ship.pilot))return;
             const bool enteringPassage=update.ftlOrigin==-1 && ship.body!=127 &&
-                ship.system==update.ship.system && InPassage(update.ship);
+                ship.system==update.ship.system && update.ship.InPassage();
             const bool transit=update.ftlOrigin==-1 && update.ship.body==127 &&
                 ((ship.system==-2 && update.ship.system==0) || (ship.system==0 && update.ship.system==-2));
             if(!enteringPassage && !transit && (update.ship.body!=ship.body || update.ship.system!=ship.system)){
@@ -1766,7 +1761,7 @@ int Session::Check(){
         hull.orbitNormal={};
         arena->ApplyShip(1,{hull,1,1},5,5.);
         const auto arrival=record.Sample(2,5.);
-        if(arrival.system!=hull.system || arrival.position!=hull.position || InPassage(arrival))return 163;
+        if(arrival.system!=hull.system || arrival.position!=hull.position || arrival.InPassage())return 163;
     }
     {
         auto pose=burn;

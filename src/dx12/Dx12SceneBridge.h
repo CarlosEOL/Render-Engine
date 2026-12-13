@@ -30,6 +30,7 @@ struct RayMaterial {
     float diffusionMetres = 0; // Effective transport length for opaque terrain.
     // Representative finish for secondary hits outside the raster frame.
     float roughness = .7f, metallic = 0;
+    bool capturesFinish = false; // Albedo and finish in the second raster target.
 };
 struct RayView {
     glm::mat4 viewProjection{1.f};
@@ -44,7 +45,7 @@ struct RayView {
 };
 // Positions, source area, and falloff are in camera-relative metres.
 struct RayAreaLight {
-    glm::vec4 positionRadius;
+    glm::vec4 positionRadius; // Negative radius marks ship fixtures for secondary transport.
     glm::vec4 normalRange;
     glm::vec4 radianceArea;
 };

@@ -4685,6 +4685,7 @@ void WindowManager::RefreshServerMenu(){
 }
 
 void WindowManager::SessionChanged(){
+    wormholeSightlines.clear();
     ResetRescue();
     if(pilot.Active() && riding!=Multiplayer::MaxShips)LeaveHull(true);
     if(driving)ExitVehicle();
@@ -4722,7 +4723,7 @@ bool WindowManager::ResolveVisitor(Multiplayer::Pose& p)const{
     return true;
 }
 
-void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset){
+void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset,int height){
     shipContacts.clear();
     const bool chase=InChaseView();
     const bool hadVisitors=astronaut.HasModels() && !astronaut.active;
@@ -4874,7 +4875,10 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             ShowStatusToast("Hold F   Carry "+session.PlayerName(nearby));
         rescue.hinted=nearby;
     }
-    for(auto visitor:WorldVisitors()){
+    auto ships=WorldShips();
+    const double focal=.5*height/std::tan(.5*glm::radians(double(fieldOfView)));
+    ShowTransmittedShips(ships,eye,focal);
+    for(auto visitor:WorldVisitors(std::move(ships))){
         if(!ResolveVisitor(visitor.pose))continue;
         const auto delta=(visitor.pose.position-eye)*Astronomy::metresPerAu;
         const auto distance=glm::length(delta);
@@ -4889,7 +4893,16 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
                 shipContacts.push_back({visitor.id,practice?"Practice Explorer":SpawnCatalog::ShipName(model),
                                         delta,ship.carrier?18.f:5.f});
             }
-            if(distance<10000)addShip(visitor.pose,glm::vec3(delta),false,visitor.pose.ShipThrust(),visitor.cargoRamp);
+            auto apparent=delta;
+            if(visitor.pose.body==WormholeTransit::MouthBody){
+                const auto local=(visitor.pose.position-ShipCenter(visitor.pose.body,simulationTime))*Astronomy::metresPerAu;
+                const auto eyeLocal=local-delta;
+                constexpr double rim=WormholePhysics::ThroatRadiusKm*1000.;
+                if(WormholeTransit::Intersect(eyeLocal,local,rim).half)continue;
+                if(glm::length(eyeLocal)<rim+80000.)apparent=WormholeSightline::Approach(delta);
+                if(!WormholeSightline::Fit(apparent,visitor.pose.axes,focal,visitor.pose.carrier!=0))continue;
+            }else if(distance>=10000.)continue;
+            addShip(visitor.pose,glm::vec3(apparent),false,visitor.pose.ShipThrust(),visitor.cargoRamp);
         }else if(distance>.35 && distance<250 && glm::dot(delta,glm::dvec3(cameraFront))> -2)
             astronaut.AddVisitor(visitor.pose,glm::vec3(delta));
     }
@@ -5342,7 +5355,7 @@ void WindowManager::RenderFrame(float dT) {
         eye+=glm::dvec3(offset)/Astronomy::metresPerAu;
         cameraFront=-glm::normalize(offset);
     }
-    ShareView(eye,showCrew,seatOffset);
+    ShareView(eye,showCrew,seatOffset,framebufferHeight);
     if(astronaut.HasModels())
         astronaut.LightVisors(glm::mat3(glm::lookAt(glm::vec3(0),cameraFront,cameraUp)),flashlights);
     glm::mat4 model = glm::mat4(1.0f);
@@ -5527,10 +5540,11 @@ void WindowManager::RenderFrame(float dT) {
         const auto rotation=glm::mat3(WormholeTransit::Rotation(inStarSystem));
         const auto axis=glm::vec3(pilot.passage.axis);
         const float progress=float(pilot.passage.ArcFraction(pilot.position,pilot.Speed()));
+        const float arcRadius=float(pilot.passage.Radius(pilot.position)/(WormholePhysics::ThroatRadiusKm*1000.));
         const auto relativeView=glm::lookAt(glm::vec3(0),cameraFront,cameraUp);
         const auto skyVP=glm::perspective(glm::radians(fieldOfView),aspectRatio,.001f,20000.f)*relativeView;
         passageRenderer.Render(skyVP,axis,rotation,inStarSystem?solarPortalSky:gargantuaPortalSky,
-            inStarSystem?gargantuaPortalSky:solarPortalSky,progress);
+            inStarSystem?gargantuaPortalSky:solarPortalSky,progress,arcRadius);
         // The crew share a local inertial frame. Warp only the light that
         // reaches it, never the hull, cockpit instruments or occupants.
         const auto shipVP=glm::perspective(glm::radians(fieldOfView),aspectRatio,

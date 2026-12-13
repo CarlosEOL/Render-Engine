@@ -23,7 +23,7 @@ out vec4 color;
 uniform mat4 inverseVP;
 uniform mat3 destinationRotation;
 uniform vec3 axis;
-uniform float progress;
+uniform float progress,arcRadius;
 uniform samplerCube sourceSky,destinationSky;
 
 // A narrow optical neck in a half-turn of the embedding. Approximate the
@@ -54,7 +54,10 @@ void main(){
     float aperture=length(transverse);
     vec3 spoke=transverse/max(1e-6,aperture);
     float bend=progress*pi;
-    float inside=smoothstep(0.0,.2,min(progress,1.0-progress));
+    // w / throat radius. A grazing chord never goes as deep into the
+    // fold as a central one, even at the midpoint of the crossing.
+    float depth=arcRadius*sin(bend);
+    float inside=smoothstep(0.0,.59,depth);
     float across=smoothstep(-.065,.065,mu);
     // A finite aperture bounds winding for grazing rays. Rays directly
     // along the flight axis always see the corresponding sky straight on.
@@ -62,7 +65,7 @@ void main(){
     float angle=atan(aperture,abs(mu));
     float nearAngle=angle+inside*winding(bend)*slope;
     float farAngle=angle+inside*winding(pi-bend)*slope;
-    float twist=.45*sin(bend)*aperture;
+    float twist=.45*depth*aperture;
     spoke=spoke*cos(twist)+cross(axis,spoke)*sin(twist);
     vec3 nearRay=-axis*cos(nearAngle)+spoke*sin(nearAngle);
     vec3 farRay=axis*cos(farAngle)+spoke*sin(farAngle);
@@ -98,7 +101,7 @@ void main(){
     }
 
     void Render(const glm::mat4& vp,const glm::vec3& forward,const glm::mat3& turn,
-                unsigned sourceCube,unsigned destinationCube,float progress) const {
+                unsigned sourceCube,unsigned destinationCube,float progress,float arcRadius) const {
         if(!program || (!sourceCube && !destinationCube))return;
         GLint active,previousProgram,previousVao,cubes[2];
         glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
@@ -118,6 +121,7 @@ void main(){
         glUniformMatrix3fv(glGetUniformLocation(program,"destinationRotation"),1,GL_FALSE,glm::value_ptr(turn));
         glUniform3fv(glGetUniformLocation(program,"axis"),1,glm::value_ptr(forward));
         glUniform1f(glGetUniformLocation(program,"progress"),glm::clamp(progress,0.f,1.f));
+        glUniform1f(glGetUniformLocation(program,"arcRadius"),glm::clamp(arcRadius,0.f,1.f));
         const bool blending=glIsEnabled(GL_BLEND),depth=glIsEnabled(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_DEPTH_TEST);

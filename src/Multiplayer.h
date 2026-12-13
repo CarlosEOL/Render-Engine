@@ -88,6 +88,8 @@ struct ShipState {
     unsigned fighter=0,carrier=0,cargoOpen=0,variant=0;
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
     bool HasFtl() const {return !fighter && variant<=2;}
+    // In the moving mouth frame the orbit vector stores passage direction and time.
+    bool InPassage() const {return body==127 && orbitNormal!=glm::dvec3(0);}
 };
 struct Pulse {
     unsigned owner=MaxShips,target=MaxShips;

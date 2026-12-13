@@ -8,6 +8,14 @@ The three columns show side, overhead and three-quarter studio renders of the pr
 ![Turtle and reef fish](models/Marine.png)
 ![Shark and dolphin](models/Ocean.png)
 
+## Ground wildlife
+
+Browse the twenty species in [plate 1](models/Mammals1.png), [plate 2](models/Mammals2.png), [plate 3](models/Mammals3.png) and [plate 4](models/Mammals4.png). See the [growth stages](models/MammalGrowth.png), [gaits](models/MammalGaits.gif) and [horse walk](models/HorseWalk.gif).
+
+Look for family groups on dry terrain outside cities. Young animals grow with the simulation clock. In freecam, use **.** to speed up time and **,** to slow it down. Wildlife state is local to the client.
+
+In astronaut mode, use **left click** for a light hit, **Shift + left click** for a heavy hit and **E** to carry or release a fallen animal. **Performance → Wildlife gore** offers Off, Reduced (default) and Full. Full enables stylized blood, limb separation on severe impacts, and suit stains and wetness. A soaked suit dries over three real minutes. Blood fades over up to four minutes and washes off faster in rain or water.
+
 ## Astronaut
 
 ![Astronaut from the side, overhead and in studio lighting with a life-support pack, helmet and seated pose](models/Eva.png)
@@ -96,6 +104,16 @@ The Explorer has two main engines, four lift jets, two braking jets and eight ma
 ![Explorer hatch closed, half open and fully open, plus the four lift jets](models/ExplorerSystems.png)
 
 Two leaves on each side of the hatch slide into separate tracks behind the fixed keypad housings. Run `--explorer-check <directory>` for the studio views, hatch travel, animated exhaust, braking and cutoff. The simulation checks cover the full door sweep and probe the centre and rim of each nozzle at both detail levels.
+
+## Onboard lighting
+
+![Explorer, Wayfarer, Aurelia and Nocturne with hardware ray tracing and no direct sunlight](models/CabinDXR.png)
+
+These DX12 views were rendered on an RTX 4080 Laptop GPU in a standalone scene with a studio sky. They include both the local fixture lighting and ray-traced transport.
+
+The [Ranger and Endurance study](models/MissionLights.png) shows approach lights and both cockpits. The [fleet study](models/CabinLights.png) shows Explorer's passenger seats, Wayfarer's two decks and both Solenne suites. The interior views use the actual OpenGL meshes and shaders with direct sunlight disabled and a studio sky.
+
+The lamps move with the ship. Their light falls off with distance and responds to the receiving material. With DX12 hardware ray tracing enabled, the scene shares twelve area lights between ships and other local sources. A diffuse ray can hit a surface outside the camera view. The renderer checks the path from that hit to the strongest candidate ship light and adds the reflected light if the path is clear. The renderer samples long fixtures at representative points and approximates the material at secondary hits.
 
 ## Rendering
 

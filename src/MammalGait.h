@@ -42,7 +42,7 @@ inline Cycle Rhythm(Species species,float speed){
         constexpr Beats canter{.24f,.48f,0,.24f};
         beat=blend(blend(walk,diagonal,trot),blend(canter,sprint,split),gallop);
         duty=.65f-.21f*trot-.125f*gallop-.082f*split;
-        travel=.74f+.12f*trot+.09f*gallop+.07f*split;
+        travel=.64f+.12f*trot+.12f*gallop+.07f*split;
     }else if(bear){
         // The same-side forepaw follows the hind paw in a rolling amble.
         const float lag=.18f-.095f*trot;
@@ -86,7 +86,9 @@ inline void LegIK(Pose& p,const Pose& rest,int i,float lift,float soleWeight,flo
     // Keep the bear's heel and toes together on the ground during stance.
     // The reach limit releases the heel naturally at the end of a stride.
     const float flat=std::atan2(lower.x,lower.y)-std::atan2(axis.x,axis.y)-slope;
-    const float flex=glm::clamp(glm::mix(angle+(i<2?.37f:-.39f)*lift,flat,soleWeight),-limit,limit);
+    const bool hindHorse=horse && i>=2;
+    const float swing=angle+(i<2?.37f:hindHorse?-.24f:-.39f)*lift;
+    const float flex=glm::clamp(glm::mix(swing,flat,soleWeight*(hindHorse?.52f:1.f)),-limit,limit);
     p[j+2]=foot+c*(axis*std::cos(flex)+forward*std::sin(flex));
     const V segment=p[j+2]-p[j];
     const float d=glm::max(.0001f,glm::length(segment));

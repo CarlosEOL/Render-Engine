@@ -23,7 +23,7 @@ inline constexpr Breed breeds[Count]={
     {"Elk",1.27f,1.29f,.51f,.35f,.84f,.19f,290,15},
     {"Bison",1.52f,1.31f,.92f,.46f,.93f,.73f,720,12},
     {"Wild boar",.79f,.58f,.43f,.28f,.44f,.26f,110,10},
-    {"Horse",1.04f,1.21f,.61f,.49f,.86f,1.23f,510,17},
+    {"Horse",1.10f,1.21f,.61f,.515f,.86f,1.23f,510,17},
     {"Mountain goat",.81f,.79f,.38f,.224f,.51f,.15f,93,10},
     {"Coyote",.61f,.545f,.236f,.21f,.35f,.41f,16,15},
     {"Lynx",.58f,.48f,.257f,.15f,.32f,.14f,21,13},
@@ -63,7 +63,7 @@ inline Pose Rest(Species s){
     if(s==BlackBear)p[Hip].y=.82f;
     p[Chest]={.5f*b.length,h,0};
     p[Withers]=p[Chest]+V(0,.43f*w,0);
-    const float rise=tall?.79f:s==Moose?.48f:rabbit?.59f:low?-.09f:s==BrownBear||s==BlackBear?.09f:.37f;
+    const float rise=s==Horse?.704f:tall?.79f:s==Moose?.48f:rabbit?.59f:low?-.09f:s==BrownBear||s==BlackBear?.09f:.37f;
     p[Head]=p[Chest]+b.neck*V(std::sqrt(1-rise*rise),rise,0);
     p[Neck]=glm::mix(p[Chest],p[Head],.49f)+V(0,.088f*w,0);
     const float pitch=tall?-.639f:s==Moose?-.55f:low?-.31f:-.234f;
@@ -85,9 +85,11 @@ inline Pose Rest(Species s){
         p[Leg(i,2)]={x+y*(fore?.019f:rabbit?-.29f:-.16f),y*(fore?.266f:rabbit?.215f:.35f),flank*.366f};
         p[Leg(i,3)]={x+y*(fore?.084f:rabbit?.203f:-.089f),Radius(s,Leg(i,3)),flank*.374f};
         if(s==Horse){
-            p[Leg(i,1)]={x+(fore?-.034f:.236f),h*(fore?.49f:.71f),flank*.36f};
-            p[Leg(i,2)]={x+(fore?-.052f:-.149f),h*(fore?.15f:.40f),flank*.36f};
-            p[Leg(i,3)]={x+(fore?.063f:-.055f),.072f,flank*.37f};
+            // The hock and cannon sit just inside the plumb line from
+            // the point of the buttock. The pastern angles forward below.
+            p[Leg(i,1)]={x+(fore?-.034f:.117f),h*(fore?.49f:.724f),flank*.36f};
+            p[Leg(i,2)]={x+(fore?-.052f:-.259f),h*(fore?.15f:.448f),flank*.36f};
+            p[Leg(i,3)]={x+(fore?.063f:-.154f),.072f,flank*.37f};
         }else if(s==BlackBear){
             p[Leg(i,2)]={x-(fore?.036f:.109f),fore?.165f:.139f,flank*.37f};
             p[Leg(i,3)]={x+(fore?.068f:.013f),.067f,flank*.38f};

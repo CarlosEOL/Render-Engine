@@ -13,6 +13,37 @@ unsigned int compileShaderProgram(const char *, const char *);
 
 namespace {
 constexpr float cabinHalfWidth(bool ranger) { return ranger ? .95f : EnduranceCabin::halfWidth; }
+constexpr float instrumentPitch(bool ranger) { return ranger ? .54f : .80f; }
+glm::vec3 railTint(bool ranger) {
+  return ranger ? glm::vec3(.81,.92,1.) : glm::vec3(1.,.88,.70);
+}
+glm::vec3 hatchTint(bool ranger) {
+  return ranger ? glm::vec3(1.,.35,.065) : glm::vec3(.12,.76,.83);
+}
+constexpr float railEmission = 2.4f, hatchEmission = 1.25f;
+
+#ifdef RENDER_ENGINE_DX12
+void submitCabinLights(const glm::mat3 &frame, glm::vec3 eye, bool ranger, float fuel) {
+  // Match the vertex shader's camera-relative metre frame. Keep each light
+  // just ahead of its diffuser so the panel does not occlude its own rays.
+  const auto emit = [&](glm::vec3 centre, glm::vec3 normal, glm::vec3 radiance,
+                        float area, float radius, float range) {
+    const glm::vec3 position = frame * (centre + normal*.035f - eye);
+    NativeDX12::AddRayAreaLight({glm::vec4(position,-radius),
+                                glm::vec4(frame*normal,range),glm::vec4(radiance,area)});
+  };
+  // Two samples per ceiling rail share the emitting area of three lenses.
+  for (float side : {-1.f,1.f})
+    for (float z : {-.07f,1.25f})
+      emit({side*cabinHalfWidth(ranger)*.71f,1.151f,z},{0,-1,0},railTint(ranger)*railEmission,
+           1.5f*.073f*.84f,.29f,3.3f);
+  const float pitch = instrumentPitch(ranger);
+  const glm::vec3 display(.013f,.046f+.042f*glm::clamp(fuel,0.f,1.f),.064f);
+  for (float x : {-pitch,0.f,pitch})
+    emit({x,-.5056f,-1.0792f},{0,.28f,.96f},display,(pitch-.106f)*.23f,.18f,1.15f);
+  emit({0,.75f,2.087f},{0,0,-1},hatchTint(ranger)*hatchEmission,.42f*.033f,.11f,1.08f);
+}
+#endif
 }
 
 bool VehicleInterior::Initialize() {
@@ -30,7 +61,7 @@ void main(){cabinPosition=position;n=normal;paint=material;texFinish=uvFinish;
 )";
   const std::string fs = std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
 in vec3 cabinPosition,n,relativeMetres;in vec4 paint;in vec4 texFinish;
-uniform float fuel,halfWidth;
+uniform float fuel,halfWidth,fixtureWeight;
 uniform vec3 cabinLight,eyeOffset;
 out vec4 color;
 // Project a ray to the windshield and side windows in cabin metres.
@@ -52,18 +83,60 @@ float ambientVisibility(vec3 p,vec3 normal){
     float contact=(1.0-smoothstep(0.0,.16,length(shelf)))*(1.0-abs(normal.y));
     return clamp(1.0-.36*dot(nearWall,vec3(1))-.40*contact,.32,1.0);
 }
+// Approximate each diffuser by the closest point on its luminous strip.
+// A finite source radius limits near-field intensity and broadens the
+// specular lobe on close metal trim and anti-reflective display glass.
+vec3 stripLight(vec3 source,vec3 axis,vec3 radiant,float radius,float reach,
+                vec3 normal,vec3 view,float f0){
+    vec3 delta=source-cabinPosition;
+    float d2=dot(delta,delta);
+    if(d2>=reach*reach || dot(normal,delta)<=0.0)return vec3(0);
+    vec3 l=delta*inversesqrt(max(d2,1e-8));
+    float cosine=max(dot(axis,-l),0.0);
+    float falloff=(1.0-smoothstep(.48,1.0,d2/(reach*reach)))/(d2+radius*radius);
+    float rough=max(texFinish.z,.28+.29*radius*inversesqrt(d2+radius*radius));
+    return radiant*(cosine*falloff)*pbrDirect(paint.rgb,rough,texFinish.w,f0,normal,view,l);
+}
+vec3 cabinFixtures(vec3 p,vec3 normal,vec3 view,float f0){
+    bool compact=halfWidth<1.0;
+    vec3 white=compact?vec3(.81,.92,1.):vec3(1.,.88,.70);
+    vec3 marker=compact?vec3(1.,.35,.065):vec3(.12,.76,.83);
+    vec3 spill=vec3(0);
+    for(int i=0;i<2;++i){
+        float x=(i==0?-1.:1.)*halfWidth*.71;
+        vec3 rail=vec3(x,1.151,clamp(p.z,-.71,1.89));
+        spill+=stripLight(rail,vec3(0,-1,0),white*.27,.40,3.3,normal,view,f0);
+    }
+    if(p.z<.1){
+        // Group the three displays into one flight-deck light. Its output
+        // follows the changing fuel bar without dimming the separate lamps.
+        float span=(compact?.54:.8)*1.5-.053;
+        vec3 display=vec3(clamp(p.x,-span,span),-.506,-1.077);
+        spill+=stripLight(display,vec3(0,.28,.96),vec3(.005,.048+.018*fuel,.061),
+                          .24,1.15,normal,view,f0);
+    }else if(p.z>1.){
+        vec3 band=vec3(clamp(p.x,-.2,.2),.75,2.087);
+        spill+=stripLight(band,vec3(0,0,-1),marker*.027,.15,1.08,normal,view,f0);
+    }
+    return spill;
+}
 void main(){
     vec3 view=normalize(eyeOffset-cabinPosition);
     vec3 normal=normalize(n);
     if(dot(normal,view)<0.)normal=-normal;
     float ao=ambientVisibility(cabinPosition,normal);
-    float direct=windowLight(cabinPosition,cabinLight);
-    float sky=.32+.10*normal.y+.12*max(-cabinLight.z,0.0);
+    float sunPower=clamp(length(cabinLight),0.0,1.0);
+    vec3 sun=cabinLight/max(sunPower,1.e-6);
+    float direct=sunPower*windowLight(cabinPosition,sun);
+    float sky=.085+sunPower*(.11+.045*normal.y+.12*max(-sun.z,0.0));
     float roughness=texFinish.z,metallic=texFinish.w;
     float f0=paint.a>.5?.012:.04; // Anti-reflective cover on the instruments.
     vec3 value=vec3(.89,.96,1.0)*sky*ao*pbrAmbient(paint.rgb,roughness,metallic,f0,normal,view)
-              +vec3(1.0,.91,.78)*direct*pbrDirect(paint.rgb,roughness,metallic,f0,normal,view,cabinLight);
-    if(paint.a>.5){
+              +vec3(1.0,.91,.78)*direct*pbrDirect(paint.rgb,roughness,metallic,f0,normal,view,sun)
+              +ao*fixtureWeight*cabinFixtures(cabinPosition,normal,view,f0);
+    if(paint.a<0.){
+        value+=paint.rgb*(-paint.a);
+    }else if(paint.a>.5){
         vec2 tex=texFinish.xy;
         vec2 grid=fract(tex*vec2(14,7));
         float lines=step(.92,grid.x)+step(.93,grid.y);
@@ -89,7 +162,7 @@ void main(){
   };
   struct Finish {
     glm::vec3 color;
-    float roughness, metallic = 0;
+    float roughness, metallic = 0, emission = 0;
   };
   for (int type = 0; type < 2; ++type) {
     std::vector<Vertex> vertices;
@@ -99,7 +172,7 @@ void main(){
       const glm::vec2 uvs[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
       const auto normal = glm::normalize(glm::cross(b - a, c - a));
       for (int i : {0, 1, 2, 0, 2, 3})
-        vertices.push_back({corners[i], normal, glm::vec4(finish.color, screen ? 1 : 0),
+        vertices.push_back({corners[i], normal, glm::vec4(finish.color, screen ? 1.f : -finish.emission),
                             glm::vec4(uvs[i], finish.roughness, finish.metallic)});
     };
     const auto box = [&](glm::vec3 center, glm::vec3 size, Finish finish) {
@@ -143,6 +216,9 @@ void main(){
         cover{{.002,.004,.005},.31f}, upholstery{{.035,.045,.05},.88f},
         panel{ranger ? glm::vec3(.085,.108,.13) : glm::vec3(.18,.175,.16),.53f},
         accent{ranger ? glm::vec3(.72,.24,.055) : glm::vec3(.09,.38,.38),.38f};
+    const Finish diffuser{railTint(ranger),.45f,0,railEmission},
+        marker{hatchTint(ranger),.38f,0,hatchEmission},
+        legend{{.60,.80,.93},.50f,0,.64f};
     box({0, EnduranceCabin::floorY - .06f, .4f}, {half * 2, .12f, 4}, wall);
     box({0, 1.25f, .5f}, {half * 2, .15f, 3.8f}, wall);
     box({0, 0, 2.25f}, {half * 2, 2.6f, .15f}, wall);
@@ -150,6 +226,12 @@ void main(){
       // Quilt the pressure liner back into the wall. Its face still ends
       // exactly at the existing cabin collision plane.
       const float s = static_cast<float>(side);
+      // Low-profile light rails run fore to aft inside the ceiling fascia.
+      const float rail = s*half*.71f;
+      relief({rail,1.175f,.59f}, X,Z,.146f,2.76f,.018f,.012f,trim);
+      relief({rail,1.157f,.59f}, X,Z,.107f,2.68f,.003f,.002f,seal);
+      for (int segment = -1; segment <= 1; ++segment)
+        relief({rail,1.154f,.59f+.88f*segment}, X,Z,.073f,.84f,.003f,.002f,diffuser);
       const float liner = s * (half - .012f);
       box({s * (half + .019f), 0, .9f}, {.062f, 2.5f, 2.8f}, dark);
       for (int bay = 0; bay < 4; ++bay) {
@@ -178,7 +260,7 @@ void main(){
     box({0, -.67f, -1.37f}, {half * 2, .66f, .40f}, dark);
     box({0, -.29f, -1.5f}, {half * 2, .14f, .11f}, panel);
     box({0, -.337f, -1.34f}, {half * 2, .036f, .40f}, seal);
-    const float pitch = ranger ? .54f : .80f;
+    const float pitch = instrumentPitch(ranger);
     for (int screen : {-1, 0, 1}) {
       // Tilt each instrument toward the seat. The front of each layer is
       // smaller than its footprint, leaving a light-catching chamfer.
@@ -199,12 +281,14 @@ void main(){
       for (float s : {-1.f,1.f}) {
         const float edge = s*(pitch*.5f-.047f);
         plate(edge, .03f, .009f, .17f, .018f, .004f, .001f, trim);
-        plate(edge, .10f, .007f, .025f, .022f, .003f, .001f, accent);
+        plate(edge, .10f, .007f, .025f, .022f, .003f, .001f, marker);
       }
       for (int key = 0; key < 6; ++key) {
         const float spacing = (pitch - .11f) / 6;
         plate((key - 2.5f) * spacing, -.143f, spacing * .74f, .034f,
               .006f, .012f, .004f, key == 0 ? accent : trim);
+        plate((key - 2.5f) * spacing, -.143f, .022f, .006f,
+              .018f, .001f, .0005f, key == 0 ? marker : legend);
       }
       for (int vent = -4; vent <= 4; ++vent)
         box({screen * pitch + vent * .034f, -.28f, -1.441f},
@@ -240,7 +324,7 @@ void main(){
         relief(mount, X, slope, .059f, .112f, .010f, .004f, trim);
         const auto rocker = mount + slope*(i == 0 ? -.015f : .015f) + down*.010f;
         relief(rocker, X, slope, .045f, .068f, .026f, .005f, i == 0 ? accent : dark);
-        relief(rocker+down*.026f, X, slope, .027f, .008f, .002f, .001f, ceramic);
+        relief(rocker+down*.026f, X, slope, .027f, .008f, .002f, .001f, i == 0 ? marker : legend);
       }
     }
     box({0, -.25f, .85f}, {.65f, 1.1f, .3f}, upholstery);
@@ -287,7 +371,7 @@ void main(){
       // Recessed identification band and two locking dogs. The compact
       // Ranger hatch has no boarding control.
       relief({0,.75f,2.10f}, -X,Y,.57f,.084f,.009f,.007f,dark);
-      relief({0,.75f,2.091f}, -X,Y,.42f,.033f,.004f,.003f,accent);
+      relief({0,.75f,2.091f}, -X,Y,.42f,.033f,.004f,.003f,marker);
       for (float y : {-.47f,.61f})
         relief({.457f,y,2.10f}, -X,Y,.123f,.11f,.068f,.016f,trim);
     }
@@ -295,7 +379,7 @@ void main(){
       const auto pad = EnduranceCabin::HatchPad();
       box(pad + glm::vec3(0, 0, .07f), {.20f, .27f, .10f}, seal);
       box(pad + glm::vec3(0, 0, .01f), {.13f, .14f, .02f}, accent);
-      box(pad + glm::vec3(0, .10f, .01f), {.13f, .018f, .02f}, trim);
+      box(pad + glm::vec3(0, .10f, .01f), {.13f, .018f, .02f}, marker);
       box(EnduranceCabin::Controls() + glm::vec3(0, 0, -.013f),
           {.18f, .044f, .026f}, accent);
     }
@@ -343,13 +427,24 @@ void VehicleInterior::Render(const glm::mat4 &vp, const glm::mat3 &frame,
   glUniform3fv(glGetUniformLocation(program, "eyeOffset"), 1, glm::value_ptr(eyeOffset));
   glUniform1f(glGetUniformLocation(program, "fuel"), fuel);
   glUniform1f(glGetUniformLocation(program, "halfWidth"), cabinHalfWidth(ranger));
-  const glm::vec3 cabinLight = glm::transpose(frame) * worldLightDirection;
+  // Normalizing a zero vector upstream can also produce NaNs in eclipse.
+  const float lightSquared = glm::dot(worldLightDirection, worldLightDirection);
+  const glm::vec3 cabinLight = lightSquared > 1e-12f && lightSquared < 1e30f
+      ? glm::transpose(frame) * (worldLightDirection / glm::max(1.f, glm::sqrt(lightSquared)))
+      : glm::vec3(0);
   glUniform3fv(glGetUniformLocation(program, "cabinLight"), 1, glm::value_ptr(cabinLight));
   glBindVertexArray(vao[ranger ? 1 : 0]);
+  float fixtureWeight = 1.f;
 #ifdef RENDER_ENGINE_DX12
+  if (NativeDX12::CapturingRayScene()) {
+    submitCabinLights(frame, eyeOffset, ranger, fuel);
+    // Leave room for traced light without dimming the actual emitting faces.
+    fixtureWeight = .65f;
+  }
   NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid, NativeDX12::RaySpace::RelativeMetres,
                               {.14f, .16f, .18f}, .055f, true, false, 0, .63f, .09f});
 #endif
+  glUniform1f(glGetUniformLocation(program, "fixtureWeight"), fixtureWeight);
   glDrawArrays(GL_TRIANGLES, 0, count[ranger ? 1 : 0]);
 #ifdef RENDER_ENGINE_DX12
   NativeDX12::SetRayMaterial({});

@@ -27,9 +27,9 @@ bool foreground(vec2 coord,float along){
     float depth=texture(sceneDepth,coord).r;
     if(depth>=.9999999)return false;
     float distance=(exp2(depth*log2(1.0+20000.0*1e12))-1.0)/1e12;
-    // The weak-field patch can envelop the observer. Keep the immediate
-    // local frame (1 km for these mouths) intact even at the crossing.
-    return distance<max(radius*.001,along-radius*2.5);
+    // The weak-field patch can envelop the observer. Preserve the local
+    // hulls and optical images drawn within the 100 km approach volume.
+    return distance<max(radius*.1,along-radius*2.5);
 }
 void main(){
     vec4 original=texture(scene,uv);color=original;

@@ -4,6 +4,7 @@
 #include "Astronaut.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
+#include "dx12/ShipEmitters.h"
 #endif
 #include "GalacticCore.h"
 #include "StellarPhotometry.h"
@@ -14,6 +15,7 @@
 #include "EnduranceModel.h"
 #include "RangerModel.h"
 #include "SurfaceMaterial.h"
+#include "ShipLighting.h"
 #include "KerrSpacetime.h"
 #include "WormholePhysics.h"
 
@@ -345,10 +347,17 @@ void main() {
         float visibility=craftFinish.y;
         float metallic=craftFinish.z;
         vec3 material=photonColor;
+        if(visibility<0.){
+            fragColor=vec4(material*(-visibility),0.);
+            return;
+        }
+        mat3 toHull=transpose(mat3(model))*149597870700.;
+        vec3 onboard=missionLighting(surface==5,localPosition,toHull*normal,toHull*viewDirection,
+                                     material,vec3(roughness,metallic,.04));
         vec3 ambient=pbrAmbient(material,roughness,metallic,.04,normal,viewDirection);
         vec3 direct=pbrDirect(material,roughness,metallic,.04,normal,viewDirection,lightDirection);
         // Opaque hulls must clear the stellar flare mask, even on bright highlights.
-        fragColor=vec4(vec3(.15,.175,.21)*visibility*ambient+irradiance*direct,0.0);
+        fragColor=vec4((vec3(.038,.045,.061)*ambient+onboard)*visibility+irradiance*direct,0.0);
     } else if (surface == 6) {
         vec3 normal = normalize(mat3(transpose(inverse(model))) * localPosition);
         float facing = max(dot(normal, normalize(-relativePosition)), 0.0);
@@ -876,7 +885,7 @@ bool BlackHole::Initialize() {
 #endif
         "uniform float horizonRadius;\nuniform vec3 observerBeta;\n")
         + OrbitalMechanics::RelativityShaderFunctions() + PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + InterstellarWorlds::ShaderFunctions() + StellarActivity::ShaderFunctions()
-        + SurfaceMaterial::GLSL + fragmentBody;
+        + SurfaceMaterial::GLSL + ShipLighting::lamp + ShipLighting::mission + fragmentBody;
     program = compileShaderProgram(vertexSource.c_str(), fragmentSource.c_str());
     const std::string lensSource = std::string("#version 330 core\nuniform float horizonRadius;\nuniform vec3 observerBeta;\n")
         + OrbitalMechanics::RelativityShaderFunctions() + KerrSpacetime::ShaderFunctions() + lensFragmentBody;
@@ -1618,6 +1627,9 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glBindVertexArray(ring.vao);
 #ifdef RENDER_ENGINE_DX12
         const bool rayCraft=rayScene && rangeMetres<125000;
+        if(rayCraft && rangeMetres<800.)
+            NativeDX12::ShipEmitters{glm::vec3((observed.state.position-cameraPosition)*Astronomy::metresPerAu),
+                                     glm::mat3(ringFrame)}.endurance();
         // The ray proxy covers the entire ring. Keep area-weighted values from
         // the detailed station for both LODs so reflected finishes stay stable.
         if(rayCraft)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,
@@ -1666,6 +1678,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(model));
 #ifdef RENDER_ENGINE_DX12
         const bool rayRanger=rayScene && range<125000;
+        if(rayRanger && range<800.)
+            NativeDX12::ShipEmitters{glm::vec3(relative*Astronomy::metresPerAu),glm::mat3(frame)}.ranger();
         if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeAu,
             {.48f,.51f,.52f},.25f,true,false,0.f,.54f,.18f});
 #endif

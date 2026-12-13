@@ -16,6 +16,55 @@ void CheckExplorerDrop(){
     };
     walk(0);
     {
+        const auto ground=[](glm::vec2){return -ExplorerCabin::belly;};
+        // Approach from either ramp edge, at both walking and running speed.
+        for(float side:{-1.f,1.f})for(float dt:{1.f/120,1.f/30,.1f})for(bool run:{false,true})
+        for(bool seats:{false,true})for(float offset:{.60f,.90f,1.04f}){
+            ExplorerCabin crew;
+            crew.walking=true;crew.chairs=seats;crew.open=true;crew.door=1;
+            crew.feet={side*offset,-8};
+            for(int i=0;i<8.f/dt && crew.feet.y< -2.8f;++i){
+                auto before=crew.feet;
+                crew.Walk(dt,{0,1},{0,1},run,9.81f,ground);
+                check(glm::distance(before,crew.feet)<=4.31f*dt,"Hatch guide added speed");
+                if(crew.feet.y>=crew.outerStop && crew.feet.y<=crew.innerStop)
+                    check(std::abs(crew.feet.x)<crew.hatchClearance,"Suit overlapped hatch frame");
+            }
+            check(crew.feet.y>= -2.8f,"Off-centre boarding stopped at hatch or first seat");
+        }
+        for(float side:{-1.f,1.f}){
+            ExplorerCabin angled;
+            angled.walking=angled.open=true;angled.door=1;
+            angled.feet={side*.77f,-6.1f};
+            for(int i=0;i<120 && angled.feet.y< -4.3f;++i)
+                angled.Walk(1.f/60,{0,1},glm::normalize(glm::vec2(side*.24f,1)),false,9.81f,ground);
+            check(angled.Inside() && angled.feet.y>angled.innerStop,"Angled approach caught the jamb");
+            angled.feet={side*.95f,-5.05f};
+            angled.suit={};
+            for(int i=0;i<120 && !angled.Inside();++i)
+                angled.Float(1.f/60,{0,0,1},{0,0,1},false);
+            check(angled.Inside(),"Floating suit failed to clear the jamb");
+        }
+        auto crew=cabin;
+        crew.open=true;crew.door=1;
+        crew.feet={0,crew.sill+.30f};
+        check(!crew.ToggleDoor(true),"Door closed on inside edge of suit");
+        for(float side:{-1.f,1.f}){
+            crew=cabin;
+            crew.feet={0,crew.sill+side*.15f};
+            for(int i=0;i<30;++i)crew.Walk(1.f/60,{0,-side},{0,1},true,9.81f,ground);
+            check((crew.feet.y-crew.sill)*side>0,"Closed hatch allowed crossing");
+            for(int i=0;i<60;++i)crew.Walk(1.f/60,{0,side},{0,1},false,9.81f,ground);
+            check((crew.feet.y-crew.sill)*side>.50f,"Suit failed to retreat after hatch closure");
+        }
+        crew=cabin;
+        crew.open=true;crew.door=1;crew.feet={.94f,-5.55f};
+        const auto start=crew.feet;
+        for(int i=0;i<30;++i)crew.Walk(1.f/60,{0,1},{0,1},false,9.81f,ground,
+            [](glm::vec3){return glm::vec3(0);});
+        check(crew.feet==start,"Hatch guide bypassed an external obstruction");
+    }
+    {
         ExplorerCabin crew=cabin;
         check(crew.gravity,"Cabin begins with gravity");
         crew.SetGravity(false);

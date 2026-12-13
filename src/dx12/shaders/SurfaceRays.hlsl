@@ -10,6 +10,7 @@ struct Material {
     float diffusionMetres;
     float roughness;
     float metallic;
+    uint capturesFinish;
 };
 StructuredBuffer<Material> materials : register(t2);
 Texture2D<float4> rasterColor : register(t3);
@@ -22,7 +23,7 @@ RWTexture2D<float4> reflectionSamples : register(u1);
 RWTexture2D<float4> reflectionGuide : register(u2);
 
 struct AreaLight {
-    float4 positionRadius;
+    float4 positionRadius; // Negative radius tags onboard lights. Distances are metres.
     float4 normalRange;
     float4 radianceArea;
 };
@@ -34,7 +35,7 @@ cbuffer View : register(b0) {
     float4 lightRange;
     float4 submergedSunDepth; // Refracted direction to the Sun and camera depth in metres
     uint4 region;        // Left, top, width, height
-    uint4 options;       // Depth/sky flags, underwater, reflection, refraction
+    uint4 options;       // Depth/sky/ship light flags, underwater, reflection, refraction
     float4 sky;          // Local zenith and atmospheric contribution
     uint4 lighting;      // Area emitter count, weather flash, dry pack ice, visor range (m)
     AreaLight emitters[12];
@@ -191,12 +192,75 @@ float3 DirectResponse(float3 base, float roughness, float metallic, float f0,
     return nl*((1-F)*(1-metallic)*albedo+F*(.5*a2/(d*d*max(mask,1e-6))));
 }
 
+// The acceleration structure stores a single finish for an entire draw.
+// Approximate a small luminous core only when the ray actually hits a
+// fixture-sized patch behind the light, never the full area of its spill.
+float FixtureCoverage(AreaLight light,float3 delta,float3 normal) {
+    const float radius=clamp(abs(light.positionRadius.w),.025,.16);
+    const float3 axis=light.normalRange.xyz;
+    const bool directed=dot(axis,axis)>.1;
+    if(directed && dot(axis,normal)<.65)return 0;
+    const float depth=dot(delta,directed?axis:normal);
+    if(depth<-.005 || depth>.15)return 0;
+    const float radialSq=max(0,dot(delta,delta)-depth*depth);
+    return 1-smoothstep(.25*radius*radius,radius*radius,radialSq);
+}
+
+// Reuse a cosine-weighted path's first hit for next-event estimation.
+// Reflection and transmission only need fixture emission, so their calls
+// specialize away the light selection and the extra visibility ray.
+float3 ShipRadiance(Material material,float3 location,float3 normal,bool diffuse) {
+    if((options.x&8)==0 || options.y!=0)return 0;
+    const bool fixture=material.kind==Solid || material.kind==Glass;
+    if(!diffuse && !fixture)return 0;
+    float3 emission=0, bestFlux=0, bestDelta=0;
+    float bestScore=0;
+    [loop] for(uint i=0;i<lighting.x;++i){
+        const AreaLight light=emitters[i];
+        if(light.positionRadius.w>=0)continue;
+        const float3 delta=light.positionRadius.xyz-location;
+        const float d2=dot(delta,delta);
+        // Direct lamp emission is already integrated by EmissiveBounce
+        // on the diffuse receiver. Sampling it again would double-count
+        // that path and cause isolated bright pixels on dark cabin walls.
+        if(!diffuse && d2<.05)
+            emission=max(emission,light.radianceArea.rgb*FixtureCoverage(light,delta,normal));
+        const float range=light.normalRange.w;
+        if(!diffuse || d2<.0025 || d2>=range*range)continue;
+        const float invDistance=rsqrt(d2);
+        const float3 toward=delta*invDistance;
+        const float3 axis=light.normalRange.xyz;
+        const float facing=dot(axis,axis)>.1?saturate(-dot(axis,toward)):1;
+        const float cosine=saturate(dot(normal,toward))*facing;
+        if(cosine<.002)continue;
+        const float fade=1-smoothstep(.65*range,range,d2*invDistance);
+        const float radius=abs(light.positionRadius.w);
+        const float solidAngle=saturate(.318309886*light.radianceArea.w/(d2+radius*radius));
+        const float3 flux=light.radianceArea.rgb*(cosine*fade*solidAngle);
+        const float score=dot(flux,float3(.2126,.7152,.0722));
+        if(score>bestScore){
+            bestScore=score;
+            bestFlux=flux;
+            bestDelta=delta;
+        }
+    }
+    if(!diffuse || bestScore<.0001 || material.metallic>=1)return emission;
+    // Work entirely in camera-relative metres, including offscreen hits.
+    // Stop before the lens and bias only millimetres off the bounce surface.
+    const float3 bias=normal*.006;
+    const float3 ray=bestDelta-bias;
+    const float distance=length(ray);
+    if(Trace(location+bias,ray/distance,distance-.015,Shadow,.003).distance>=0)return emission;
+    return emission+bestFlux*saturate(material.color)*(1-material.metallic);
+}
+
 float3 Radiance(Hit hit, float3 origin, float3 direction) {
     const Material material = materials[hit.geometry];
     const float3 location = origin + direction * hit.distance;
     const float4 clip = Project(location);
     const float3 n = Normal(hit, direction);
-    const float3 approximate = .14*material.color + .80*DirectResponse(material.color,
+    const float3 approximate = ShipRadiance(material,location,n,false) +
+        .14*material.color + .80*DirectResponse(material.color,
         material.roughness,material.metallic,material.kind==Bottom?.004:.04,n,-direction,lightRange.xyz);
     uint2 pixel;
     // The bottom is absent from the above-water raster. Its projected depth
@@ -280,9 +344,9 @@ float Occlusion(Hit hit,float radius){
 // A diffuse hit represents a solid angle, not a mirror sample. Use the
 // diffuse part of the hit material rather than reprojecting a camera pixel
 // (including its visor highlights, suit markings and view-dependent light).
-float3 DiffuseRadiance(Hit hit, float3 ray, float3 sun) {
+float3 DiffuseRadiance(Hit hit, float3 normal, float3 sun) {
     const Material m = materials[hit.geometry];
-    const float incidence = saturate(dot(Normal(hit,ray),sun));
+    const float incidence = saturate(dot(normal,sun));
     return saturate(m.color)*(1-m.metallic)*(.14+.80*incidence);
 }
 
@@ -413,7 +477,7 @@ float3 SubmergedLighting(uint2 pixel,float3 base, Hit surface, float3 location, 
         const Hit hit = Trace(start,ray,WetRayLength(startDepth,ray,12.0),Indirect,.004);
         if (hit.distance < 0) continue;
         enclosed += .5*(1-smoothstep(.05,2.0,hit.distance));
-        indirect += DiffuseRadiance(hit,ray,sun) * WaterTransmission(hit.distance)
+        indirect += DiffuseRadiance(hit,Normal(hit,ray),sun) * WaterTransmission(hit.distance)
             * (.5*(1-smoothstep(8.0,12.0,hit.distance)));
     }
     const Material receiver = materials[surface.geometry];
@@ -449,7 +513,7 @@ float3 EmissiveBounce(uint2 pixel, float3 location, float3 direction, float3 sur
             if(Trace(start,shadowRay/shadowDistance,shadowDistance-.025,Shadow).distance >= 0) continue;
         }
         const float fade = 1-smoothstep(.65*range,range,distance);
-        const float sourceSize = light.positionRadius.w;
+        const float sourceSize = abs(light.positionRadius.w);
         float3 response=DirectResponse(albedo,roughness,metallic,f0,surfaceNormal,-direction,towardLight);
         incoming += light.radianceArea.rgb * light.radianceArea.w * response *
             (fade*emitterCosine/(squaredDistance+sourceSize*sourceSize));
@@ -567,6 +631,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             result[pixel] = float4(clamp(color,0,65000),original.a);
             return;
         }
+        Material receiver=materials[surface.geometry];
+        bool hasFinish=false;
         if (surface.distance >= 0) {
             const float3 location = direction * surface.distance;
             const float depthError = abs(rasterRange-surface.distance);
@@ -574,7 +640,20 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float geometryInfluence = 1 - smoothstep(lightRange.w*.8,lightRange.w,surface.distance);
             const float influence = agreement * (rasterWater ? 1 : geometryInfluence);
             if (influence > 0) {
-                const Material material = materials[surface.geometry];
+                if(!rasterWater && receiver.capturesFinish!=0){
+                    // Keep luminous faces out of solar shadows. Decode the
+                    // matte or metal finish only for matching primary hits.
+                    const float4 finish=waterNormal[pixel];
+                    if(finish.w< -5.5){result[pixel]=original;return;}
+                    if(finish.w<= -2){
+                        hasFinish=true;
+                        receiver.color=saturate(finish.rgb);
+                        receiver.metallic=finish.w<=-4 ? 1 : 0;
+                        receiver.roughness=saturate(-finish.w-2-2*receiver.metallic);
+                        receiver.reflectivity=lerp(.04,dot(receiver.color,float3(.2126,.7152,.0722)),receiver.metallic);
+                    }
+                }
+                const Material material = receiver;
                 if (!rasterWater && material.kind == Helmet) {
                     const float4 coating = waterNormal[pixel];
                     if (coating.w < 0) {
@@ -638,10 +717,29 @@ void main(uint3 id : SV_DispatchThreadID) {
                         const float direct=saturate(dot(normal,lightRange.xyz));
                         attenuation=ao*aoWeight*lerp(.52,.19,direct);
                     }
-                    float3 bounced = 0;
-                    if (!openIce && a.distance >= 0) bounced += DiffuseRadiance(a,first,lightRange.xyz);
-                    if (!openIce && b.distance >= 0) bounced += DiffuseRadiance(b,second,lightRange.xyz);
+                    float3 bounced=0,normalA=0,normalB=0;
+                    if (!openIce && a.distance >= 0) {
+                        normalA=Normal(a,first);
+                        bounced+=DiffuseRadiance(a,normalA,lightRange.xyz);
+                    }
+                    if (!openIce && b.distance >= 0) {
+                        normalB=Normal(b,second);
+                        bounced+=DiffuseRadiance(b,normalB,lightRange.xyz);
+                    }
                     bounced *= .11 * material.color * (1-material.metallic);
+                    if (!openIce && (options.x&8)!=0 && material.metallic<1 && (a.distance>=0 || b.distance>=0)) {
+                        // Alternate hemisphere strata so both directions are
+                        // represented with at most one new shadow ray per pixel.
+                        // A miss contributes zero to the two-sample average.
+                        const bool both=a.distance>=0 && b.distance>=0;
+                        const bool useA=both ? ((id.x+id.y)&1)==0 : a.distance>=0;
+                        Hit bounce=a;
+                        if(!useA)bounce=b;
+                        const float3 ray=useA?first:second;
+                        const float3 indirect=ShipRadiance(materials[bounce.geometry],
+                            exterior+ray*bounce.distance,useA?normalA:normalB,true);
+                        bounced+=indirect*saturate(material.color)*((both?1:.5)*(1-material.metallic));
+                    }
                     if(material.kind==Surface){
                         reflectionSamples[pixel]=float4(bounced,attenuation)*influence;
                         reflectionGuide[pixel]=float4(normal,diffuseGuide);
@@ -725,10 +823,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             else if(matched)normal=Normal(surface,direction);
             // The raster color is prelit. Blend its night tint with the local
             // material as an inexpensive estimate of diffuse reflectance.
-            const float3 base=matched?materials[surface.geometry].color:float3(.27,.31,.21);
-            const float3 albedo=lerp(base,clamp(original.rgb*8,.07,.8),.6);
-            const float roughness=rasterWater?.31:matched?materials[surface.geometry].roughness:.78;
-            const float metallic=matched?materials[surface.geometry].metallic:0;
+            const float3 base=matched?receiver.color:float3(.27,.31,.21);
+            const float3 albedo=hasFinish?base:lerp(base,clamp(original.rgb*8,.07,.8),.6);
+            const float roughness=rasterWater?.31:matched?receiver.roughness:.78;
+            const float metallic=matched?receiver.metallic:0;
             const float3 light=EmissiveBounce(id.xy,direction*distance,direction,normal,matched || rasterWater,
                 albedo,roughness,metallic,rasterWater?.0204:.04);
             color+=light*(rasterWater?.24:1);

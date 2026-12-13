@@ -34,7 +34,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
     std::vector<Vertex> vertices;vertices.reserve(detailed?64000:5000);
     struct Finish {
         glm::vec3 tint;
-        float roughness,metallic=0;
+        float roughness,metallic=0,emission=0;
         Finish operator*(float scale) const {return {tint*scale,roughness,metallic};}
     };
     // The hull and radiators are painted. Exposed alloy and foil use their
@@ -43,6 +43,8 @@ inline std::vector<Vertex> Build(bool detailed=true){
     const Finish foil{{.90f,.64f,.23f},.31f,1.f},trim{{.65f,.68f,.68f},.36f,1.f},black{{.017f,.022f,.025f},.91f};
     const Finish glass{{.035f,.095f,.14f},.13f};
     const Finish ceramic{{.155f,.184f,.193f},.54f},copper{{.72f,.33f,.13f},.38f,.94f};
+    const Finish cabin{{1.f,.59f,.26f},.28f,0,1.25f},guide{{.12f,.74f,1.f},.24f,0,2.1f},
+        legend{{.73f,.89f,1.f},.28f,0,1.4f},indexLight{{1.f,.32f,.036f},.26f,0,2.35f};
     glm::vec3 origin(0),x(1,0,0),y(0,1,0),z(0,0,1);
     const auto transform=[&](const glm::vec3& p){return origin+x*p.x+y*p.y+z*p.z;};
     // Bake a local visibility approximation once in metres. Recesses lose sky
@@ -64,7 +66,11 @@ inline std::vector<Vertex> Build(bool detailed=true){
         return 1.f-.61f*collar-.4f*gap;
     };
     const auto triangle=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,const Finish& color){
-        for(const auto& p:{a,b,c})vertices.push_back({transform(p),color.tint,{color.roughness,visibility(p),color.metallic}});
+        for(const auto& p:{a,b,c}){
+            // Only luminous triangles repurpose the visibility channel.
+            const float exposure=color.emission>0?-color.emission:visibility(p);
+            vertices.push_back({transform(p),color.tint,{color.roughness,exposure,color.metallic}});
+        }
     };
     const auto quad=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 d,const Finish& color){
         triangle(a,b,c,color);triangle(a,c,d,color);
@@ -108,6 +114,42 @@ inline std::vector<Vertex> Build(bool detailed=true){
             else quad(centre+p*inner,centre+p*outer,centre+q*outer,centre+q*inner,color);
         }
     };
+    // Interrupted approach arcs leave space for the mechanical catches.
+    // A single amber segment identifies the roll reference at the top.
+    const auto approach=[&](glm::vec3 centre,float radius){
+        const int steps=detailed?4:1;
+        for(int k=0;k<8;++k){
+            const auto point=[&](int step,float r){
+                const float theta=(k+.19f+.62f*step/steps)*glm::quarter_pi<float>();
+                return centre+glm::vec3(std::cos(theta),std::sin(theta),0)*r;
+            };
+            for(int i=0;i<steps;++i)
+                quad(point(i,radius-.04f),point(i,radius+.04f),point(i+1,radius+.04f),
+                     point(i+1,radius-.04f),k==1?indexLight:guide);
+        }
+    };
+    // Readable module numbers 01–12 on both sides, with the outer rim
+    // underfoot. Rotate the baseline for the reverse face.
+    const auto identifier=[&](int number,float side){
+        constexpr int digits[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+        const glm::vec3 right(0,side,0),up(-1,0,0);
+        const glm::vec3 centre(4.65f,-1.65f,side*4.14f);
+        const auto line=[&](glm::vec3 c,float width,float height){
+            const auto u=right*width,v=up*height;
+            quad(c-u-v,c+u-v,c+u+v,c-u+v,legend);
+        };
+        for(int i=0;i<2;++i){
+            const auto c=centre+right*(i==0?-.185f:.185f);
+            const int mask=digits[i==0?number/10:number%10];
+            if(mask&1) line(c+up*.182f,.093f,.016f);
+            if(mask&2) line(c+right*.11f+up*.091f,.016f,.071f);
+            if(mask&4) line(c+right*.11f-up*.091f,.016f,.071f);
+            if(mask&8) line(c-up*.182f,.093f,.016f);
+            if(mask&16)line(c-right*.11f-up*.091f,.016f,.071f);
+            if(mask&32)line(c-right*.11f+up*.091f,.016f,.071f);
+            if(mask&64)line(c,.093f,.016f);
+        }
+    };
     // A chamfered shoulder catches grazing light at both ends of each
     // pressure shell. The outer envelope stays fixed at the EVA dimensions.
     const auto shell=[&](const Finish& tint,float taper){
@@ -136,8 +178,13 @@ inline std::vector<Vertex> Build(bool detailed=true){
             // At distance the slats and mullions collapse to a single inset.
             const bool window=module%3==0;
             const float h=window?1.18f:2.72f;
-            for(float face:{-4.f,4.f})
+            for(float face:{-4.f,4.f}){
                 quad({-3.5f,-h,face},{3.2f,-h,face},{3.2f,h,face},{-3.5f,h,face},window?glass:panel*1.9f);
+                if(window){
+                    const float f=face*1.01f;
+                    quad({-3.f,.74f,f},{2.7f,.74f,f},{2.7f,.84f,f},{-3.f,.84f,f},cabin);
+                }
+            }
             if(module==7){
                 tube({-4.62f,-.62f,3.8f},{-4.62f,-.62f,8.2f},.18f,.12f,trim,4);
                 tube({-4.62f,-.62f,8.2f},{-4.62f,-.62f,8.75f},.20f,1.55f,hull,6);
@@ -163,6 +210,12 @@ inline std::vector<Vertex> Build(bool detailed=true){
                 for(int k=0;k<4;++k){
                     const auto a=pane(k,-1),b=pane(k+1,-1),c=pane(k+1,1),d=pane(k,1);
                     quad(a,b,c,d,glass);
+                    // A warm inset strip follows each raked pane without
+                    // turning the entire reflective glass surface luminous.
+                    const auto lamp=[&](float u,float v){
+                        return glm::mix(pane(k,v),pane(k+1,v),u)+z*(side*.009f);
+                    };
+                    quad(lamp(.11f,.69f),lamp(.89f,.69f),lamp(.89f,.78f),lamp(.11f,.78f),cabin);
                     quad(a,b,b-z*side*.10f,a-z*side*.10f,ceramic);
                     quad(d,c,c-z*side*.10f,d-z*side*.10f,trim);
                 }
@@ -200,14 +253,18 @@ inline std::vector<Vertex> Build(bool detailed=true){
                 box({edge*3.80f,0,side*4.07f},{.23f,5.55f,.17f},tint*1.08f);
             }
             box({4.65f,-1.65f,side*3.98f},{.73f,1.75f,.16f},frame);
-            box({4.65f,-1.65f,side*4.09f},{.46f,1.4f,.08f},trim);
+            box({4.65f,-1.65f,side*4.09f},{.46f,1.4f,.08f},black);
+            identifier(module+1,side);
             if(module==accessModule && side>0){
                 // Crew hatch, contrasting sill and recessed pull bar.
                 beveledBox(accessHatch-z*.22f,{1.26f,1.96f,.30f},.20f,foil);
                 beveledBox(accessHatch-z*.10f,{1.06f,1.76f,.14f},.15f,frame);
                 box(accessHatch-z*.05f,{.75f,.14f,.10f},hull);
-                for(float end:{-1.f,1.f})
+                for(float end:{-1.f,1.f}){
                     box(accessHatch+glm::vec3(0,end*.56f,-.05f),{.45f,.10f,.08f},foil);
+                    box(accessHatch+glm::vec3(end*.47f,0,-.026f),{.047f,1.32f,.018f},guide);
+                    box(accessHatch+glm::vec3(0,end*.795f,-.026f),{.59f,.051f,.018f},guide);
+                }
             }else{
                 box({-4.62f,1.65f,side*4.04f},{.72f,1.80f,.30f},tint*.85f);
                 box({-4.63f,1.65f,side*4.22f},{.40f,1.22f,.07f},black);
@@ -280,6 +337,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
             tube(back,front,1.34f,1.34f,black,facets);
             plate(back,1.34f,1.75f,foil,facets);
             plate(front,1.34f,1.75f,hull,facets);
+            approach(front+z*.009f,1.55f);
             if(detailed){
                 for(int k=0;k<8;++k){
                     const float theta=k*glm::quarter_pi<float>();
@@ -321,7 +379,10 @@ inline std::vector<Vertex> Build(bool detailed=true){
         box({0,0,-2.2f},{1.35f,2.f*moduleRadiusMetres,.6f},trim);
         box({0,0,-2.2f},{7.2f,5.2f,2.f},foil);
         tube(-z*5.1f,z*4.f,1.75f,1.75f,hull,8);
-        for(float face:{-5.1f,4.f})plate(z*face,0,1.75f,frame,8);
+        for(float face:{-5.1f,4.f}){
+            plate(z*face,0,1.75f,frame,8);
+            approach(z*(face+std::copysign(.012f,face)),1.68f);
+        }
         return vertices;
     }
     // Carry the spine all the way to the two transverse rails.
@@ -353,6 +414,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
         tube(root,shoulder,1.45f,2.05f,trim,16);
         tube(shoulder,lip,2.05f,2.05f,frame,16);
         plate(lip,1.32f,2.05f,hull,16);
+        approach(lip+axis*.009f,1.68f);
         tube(lip,root,1.32f,1.18f,frame,16);
         plate(root,0,1.18f,black,16);
         // Stepped seal, hatch glazing and four diagonal capture guides.

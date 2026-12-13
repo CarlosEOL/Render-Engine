@@ -12,6 +12,8 @@
 struct ExplorerCabin {
     static constexpr float sill=-4.8f, deck=-1.05f, edge=-10.8f, halfDoor=.94f;
     static constexpr float belly=2.25f, helmsman=1.85f, rampHalfWidth=1.05f;
+    static constexpr float hatchClearance=halfDoor-.23f, outerStop=sill-.33f, innerStop=sill+.32f;
+    static constexpr float rampClearance=rampHalfWidth+.21f;
     // The lining sits inside the two engine casings. Leave room for the
     // stowed handles and the suit shoulders, then narrow at the helm banks.
     static constexpr float liningX=1.55f, ceiling=1.60f, aisleHalfWidth=1.20f;
@@ -104,7 +106,7 @@ struct ExplorerCabin {
     bool Inside()const{return upper || (feet.y>sill && feet.y<3 && std::abs(feet.x)<(luxury?3.75f:1.65f));}
     bool AtControls()const{return !upper && Inside() && feet.y>1.1f;}
     bool AtDoor()const{return !upper && std::abs(feet.x)<2.8f && feet.y>=-15 && feet.y<-2;}
-    bool OnRamp()const{return !upper && door>0 && std::abs(feet.x)<1.26f && feet.y>edge-.38f && feet.y<sill+.28f;}
+    bool OnRamp()const{return !upper && door>0 && std::abs(feet.x)<rampClearance && feet.y>edge-.38f && feet.y<=innerStop+.06f;}
     bool SteppedOffRamp(bool grounded)const{
         if(upper || CargoFloor(feet))return false;
         // The closing interlock includes a margin for the suit. Support
@@ -127,7 +129,7 @@ struct ExplorerCabin {
     bool CanStand(glm::vec2 p)const{
         if(upper)return Wayfarer::CanStand(p);
         float x=std::abs(p.x),z=p.y;
-        if(luxury && Inside() && z>sill+.32f)return LuxuryMesh::CanStand(p,luxury==2);
+        if(luxury && Inside() && z>innerStop)return LuxuryMesh::CanStand(p,luxury==2);
         if(ChairBlock(p) && z<3.f && x<1.65f)return false;
         if(carrier && z<edge+.2f && (CargoFloor(feet) || OnRamp())){
             if(z<CargoDeck::rear-CargoDeck::rampLength)return loading;
@@ -135,16 +137,54 @@ struct ExplorerCabin {
         }
         if(Inside()){
             if(z>2.18f || x>WalkLimit(z))return false;
-            if(z>sill+.32f)return true;
-        }else if(z>sill-.33f){
+            if(z>innerStop)return true;
+        }else if(z>outerStop){
             // Permit walking around the nose and wings, never through them.
             if(z>6.9f || x>6.94f)return true;
             if(z>5.25f-1.12f*x && x>1.86f && (x>3.48f || z>3.3f))return true;
-            if(z>sill+.32f)return false;
+            if(z>innerStop)return false;
         }else if(z<-5.8f)return true;
         if(x>1.03f && x<3.42f && z>-5.8f)return false;
-        if(z<sill-.33f)return true;
-        return door>=.999f && x<halfDoor-.23f;
+        if(z<outerStop)return true;
+        return door>=.999f && x<hatchClearance;
+    }
+    // Slide along a short bevel into the aperture before sweeping against
+    // other actors. The lateral adjustment costs travel and never teleports.
+    glm::vec2 GuideHatch(glm::vec2 move,float seconds)const{
+        if(upper || door<.999f || std::abs(feet.x)>=rampClearance ||
+           std::abs(move.y)<1e-6f || std::abs(move.x)>std::abs(move.y))return move;
+        const bool entering=move.y>0;
+        const float next=feet.y+move.y;
+        const float gap=entering?outerStop-next:next-innerStop;
+        if(gap>1.f || (entering?feet.y>innerStop:feet.y<outerStop))return move;
+        // A boarding handoff can put a shoulder inside the jamb. Clear the
+        // overlap first, even when the blocked suit has lost all momentum.
+        const bool approaching=entering?feet.y<=sill:feet.y>sill;
+        if(approaching && std::abs(feet.x)>=hatchClearance && !CanStand(feet)){
+            const float overlap=std::abs(feet.x)-hatchClearance+.02f;
+            const float correction=std::min(overlap,.72f*glm::clamp(seconds,0.f,.1f));
+            return {-std::copysign(correction,feet.x),0};
+        }
+        float limit=hatchClearance-.02f+.49f*std::max(0.f,gap);
+        // Leave enough room to pass the first seat pair on Explorer.
+        if(chairs && entering)limit=std::min(limit,.48f+.55f*std::max(0.f,innerStop-next));
+        if(std::abs(feet.x+move.x)<=limit)return move;
+        const float x=glm::clamp(feet.x+move.x,-limit,limit);
+        const float slide=glm::clamp(x-feet.x,-.65f*std::abs(move.y),.65f*std::abs(move.y));
+        const glm::vec2 guided(slide,move.y);
+        return guided*std::min(1.f,glm::length(move)/glm::length(guided));
+    }
+    // A late hatch update or boarding beside the keypad can start a step
+    // inside the jamb. Permit retreat on the same side even before the entire
+    // capsule is clear. Never let recovery cross a closed door.
+    bool HatchStep(glm::vec2 p)const{
+        if(upper || feet.y< -5.8f || feet.y>innerStop || CanStand(feet))return CanStand(p);
+        const bool inside=feet.y>sill;
+        if((p.y>sill)!=inside)return false;
+        if(CanStand(p))return true;
+        if(door>=.999f && p.y==feet.y && std::abs(feet.x)<rampClearance)
+            return std::abs(p.x)<std::abs(feet.x);
+        return inside?p.y>feet.y:p.y<feet.y;
     }
     float Floor(glm::vec2 p,float ground)const{
         if(upper)return upperDeck;
@@ -178,8 +218,10 @@ struct ExplorerCabin {
         const auto limit=std::max(glm::length(initial),run?3.6f:1.6f);
         speed*=std::min(1.f,limit/std::max(.001f,glm::length(speed)));
         const auto travel=.5f*(initial+speed)*dt;
-        auto motion=constrain?constrain(travel):travel;
-        const auto blocked=travel-motion;
+        const auto guided=GuideHatch({travel.x,travel.z},dt);
+        const glm::vec3 requested(guided.x,travel.y,guided.y);
+        auto motion=constrain?constrain(requested):requested;
+        const auto blocked=requested-motion;
         if(glm::length(blocked)>1e-6f){
             const auto normal=glm::normalize(blocked);
             speed-=normal*std::max(0.f,glm::dot(normal,speed));
@@ -188,7 +230,7 @@ struct ExplorerCabin {
         // rejecting a high approach to the low lintel of the open hatch.
         const float height=suit.Height();
         auto clear=[&](glm::vec2 p){
-            return CanStand(p) && (std::abs(p.y-sill)>=.38f || height<=HeightLimit(p)+.001f);
+            return HatchStep(p) && (std::abs(p.y-sill)>=.38f || height<=HeightLimit(p)+.001f);
         };
         if(!clear({feet.x+motion.x,feet.y}))motion.x=speed.x=0;
         if(!clear({feet.x+motion.x,feet.y+motion.z}))motion.z=speed.z=0;
@@ -218,16 +260,16 @@ struct ExplorerCabin {
         };
         const auto start=Pelvis();
         auto delta=suit.Advance(seconds,input,forward,run,localGravity,0,floor,!thirdPerson,elevation);
-        auto accepted=delta;
+        auto accepted=GuideHatch(delta,seconds);
         if(seconds>0 && constrain){
-            const auto move=constrain({delta.x,suit.Height()-start.y,delta.y});
+            const auto move=constrain({accepted.x,suit.Height()-start.y,accepted.y});
             accepted={move.x,move.z};
             const float height=start.y+move.y;
             if(std::abs(height-suit.Height())>1e-6f)suit.ConstrainHeight(height);
         }
         // Retest the local hull after sliding along outside obstacles.
-        if(!CanStand({feet.x+accepted.x,feet.y}))accepted.x=0;
-        if(!CanStand({feet.x+accepted.x,feet.y+accepted.y}))accepted.y=0;
+        if(!HatchStep({feet.x+accepted.x,feet.y}))accepted.x=0;
+        if(!HatchStep({feet.x+accepted.x,feet.y+accepted.y}))accepted.y=0;
         suit.ConstrainMotion(delta,accepted);
         feet+=accepted;
         if(Inside() || (OnRamp() && feet.y>sill-.38f)){

@@ -312,6 +312,7 @@
     <ClInclude Include="src\WormholePhysics.h" />
     <ClInclude Include="src\WormholePassage.h" />
     <ClInclude Include="src\WormholePassageRenderer.h" />
+    <ClInclude Include="src\WormholeSightline.h" />
     <ClInclude Include="src\WormholeTransit.h" />
     <ClInclude Include="src\KerrWormhole.h" />
     <ClInclude Include="src\VehicleInterior.h" />

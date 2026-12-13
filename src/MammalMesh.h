@@ -141,21 +141,58 @@ inline void HorseLeg(Sculpt& mesh,const Pose& j,int i,float w,V coat){
     const auto band=[&](V q,float radius,float width,unsigned bone){
         return Ring{a.y-q.y,radius*w,width*w,q.x-a.x,bone};
     };
-    const V fetlock=hind?glm::mix(c,d,.68f)-V(.102f*w,0,0):c;
+    const V fetlock=hind?V(c.x+.008f,.193f,d.z):c;
+    if(hind){
+        // The broad gluteals wrap the pelvis. Carry the hamstrings down
+        // behind the stifle, then taper into the gaskin and hock tendon.
+        const auto thigh=[&](float dx,float dy,float r,float depth,unsigned bone){
+            return band(a+V(dx,dy,0),r,depth,bone);
+        };
+        const unsigned pelvis=Leg(i);
+        const Ring rear[]={
+            thigh(-.046f,.306f,0,0,pelvis),
+            thigh(-.052f,.263f,.211f,.112f,pelvis),
+            thigh(-.057f,.194f,.349f,.181f,pelvis),
+            thigh(-.067f,.092f,.435f,.213f,pelvis),
+            thigh(-.060f,-.014f,.452f,.229f,pelvis),
+            thigh(-.043f,-.116f,.447f,.222f,pelvis),
+            thigh(-.009f,-.206f,.419f,.193f,upper),
+            thigh(.025f,-.282f,.364f,.167f,upper),
+            thigh(.027f,-.339f,.301f,.150f,upper),
+            thigh(-.011f,-.396f,.255f,.127f,middle),
+            thigh(-.076f,-.454f,.211f,.109f,middle),
+            thigh(-.145f,-.522f,.167f,.087f,middle),
+            thigh(-.212f,-.590f,.126f,.078f,middle),
+            band(c+V(-.009f,.019f,0),.117f,.082f,middle),
+            band(c,.117f,.081f,middle),
+            band(c+V(.001f,-.048f,0),.094f,.074f,foot),
+            band(glm::mix(c,fetlock,.34f),.070f,.058f,foot),
+            band(glm::mix(c,fetlock,.70f),.067f,.058f,foot),
+            band(glm::mix(c,fetlock,.89f),.080f,.070f,foot),
+            band(fetlock,.095f,.083f,foot),
+            band(glm::mix(fetlock,d,.25f),.084f,.077f,foot),
+            band(glm::mix(fetlock,d,.61f),.073f,.069f,foot),
+            band(d,.091f,.093f,foot),band(d-V(0,.37f*d.y,0),0,0,foot)};
+        mesh.loft(upper,a,V(0,-1,0),V(1,0,0),V(0,0,1),rear,mesh.fine?18:8,
+            [&](float t,float x,float z){
+                const float sock=glm::smoothstep(.391f,.723f,t/a.y);
+                return glm::mix(coat,V(.044f,.021f,.014f),sock)*(.95f+.037f*x+.071f*z*(i%2?1.f:-1.f));
+            });
+    }else{
     const Ring limb[]={
-        band(a+V(0,w*.471f,0),0,0,upper),
-        band(a+V(-.052f,.314f,0)*w,hind?.318f:.209f,.169f,upper),
-        band(a+V(-.059f,.124f,0)*w,hind?.411f:.266f,.226f,upper),
-        band(a,hind?.409f:.259f,.243f,upper),
-        band(glm::mix(a,b,.41f),hind?.352f:.233f,.185f,upper),
-        band(glm::mix(a,b,.78f),hind?.29f:.133f,.128f,upper),
-        band(b,hind?.21f:.103f,.093f,upper),
-        band(glm::mix(b,c,.17f),hind?.188f:.078f,.077f,middle),
-        band(glm::mix(b,c,.39f),hind?.171f:.069f,.064f,middle),
-        band(glm::mix(b,c,.75f),hind?.107f:.072f,.067f,middle),
-        band(hind?c:glm::mix(b,c,.875f),hind?.111f:.079f,.076f,middle),
-        band(hind?glm::mix(c,fetlock,.431f):glm::mix(b,c,.967f),hind?.075f:.092f,.081f,hind?foot:middle),
-        band(hind?fetlock:glm::mix(c,d,.124f),.093f,.088f,foot),
+        band(a+V(0,w*.471f,0),0,0,Leg(i)),
+        band(a+V(-.052f,.314f,0)*w,.209f,.169f,Leg(i)),
+        band(a+V(-.059f,.124f,0)*w,.266f,.226f,Leg(i)),
+        band(a,.259f,.243f,upper),
+        band(glm::mix(a,b,.41f),.233f,.185f,upper),
+        band(glm::mix(a,b,.78f),.133f,.128f,upper),
+        band(b,.103f,.093f,upper),
+        band(glm::mix(b,c,.17f),.078f,.077f,middle),
+        band(glm::mix(b,c,.39f),.069f,.064f,middle),
+        band(glm::mix(b,c,.75f),.072f,.067f,middle),
+        band(glm::mix(b,c,.875f),.079f,.076f,middle),
+        band(glm::mix(b,c,.967f),.092f,.081f,middle),
+        band(glm::mix(c,d,.124f),.093f,.088f,foot),
         band(glm::mix(fetlock,d,.517f),.074f,.073f,foot),
         band(d,.087f,.09f,foot),band(d-V(0,.37f*d.y,0),0,0,foot)};
     mesh.loft(upper,a,V(0,-1,0),V(1,0,0),V(0,0,1),limb,mesh.fine?14:7,
@@ -163,6 +200,7 @@ inline void HorseLeg(Sculpt& mesh,const Pose& j,int i,float w,V coat){
             const float sock=glm::smoothstep(.347f,.685f,t/a.y);
             return glm::mix(coat,V(.039f,.019f,.012f),sock)*(.94f+.046f*x+.075f*z*(i%2?1.f:-1.f));
         });
+    }
     // A single sloped hoof wall, raised heel, coronet and dark flat sole.
     const Ring hoof[]={{-1,0,0,0},{-.997f,.93f,.908f,0},{-.953f,1,.989f,.009f},
         {-.75f,1,.988f,.017f},{-.136f,.914f,.937f,-.109f},{.35f,.806f,.811f,-.236f},
@@ -417,7 +455,7 @@ inline std::vector<Vertex> Build(Species s,bool detailed){
             }
         }
         const bool round=bear || s==Cougar || s==Raccoon;
-        const float ear=s==Horse?.419f:s==BlackBear?.526f:bunny?(s==Hare?1.82f:1.48f):round?.29f:s==Fox?.592f:canine?.467f:cervid?.446f:.34f;
+        const float ear=s==Horse?.317f:s==BlackBear?.526f:bunny?(s==Hare?1.82f:1.48f):round?.29f:s==Fox?.592f:canine?.467f:cervid?.446f:.34f;
         const V root=s==Horse?mark(-.119f,.211f,side*.129f):mark(-.126f,.596f*cheek,side*.61f*cheek);
         const float splay=s==BlackBear?.551f:cervid || s==Sheep || s==Bison?.89f:bunny?.29f:.39f;
         const V axis=glm::normalize(V(s==Horse?.113f:s==BlackBear?-.076f:-.29f,s==Sheep?.057f:1.f,splay*side));

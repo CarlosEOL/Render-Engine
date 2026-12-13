@@ -112,7 +112,8 @@ void PlanetMammals::Move(Animal& a,float dt){
     const auto& b=Info(a.species);
     a.cooldown=std::max(0.f,a.cooldown-dt);
     if(a.health<=0){
-        a.deadTime+=dt;
+        if(!a.held)a.deadTime+=dt;
+        if(a.deadTime>180)return;
         if(a.body.sleeping && !a.held)return;
         // A local plane per island avoids resampling planetary terrain at
         // every solver iteration. Detached limbs may be far from the torso.
@@ -244,7 +245,7 @@ std::string PlanetMammals::Action(D origin,D direction,float damage,float reach)
     Animal* picked=nullptr;
     unsigned joint=Chest;
     for(auto& a:animals){
-        if(a.held || (!damage && a.health>0))continue;
+        if(a.held || a.deadTime>180 || (!damage && a.health>0))continue;
         const V eye=a.Local(origin),ray=V(glm::transpose(a.frame)*direction);
         const auto& pose=a.Joints();
         const float scale=Growth(a.species,a.maturity).body;
@@ -282,7 +283,7 @@ void PlanetMammals::Impact(D centre,D velocity,float radius){
     const float speed=float(glm::length(velocity));
     if(!(speed>=3))return;
     for(auto& a:animals){
-        if(a.held || a.cooldown>0)continue;
+        if(a.held || a.deadTime>180 || a.cooldown>0)continue;
         const V p=a.Local(centre);
         const auto& pose=a.Joints();
         float nearest=radius;
@@ -379,7 +380,12 @@ void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool 
         if(a.body.detached && j>=Leg0 && j<Withers && (a.body.detached&(1u<<((j-Leg0)/4))) &&
            glm::distance(p,rest[Leg((j-Leg0)/4)])<.21f*b.width)
             paint=V(.57f,.041f,.039f);
-        batch.push_back({offsets[j]+basis[j]*p,basis[j]*v.normal,paint,ao});
+        if(skin.horse && j>=Leg0 && j<Withers){
+            const auto [first,last,t]=skin.LegWeights(p.y,j);
+            const V point=glm::mix(offsets[first]+basis[first]*p,offsets[last]+basis[last]*p,t);
+            const V normal=glm::mix(basis[first]*v.normal,basis[last]*v.normal,t);
+            batch.push_back({point,normal,paint,ao});
+        }else batch.push_back({offsets[j]+basis[j]*p,basis[j]*v.normal,paint,ao});
     }
 }
 
