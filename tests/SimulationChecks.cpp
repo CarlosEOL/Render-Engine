@@ -985,6 +985,22 @@ int main()
     Require(Universe::StarPosition(37)!=Universe::StarPosition(37,619),"World seed did not change stars");
     Require(std::abs(CameraZoom::Magnification(45,CameraZoom::MinimumFieldOfView(45))-20)<1e-5,"Zoom did not reach 20x");
     Require(std::abs(CameraZoom::MagnitudeLimit(7,20)-13.50515f)<.001 && CameraZoom::MagnitudeLimit(7,1)==7 && CameraZoom::MagnitudeLimit(29,20)==30,"Zoom magnitude boost/clamp failed");
+    const auto checkIndices=[](const auto& mesh){
+        Require(!mesh.indices.empty() && mesh.indices.size()%3==0 &&
+            *std::max_element(mesh.indices.begin(),mesh.indices.end())<mesh.vertices.size(),
+            "Terrain triangle index outside vertex buffer");
+        Require(mesh.vertices.size()*2<mesh.indices.size(),"Terrain mesh stopped sharing vertices");
+    };
+    for(int columns:{96,128}){
+        const auto sphere=PlanetTerrain::SphereVertices(64,columns);
+        checkIndices(sphere);
+        Require(sphere.size()==64*columns*6,"Indexed sphere lost triangles");
+        for(std::size_t i=0;i<sphere.size();i+=6){
+            Require(sphere[i]==sphere[i+3] && sphere[i+2]==sphere[i+4],"Sphere diagonal changed");
+            if((i/6+1)%columns)
+                Require(sphere[i+1]==sphere[i+6] && sphere[i+2]==sphere[i+11],"Unstitched sphere edge");
+        }
+    }
     // Compare the actual triangles underfoot, including diagonal orientation,
     // as the patch follows the eye in both directions on the sphere.
     for(bool cliff:{false,true}){
@@ -993,6 +1009,7 @@ int main()
         grid.Track(glm::normalize(glm::dvec3(.01,.9999,.001)),radius);
         const auto start=grid.anchor,x=grid.right,y=glm::cross(start,x);
         const auto mesh=PlanetTerrain::SurfaceLodVertices(radius,cliff);
+        checkIndices(mesh);
         const auto track=[&](double east,double north){
             grid.Track(start+(east*x+north*y)/radius,radius);
         };

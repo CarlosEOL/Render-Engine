@@ -20,6 +20,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 
 namespace NativeDX12 {
@@ -92,9 +93,11 @@ struct Shader {
   bool compiled = true;
 };
 struct UniformMember {
-  std::string name;
+  enum class Projection { None, Forward, Inverse };
+  GLint location;
   UINT offset = 0, bytes = 0, rows = 1, columns = 1, elements = 0;
   D3D_SHADER_VARIABLE_CLASS type = D3D_SVC_SCALAR;
+  Projection projection = Projection::None;
 };
 struct ShaderStage {
   Com<ID3DBlob> code;
@@ -102,7 +105,7 @@ struct ShaderStage {
   UINT constants = 16;
 };
 struct SamplerBinding {
-  std::string name;
+  GLint location;
   UINT binding = 0;
   D3D_SRV_DIMENSION dimension = D3D_SRV_DIMENSION_TEXTURE2D;
 };
@@ -139,15 +142,47 @@ struct Program {
   std::vector<D3D12_INPUT_ELEMENT_DESC> inputs;
   std::vector<SamplerBinding> samplers;
   std::vector<SamplerBinding> vertexSamplers;
-  std::vector<std::string> uniformNames;
-  std::map<std::string, GLint> locations;
-  std::map<std::string, UniformValue> values;
+  std::map<std::string, GLint, std::less<>> locations;
+  std::vector<UniformValue> values;
+  GLint guideOverlay = -1;
   std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
   std::array<int,3> raySemantics{-2,-2,-2};
   int rayLiquidSemantic=-2;
+
+  // Resolve a reflected name once. Indices survive new locations requested
+  // by the application after linking, even if the value array reallocates.
+  GLint UniformLocation(std::string_view name) {
+    const auto found = locations.find(name);
+    if (found != locations.end())
+      return found->second;
+    const auto location = static_cast<GLint>(values.size());
+    values.emplace_back();
+    locations.emplace(name, location);
+    if (name == "guideOverlay")
+      guideOverlay = location;
+    return location;
+  }
 };
 struct TextureUnit {
   GLuint image = 0, cube = 0;
+};
+struct TextureView {
+  ID3D12Resource *resource = nullptr;
+  DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  UINT levels = 1;
+  bool cube = false;
+  bool operator==(const TextureView &) const = default;
+};
+struct SamplerState {
+  UINT maxLod = 0;
+  bool point = false, repeatU = false, repeatV = false;
+  auto operator<=>(const SamplerState &) const = default;
+};
+using SamplerSet = std::array<SamplerState, 8>;
+struct TextureTable {
+  std::array<TextureView, 8> views{};
+  SamplerSet sampling{};
+  D3D12_GPU_DESCRIPTOR_HANDLE resources{}, samplers{};
 };
 UINT Mips(UINT w, UINT h) {
   UINT count = 1;
@@ -201,6 +236,7 @@ UINT PixelBytes(DXGI_FORMAT f) {
 // includes the generated shader interfaces and any enabled feature variants.
 struct SceneShaderCompiler {
   Com<ID3D12ShaderCacheSession> cache;
+  std::unique_ptr<void, decltype(&CloseHandle)> writer{nullptr, &CloseHandle};
   unsigned reused = 0, compiled = 0;
 
   void Initialize(ID3D12Device *device) {
@@ -212,6 +248,8 @@ struct SceneShaderCompiler {
     desc.Mode = D3D12_SHADER_CACHE_MODE_DISK;
     desc.Version = 1; // Increment if the entry point or compiler options change.
     modern->CreateShaderCacheSession(&desc, IID_PPV_ARGS(&cache));
+    if (cache)
+      writer.reset(CreateMutexW(nullptr, FALSE, L"Local\\RenderEngine-SceneShaderCache-4c80b743"));
   }
 
   Com<ID3DBlob> Compile(const std::string &source, const char *profile);
@@ -247,12 +285,22 @@ Com<ID3DBlob> SceneShaderCompiler::Compile(const std::string &source, const char
                             error->GetBufferSize())
               : "Cannot compile shared HLSL");
   ++compiled;
-  if (cache)
-    cache->StoreValue(key.data(), static_cast<UINT>(key.size()),
-                      code->GetBufferPointer(), static_cast<UINT>(code->GetBufferSize()));
+  // Other launches can finish compiling the same missing key first. Only
+  // serialize the second lookup and insert, never compilation or cache hits.
+  if (writer) {
+    const DWORD lock = WaitForSingleObject(writer.get(), 0);
+    if (lock == WAIT_OBJECT_0 || lock == WAIT_ABANDONED) {
+      const auto length = static_cast<UINT>(key.size());
+      UINT bytes = 0;
+      if (FAILED(cache->FindValue(key.data(), length, nullptr, &bytes)))
+        cache->StoreValue(key.data(), length, code->GetBufferPointer(),
+                          static_cast<UINT>(code->GetBufferSize()));
+      ReleaseMutex(writer.get());
+    }
+  }
   return code;
 }
-void Reflect(ShaderStage &stage) {
+void Reflect(ShaderStage &stage, Program &program) {
   Com<ID3D11ShaderReflection> reflection;
   Check(D3DReflect(stage.code->GetBufferPointer(), stage.code->GetBufferSize(),
                    IID_PPV_ARGS(&reflection)),
@@ -270,8 +318,12 @@ void Reflect(ShaderStage &stage) {
       std::string name = v.Name;
       if (name.starts_with("u_"))
         name.erase(0, 2);
-      stage.uniforms.push_back({name, v.StartOffset, v.Size, type.Rows,
-                                type.Columns, type.Elements, type.Class});
+      using Projection = UniformMember::Projection;
+      const auto projection = name == "inverseViewProjection" ? Projection::Inverse
+          : name == "viewProjection" || name == "vp" || name == "projection"
+              ? Projection::Forward : Projection::None;
+      stage.uniforms.push_back({program.UniformLocation(name), v.StartOffset, v.Size, type.Rows,
+                                type.Columns, type.Elements, type.Class, projection});
     }
   }
 }
@@ -388,13 +440,17 @@ public:
   static constexpr UINT64 SpillBytes = 1024 * 1024;
   UploadAllocation spill{};
   UINT64 spillRequests = 0, spillPages = 0;
-  std::map<std::string, D3D12_GPU_DESCRIPTOR_HANDLE> samplerTables;
+  std::map<SamplerSet, D3D12_GPU_DESCRIPTOR_HANDLE> samplerTables;
+  std::array<TextureTable, 2> lastTables{};
+  UINT64 reusedTables = 0, createdTables = 0;
   UINT rtvStride = 0, dsvStride = 0, srvStride = 0, samplerStride = 0;
   ~SceneBridge() {
     if (sceneValidation)
       std::cout << "Scene shaders reused=" << compiler.reused << " compiled=" << compiler.compiled << "\n";
     if (sceneValidation)
       std::cout << "DX12 small overflow uploads=" << spillRequests << " pages=" << spillPages << "\n";
+    if (sceneValidation)
+      std::cout << "DX12 texture tables reused=" << reusedTables << " created=" << createdTables << "\n";
     try {
       if (gpu.device && gpu.queue && gpu.fence && gpu.fenceEvent &&
           SUCCEEDED(gpu.device->GetDeviceRemovedReason())) {
@@ -621,6 +677,8 @@ void SceneBridge::Begin() {
     Allocate(defaultDepth, w, h, DXGI_FORMAT_R32_TYPELESS, true);
   }
   gpu.Begin();
+  // SRVs and retired resources are valid only for this command list.
+  lastTables = {};
   spill = {};
   retired[gpu.frameIndex].clear();
   freeRtvs.insert(freeRtvs.end(), retiredRtvs[gpu.frameIndex].begin(),
@@ -1018,8 +1076,8 @@ void SceneBridge::Link(Program &program) {
     AlignStageInputs(program.vertexHlsl, program.fragmentHlsl);
     program.vs.code = compiler.Compile(program.vertexHlsl, "vs_5_1");
     program.ps.code = compiler.Compile(program.fragmentHlsl, "ps_5_1");
-    Reflect(program.vs);
-    Reflect(program.ps);
+    Reflect(program.vs, program);
+    Reflect(program.ps, program);
     Com<ID3D11ShaderReflection> reflection;
     Check(D3DReflect(program.vs.code->GetBufferPointer(),
                      program.vs.code->GetBufferSize(),
@@ -1053,7 +1111,7 @@ void SceneBridge::Link(Program &program) {
         std::string name = binding.Name;
         if (name.starts_with("tex_"))
           name.erase(0, 4);
-        bindings.push_back({name, binding.BindPoint, binding.Dimension});
+        bindings.push_back({program.UniformLocation(name), binding.BindPoint, binding.Dimension});
       }
     };
     reflectTextures(program.vertexSamplers);
@@ -1107,9 +1165,9 @@ void SceneBridge::SetUniform(GLint location, const void *value, UINT bytes) {
   if (location < 0)
     return;
   auto &program = programs[boundProgram];
-  if (static_cast<size_t>(location) >= program.uniformNames.size())
+  if (static_cast<size_t>(location) >= program.values.size())
     return;
-  auto &uniform = program.values[program.uniformNames[location]];
+  auto &uniform = program.values[location];
   uniform.bytes = std::min<UINT>(bytes, static_cast<UINT>(uniform.data.size()));
   std::memcpy(uniform.data.data(), value, uniform.bytes);
 }
@@ -1117,29 +1175,32 @@ D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(const ShaderStage &stage,
                                                  const Program &program) {
   auto memory = Upload((stage.constants + 255) & ~255u);
   std::memset(memory.first, 0, (stage.constants + 255) & ~255u);
-  const auto guide=program.values.find("guideOverlay");
-  int guideOverlay=0;
-  if(guide!=program.values.end() && guide->second.bytes>=sizeof(guideOverlay))std::memcpy(&guideOverlay,guide->second.data.data(),sizeof(guideOverlay));
+  GLint guideOverlay = 0;
+  if (dlssFrame && program.guideOverlay >= 0) {
+    const auto &guide = program.values[program.guideOverlay];
+    if (guide.bytes >= sizeof(guideOverlay))
+      std::memcpy(&guideOverlay, guide.data.data(), sizeof(guideOverlay));
+  }
+  const bool jitterProjection = dlssFrame && !guideOverlay &&
+      viewport[2] == static_cast<GLint>(dlss.InputSize().x) &&
+      viewport[3] == static_cast<GLint>(dlss.InputSize().y) && Color().layers == 1;
   for (const auto &variable : stage.uniforms) {
-    const auto found = program.values.find(variable.name);
-    if (found == program.values.end())
+    const auto &value = program.values[variable.location];
+    if (!value.bytes)
       continue;
-    auto value = found->second;
+    const auto *data = value.data.data();
+    glm::mat4 matrix;
     // Jitter the actual projection/ray inverse, never the finished image. GL
     // images use bottom-up Y; NGX receives top-down pixel jitter below.
-    if (dlssFrame && !guideOverlay && viewport[2] == static_cast<GLint>(dlss.InputSize().x) &&
-        viewport[3] == static_cast<GLint>(dlss.InputSize().y) &&
-        value.bytes == sizeof(glm::mat4) && Color().layers == 1) {
-      const bool forward = variable.name == "viewProjection" || variable.name == "vp" || variable.name == "projection";
-      const bool inverse = variable.name == "inverseViewProjection";
-      if (forward || inverse) {
-        glm::mat4 matrix, jitter(1);
-        std::memcpy(&matrix,value.data.data(),sizeof(matrix));
-        jitter[3][0] = -2 * dlssJitter.x / dlss.InputSize().x;
-        jitter[3][1] = 2 * dlssJitter.y / dlss.InputSize().y;
-        matrix = inverse ? matrix * glm::inverse(jitter) : jitter * matrix;
-        std::memcpy(value.data.data(),&matrix,sizeof(matrix));
-      }
+    if (jitterProjection && variable.projection != UniformMember::Projection::None &&
+        value.bytes == sizeof(matrix)) {
+      glm::mat4 jitter(1);
+      std::memcpy(&matrix, data, sizeof(matrix));
+      jitter[3][0] = -2 * dlssJitter.x / dlss.InputSize().x;
+      jitter[3][1] = 2 * dlssJitter.y / dlss.InputSize().y;
+      matrix = variable.projection == UniformMember::Projection::Inverse
+                   ? matrix * glm::inverse(jitter) : jitter * matrix;
+      data = reinterpret_cast<const unsigned char *>(&matrix);
     }
     if (variable.type == D3D_SVC_MATRIX_COLUMNS ||
         variable.type == D3D_SVC_MATRIX_ROWS) {
@@ -1153,101 +1214,104 @@ D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(const ShaderStage &stage,
                                        : r * 16 + c * 4;
           if (source + 4 <= value.bytes)
             std::memcpy(memory.first + variable.offset + destination,
-                        value.data.data() + source, 4);
+                        data + source, 4);
         }
     } else
-      std::memcpy(memory.first + variable.offset, value.data.data(),
+      std::memcpy(memory.first + variable.offset, data,
                   std::min(variable.bytes, value.bytes));
   }
   return memory.second;
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bool vertex) {
-  if (srvCursor + 8 > (gpu.frameIndex + 1) * 32768)
+  TextureTable current;
+  const auto state = vertex ? (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
+                            : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  for (const auto &binding : vertex ? program.vertexSamplers : program.samplers) {
+    const auto slot = binding.binding;
+    if (slot >= current.views.size())
+      continue;
+    int unit = 0;
+    const auto &value = program.values[binding.location];
+    if (value.bytes >= sizeof(unit))
+      std::memcpy(&unit, value.data.data(), sizeof(unit));
+    const auto &bound = units[std::clamp(unit, 0, 31)];
+    auto &view = current.views[slot];
+    view.cube = binding.dimension == D3D_SRV_DIMENSION_TEXTURECUBE;
+    auto found = textures.find(view.cube ? bound.cube : bound.image);
+    if (found == textures.end() || !found->second.resource)
+      continue;
+    auto &texture = found->second;
+    view.resource = texture.resource.Get();
+    view.format = texture.depth ? DXGI_FORMAT_R32_FLOAT : texture.format;
+    view.levels = texture.mips ? texture.levels : 1;
+    // The image may have become a render target since the last bind. Resource
+    // transitions are required even if the immutable descriptors can be reused.
+    for (UINT layer = 0; layer < texture.layers; ++layer)
+      for (UINT level = 0; level < view.levels; ++level)
+        State(texture, state, level, layer);
+    auto &sampler = current.sampling[slot];
+    sampler.point = texture.minFilter == GL_NEAREST && texture.magFilter == GL_NEAREST;
+    sampler.repeatU = texture.wrapS == GL_REPEAT;
+    sampler.repeatV = texture.wrapT == GL_REPEAT;
+    if (texture.minFilter == GL_LINEAR_MIPMAP_LINEAR ||
+        texture.minFilter == GL_NEAREST_MIPMAP_LINEAR ||
+        texture.minFilter == GL_LINEAR_MIPMAP_NEAREST)
+      sampler.maxLod = view.levels - 1;
+  }
+
+  auto &last = lastTables[vertex ? 1 : 0];
+  const UINT samplerRoot = vertex ? 6 : 4;
+  if (last.resources.ptr && last.views == current.views && last.sampling == current.sampling) {
+    ++reusedTables;
+    gpu.commands->SetGraphicsRootDescriptorTable(samplerRoot, last.samplers);
+    return last.resources;
+  }
+  ++createdTables;
+  constexpr UINT count = static_cast<UINT>(std::tuple_size_v<SamplerSet>);
+  if (srvCursor + count > (gpu.frameIndex + 1) * 32768)
     throw std::runtime_error("Scene descriptor budget exceeded");
-  const UINT first = srvCursor;
-  srvCursor += 8;
-  std::array<D3D12_SAMPLER_DESC, 8> sampling{};
-  for (UINT slot = 0; slot < 8; ++slot) {
+  current.resources = Srv(srvCursor);
+  for (const auto &slot : current.views) {
     D3D12_SHADER_RESOURCE_VIEW_DESC view{};
     view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    view.Texture2D.MipLevels = 1;
-    Texture *texture = nullptr;
-    for (const auto &binding : vertex?program.vertexSamplers:program.samplers)
-      if (binding.binding == slot) {
-        int unit = 0;
-        const auto value = program.values.find(binding.name);
-        if (value != program.values.end())
-          std::memcpy(&unit, value->second.data.data(), 4);
-        unit = std::clamp(unit, 0, 31);
-        const GLuint id = binding.dimension == D3D_SRV_DIMENSION_TEXTURECUBE
-                              ? units[unit].cube
-                              : units[unit].image;
-        auto found = textures.find(id);
-        if (found != textures.end() && found->second.resource)
-          texture = &found->second;
-        if (binding.dimension == D3D_SRV_DIMENSION_TEXTURECUBE) {
-          view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-          view.TextureCube.MipLevels = 1;
-        }
-      }
-    auto &sampler = sampling[slot];
-    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-    sampler.AddressU = sampler.AddressV = sampler.AddressW =
-        D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-    sampler.MaxLOD = 0;
-    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-    sampler.MaxAnisotropy = 1;
-    if (texture) {
-      view.Format = texture->depth ? DXGI_FORMAT_R32_FLOAT : texture->format;
-      if (view.ViewDimension == D3D12_SRV_DIMENSION_TEXTURECUBE)
-        view.TextureCube.MipLevels = texture->mips ? texture->levels : 1;
-      else
-        view.Texture2D.MipLevels = texture->mips ? texture->levels : 1;
-      for (UINT layer = 0; layer < texture->layers; ++layer)
-        for (UINT level = 0; level < (texture->mips ? texture->levels : 1);
-             ++level)
-          State(*texture, vertex?(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
-                                :D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, level, layer);
-      sampler.Filter =
-          texture->minFilter == GL_NEAREST && texture->magFilter == GL_NEAREST
-              ? D3D12_FILTER_MIN_MAG_MIP_POINT
-              : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
-      sampler.AddressU = texture->wrapS == GL_REPEAT
-                             ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
-                             : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-      sampler.AddressV = texture->wrapT == GL_REPEAT
-                             ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
-                             : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-      if (texture->minFilter == GL_LINEAR_MIPMAP_LINEAR ||
-          texture->minFilter == GL_NEAREST_MIPMAP_LINEAR ||
-          texture->minFilter == GL_LINEAR_MIPMAP_NEAREST)
-        sampler.MaxLOD =
-            texture->mips ? static_cast<float>(texture->levels - 1) : 0;
+    view.Format = slot.format;
+    if (slot.cube) {
+      view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+      view.TextureCube.MipLevels = slot.levels;
+    } else {
+      view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      view.Texture2D.MipLevels = slot.levels;
     }
-    gpu.device->CreateShaderResourceView(texture ? texture->resource.Get()
-                                                 : nullptr,
-                                         &view, SrvCpu(first + slot));
+    gpu.device->CreateShaderResourceView(slot.resource, &view, SrvCpu(srvCursor++));
   }
-  std::string key(reinterpret_cast<const char *>(sampling.data()),
-                  sizeof(sampling));
-  auto table = samplerTables.find(key);
+  auto table = samplerTables.find(current.sampling);
   if (table == samplerTables.end()) {
-    if (samplerCursor + 8 > 2048)
+    if (samplerCursor + count > 2048)
       throw std::runtime_error("Sampler combinations exceeded capacity");
-    const UINT index = samplerCursor;
-    samplerCursor += 8;
-    for (UINT i = 0; i < 8; ++i)
-      gpu.device->CreateSampler(&sampling[i], SamplerCpu(index + i));
     auto handle = samplers->GetGPUDescriptorHandleForHeapStart();
-    handle.ptr += static_cast<UINT64>(index) * samplerStride;
-    table = samplerTables.emplace(std::move(key), handle).first;
+    handle.ptr += static_cast<UINT64>(samplerCursor) * samplerStride;
+    for (const auto &slot : current.sampling) {
+      D3D12_SAMPLER_DESC sampler{};
+      sampler.Filter = slot.point ? D3D12_FILTER_MIN_MAG_MIP_POINT
+                                  : D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+      sampler.AddressU = slot.repeatU ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
+                                      : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      sampler.AddressV = slot.repeatV ? D3D12_TEXTURE_ADDRESS_MODE_WRAP
+                                      : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+      sampler.MaxLOD = static_cast<float>(slot.maxLod);
+      sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+      sampler.MaxAnisotropy = 1;
+      gpu.device->CreateSampler(&sampler, SamplerCpu(samplerCursor++));
+    }
+    table = samplerTables.emplace(current.sampling, handle).first;
   }
-  gpu.commands->SetGraphicsRootDescriptorTable(vertex?6:4, table->second);
-  return Srv(first);
+  current.samplers = table->second;
+  last = current;
+  gpu.commands->SetGraphicsRootDescriptorTable(samplerRoot, current.samplers);
+  return current.resources;
 }
 namespace {
 D3D12_BLEND Blend(GLenum value) {
@@ -1977,14 +2041,7 @@ void APIENTRY dglDeleteProgram(GLuint id) {
 }
 void APIENTRY dglUseProgram(GLuint id) { C().boundProgram = id; }
 GLint APIENTRY dglGetUniformLocation(GLuint id, const GLchar *name) {
-  auto &p = C().programs[id];
-  const auto found = p.locations.find(name);
-  if (found != p.locations.end())
-    return found->second;
-  const auto location = static_cast<GLint>(p.uniformNames.size());
-  p.uniformNames.push_back(name);
-  p.locations[name] = location;
-  return location;
+  return C().programs[id].UniformLocation(name);
 }
 void APIENTRY dglUniform1i(GLint location, GLint x) {
   C().SetUniform(location, &x, 4);

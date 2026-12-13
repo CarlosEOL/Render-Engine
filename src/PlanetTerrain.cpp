@@ -532,20 +532,35 @@ float PlanetTerrain::SurfaceRadius(const glm::vec3& direction,unsigned int seed,
     return 1+SurfaceElevation(direction,seed,phase,seaLevel,relief,waves);
 }
 
-std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,bool cliffDetail) {
+PlanetTerrain::IndexedMesh<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,bool cliffDetail) {
     if(!std::isfinite(radiusMetres) || radiusMetres<1000)throw std::invalid_argument("Invalid terrain radius");
     const int halfWidth=cliffDetail?48:16, inner=halfWidth/2;
     const float fineStep=25.f/halfWidth;
     const double outer=radiusMetres*std::tan(.020)*1.03;
     const double outerSquared=outer*outer;
     const int layers=1+std::max(0,static_cast<int>(std::ceil(std::log2(outer/(fineStep*halfWidth)))));
-    std::vector<glm::vec2> vertices;
+    IndexedMesh<glm::vec2> mesh;
     const int baseTriangles=8*halfWidth*halfWidth;
     const int ringTriangles=baseTriangles-8*inner*inner+8*inner;
-    vertices.reserve(3*(baseTriangles+(layers-1)*ringTriangles));
-    const auto triangle=[&](glm::vec2 a,glm::vec2 b,glm::vec2 c){vertices.insert(vertices.end(),{a,b,c});};
+    const int triangleCount=baseTriangles+(layers-1)*ringTriangles;
+    mesh.indices.reserve(3*triangleCount);
+    mesh.vertices.reserve(triangleCount/2+layers*8*halfWidth);
+    const auto triangle=[&](unsigned a,unsigned b,unsigned c){mesh.indices.insert(mesh.indices.end(),{a,b,c});};
+    // A grid address gives constant-time reuse without welding across LOD
+    // boundaries. Preserve the original rounded cliff and stitch coordinates.
+    const int width=2*halfWidth+1;
+    std::vector<unsigned> slots(width*width);
+    const auto vertex=[&](glm::vec2 point,int slot){
+        if(cliffDetail)point=glm::round(point*4096.f)/4096.f;
+        if(slot>=0 && slots[slot]!=~0u && mesh.vertices[slots[slot]]==point)return slots[slot];
+        const auto id=static_cast<unsigned>(mesh.vertices.size());
+        mesh.vertices.push_back(point);
+        if(slot>=0)slots[slot]=id;
+        return id;
+    };
     float spacing=fineStep;
-    for(int layer=0;layer<layers;++layer,spacing*=2.f)
+    for(int layer=0;layer<layers;++layer,spacing*=2.f){
+        std::fill(slots.begin(),slots.end(),~0u);
         for(int y=-halfWidth;y<halfWidth;++y)
             for(int x=-halfWidth;x<halfWidth;++x){
                 const bool innerX=x>=-inner && x<inner,innerY=y>=-inner && y<inner;
@@ -553,8 +568,12 @@ std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,boo
                 const glm::dvec2 nearest=glm::dvec2(std::max({x,-x-1,0}),std::max({y,-y-1,0}))*double(spacing);
                 if(glm::dot(nearest,nearest)>outerSquared)continue;
                 const glm::vec2 a=glm::vec2(x,y)*spacing;
-                const std::array<glm::vec2,4> corners{
+                const std::array<glm::vec2,4> points{
                     a,a+glm::vec2(spacing,0),a+glm::vec2(spacing),a+glm::vec2(0,spacing)};
+                const int slot=(y+halfWidth)*width+x+halfWidth;
+                const std::array<unsigned,4> corners{
+                    vertex(points[0],slot),vertex(points[1],slot+1),
+                    vertex(points[2],slot+width+1),vertex(points[3],slot+width)};
                 // Add the finer grid's midpoint to the inner edge of a
                 // coarse cell, so both levels interpolate the same edge.
                 int edge=-1;
@@ -566,7 +585,7 @@ std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,boo
                 }
                 if(edge>=0){
                     const auto p=corners[edge],q=corners[(edge+1)%4],r=corners[(edge+2)%4],s=corners[(edge+3)%4];
-                    const auto mid=(p+q)*.5f;
+                    const auto mid=vertex((points[edge]+points[(edge+1)%4])*.5f,-1);
                     triangle(p,mid,s);triangle(mid,r,s);triangle(mid,q,r);
                 }else{
                     const int diagonal=(x+y)&1;
@@ -574,10 +593,8 @@ std::vector<glm::vec2> PlanetTerrain::SurfaceLodVertices(double radiusMetres,boo
                     triangle(corners[diagonal],corners[diagonal+2],corners[(diagonal+3)%4]);
                 }
             }
-    // The cliff spacing (25/48 m) is not exactly representable. Quantize the
-    // shared vertices once so coincident cells still agree after translation.
-    if(cliffDetail)for(auto& p:vertices)p=glm::round(p*4096.f)/4096.f;
-    return vertices;
+    }
+    return mesh;
 }
 
 void PlanetTerrain::SurfaceGrid::Track(glm::dvec3 direction,double radiusMetres,bool reset){
@@ -654,25 +671,61 @@ void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const SurfaceGrid
     }
 }
 
-std::vector<glm::vec3> PlanetTerrain::SphereVertices(int latitudeSegments, int longitudeSegments) {
+PlanetTerrain::IndexedMesh<glm::vec3> PlanetTerrain::SphereVertices(int latitudeSegments, int longitudeSegments) {
     const auto point = [](float latitude, float longitude) {
         const float ring = std::cos(latitude);
         return glm::vec3(ring * std::cos(longitude), ring * std::sin(longitude), std::sin(latitude));
     };
-    std::vector<glm::vec3> vertices;
-    vertices.reserve(latitudeSegments * longitudeSegments * 6);
+    IndexedMesh<glm::vec3> mesh;
+    mesh.vertices.reserve(latitudeSegments * (longitudeSegments+1) * 2);
+    mesh.indices.reserve(latitudeSegments * longitudeSegments * 6);
     for (int row = 0; row < latitudeSegments; ++row) {
         const float lower = -glm::half_pi<float>() + glm::pi<float>() * row / latitudeSegments;
         const float upper = lower + glm::pi<float>() / latitudeSegments;
-        for (int col = 0; col < longitudeSegments; ++col) {
-            const float left = glm::two_pi<float>() * col / longitudeSegments;
-            const float right = glm::two_pi<float>() * (col + 1) / longitudeSegments;
-            const auto a = point(lower, left), b = point(lower, right);
-            const auto c = point(upper, right), d = point(upper, left);
-            vertices.insert(vertices.end(), {a,b,c,a,c,d});
+        // Keep the same floating-point seam and latitude calculations as the
+        // original triangles. Adjacent quads reuse the last longitude pair.
+        for (int col = 0; col <= longitudeSegments; ++col) {
+            const float longitude = glm::two_pi<float>() * col / longitudeSegments;
+            mesh.vertices.push_back(point(lower,longitude));
+            mesh.vertices.push_back(point(upper,longitude));
+            if(col){
+                const unsigned a=static_cast<unsigned>(mesh.vertices.size())-4;
+                mesh.indices.insert(mesh.indices.end(),{a,a+2,a+3,a,a+3,a+1});
+            }
         }
     }
-    return vertices;
+    return mesh;
+}
+
+template<class Point>
+void PlanetTerrain::RenderMesh::Upload(const IndexedMesh<Point>& mesh){
+    if(!vao){
+        glGenVertexArrays(1,&vao);
+        glGenBuffers(1,&positions);
+        glGenBuffers(1,&elements);
+    }
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER,positions);
+    glBufferData(GL_ARRAY_BUFFER,mesh.vertices.size()*sizeof(Point),mesh.vertices.data(),GL_STATIC_DRAW);
+    glVertexAttribPointer(0,Point::length(),GL_FLOAT,GL_FALSE,sizeof(Point),nullptr);
+    glEnableVertexAttribArray(0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,elements);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,mesh.indices.size()*sizeof(unsigned),mesh.indices.data(),GL_STATIC_DRAW);
+    count=static_cast<int>(mesh.indices.size());
+}
+template void PlanetTerrain::RenderMesh::Upload(const PlanetTerrain::IndexedMesh<glm::vec2>&);
+template void PlanetTerrain::RenderMesh::Upload(const PlanetTerrain::IndexedMesh<glm::vec3>&);
+
+void PlanetTerrain::RenderMesh::Draw() const {
+    glBindVertexArray(vao);
+    glDrawElements(GL_TRIANGLES,count,GL_UNSIGNED_INT,nullptr);
+}
+
+void PlanetTerrain::RenderMesh::Release(){
+    if(vao)glDeleteVertexArrays(1,&vao);
+    if(positions)glDeleteBuffers(1,&positions);
+    if(elements)glDeleteBuffers(1,&elements);
+    *this={};
 }
 
 const char* PlanetTerrain::ShaderFunctions() {

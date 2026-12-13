@@ -40,6 +40,7 @@ private:
     };
     mutable SceneCopy cameraCopy,reflectionCopy;
     mutable unsigned earthSunColumns=0;
+    mutable unsigned cloudLattice=0;
     mutable unsigned shaftTexture=0;
     unsigned shaftFramebuffer=0;
     mutable unsigned weatherTexture=0;

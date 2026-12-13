@@ -6,6 +6,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <glm/gtc/type_ptr.hpp>
@@ -14,6 +15,33 @@ unsigned int compileShaderProgram(const char*, const char*);
 
 namespace {
 constexpr int sunlightWidth=256,sunlightHeight=128;
+
+// Pack two adjacent slices of the 3D value-noise lattice into each texel.
+// The next slice is a shifted copy, so the upper corners of one cell are
+// exactly the lower corners of the next, including across the wrap seam.
+constexpr int latticeSize=1024, sliceX=37, sliceY=239;
+unsigned UploadCloudLattice(){
+    const auto value=[](int x,int y){
+        std::uint32_t key=(x%latticeSize)*73856093u+(y%latticeSize)*19349663u;
+        key^=key>>16;key*=0x7feb352du;
+        key^=key>>15;key*=0x846ca68bu;
+        return key^(key>>16);
+    };
+    std::vector<glm::u8vec4> pixels(latticeSize*latticeSize);
+    for(int y=0;y<latticeSize;++y)for(int x=0;x<latticeSize;++x){
+        const auto a=value(x,y), b=value(x+sliceX,y+sliceY);
+        pixels[y*latticeSize+x]=glm::u8vec4(a>>24,b>>24,(a>>16)&255u,(b>>16)&255u);
+    }
+    unsigned texture;
+    glGenTextures(1,&texture);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,latticeSize,latticeSize,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    return texture;
+}
 
 unsigned UploadEarthSunColumns(){
     // Reuse the atmosphere shader's 4- and 8-sample sunlight integrals.
@@ -145,6 +173,7 @@ uniform sampler2D earthSunColumns;
 uniform sampler2D shaftGrid;
 uniform float shaftGridWeight;
 uniform sampler2D weatherMap;
+uniform sampler2D cloudLattice;
 uniform mat3 weatherMapFrame;
 uniform int weatherMapMode;
 uniform bool earthClouds;
@@ -288,6 +317,18 @@ vec3 layersAt(vec3 p){
     }
     return mix(cloudLayers(p,weather(p)),layers,blend);
 }
+// Keep the large-scale weather field procedural. For fine erosion, one
+// bilinear fetch replaces eight hashes per octave on every view and shadow ray.
+float erosionNoise(vec3 p){
+    vec3 base=floor(p),f=p-base;
+    f=f*f*(3.0-2.0*f);
+    ivec2 size=textureSize(cloudLattice,0);
+    ivec2 shift=ivec2()"+std::to_string(sliceX)+","+std::to_string(sliceY)+R"();
+    ivec2 cell=(ivec2(base.xy)+int(base.z)*shift)&(size-1);
+    vec4 packedValues=textureLod(cloudLattice,(vec2(cell)+f.xy+.5)/vec2(size),0.);
+    vec2 slices=(packedValues.rg*256.+packedValues.ba)/257.;
+    return mix(slices.x,slices.y,f.z);
+}
 float cloudDensity(vec3 p,vec3 layers){
     float radius=length(p);
     float height=(radius-planetRadius)*auToKm;
@@ -318,18 +359,18 @@ float cloudDensity(vec3 p,vec3 layers){
     // Cirrus-only rays never use the three cumulus erosion octaves.
     vec3 local=cloudCoordinates(normalize(cloudFrame*p))*radius*auToKm;
     if(deck+column+localWeight+humidBank<=0.)
-        return .25*ice*smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
-    float shape=cloudNoise(local*.23+weatherParameters.z);
-    float detail=cloudNoise(local*.74);
+        return .25*ice*smoothstep(.28,.77,erosionNoise(local*vec3(.15,1.2,.24)+9.0));
+    float shape=erosionNoise(local*.23+weatherParameters.z);
+    float detail=erosionNoise(local*.74);
     // Break the broad coverage map into individual banks. Use the same
     // erosion for camera and sunlight rays so holes cast matching shafts.
-    float billow=.56*shape+.29*detail+.15*cloudNoise(local*2.27+17.0);
-    if(humidBank>0.)humidBank*=1.55*smoothstep(.46,.65,.40*billow+.35*cloudNoise(local*.58+31.0)
-        +.25*cloudNoise(local*1.84+73.0));
+    float billow=.56*shape+.29*detail+.15*erosionNoise(local*2.27+17.0);
+    if(humidBank>0.)humidBank*=1.55*smoothstep(.46,.65,.40*billow+.35*erosionNoise(local*.58+31.0)
+        +.25*erosionNoise(local*1.84+73.0));
     deck*=layers.x*smoothstep(.38,.64,billow+.38*(layers.x-.5));
     column*=smoothstep(.39,.62,billow+.42*(layers.y-.46));
     column*=.70+.60*detail;
-    if(ice>0.0)ice*=smoothstep(.28,.77,cloudNoise(local*vec3(.15,1.2,.24)+9.0));
+    if(ice>0.0)ice*=smoothstep(.28,.77,erosionNoise(local*vec3(.15,1.2,.24)+9.0));
     // The same weather event that spawns particles thickens the cloud
     // directly above the observer, including when the ground is elevated.
     float localDeck=0.0;
@@ -1430,7 +1471,15 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         else glBindTexture(GL_TEXTURE_2D,earthSunColumns);
         glActiveTexture(GL_TEXTURE1);
     }
+    GLint previousLattice=0;
+    if(earthClouds){
+        glActiveTexture(GL_TEXTURE6);glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousLattice);
+        if(!cloudLattice)cloudLattice=UploadCloudLattice();
+        else glBindTexture(GL_TEXTURE_2D,cloudLattice);
+        glActiveTexture(GL_TEXTURE1);
+    }
     glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"cloudLattice"),earthClouds?6:0);
     glUniform1i(glGetUniformLocation(program,"earthSunColumns"),3);
     PlanetWeather::Upload(program,weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
     const auto inverse = glm::inverse(viewProjection);
@@ -1641,6 +1690,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(earthClouds){glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,previousLattice);}
     if(mapLayers){glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,previousWeather);}
     if(gridWeight>0){glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,previousGrid);}
     if(earth){glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,previousColumns);}
@@ -1658,6 +1708,8 @@ void Atmosphere::Release() {
     precipitation.Release();
     if (program) glDeleteProgram(program);
     if (vao) glDeleteVertexArrays(1, &vao);
+    if(cloudLattice)glDeleteTextures(1,&cloudLattice);
+    cloudLattice=0;
     if(earthSunColumns)glDeleteTextures(1,&earthSunColumns);
     earthSunColumns=0;
     if(shaftTexture)glDeleteTextures(1,&shaftTexture);

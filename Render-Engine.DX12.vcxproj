@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
+    <IsDX12>true</IsDX12>
     <TargetName>Render-Engine-DX12</TargetName>
     <OutDir>$(MSBuildProjectDirectory)\build\dx12\$(Configuration)\bin\</OutDir>
     <OutDir Condition="'$(DX12OutputDir)'!=''">$(DX12OutputDir)</OutDir>
@@ -10,12 +11,7 @@
   <Import Project="Render-Engine.vcxproj" />
   <PropertyGroup>
     <ProjectGuid>{406E86EA-BB6E-471A-9312-166737EAFA94}</ProjectGuid>
-    <TargetName>Render-Engine-DX12</TargetName>
-    <OutDir>$(MSBuildProjectDirectory)\build\dx12\$(Configuration)\bin\</OutDir>
-    <OutDir Condition="'$(DX12OutputDir)'!=''">$(DX12OutputDir)</OutDir>
-    <IntDir>$(MSBuildProjectDirectory)\build\dx12\$(Configuration)\obj\</IntDir>
     <LinkIncremental>false</LinkIncremental>
-    <TargetPath>$(OutDir)$(TargetName).exe</TargetPath>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -31,51 +27,6 @@
       <AdditionalLibraryDirectories>$(ProjectDir)..\External_Lib\lib;$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release</AdditionalLibraryDirectories>
       <AdditionalDependencies>$(CoreLibraryDependencies);d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;ShaderTranslator.lib;glfw3.lib;$(AssimpLibrary);comctl32.lib</AdditionalDependencies>
     </Link>
-    <PostBuildEvent><Command>if not exist "$(OutDir)assets" mkdir "$(OutDir)assets"
-copy /Y "$(ProjectDir)assets\galaxy*.png" "$(OutDir)assets\" &gt;nul
-copy /Y "$(ProjectDir)assets\galaxy-hoag-hubble.jpg" "$(OutDir)assets\galaxy-hoag-hubble.jpg" &gt;nul
-if not exist "$(OutDir)assets\stellar" mkdir "$(OutDir)assets\stellar"
-copy /Y "$(ProjectDir)assets\stellar\corona.png" "$(OutDir)assets\stellar\" &gt;nul
-if not exist "$(OutDir)assets\ui" mkdir "$(OutDir)assets\ui"
-copy /Y "$(ProjectDir)assets\ui\laboratories.png" "$(OutDir)assets\ui\" &gt;nul
-copy /Y "$(ProjectDir)assets\ui\corona-sun.png" "$(OutDir)assets\ui\" &gt;nul
-copy /Y "$(ProjectDir)assets\screenshots\gargantua-cinematic-hdr.png" "$(OutDir)assets\ui\" &gt;nul
-if not exist "$(OutDir)assets\galactic" mkdir "$(OutDir)assets\galactic"
-copy /Y "$(ProjectDir)assets\galactic\milky-way-nasa.jpg" "$(OutDir)assets\galactic\"
-copy /Y "$(ProjectDir)assets\galactic\CREDITS.md" "$(OutDir)assets\galactic\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\earth" mkdir "$(OutDir)assets\earth"
-copy /Y "$(ProjectDir)assets\earth\earth-relief.png" "$(OutDir)assets\earth\earth-relief.png" &gt;nul
-copy /Y "$(ProjectDir)assets\earth\elevation-*.bin" "$(OutDir)assets\earth\" &gt;nul
-copy /Y "$(ProjectDir)assets\earth\earth-color.jpg" "$(OutDir)assets\earth\earth-color.jpg" &gt;nul
-copy /Y "$(ProjectDir)assets\earth\CREDITS.md" "$(OutDir)assets\earth\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\saturn" mkdir "$(OutDir)assets\saturn"
-copy /Y "$(ProjectDir)assets\saturn\cassini-clouds.png" "$(OutDir)assets\saturn\cassini-clouds.png" &gt;nul
-copy /Y "$(ProjectDir)assets\saturn\ring-opacity.png" "$(OutDir)assets\saturn\ring-opacity.png" &gt;nul
-copy /Y "$(ProjectDir)assets\saturn\CREDITS.md" "$(OutDir)assets\saturn\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\mars" mkdir "$(OutDir)assets\mars"
-copy /Y "$(ProjectDir)assets\mars\viking-color.jpg" "$(OutDir)assets\mars\viking-color.jpg" &gt;nul
-copy /Y "$(ProjectDir)assets\mars\mola-elevation.png" "$(OutDir)assets\mars\mola-elevation.png" &gt;nul
-copy /Y "$(ProjectDir)assets\mars\CREDITS.md" "$(OutDir)assets\mars\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\moon" mkdir "$(OutDir)assets\moon"
-copy /Y "$(ProjectDir)assets\moon\lroc.jpg" "$(OutDir)assets\moon\" &gt;nul
-copy /Y "$(ProjectDir)assets\moon\lola.png" "$(OutDir)assets\moon\" &gt;nul
-copy /Y "$(ProjectDir)assets\moon\CREDITS.md" "$(OutDir)assets\moon\" &gt;nul
-if not exist "$(OutDir)assets\mercury" mkdir "$(OutDir)assets\mercury"
-copy /Y "$(ProjectDir)assets\mercury\messenger-mosaic.jpg" "$(OutDir)assets\mercury\messenger-mosaic.jpg" &gt;nul
-copy /Y "$(ProjectDir)assets\mercury\CREDITS.md" "$(OutDir)assets\mercury\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\nyc" mkdir "$(OutDir)assets\nyc"
-copy /Y "$(ProjectDir)assets\nyc\city.bin" "$(OutDir)assets\nyc\city.bin" &gt;nul
-copy /Y "$(ProjectDir)assets\nyc\relief.png" "$(OutDir)assets\nyc\relief.png" &gt;nul
-copy /Y "$(ProjectDir)assets\nyc\CREDITS.md" "$(OutDir)assets\nyc\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\sf" mkdir "$(OutDir)assets\sf"
-copy /Y "$(ProjectDir)assets\sf\city.bin" "$(OutDir)assets\sf\city.bin" &gt;nul
-copy /Y "$(ProjectDir)assets\sf\relief.png" "$(OutDir)assets\sf\relief.png" &gt;nul
-copy /Y "$(ProjectDir)assets\sf\CREDITS.md" "$(OutDir)assets\sf\CREDITS.md" &gt;nul
-if not exist "$(OutDir)assets\great-wall" mkdir "$(OutDir)assets\great-wall"
-copy /Y "$(ProjectDir)assets\great-wall\routes.bin" "$(OutDir)assets\great-wall\routes.bin" &gt;nul
-copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(OutDir)assets\great-wall\CREDITS.md" &gt;nul
-copy /Y "$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release\ShaderTranslator.dll" "$(OutDir)" &gt;nul
-copy /Y "$(AssimpRuntime)" "$(OutDir)" &gt;nul</Command></PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\dx12\Dx12SceneBridge.cpp" />
@@ -109,7 +60,9 @@ copy /Y "$(AssimpRuntime)" "$(OutDir)" &gt;nul</Command></PostBuildEvent>
       <AdditionalDependencies Condition="'$(Configuration)'!='Debug'">nvsdk_ngx_d.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
-  <Target Name="DeployDlss" AfterTargets="Build" Condition="'$(EnableDLSS)'=='true'">
-    <Copy SourceFiles="$(ProjectDir)..\External_Lib\src\DLSS\lib\Windows_x86_64\rel\nvngx_dlss.dll;$(ProjectDir)..\External_Lib\src\DLSS\LICENSE.txt" DestinationFolder="$(OutDir)" />
+  <Target Name="DeployDx12Runtime" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release\ShaderTranslator.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)..\External_Lib\src\DLSS\lib\Windows_x86_64\rel\nvngx_dlss.dll;$(ProjectDir)..\External_Lib\src\DLSS\LICENSE.txt"
+          DestinationFolder="$(OutDir)" Condition="'$(EnableDLSS)'=='true'" SkipUnchangedFiles="true" />
   </Target>
 </Project>

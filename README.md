@@ -4,11 +4,13 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 [Download for Windows](https://github.com/CarlosEOL/Render-Engine/releases/latest) · [Play as an astronaut](#playable-astronaut) · [Fly a ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
 
-Choose the **DX12** or **OpenGL** Windows x64 ZIP under Assets. Extract the entire archive and run `Render-Engine-DX12.exe` or `Render-Engine.exe` from the extracted folder. Use the same build on the server and all clients.
+Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.18.25 Beta
+### In 1.20.28 Beta
 
-New York and San Francisco reuse building corners when generating walls and roofs. Ships draw a closed hatch with the hull, and DX12 groups small data transfers when a busy scene fills the upload buffer. These changes keep the original model detail.
+Listen for waves breaking and washing back at the shore, individual raindrops moving with the wind, and the sound above you fading as you dive. The weather mix changes gradually as you move between environments.
+
+Planet surfaces now share vertices across triangles. Both renderers reuse cloud noise samples, and DX12 reuses texture bindings between compatible draws. The terrain geometry, cloud ray-march steps and render resolution stay the same.
 
 ## Render gallery
 
@@ -62,7 +64,14 @@ Please keep the complete fan build noncommercial. The MIT license permits commer
 
 ## Native DX12 and OpenGL builds
 
-OpenGL and native DirectX 12 share the same Planetorium and Quantum simulations. Launch OpenGL from `build/current/bin/Render-Engine.exe` or DX12 from `build/dx12/Release/bin/Render-Engine-DX12.exe`. To build DX12, run `Build-DX12.cmd Release`.
+Run `Build-Release.cmd` from the repository root to build both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
+
+| Renderer | Launcher |
+| --- | --- |
+| OpenGL | `Render-Engine.exe` |
+| DirectX 12 | `Render-Engine-DX12.exe` |
+
+Keep the DLLs and `assets` folder beside the launchers. To rebuild only DirectX 12, run `Build-DX12.cmd Release`.
 
 Beta versions start at `1.0.0`. Each commit on the beta line adds one to the patch number. Each successful push that updates `main` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
 
@@ -195,7 +204,7 @@ Use the same build on each computer. A **player host** can play with up to seven
 
 ### Start a server from PowerShell
 
-Run the command for your role from the repository root. These examples use OpenGL. For DX12, substitute `.\build\dx12\Release\bin\Render-Engine-DX12.exe`. Player hosts and joining clients start in the Solar System.
+Run the command for your role from the repository root. These examples use OpenGL. For DX12, substitute `.\build\current\bin\Render-Engine-DX12.exe`. Player hosts and joining clients start in the Solar System.
 
 **Host and play** on one computer.
 
@@ -363,7 +372,7 @@ Solar/generated-system camera clocks include the star's potential and the smooth
 
 The top bar groups commands under **Scene**, **Time**, **Navigation**, **View**, **Multiplayer** and **Performance**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
 
-The current optimized OpenGL executable is `build/current/bin/Render-Engine.exe`; DX12 is `build/dx12/Release/bin/Render-Engine-DX12.exe`. Superseded Debug builds and duplicate packages were removed after validation. Either executable accepts `--render-check <output-directory>` for opt-in scene/UI checks. CPU checks: `tests/RunSimulationChecks.cmd`. Generated outputs are ignored by Git. See [the latest validation and cleanup record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration record](docs/DX12_MIGRATION.md).
+Run either launcher in `build/current/bin/` with `--render-check <output-directory>` for scene and UI checks. Run `tests/RunSimulationChecks.cmd` for CPU checks. Git ignores generated outputs. See the [validation record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration notes](docs/DX12_MIGRATION.md).
 
 The **Performance** menu offers **30 FPS**, **60 FPS** (default), **120 FPS** and **Unlimited**. Unlimited disables the frame cap and VSync during active rendering. Selecting a fixed rate restores VSync. The launcher, unfocused windows and cached idle views stay capped at 30 FPS.
 

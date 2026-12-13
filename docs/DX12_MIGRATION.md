@@ -2,14 +2,16 @@
 
 Updated November 12, 2026. **The primary DX12 executable now runs the complete supported application scene set**, including Planetorium and Quantum Simulation. The original isolated Kerr preview remains a separate optional project. This is a native DX12 renderer: no OpenGL context, OpenGL driver rendering, CPU frame transfer or interop presentation copy is used.
 
-## Branches and builds
+## Building both renderers on main
 
-| Branch | Main project | Output |
+Run `Build-Release.cmd` to build both x64 Release projects in sequence. They share assets in `build/current/bin/` and keep separate intermediate files.
+
+| Renderer | Project | Release output |
 | --- | --- | --- |
-| `build/dx12` | `Render-Engine.DX12.vcxproj` | `build/dx12/Debug/bin/Render-Engine-DX12.exe` or `Release/bin` |
-| `build/opengl` | `Render-Engine.vcxproj` | `build/current/bin/Render-Engine.exe` for the documented isolated build |
+| DirectX 12 | `Render-Engine.DX12.vcxproj` | `build/current/bin/Render-Engine-DX12.exe` |
+| OpenGL | `Render-Engine.vcxproj` | `build/current/bin/Render-Engine.exe` |
 
-`main` remains unchanged. The DX12 branch retains the original project as a reference; its primary executable renders through DX12. The OpenGL branch has no DX12 SDK/runtime dependency.
+OpenGL can still be built independently without the DX12 runtime. DX12 Debug builds go to `build/dx12/Debug/bin/`. Set the `ReleaseOutputDir` environment variable to stage both Release launchers in another folder.
 
 Run `Build-DX12.cmd Debug` or `Build-DX12.cmd Release` from a Visual Studio 2022 installation with C++ and the Windows SDK. The script builds the pinned GLSL translator and acquires the official DLSS dependency in sibling `External_Lib`. Existing dependency checkouts with different revisions are reported rather than reset. Galaxy assets, translator/Assimp runtime DLLs, and the DLSS redistributable are copied beside the executable. Run from any working directory.
 

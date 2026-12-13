@@ -205,7 +205,7 @@ private:
     void BuildSkyCube(const glm::dvec3& origin=glm::dvec3(0),float diffuseSkyScale=1.f) const;
     void RenderLensing(const glm::mat4& viewProjection,const glm::dvec3& camera,double seconds,const glm::vec3& beta,
                        const glm::vec3& physicalBeta,bool physicalObserver,int coreId=-1,bool reflectionCapture=false) const;
-    Mesh sphere;
+    PlanetTerrain::RenderMesh sphere;
     Mesh backgroundStars;
     mutable Mesh streamedStars;
     mutable unsigned uploadedStreamRevision=0;
@@ -216,7 +216,7 @@ private:
     Mesh craftTrail;
     Mesh photonPackets;
     Mesh guides;
-    mutable Mesh waterPatch;
+    mutable PlanetTerrain::RenderMesh waterPatch;
     mutable PlanetTerrain::SurfaceGrid waterGrid;
     mutable double waterPatchRadiusMetres=0;
     mutable std::vector<std::vector<glm::dvec3>> orbitGuides;

@@ -314,12 +314,10 @@ class StarSystem
     glm::dvec3 photonDetector = glm::dvec3(0);
     unsigned int program = 0;
     unsigned int guideProgram = 0;
-    unsigned int sphereVao = 0, sphereBuffer = 0;
+    PlanetTerrain::RenderMesh sphereMesh,patchMesh;
     unsigned int lineVao = 0, lineBuffer = 0;
     unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
     unsigned int beltVao=0,beltBuffer=0;
-    unsigned int patchVao = 0, patchBuffer = 0;
-    int sphereCount = 0, patchCount = 0;
     PlanetTerrain::SurfaceGrid patchGrid;
     double patchRadiusMetres = 0;
     bool patchCliffDetail = false;

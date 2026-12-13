@@ -864,31 +864,6 @@ void main() {
 }
 )";
 
-    glm::vec3 SpherePoint(float latitude, float longitude) {
-        const float ring = std::cos(latitude);
-        return {ring * std::cos(longitude), ring * std::sin(longitude), std::sin(latitude)};
-    }
-
-    std::vector<glm::vec3> MakeSphere() {
-        constexpr int latitudeSegments = 64;
-        constexpr int longitudeSegments = 96;
-        std::vector<glm::vec3> vertices;
-        for (int row = 0; row < latitudeSegments; ++row) {
-            const float lower = -glm::half_pi<float>() + glm::pi<float>() * row / latitudeSegments;
-            const float upper = lower + glm::pi<float>() / latitudeSegments;
-            for (int col = 0; col < longitudeSegments; ++col) {
-                const float left = glm::two_pi<float>() * col / longitudeSegments;
-                const float right = glm::two_pi<float>() * (col + 1) / longitudeSegments;
-                const auto a = SpherePoint(lower, left);
-                const auto b = SpherePoint(lower, right);
-                const auto c = SpherePoint(upper, right);
-                const auto d = SpherePoint(upper, left);
-                vertices.insert(vertices.end(), {a, b, c, a, c, d});
-            }
-        }
-        return vertices;
-    }
-
 }
 
 bool BlackHole::Initialize() {
@@ -925,7 +900,7 @@ bool BlackHole::Initialize() {
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
         glEnableVertexAttribArray(0);
     };
-    upload(sphere, MakeSphere());
+    sphere.Upload(PlanetTerrain::SphereVertices(64,96));
     const auto uploadRing=[](Mesh& mesh,bool detailed){
         const auto vertices=EnduranceModel::Build(detailed);
         mesh.vertexCount=static_cast<int>(vertices.size());
@@ -971,9 +946,6 @@ bool BlackHole::Initialize() {
     glBufferData(GL_ARRAY_BUFFER,sizeof(glm::vec3),nullptr,GL_DYNAMIC_DRAW);
     glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(glm::vec3),nullptr);
     glEnableVertexAttribArray(0);
-    glGenVertexArrays(1,&waterPatch.vao);glGenBuffers(1,&waterPatch.buffer);
-    glBindVertexArray(waterPatch.vao);glBindBuffer(GL_ARRAY_BUFFER,waterPatch.buffer);
-    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(glm::vec2),nullptr);glEnableVertexAttribArray(0);
     StartupScreen::Report(StartupScreen::Stage::Catalog);
     catalogue.Generate();const auto& destinations=catalogue.Positions();const auto& order=catalogue.DrawOrder();
     StartupScreen::Report(StartupScreen::Stage::Stars);
@@ -1499,7 +1471,6 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     }
 #endif
     glUseProgram(program);
-    glBindVertexArray(sphere.vao);
     const auto weather=MillerWeather(seconds);
     const auto drawSphere = [&](const glm::dvec3& center, float radius, Surface surface, const glm::vec3& color, int seed, float temperature) {
         if(captureReflectionSky){
@@ -1540,14 +1511,11 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             const auto rotation=PlanetRotationDouble(seconds,planet);
             const auto direction=glm::normalize(glm::transpose(rotation)*(cameraPosition-center));
             const double metres=radius*Astronomy::metresPerAu;
-            const bool rebuild=!waterPatch.vertexCount || waterPatchRadiusMetres!=metres;
+            const bool rebuild=waterPatch.Empty() || waterPatchRadiusMetres!=metres;
             waterGrid.Track(direction,metres,rebuild);
             if(rebuild) {
                 waterPatchRadiusMetres=metres;
-                const auto vertices=PlanetTerrain::SurfaceLodVertices(metres);
-                waterPatch.vertexCount=static_cast<int>(vertices.size());
-                glBindBuffer(GL_ARRAY_BUFFER,waterPatch.buffer);
-                glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec2),vertices.data(),GL_STATIC_DRAW);
+                waterPatch.Upload(PlanetTerrain::SurfaceLodVertices(metres));
             }
             const auto waterPatchDirection=waterGrid.anchor;
             const float elevation=planet==0?(depthBelowMiller>0?seabedElevation:
@@ -1555,7 +1523,6 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                 InterstellarWorlds::Elevation(glm::vec3(waterPatchDirection),planet,static_cast<float>(std::remainder(seconds,glm::two_pi<double>())));
             PlanetTerrain::ConfigureSurfacePatch(program,waterGrid,rotation,center-cameraPosition,metres,elevation);
         }
-        glBindVertexArray(sphere.vao);
 #ifdef RENDER_ENGINE_DX12
         const bool rayPlanet=rayScene && surface==Planet && groundClearance<125000.0;
         // Miller is entirely ocean. Its wave mesh is a receiver but does not
@@ -1566,7 +1533,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             planet==0?(depthBelowMiller>0?.84f:.27f):planet==1?.68f:.88f,0.f};
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
-        glDrawArrays(GL_TRIANGLES, 0, sphere.vertexCount);
+        sphere.Draw();
 #ifdef RENDER_ENGINE_DX12
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial({});
 #endif
@@ -1575,19 +1542,18 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
 #ifdef RENDER_ENGINE_DX12
             if(rayPlanet)NativeDX12::SetRayMaterial(raySurface);
 #endif
-            glBindVertexArray(waterPatch.vao);glDrawArrays(GL_TRIANGLES,0,waterPatch.vertexCount);
+            waterPatch.Draw();
 #ifdef RENDER_ENGINE_DX12
             if(rayScene && planet==0 && depthBelowMiller<=0){
                 glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),
                     static_cast<float>(-MillerOceanDepthMetres/(radius*Astronomy::metresPerAu)));
                 NativeDX12::SetRayMaterial({NativeDX12::RayKind::Bottom,NativeDX12::RaySpace::RelativeAu,
                     {.15f,.24f,.23f},0,true,false,0.f,.84f,0.f},true);
-                glDrawArrays(GL_TRIANGLES,0,waterPatch.vertexCount);
+                waterPatch.Draw();
                 glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),seabedElevation);
             }
             if(rayScene)NativeDX12::SetRayMaterial({});
 #endif
-            glBindVertexArray(sphere.vao);
         }
         glUniform1i(glGetUniformLocation(program,"patchEnabled"),false);
         glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
@@ -1669,8 +1635,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             exhaust = glm::scale(exhaust, glm::vec3(0.018f, 0.018f, 0.075f)*craftScale);
             glUniformMatrix4fv(modelLocation, 1, GL_FALSE, glm::value_ptr(exhaust));
             glUniform3f(colorLocation, 0.25f, 0.65f, 1.0f);
-            glBindVertexArray(sphere.vao);
-            glDrawArrays(GL_TRIANGLES, 0, sphere.vertexCount);
+            sphere.Draw();
         }
     }
     }
@@ -1701,7 +1666,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         if(rayRanger)NativeDX12::SetRayMaterial({NativeDX12::RayKind::Glass,NativeDX12::RaySpace::RelativeAu,
             {.04f,.16f,.22f},.04f,true,false,0.f,.14f,0.f});
 #endif
-        glBindVertexArray(sphere.vao);glDrawArrays(GL_TRIANGLES,0,sphere.vertexCount);
+        sphere.Draw();
 #ifdef RENDER_ENGINE_DX12
         if(rayRanger)NativeDX12::SetRayMaterial({});
 #endif
@@ -2122,7 +2087,9 @@ void BlackHole::Release() {
     skyCube=0;cameraLensCopy={};reflectionLensCopy={};
     atmosphere.Release();
     galaxies.Release();
-    for (auto* mesh : {&sphere, &backgroundStars, &streamedStars, &craftRing, &craftRingFar, &rangerMesh, &craftTrail, &photonPackets, &guides, &waterPatch}) {
+    sphere.Release();
+    waterPatch.Release();
+    for (auto* mesh : {&backgroundStars, &streamedStars, &craftRing, &craftRingFar, &rangerMesh, &craftTrail, &photonPackets, &guides}) {
         if (mesh->vao)
             glDeleteVertexArrays(1, &mesh->vao);
         if (mesh->buffer)

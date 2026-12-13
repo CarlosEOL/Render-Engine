@@ -8,6 +8,7 @@
 #include "PlanetAudio.h"
 #include "PlanetWeather.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -72,28 +73,73 @@ constexpr unsigned sampleRate=48000;
 constexpr size_t framesPerBuffer=960;
 constexpr float pi=3.14159265358979323846f;
 
-struct Voice {
+struct BandNoise {
     uint32_t seed;
-    float slow=0,low=0,mid=0,high=0,drop=0,dropBody=0,filtered=0;
-    float eddy=0,flutter=0,windLow=0,windHigh=0;
+    float slow=0,low=0,mid=0,high=0;
     float Noise(){
         seed=seed*1664525u+1013904223u;
         return static_cast<float>(seed>>8)/8388608.f-1.f;
     }
-    void Advance(float noise){
+    float Advance(){
+        const float noise=Noise();
         slow+=.0022f*(noise-slow);
         low+=.015f*(noise-low);
         mid+=.088f*(noise-mid);
         high+=.35f*(noise-high);
+        return noise;
+    }
+};
+
+struct Voice {
+    BandNoise air,sea,rain;
+    float eddy=0,flutter=0,windLow=0,windHigh=0;
+    float drop=0,dropDecay=0,dropTone=0,dropBody=0,filtered=0;
+    Voice(uint32_t windSeed,uint32_t seaSeed,uint32_t rainSeed)
+        :air{windSeed},sea{seaSeed},rain{rainSeed}{}
+
+    float Rain(float level,float gust,float pan){
+        const float noise=rain.Advance();
+        // A diffuse shower behind individual close drops. Larger drops hit
+        // harder, decay longer and have a lower cutoff than the fine spray.
+        const float intensity=level*(.81f+.24f*gust)*pan;
+        if(noise>1.f-.0032f*intensity){
+            const float size=.5f+.5f*rain.Noise();
+            drop=std::min(1.2f,drop+.28f+.68f*size);
+            dropTone=.32f-.23f*size;
+            dropDecay=.990f+.008f*size;
+        }
+        if(drop>.00001f){
+            drop*=dropDecay;
+            dropBody+=dropTone*(drop*rain.high-dropBody);
+        }else dropBody=0;
+        return .17f*intensity*(.50f*rain.high+.56f*rain.mid)+.43f*dropBody;
+    }
+};
+
+struct Breaker {
+    float phase,rate,level,direction;
+    float crest=0,backwash=0;
+    void Advance(float waveSize,BandNoise& random){
+        phase+=rate/sampleRate;
+        if(phase>=1.f){
+            phase-=1.f;
+            rate=glm::mix(.27f,.115f,waveSize)*(1.f+.33f*random.Noise());
+            level=.78f+.22f*random.Noise();
+            direction=random.Noise();
+        }
+        // A short breaking front followed by a longer retreat across the stereo field.
+        crest=level*glm::smoothstep(.08f,.21f,phase)*(1.f-glm::smoothstep(.21f,.65f,phase));
+        backwash=level*glm::smoothstep(.28f,.50f,phase)*(1.f-glm::smoothstep(.50f,.96f,phase));
     }
 };
 
 struct Mixer {
-    std::array<Voice,2> voices{{{370271},{1725103}}};
-    Voice weatherNoise{617103};
+    std::array<Voice,2> voices{{{370271,2801927,173831},{1725103,110503,941707}}};
+    BandNoise weatherNoise{617103},seaNoise{29731};
     Environment current;
     float windGain=0,surfGain=0,rainGain=0,lifeGain=0,submerged=0;
-    float swell=0,breaker=0,swellPhase=0,swellRate=.13f;
+    float gustNoise=0,transmission=1;
+    std::array<Breaker,2> surfSets{{{.12f,.14f,.88f,-.56f},{.55f,.21f,.73f,.45f}}};
     float chirpClock=3.1f,chirpAge=1.f,chirpPhase=0,chirpPitch=1900,chirpPan=0;
     float thunderAge=8,thunderGain=0,thunderPan=0,thunderDistance=0,thunderEcho=.56f;
 
@@ -109,18 +155,19 @@ struct Mixer {
         // Soften the rush from camera motion while retaining the local wind at rest.
         const float wind=target.air*glm::smoothstep(0.f,48.f,target.wind)*(1.f-.46f*target.flight);
         const float surf=target.surf*(.27f+.73f*target.waveSize);
-        const float rain=target.rain*target.air;
+        const float rain=target.rain*target.air*(.40f+.60f*target.rain);
         const float life=target.wildlife*(1.f-target.rain)*(.28f+.72f*target.daylight);
         const float immersion=glm::smoothstep(0.f,1.25f,target.waterDepth);
-        if(!target.stormsAudible || target.air<=0)thunderAge=8;
+        const bool fadeThunder=!target.stormsAudible || target.air<=0;
         if(wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
             current={};
             std::fill(samples.begin(),samples.end(),0);
             return;
         }
-        const float attenuation=std::exp(-target.waterDepth*.018f);
-        const float baseMotion=glm::mix(.11f,.055f,target.waveSize);
-        const float snowAbsorption=1.f-.62f*target.snow;
+        const float attenuation=std::exp(-std::max(0.f,target.waterDepth)*.018f);
+        const bool wet=surf+surfGain+immersion+submerged>.0001f;
+        const bool raining=rain+rainGain>.0001f;
+        if(!raining)for(auto& voice:voices)voice.drop=voice.dropBody=0;
         constexpr float dt=1.f/sampleRate;
         const float seconds=dt*float(samples.size()/2);
         const float toneSpeed=glm::mix(target.wind,32.f*std::tanh(target.wind/32.f),target.flight);
@@ -145,21 +192,25 @@ struct Mixer {
             rainGain+=response*(rain-rainGain);
             lifeGain+=response*.4f*(life-lifeGain);
             submerged+=response*(immersion-submerged);
+            transmission+=response*(attenuation-transmission);
+            current.daylight+=response*(target.daylight-current.daylight);
+            current.snow+=response*(target.snow-current.snow);
             current.flight+=.00009f*(target.flight-current.flight);
             current.windPan+=.00011f*(target.windPan-current.windPan);
             current.windTone+=response*(target.windTone-current.windTone);
-            const float shared=weatherNoise.Noise();
-            weatherNoise.Advance(shared);
-            weatherNoise.eddy+=gustRate*(shared-weatherNoise.eddy);
-            const float gust=glm::clamp(.82f+weatherNoise.eddy*gustGain*.31f,.24f,1.55f);
-            swellPhase+=swellRate*dt;
-            if(swellPhase>=1.f){
-                swellPhase-=1.f;
-                swellRate=baseMotion*(.69f+.48f*(weatherNoise.Noise()+1.f));
+            const float shared=weatherNoise.Advance();
+            gustNoise+=gustRate*(shared-gustNoise);
+            const float gust=glm::clamp(.82f+gustNoise*gustGain*.31f,.24f,1.55f);
+            float crest=0,spread=0,backwash=0;
+            if(wet){
+                seaNoise.Advance();
+                for(auto& wave:surfSets){
+                    wave.Advance(target.waveSize,seaNoise);
+                    crest+=wave.crest;
+                    spread+=wave.crest*wave.direction*(.68f-1.9f*wave.phase);
+                    backwash+=wave.backwash;
+                }
             }
-            const float crest=glm::smoothstep(.48f,.84f,swellPhase)*(1.f-glm::smoothstep(.84f,1.f,swellPhase));
-            swell+=.00013f*(crest-swell);
-            breaker+=.000036f*(crest-breaker);
             float birds=0;
             chirpClock-=dt;
             if(chirpClock<=0){
@@ -176,7 +227,7 @@ struct Mixer {
                 const float pitch=chirpPitch*(.75f+2.f*syllable-.35f*chirpAge);
                 chirpPhase+=2.f*pi*dt*pitch;
                 if(chirpPhase>2.f*pi)chirpPhase-=2.f*pi;
-                birds=.027f*lifeGain*target.daylight*shape*(std::sin(chirpPhase)+.16f*std::sin(chirpPhase*2.f));
+                birds=.027f*lifeGain*current.daylight*shape*(std::sin(chirpPhase)+.16f*std::sin(chirpPhase*2.f));
                 chirpAge+=dt;
             }
             float thunder=0,crack=0;
@@ -189,12 +240,15 @@ struct Mixer {
                 thunder=thunderGain*attack*tail*rolls*(6.7f*weatherNoise.slow+2.6f*weatherNoise.low);
                 crack=thunderGain*(1.f-thunderDistance)*.60f*std::exp(-t*26.f)*weatherNoise.high;
                 thunderAge+=dt;
+                if(fadeThunder){
+                    thunderGain*=.9993f;
+                    if(thunderGain<.0001f)thunderAge=8;
+                }
             }
             for(size_t channel=0;channel<2;++channel){
                 auto& voice=voices[channel];
                 const float side=channel==0?-1.f:1.f;
-                const float noise=voice.Noise();
-                voice.Advance(noise);
+                const float noise=voice.air.Advance();
                 voice.eddy+=eddyRate*(noise-voice.eddy);
                 voice.flutter+=flutterRate*(noise-voice.flutter);
                 voice.windLow+=windLowRate*(noise-voice.windLow);
@@ -202,27 +256,27 @@ struct Mixer {
                 const float turbulence=glm::clamp(gust+.23f*eddyGain*voice.eddy
                     +.18f*buffeting*flutterGain*voice.flutter,.14f,1.8f);
                 const float windTexture=.39f*voice.windLow*lowGain
-                    +(.16f+.19f*current.windTone)*snowAbsorption*
+                    +(.16f+.19f*current.windTone)*(1.f-.62f*current.snow)*
                         (voice.windHigh*highGain-voice.windLow*lowGain*.53f)
-                    +.16f*buffeting*voice.low;
+                    +.16f*buffeting*voice.air.low;
                 const float gustLevel=glm::mix(turbulence,.82f,.48f*current.flight);
                 const float airSound=.22f*windGain*windTexture*gustLevel*
                     (1.f+(.42f-.22f*current.flight)*side*current.windPan);
-                const float foam=(.29f*voice.high+.71f*voice.mid)*swell;
-                const float ocean=.22f*surfGain*(voice.low*(.46f+1.55f*breaker)+foam);
-                const float dropChance=.0028f*rainGain;
-                if(noise>1.f-2.f*dropChance)voice.drop+=.65f+.28f*voice.Noise();
-                voice.drop*=.9935f;
-                voice.dropBody+=.14f*(voice.drop*voice.high-voice.dropBody);
-                const float rainSound=.19f*rainGain*(.50f*voice.high+.56f*voice.mid)
-                    +.43f*voice.dropBody;
-                const float wash=submerged*.14f*(voice.low+2.5f*voice.slow)
-                    *(.14f+surfGain*.39f+swell*.23f)*(.4f+.6f*attenuation);
-                const float landLife=.029f*lifeGain*(1.f-target.daylight)*voice.high*(.37f+.63f*gust)
+                float ocean=0,wash=0;
+                if(wet){
+                    voice.sea.Advance();
+                    const float foam=(.24f*voice.sea.high+.76f*voice.sea.mid)*(crest+side*spread);
+                    const float rumble=(voice.sea.low+.92f*seaNoise.slow)*(.62f+1.1f*crest);
+                    ocean=.17f*surfGain*(rumble+foam+backwash*(.37f*voice.sea.mid+.15f*voice.sea.high));
+                    wash=submerged*.14f*(voice.sea.low+2.5f*voice.sea.slow)
+                        *(.14f+surfGain*.39f+crest*.23f)*(.4f+.6f*transmission);
+                }
+                const float rainSound=raining?voice.Rain(rainGain,gust,1.f+.22f*side*buffeting*current.windPan):0.f;
+                const float landLife=.029f*lifeGain*(1.f-current.daylight)*voice.air.high*(.37f+.63f*gust)
                     +birds*(1.f+.42f*side*chirpPan);
                 const float lightning=(thunder+crack)*(1.f+.56f*side*thunderPan);
-                const float sound=(airSound+ocean+rainSound+landLife+lightning)*glm::mix(1.f,.31f,submerged)+wash;
-                voice.filtered+=glm::mix(.82f,.019f,submerged)*(sound-voice.filtered);
+                const float sound=(airSound+ocean+rainSound+landLife+lightning)*glm::mix(1.f,.31f*transmission,submerged)+wash;
+                voice.filtered+=glm::mix(.82f,.009f+.01f*transmission,submerged)*(sound-voice.filtered);
                 samples[i+channel]=static_cast<int16_t>(glm::clamp(voice.filtered,-.94f,.94f)*32767);
             }
         }
@@ -332,7 +386,7 @@ bool RunChecks(){
     auto rain=local;rain.rain=1;
     auto dive=gale;dive.waterDepth=25;
     const auto silence=measure({}),calm=measure(local),wind=measure(gale),storm=measure(rain),water=measure(dive);
-    auto quiet=local;quiet.wind=quiet.surf=0;
+    auto quiet=local;quiet.wind=quiet.surf=quiet.rain=0;
     const auto nearby=measure(quiet,1800),distant=measure(quiet,6300);
     const auto prevailing=PlanetWeather::SurfaceWind(weather,{1,0,0});
     const auto right=glm::normalize(prevailing);
@@ -343,6 +397,30 @@ bool RunChecks(){
     flight.rain=flight.snow=0; // Measure only the wind channel in the same airflow.
     auto unshielded=flight;unshielded.flight=0;
     const auto moving=measure(flight),raw=measure(unshielded);
+    auto deep=dive;deep.waterDepth=350;
+    auto drizzle=quiet;drizzle.rain=.25f;
+    auto downpour=drizzle;downpour.rain=1;
+    const auto abyss=measure(deep),lightRain=measure(drizzle),heavyRain=measure(downpour);
+    // Isolate the surf so wind and rain cannot hide a flat or silent shore.
+    auto shore=quiet;shore.surf=1;shore.waveSize=.8f;
+    Mixer shoreline;
+    std::array<int16_t,framesPerBuffer*2> pcm{};
+    double minPower=1e12,maxPower=0;
+    for(unsigned block=0;block<400;++block){
+        shoreline.Render(shore,pcm);
+        if(block<30)continue;
+        double power=0;
+        for(auto value:pcm)power+=double(value)*value;
+        minPower=std::min(minPower,power/pcm.size());
+        maxPower=std::max(maxPower,power/pcm.size());
+    }
+    shoreline.Thunder(800,0);
+    for(unsigned block=0;block<8;++block)shoreline.Render(rain,pcm);
+    for(unsigned block=0;block<120;++block)shoreline.Render({},pcm);
+    const bool faded=std::all_of(pcm.begin(),pcm.end(),[](auto s){return s==0;});
+    std::cout<<"Surf RMS range="<<std::sqrt(minPower)<<".."<<std::sqrt(maxPower)
+        <<" drizzle="<<lightRain.first<<" downpour="<<heavyRain.first
+        <<" deep water="<<abyss.first<<" silent after exit="<<faded<<'\n';
     std::cout<<"Fast flight wind RMS="<<moving.first<<" unshielded="<<raw.first<<" peak="<<moving.second<<'\n';
     std::cout<<"Apparent wind m/s with airflow="<<withWind.wind<<" stationary="<<local.wind
         <<" against="<<againstWind.wind<<"; passing the airflow flips pan="<<overtake.windPan<<'\n';
@@ -354,6 +432,8 @@ bool RunChecks(){
     std::cout<<"Windows audio buffers completed="<<playback<<'\n';
     return playback && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
         && storm.first>calm.first*1.35 && water.first<wind.first*.6
+        && minPower>100 && maxPower>minPower*2 && faded && abyss.first>0 && abyss.first<water.first*.7
+        && lightRain.first>10 && heavyRain.first>lightRain.first*2 && heavyRain.second<30000
         && nearby.first>distant.first*1.3 && nearby.second<30000
         && moving.first>100 && moving.first<raw.first*.65 && moving.second<20000
         && withWind.wind<.001f && std::abs(againstWind.wind-local.wind*2)<.001f

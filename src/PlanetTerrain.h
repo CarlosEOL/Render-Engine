@@ -29,7 +29,24 @@ namespace PlanetTerrain {
     float SurfaceElevation(const glm::vec3& direction, unsigned int seed, float phase,
         float seaLevel, float relief, float waves, bool oceanOnly=false,const PlanetWeather::State* weather=nullptr,
         bool earth=false,float arcticWinter=0,bool layeredTerrain=false);
-    std::vector<glm::vec2> SurfaceLodVertices(double radiusMetres,bool cliffDetail=false);
+    template<class Point> struct IndexedMesh {
+        std::vector<Point> vertices;
+        std::vector<unsigned> indices;
+        // Walk the original triangle stream for geometry checks.
+        std::size_t size() const { return indices.size(); }
+        const Point& operator[](std::size_t i) const { return vertices[indices[i]]; }
+    };
+    IndexedMesh<glm::vec2> SurfaceLodVertices(double radiusMetres,bool cliffDetail=false);
+    IndexedMesh<glm::vec3> SphereVertices(int latitudeSegments, int longitudeSegments);
+    class RenderMesh {
+        unsigned vao=0,positions=0,elements=0;
+        int count=0;
+    public:
+        template<class Point> void Upload(const IndexedMesh<Point>& mesh);
+        bool Empty() const { return count==0; }
+        void Draw() const;
+        void Release();
+    };
     struct SurfaceGrid {
         glm::dvec3 anchor{},right{};
         glm::dvec2 offset{},eye{};
@@ -39,6 +56,5 @@ namespace PlanetTerrain {
         const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth=false);
     float SurfaceRadius(const glm::vec3& direction, unsigned int seed, float wavePhase,
                         float seaLevel = 0.035f, float relief = 0.10f, float waves = 0.0015f);
-    std::vector<glm::vec3> SphereVertices(int latitudeSegments, int longitudeSegments);
     std::vector<glm::vec3> SpherePatch(const glm::vec3& direction,int segments=96);
 }

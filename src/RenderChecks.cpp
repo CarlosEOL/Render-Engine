@@ -3133,9 +3133,10 @@ void main(){
             if(count>2 || (count==1 && glm::length(a+span*glm::clamp(-glm::dot(a,span)/glm::dot(span,span),0.,1.))<patchRadius))
                 fail();
         }
-        if(terrainMesh.empty() || terrainMesh.size()/3>22000)fail();
+        if(terrainMesh.indices.empty() || terrainMesh.size()/3>22000)fail();
         std::cout<<"Earth terrain mesh: "<<terrainMesh.size()/3<<" triangles; "
-            <<terrainMesh.size()*sizeof(terrainMesh.front())<<" vertex bytes\n";
+            <<terrainMesh.vertices.size()*sizeof(glm::vec2)<<" vertex bytes; "
+            <<terrainMesh.indices.size()*sizeof(unsigned)<<" index bytes\n";
         StartSolarSystem();scenePanel.SetVisible(false);ResizeInterface();
         simulationPlaying=false;trajectories=false;visionProfile=0;lensFlareStrength=0;exposureEv=0;hdrMode=true;
         using SpherePoint=glm::dvec3;

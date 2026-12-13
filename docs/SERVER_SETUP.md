@@ -53,7 +53,7 @@ Open PowerShell in the repository root and run **one** command for your [build](
 **DirectX 12**
 
 ```powershell
-.\build\dx12\Release\bin\Render-Engine-DX12.exe --server
+.\build\current\bin\Render-Engine-DX12.exe --server
 ```
 
 Wait for `Planetorium dedicated server listening on UDP and TCP 27840`. Keep that terminal open. Press **Ctrl+C** there to end the session.

@@ -1938,19 +1938,13 @@ void main(){
         Release();
         return false;
     }
-    const auto upload = [](unsigned int &vao, unsigned int &buffer, const std::vector<glm::vec3> &vertices) {
-        glGenVertexArrays(1, &vao);
-        glGenBuffers(1, &buffer);
-        glBindVertexArray(vao);
-        glBindBuffer(GL_ARRAY_BUFFER, buffer);
-        glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(glm::vec3), vertices.data(), GL_DYNAMIC_DRAW);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
-        glEnableVertexAttribArray(0);
-    };
-    const auto sphere = PlanetTerrain::SphereVertices(64, 128);
-    sphereCount = static_cast<int>(sphere.size());
-    upload(sphereVao, sphereBuffer, sphere);
-    upload(lineVao, lineBuffer, {{0, 0, 0}});
+    sphereMesh.Upload(PlanetTerrain::SphereVertices(64,128));
+    glGenVertexArrays(1,&lineVao);
+    glGenBuffers(1,&lineBuffer);
+    glBindVertexArray(lineVao);
+    glBindBuffer(GL_ARRAY_BUFFER,lineBuffer);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(glm::vec3),nullptr);
+    glEnableVertexAttribArray(0);
     const auto createGuide=[](unsigned& vao,unsigned& buffer){
     glGenVertexArrays(1,&vao);
     glGenBuffers(1,&buffer);
@@ -1966,12 +1960,6 @@ void main(){
     createGuide(orbitPathVao,orbitPathBuffer);
     createGuide(beltVao,beltBuffer);
     beltDirty=true;
-    glGenVertexArrays(1,&patchVao);
-    glGenBuffers(1,&patchBuffer);
-    glBindVertexArray(patchVao);
-    glBindBuffer(GL_ARRAY_BUFFER,patchBuffer);
-    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(glm::vec2),nullptr);
-    glEnableVertexAttribArray(0);
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     if (!atmosphere.Initialize() || !stellarActivity.Initialize() || !saturnRings.Initialize() || !wormhole.Initialize()
@@ -1985,13 +1973,12 @@ void main(){
 
 void StarSystem::UpdatePatch(const glm::dvec3 &direction,double radiusMetres,bool cliffDetail)
 {
-    patchGrid.Track(direction,radiusMetres,!patchCount || radiusMetres!=patchRadiusMetres);
-    if(!patchCount || radiusMetres!=patchRadiusMetres || patchCliffDetail!=cliffDetail){
-        const auto vertices=PlanetTerrain::SurfaceLodVertices(radiusMetres,cliffDetail);
+    const bool reset=patchMesh.Empty() || radiusMetres!=patchRadiusMetres;
+    patchGrid.Track(direction,radiusMetres,reset);
+    if(reset || patchCliffDetail!=cliffDetail){
+        patchMesh.Upload(PlanetTerrain::SurfaceLodVertices(radiusMetres,cliffDetail));
         patchCliffDetail=cliffDetail;
-        patchCount=static_cast<int>(vertices.size());patchRadiusMetres=radiusMetres;
-        glBindBuffer(GL_ARRAY_BUFFER,patchBuffer);
-        glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec2),vertices.data(),GL_STATIC_DRAW);
+        patchRadiusMetres=radiusMetres;
     }
 }
 
@@ -2116,8 +2103,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
     glUniform1f(glGetUniformLocation(program, "temperature"), static_cast<float>(star.temperature));
     stellarActivity.RenderCorona(vp,model,static_cast<float>(star.temperature),star.id);
     stellarActivity.BindSurface(program,star.id,seconds);
-    glBindVertexArray(sphereVao);
-    glDrawArrays(GL_TRIANGLES, 0, sphereCount);
+    sphereMesh.Draw();
     stellarActivity.Render(vp,model,static_cast<float>(star.temperature),star.id,seconds);
     glm::vec4 earthFlash(0);
     const auto flashUniform=glGetUniformLocation(program,"weatherLightning");
@@ -2292,7 +2278,6 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             glBindTexture(GL_TEXTURE_2D,mercuryColorTexture);
             glActiveTexture(GL_TEXTURE0);
         }
-        glBindVertexArray(sphereVao);
 #ifdef RENDER_ENGINE_DX12
         const bool rayBody=rayScene && groundClearance<surfaceRayRangeMetres && !body.gas;
         const bool frozenRayArea=rayBody && body.earthPoles &&
@@ -2305,23 +2290,22 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             body.color,0.f,true,traceWater,transport,frozenRayArea?.44f:mars?.97f:.89f};
         if(rayBody && !patch)NativeDX12::SetRayMaterial(raySurface);
 #endif
-        glDrawArrays(GL_TRIANGLES, 0, sphereCount);
+        sphereMesh.Draw();
 #ifdef RENDER_ENGINE_DX12
         if(rayBody && !patch)NativeDX12::SetRayMaterial({});
 #endif
         if (patch)
         {
             glUniform1i(glGetUniformLocation(program, "patchDrawing"), true);
-            glBindVertexArray(patchVao);
 #ifdef RENDER_ENGINE_DX12
             if(rayBody)NativeDX12::SetRayMaterial(raySurface);
 #endif
-            glDrawArrays(GL_TRIANGLES, 0, patchCount);
+            patchMesh.Draw();
 #ifdef RENDER_ENGINE_DX12
             if(rayBody && traceWater && waterRefractionEnabled){
                 glUniform1i(glGetUniformLocation(program,"seabedRendering"),true);
                 NativeDX12::SetRayMaterial({NativeDX12::RayKind::Bottom,NativeDX12::RaySpace::RelativeAu,{.27f,.31f,.21f},0},true);
-                glDrawArrays(GL_TRIANGLES,0,patchCount);
+                patchMesh.Draw();
                 glUniform1i(glGetUniformLocation(program,"seabedRendering"),false);
             }
             if(rayBody)NativeDX12::SetRayMaterial({});
@@ -2690,13 +2674,15 @@ void StarSystem::Release()
     if (guideProgram)
         glDeleteProgram(guideProgram);
     guideProgram=0;
-    for (auto vao : {sphereVao, lineVao, orbitPathVao, beltVao, patchVao})
+    sphereMesh.Release();
+    patchMesh.Release();
+    for (auto vao : {lineVao, orbitPathVao, beltVao})
         if (vao)
             glDeleteVertexArrays(1, &vao);
-    for (auto buffer : {sphereBuffer, lineBuffer, orbitPathBuffer, beltBuffer, patchBuffer})
+    for (auto buffer : {lineBuffer, orbitPathBuffer, beltBuffer})
         if (buffer)
             glDeleteBuffers(1, &buffer);
-    program = sphereVao = sphereBuffer = lineVao = lineBuffer = patchVao = patchBuffer = 0;
+    program = lineVao = lineBuffer = 0;
     orbitPathVao=orbitPathBuffer=beltVao=beltBuffer=0;orbitPathRanges.clear();
 }
 
