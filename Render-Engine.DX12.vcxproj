@@ -29,7 +29,7 @@
       <OutputFile>$(OutDir)$(TargetName).exe</OutputFile>
       <LinkTimeCodeGeneration Condition="'$(Configuration)'=='Release'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <AdditionalLibraryDirectories>$(ProjectDir)..\External_Lib\lib;$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release</AdditionalLibraryDirectories>
-      <AdditionalDependencies>$(CoreLibraryDependencies);d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;ShaderTranslator.lib;glfw3.lib;assimp-vc143-mtd.lib;comctl32.lib</AdditionalDependencies>
+      <AdditionalDependencies>$(CoreLibraryDependencies);d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;ShaderTranslator.lib;glfw3.lib;$(AssimpLibrary);comctl32.lib</AdditionalDependencies>
     </Link>
     <PostBuildEvent><Command>if not exist "$(OutDir)assets" mkdir "$(OutDir)assets"
 copy /Y "$(ProjectDir)assets\galaxy*.png" "$(OutDir)assets\" &gt;nul
@@ -75,7 +75,7 @@ if not exist "$(OutDir)assets\great-wall" mkdir "$(OutDir)assets\great-wall"
 copy /Y "$(ProjectDir)assets\great-wall\routes.bin" "$(OutDir)assets\great-wall\routes.bin" &gt;nul
 copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(OutDir)assets\great-wall\CREDITS.md" &gt;nul
 copy /Y "$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release\ShaderTranslator.dll" "$(OutDir)" &gt;nul
-copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(OutDir)" &gt;nul</Command></PostBuildEvent>
+copy /Y "$(AssimpRuntime)" "$(OutDir)" &gt;nul</Command></PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\dx12\Dx12SceneBridge.cpp" />

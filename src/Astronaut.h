@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <functional>
+#include <span>
 #include <glm/glm.hpp>
 #include "SuitPhysics.h"
 #include "SuitRagdoll.h"
@@ -102,9 +103,14 @@ private:
         glm::mat4 transform;
         float wear,damage;
     };
+    struct Bounds {
+        glm::vec3 center,extent;
+        static Bounds Fit(std::span<const AstronautMesh::Vertex> vertices);
+    };
     struct VehicleMesh {
         unsigned vao=0,vbo=0;
         int nearCount=0,farCount=0;
+        Bounds bounds{};
         std::array<VehicleInstance,MaxParked> instances{};
         unsigned count=0;
     };
@@ -114,11 +120,13 @@ private:
     FighterEffects pulses;
     struct ModelRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
-        struct Bounds { glm::vec3 center,extent; };
         std::array<Bounds,AstronautMesh::JointCount> bounds{};
-        struct Hull { int shipStart=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0; } explorer,fighter,carrier;
+        struct Hull {
+            int shipStart=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0;
+            Bounds fixedBounds{};
+        } explorer,fighter,carrier;
         std::array<Hull,4> variants{};
-        struct Deposit {int start,count;};
+        struct Deposit {int start,count; Bounds bounds;};
         std::array<Deposit,3> deposits{};
         int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0;
     } closeModel,farModel;

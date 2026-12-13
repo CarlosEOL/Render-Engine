@@ -307,6 +307,16 @@ static void BindMeshAttributes(){
     }
 }
 
+Astronaut::Bounds Astronaut::Bounds::Fit(std::span<const AstronautMesh::Vertex> vertices){
+    if(vertices.empty())return {};
+    auto low=vertices.front().position,high=low;
+    for(const auto& v:vertices){
+        low=glm::min(low,v.position);
+        high=glm::max(high,v.position);
+    }
+    return {(low+high)*.5f,(high-low)*.5f+glm::vec3(.001f)};
+}
+
 void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear,float health){
     if(index<0 || index>=int(Fleet::models.size()) || parkedCount>=MaxParked || !Prepare())return;
     // All players deploying the same model share one immutable pair of LODs.
@@ -320,6 +330,7 @@ void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float
         builder.detail=false;
         Fleet::models[index].generate(builder);
         mesh.farCount=int(batch.size())-mesh.nearCount;
+        mesh.bounds=Bounds::Fit(batch);
         glGenVertexArrays(1,&mesh.vao);
         glGenBuffers(1,&mesh.vbo);
         glBindVertexArray(mesh.vao);
@@ -639,6 +650,8 @@ void main(){
     weaveMap=CreateWeaveMap();
     using Vertex=AstronautMesh::Vertex;
     std::vector<Vertex> batch;
+    // The two suit and fleet detail levels together use about 1.35M vertices.
+    batch.reserve(1'400'000);
     std::vector<unsigned> indices;
     // Both tiers share one vertex/index allocation. Sort each suit by joint
     // once so a change of detail only selects different draw ranges.
@@ -668,10 +681,15 @@ void main(){
         const unsigned base=static_cast<unsigned>(batch.size());
         for(unsigned i:mesh.indices)indices[cursor[int(mesh.vertices[i].joint)]++]=base+i;
         batch.insert(batch.end(),mesh.vertices.begin(),mesh.vertices.end());
+        const auto fitHull=[&](ModelRanges::Hull& hull){
+            // Include closed doors. Moving parts get their own transforms.
+            hull.fixedBounds=Bounds::Fit({batch.data()+hull.shipStart,size_t(hull.ramp-hull.shipStart)});
+        };
         auto append=[&](ModelRanges::Hull& hull,auto generate){
             hull.shipStart=int(batch.size());
             generate(batch,hull.doors,hull.ramp,detailed);
             hull.shipEnd=int(batch.size());
+            fitHull(hull);
         };
         append(model->explorer,[](auto& v,int& d,int& r,bool high){ExplorerMesh::Append(v,d,r,high);});
         append(model->fighter,[](auto& v,int& d,int& r,bool high){FighterMesh::Append(v,d,r,high);});
@@ -679,6 +697,7 @@ void main(){
         carrier.shipStart=int(batch.size());
         CargoMesh::Append(batch,carrier.doors,carrier.ramp,carrier.shipEnd,detailed);
         carrier.cargoEnd=int(batch.size());
+        fitHull(carrier);
         Fleet::Builder fixtures{batch,detailed};
         model->platform=int(batch.size());
         Wayfarer::Platform(fixtures);
@@ -702,6 +721,7 @@ void main(){
             ore.start=int(batch.size());
             MineField::Append(batch,i,detailed);
             ore.count=int(batch.size())-ore.start;
+            ore.bounds=Bounds::Fit({batch.data()+ore.start,size_t(ore.count)});
         }
     }
     glGenVertexArrays(1,&vao);glBindVertexArray(vao);
@@ -841,18 +861,20 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     // helmet view often sees only the hands. Offscreen limbs still cast
     // shadows and appear in reflections during a ray geometry capture.
     const glm::vec4 planes[]={rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1]};
+    const auto outsideView=[&](const Bounds& box,const glm::mat4& pose){
+        if(captureRays)return false;
+        const auto center=glm::vec3(pose*glm::vec4(box.center,1));
+        const auto transpose=glm::transpose(glm::mat3(pose));
+        for(const auto& plane:planes){
+            const glm::vec3 n(plane);
+            const float distance=glm::dot(n,center)+plane.w*float(Astronomy::metresPerAu);
+            if(distance<0 && distance+glm::dot(glm::abs(transpose*n),box.extent)<0)return true;
+        }
+        return false;
+    };
     const auto draw=[&](const ModelRanges& model,int j,const glm::mat4& pose){
         const auto& starts=model.joints;
-        if(!captureRays){
-            const auto& box=model.bounds[j];
-            const auto center=glm::vec3(pose*glm::vec4(box.center,1));
-            const auto transpose=glm::transpose(glm::mat3(pose));
-            for(const auto& plane:planes){
-                const glm::vec3 n(plane);
-                const float distance=glm::dot(n,center)+plane.w*float(Astronomy::metresPerAu);
-                if(distance<0 && distance+glm::dot(glm::abs(transpose*n),box.extent)<0)return;
-            }
-        }
+        if(outsideView(model.bounds[j],pose))return;
 #ifdef RENDER_ENGINE_DX12
         if(j==AstronautMesh::Head && captureRays){
             auto helmet=suit;
@@ -910,6 +932,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             for(unsigned i=0;i<mesh.count;++i){
                 const auto& instance=mesh.instances[i];
                 const auto& pose=instance.transform;
+                if(outsideView(mesh.bounds,pose))continue;
                 const bool nearView=&detail(pose,2.f*std::max(size.x,size.z),165.f)==&closeModel;
                 glUniform2f(condition,instance.wear,instance.damage);
                 glUniform3fv(radial,1,glm::value_ptr(pose[1]));
@@ -922,6 +945,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     }
     for(const auto& rock:rocks){
         const auto& range=detail(rock.transform,rock.radius*2,175.f).deposits[rock.material];
+        if(outsideView(range.bounds,rock.transform))continue;
         glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(rock.transform));
         glDrawArrays(GL_TRIANGLES,range.start,range.count);
     }
@@ -939,7 +963,11 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         };
         glUniform1f(solenne,ship.variant<=2?float(ship.variant):0.f);
         glUniform1i(wayfarer,ship.carrier);
-        part(ship.transform,model.shipStart,doors);
+        // Shut leaves are adjacent to the hull with exactly the same transform.
+        // Preserve the individual stream ranges during ray scene capture.
+        const bool batchDoors=ship.hatch==0.f && !captureRays;
+        if(!outsideView(model.fixedBounds,ship.transform))
+            part(ship.transform,model.shipStart,batchDoors?ramp:doors);
         // Share a single pair of articulated controls across every hull.
         // Only submit them for observers close enough to see the console.
         const auto helm=glm::vec3(ship.transform*glm::vec4(0,.2f,2.3f,1));
@@ -964,7 +992,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             part(glm::rotate(hinge,angle,glm::vec3(1,0,0)),model.shipEnd,model.cargoEnd);
         }
         const int leafSize=(ramp-doors)/ExplorerCabin::leafCount;
-        for(int leaf=0;leaf<ExplorerCabin::leafCount;++leaf){
+        if(!batchDoors)for(int leaf=0;leaf<ExplorerCabin::leafCount;++leaf){
             const int start=doors+leaf*leafSize;
             const float x=ExplorerCabin::LeafOffset(leaf,ship.hatch);
             part(glm::translate(ship.transform,{x,0,0}),start,start+leafSize);

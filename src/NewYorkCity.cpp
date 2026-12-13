@@ -51,8 +51,9 @@ struct Vertex {
 
 float Cross(Point a,Point b) { return a.x*b.y-a.y*b.x; }
 
-std::vector<unsigned> Roof(std::span<const Point> outline) {
-    std::vector<unsigned> ring(outline.size()),roof;
+template<class Emit>
+void Roof(std::span<const Point> outline,std::vector<unsigned>& ring,Emit emit) {
+    ring.resize(outline.size());
     std::iota(ring.begin(),ring.end(),0u);
     while(ring.size()>3){
         bool found=false;
@@ -69,54 +70,64 @@ std::vector<unsigned> Roof(std::span<const Point> outline) {
                 }
             }
             if(occupied)continue;
-            roof.insert(roof.end(),{a,c,b});ring.erase(ring.begin()+i);found=true;break;
+            emit(a,c,b);ring.erase(ring.begin()+i);found=true;break;
         }
         if(!found)break;
     }
-    if(ring.size()==3)roof.insert(roof.end(),{ring[0],ring[2],ring[1]});
-    return roof;
+    if(ring.size()==3)emit(ring[0],ring[2],ring[1]);
 }
 
 struct MeshBuilder {
     Point origin;
     std::vector<Vertex> vertices;
+    // Reuse the footprint workspace across buildings in this tile.
+    struct Corner {glm::vec3 bottom,top;};
+    std::vector<Corner> corners;
+    std::vector<unsigned> ring;
 
-    glm::vec3 Position(Point p,float elevation) const {
+    double Sag(Point p) const {
         const glm::dvec2 offset=glm::dvec2(origin)+glm::dvec2(p);
         const double squared=glm::dot(offset,offset);
-        const double sag=-squared/(earthMetres+std::sqrt(earthMetres*earthMetres-squared));
-        return {p.x,static_cast<float>(elevation+sag),p.y};
+        return -squared/(earthMetres+std::sqrt(earthMetres*earthMetres-squared));
+    }
+
+    glm::vec3 Position(Point p,float elevation) const {
+        return {p.x,static_cast<float>(elevation+Sag(p)),p.y};
     }
 
     void Triangle(glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 normal,glm::vec4 building,glm::vec2 material) {
-        vertices.insert(vertices.end(),{{a,normal,building,material},{b,normal,building,material},{c,normal,building,material}});
+        vertices.push_back({a,normal,building,material});
+        vertices.push_back({b,normal,building,material});
+        vertices.push_back({c,normal,building,material});
     }
 
     void Extrude(std::span<const Point> outline,float ground,float height,glm::vec4 building,float shade,bool detailed,
                  float skirt=1.4f,bool plain=false) {
         const float roof=ground+height;
+        corners.clear();
+        corners.reserve(outline.size());
+        for(const Point p:outline){
+            // Both walls and the roof share the same curved-Earth correction.
+            const double sag=Sag(p);
+            corners.push_back({{p.x,float(ground-skirt+sag),p.y},{p.x,float(roof+sag),p.y}});
+        }
         for(std::size_t i=0;i<outline.size();++i){
-            const auto a=outline[i],b=outline[(i+1)%outline.size()];
+            const auto next=i+1==outline.size()?0:i+1;
+            const auto a=outline[i],b=outline[next];
             const float span=glm::length(b-a);
             if(span<.05f)continue;
             const glm::vec3 normal((b.y-a.y)/span,0,(a.x-b.x)/span);
-            const auto bottomA=Position(a,ground-skirt),bottomB=Position(b,ground-skirt);
-            const auto topA=Position(a,roof),topB=Position(b,roof);
+            const auto& [bottomA,topA]=corners[i];
+            const auto& [bottomB,topB]=corners[next];
             const Point paint(plain?1.f:0.f,shade);
             Triangle(bottomA,topA,topB,normal,building,paint);
             Triangle(bottomA,topB,bottomB,normal,building,paint);
         }
-        if(!detailed){
-            const auto a=Position(outline[0],roof),b=Position(outline[1],roof);
-            const auto c=Position(outline[2],roof),d=Position(outline[3],roof);
-            Triangle(a,c,b,{0,1,0},building,{1,shade});
-            Triangle(a,d,c,{0,1,0},building,{1,shade});
-            return;
-        }
-        const auto triangles=Roof(outline);
-        for(std::size_t i=0;i+2<triangles.size();i+=3)
-            Triangle(Position(outline[triangles[i]],roof),Position(outline[triangles[i+1]],roof),
-                Position(outline[triangles[i+2]],roof),{0,1,0},building,{1,shade});
+        const auto emit=[&](unsigned a,unsigned b,unsigned c){
+            Triangle(corners[a].top,corners[b].top,corners[c].top,{0,1,0},building,{1,shade});
+        };
+        if(detailed)Roof(outline,ring,emit);
+        else {emit(0,2,1);emit(0,3,2);}
     }
 
     void Street(Point a,Point b,float start,float end) {
@@ -397,7 +408,14 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contac
         block.vertices.reserve(tile.buildings*30u);
         roads.vertices.reserve(tile.roads*6u);
     }
-    if(detail)fine.vertices.reserve(tile.buildings*30u+(contactsOnly?tile.roads*6u:0u));
+    if(detail){
+        // One 10-byte header per footprint, 4 bytes per point and 12 per road.
+        // Each n-gon emits 2n wall and at most n-2 roof triangles.
+        const auto headers=tile.buildings*10u+tile.roads*12u;
+        if(unsigned(length)<headers+tile.buildings*12u)return;
+        const auto points=(unsigned(length)-headers)/4u;
+        fine.vertices.reserve(9u*points-6u*tile.buildings+(contactsOnly?tile.roads*6u:0u));
+    }
     std::vector<Point> polygon;
     for(unsigned i=0;i<tile.buildings;++i){
         if(finish-cursor<10)return;

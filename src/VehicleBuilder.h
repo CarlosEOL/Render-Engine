@@ -80,32 +80,55 @@ struct Builder {
     void tube(V a,V end,float radius,V tint,int mat=Metal,int sides=0){
         cone(a,end,radius,radius,tint,mat,sides);
     }
-    void oval(V center,V radii,V tint,int mat=Paint,glm::mat3 frame=glm::mat3(1)){
-        int n=detail?20:8,m=n/2;
-        auto point=[&](int i,int j){
-            if(j==0||j==m)return V(0,j?1.f:-1.f,0);
-            auto c=circle(i,n);
-            float angle=3.14159265f*(float(j)/m-.5f);
-            return V(c.x*std::cos(angle),std::sin(angle),-c.y*std::cos(angle));
-        };
-        auto emit=[&](V d){vertex(center+frame*(d*radii),frame*glm::normalize(d/radii),tint,mat);};
-        for(int i=0;i<n;++i)for(int j=0;j<m;++j){
-            V a=point(i,j),b=point(i+1,j),c=point(i+1,j+1),d=point(i,j+1);
-            if(j){emit(a);emit(b);emit(c);}
-            if(j<m-1){emit(a);emit(c);emit(d);}
+    // Adjacent faces share positions and normals. Reuse two columns while
+    // emitting the original unindexed triangle order, including the seam.
+    template<int maxSteps, class MakeColumn>
+    void sweep(int n,int steps,bool poles,MakeColumn column){
+        AstronautMesh::Vertex rows[2][maxSteps+1];
+        column(rows[0],circle(0,n));
+        for(int i=0;i<n;++i){
+            auto& a=rows[i%2];
+            auto& b=rows[(i+1)%2];
+            column(b,circle(i+1,n));
+            for(int j=0;j<steps;++j){
+                if(!poles || j){
+                    vertices.push_back(a[j]);vertices.push_back(b[j]);vertices.push_back(b[j+1]);
+                }
+                if(!poles || j+1<steps){
+                    vertices.push_back(a[j]);vertices.push_back(b[j+1]);vertices.push_back(a[j+1]);
+                }
+            }
         }
     }
-    void ring(V center,V axis,float major,float minor,V tint,int mat=Metal){
-        auto f=axes(axis);
-        int n=detail?24:10,m=detail?8:4;
-        auto emit=[&](int i,int j){
-            V u=f*circle(i,n),v=circle(j,m),normal=u*v.x+f[2]*v.y;
-            vertex(center+major*u+minor*normal,normal,tint,mat);
-        };
-        for(int i=0;i<n;++i)for(int j=0;j<m;++j){
-            emit(i,j);emit(i+1,j);emit(i+1,j+1);
-            emit(i,j);emit(i+1,j+1);emit(i,j+1);
+    void oval(V center,V radii,V tint,int mat=Paint,glm::mat3 frame=glm::mat3(1)){
+        constexpr int maxSteps=10;
+        const int m=detail?maxSteps:4;
+        glm::vec2 arc[maxSteps+1];
+        for(int j=1;j<m;++j){
+            const float angle=3.14159265f*(float(j)/m-.5f);
+            arc[j]={std::cos(angle),std::sin(angle)};
         }
+        sweep<maxSteps>(2*m,m,true,[&](auto& row,V u){
+            for(int j=0;j<=m;++j){
+                const V d=j==0||j==m ? V(0,j?1.f:-1.f,0) : V(u.x*arc[j].x,arc[j].y,-u.y*arc[j].x);
+                row[j]={center+frame*(d*radii),frame*glm::normalize(d/radii),tint,0,float(mat)};
+            }
+        });
+    }
+    void ring(V center,V axis,float major,float minor,V tint,int mat=Metal){
+        constexpr int maxSteps=8;
+        const auto f=axes(axis);
+        const int m=detail?maxSteps:4;
+        V arc[maxSteps];
+        for(int j=0;j<m;++j)arc[j]=circle(j,m);
+        sweep<maxSteps>(detail?24:10,m,false,[&](auto& row,V direction){
+            const V u=f*direction;
+            for(int j=0;j<m;++j){
+                const V normal=u*arc[j].x+f[2]*arc[j].y;
+                row[j]={center+major*u+minor*normal,normal,tint,0,float(mat)};
+            }
+            row[m]=row[0];
+        });
     }
     void wheel(V center,float radius,float width,V rimTint);
 };

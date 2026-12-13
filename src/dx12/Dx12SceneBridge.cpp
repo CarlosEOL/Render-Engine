@@ -383,14 +383,27 @@ public:
   std::array<unsigned char *, 2> mapped{};
   UINT64 uploadCursor = 0;
   static constexpr UINT64 UploadBytes = 16 * 1024 * 1024;
+  // Borrow a page from the current frame's retirement list when the ring
+  // fills up. Larger imports still get their own right-sized resource.
+  static constexpr UINT64 SpillBytes = 1024 * 1024;
+  UploadAllocation spill{};
+  UINT64 spillRequests = 0, spillPages = 0;
   std::map<std::string, D3D12_GPU_DESCRIPTOR_HANDLE> samplerTables;
   UINT rtvStride = 0, dsvStride = 0, srvStride = 0, samplerStride = 0;
   ~SceneBridge() {
     if (sceneValidation)
       std::cout << "Scene shaders reused=" << compiler.reused << " compiled=" << compiler.compiled << "\n";
-    if (recording)
-      Flush();
-    gpu.WaitIdle();
+    if (sceneValidation)
+      std::cout << "DX12 small overflow uploads=" << spillRequests << " pages=" << spillPages << "\n";
+    try {
+      if (gpu.device && gpu.queue && gpu.fence && gpu.fenceEvent &&
+          SUCCEEDED(gpu.device->GetDeviceRemovedReason())) {
+        if (recording) Flush();
+        else gpu.WaitIdle();
+      }
+    } catch (const std::exception& failure) {
+      std::cerr << "DX12 shutdown: " << failure.what() << "\n";
+    }
     for (UINT i = 0; i < 2; ++i)
       if (upload[i] && mapped[i])
         upload[i]->Unmap(0, nullptr);
@@ -472,6 +485,7 @@ public:
   }
   void BindTargets(bool waterNormals);
   void BufferData(GLenum target, GLsizeiptr size, const void *data);
+  void DeleteBuffers(GLsizei n, const GLuint *ids);
   void TexImage(GLenum target, GLint level, GLint internal, GLsizei w,
                 GLsizei h, GLenum format, GLenum type, const void *data);
   void CopyTexture(GLenum target, GLint level, GLint dx, GLint dy, GLint sx,
@@ -607,6 +621,7 @@ void SceneBridge::Begin() {
     Allocate(defaultDepth, w, h, DXGI_FORMAT_R32_TYPELESS, true);
   }
   gpu.Begin();
+  spill = {};
   retired[gpu.frameIndex].clear();
   freeRtvs.insert(freeRtvs.end(), retiredRtvs[gpu.frameIndex].begin(),
                   retiredRtvs[gpu.frameIndex].end());
@@ -628,13 +643,17 @@ void SceneBridge::Flush() {
 SceneBridge::UploadAllocation SceneBridge::Upload(UINT64 bytes,
                                                   UINT64 alignment) {
   Begin();
-  uploadCursor = (uploadCursor + alignment - 1) & ~(alignment - 1);
-  if (uploadCursor + bytes > UploadBytes) {
-    // Large imports and startup textures must not require a permanently large
-    // per-frame ring or force a flush in the middle of binding a draw call.
+  const auto offset = (uploadCursor + alignment - 1) & ~(alignment - 1);
+  if (bytes <= UploadBytes - offset) {
+    uploadCursor = offset + bytes;
+    auto *page = upload[gpu.frameIndex].Get();
+    return {mapped[gpu.frameIndex] + offset, page->GetGPUVirtualAddress() + offset,
+            page, offset};
+  }
+  const auto allocate = [&](UINT64 capacity) -> UploadAllocation {
     Com<ID3D12Resource> large;
     auto heap = Heap(D3D12_HEAP_TYPE_UPLOAD);
-    auto desc = BufferDesc(bytes);
+    auto desc = BufferDesc(capacity);
     Check(gpu.device->CreateCommittedResource(
               &heap, D3D12_HEAP_FLAG_NONE, &desc,
               D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&large)),
@@ -643,14 +662,23 @@ SceneBridge::UploadAllocation SceneBridge::Upload(UINT64 bytes,
     D3D12_RANGE empty{0, 0};
     Check(large->Map(0, &empty, reinterpret_cast<void **>(&data)),
           "Map large scene upload");
-    retired[gpu.frameIndex].push_back(large);
-    return {data, large->GetGPUVirtualAddress(), large.Get(), 0};
+    auto *page = large.Get();
+    retired[gpu.frameIndex].push_back(std::move(large));
+    return {data, page->GetGPUVirtualAddress(), page, 0};
+  };
+  if (bytes > SpillBytes / 2)
+    return allocate(bytes);
+  ++spillRequests;
+  // Keep constants and small tile uploads together without flushing the
+  // command list mid-draw. The frame fence protects all previous pages.
+  UINT64 start = (spill.offset + alignment - 1) & ~(alignment - 1);
+  if (!spill.resource || start + bytes > SpillBytes) {
+    spill = allocate(SpillBytes);
+    ++spillPages;
+    start = 0;
   }
-  const auto offset = uploadCursor;
-  uploadCursor += bytes;
-  return {mapped[gpu.frameIndex] + offset,
-          upload[gpu.frameIndex]->GetGPUVirtualAddress() + offset,
-          upload[gpu.frameIndex].Get(), offset};
+  spill.offset = start + bytes;
+  return {spill.first + start, spill.second + start, spill.resource, start};
 }
 void SceneBridge::Allocate(Texture &t, UINT w, UINT h, DXGI_FORMAT f,
                            bool depth, UINT layers, bool unordered) {
@@ -781,10 +809,13 @@ void SceneBridge::BufferData(GLenum target, GLsizeiptr size, const void *data) {
   buffer.bytes = static_cast<UINT>(std::max<GLsizeiptr>(16, size));
   auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
   auto desc = BufferDesc(buffer.bytes);
-  Check(gpu.device->CreateCommittedResource(
+  const auto result = gpu.device->CreateCommittedResource(
             &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
-            nullptr, IID_PPV_ARGS(&buffer.resource)),
-        "Allocate mesh buffer");
+            nullptr, IID_PPV_ARGS(&buffer.resource));
+  if (FAILED(result)) {
+    Check(gpu.device->GetDeviceRemovedReason(), "Device lost allocating mesh buffer");
+    Check(result, "Allocate mesh buffer");
+  }
   auto memory = Upload(buffer.bytes);
   if (data)
     std::memcpy(memory.first, data, static_cast<size_t>(size));
@@ -794,6 +825,17 @@ void SceneBridge::BufferData(GLenum target, GLsizeiptr size, const void *data) {
                                  memory.offset, buffer.bytes);
   gpu.Transition(buffer.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                  indices ? D3D12_RESOURCE_STATE_INDEX_BUFFER : D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+}
+void SceneBridge::DeleteBuffers(GLsizei n, const GLuint *ids) {
+  // A streamed-out tile may still be referenced by commands on this queue.
+  // Keep the resource until the recording (or last submitted) frame retires.
+  for (int i = 0; i < n; ++i) {
+    auto it = buffers.find(ids[i]);
+    if (it == buffers.end()) continue;
+    if (it->second.resource)
+      retired[gpu.frameIndex].push_back(std::move(it->second.resource));
+    buffers.erase(it);
+  }
 }
 void SceneBridge::TexImage(GLenum target, GLint level, GLint internal,
                            GLsizei w, GLsizei h, GLenum format, GLenum type,
@@ -1842,10 +1884,7 @@ void APIENTRY dglBufferData(GLenum target, GLsizeiptr size, const void *data, GL
   C().BufferData(target, size, data);
 }
 void APIENTRY dglDeleteBuffers(GLsizei n, const GLuint *ids) {
-  C().Flush();
-  C().gpu.WaitIdle();
-  for (int i = 0; i < n; ++i)
-    C().buffers.erase(ids[i]);
+  C().DeleteBuffers(n, ids);
 }
 void APIENTRY dglGenVertexArrays(GLsizei n, GLuint *ids) {
   for (int i = 0; i < n; ++i) {

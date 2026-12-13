@@ -2,7 +2,13 @@
 
 A 3D engine for exploring planetary surfaces, star systems, black holes, and interactive quantum simulations.
 
-[Play as an astronaut](#playable-astronaut) · [Fly an explorer ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
+[Download for Windows](https://github.com/CarlosEOL/Render-Engine/releases/latest) · [Play as an astronaut](#playable-astronaut) · [Fly a ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
+
+Choose the **DX12** or **OpenGL** Windows x64 ZIP under Assets. Extract the entire archive and run `Render-Engine-DX12.exe` or `Render-Engine.exe` from the extracted folder. Use the same build on the server and all clients.
+
+### In 1.18.25 Beta
+
+New York and San Francisco reuse building corners when generating walls and roofs. Ships draw a closed hatch with the hull, and DX12 groups small data transfers when a busy scene fills the upload buffer. These changes keep the original model detail.
 
 ## Render gallery
 
@@ -13,8 +19,28 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 | [![Surf along a beach and the cliffs of San Francisco, Seven Sisters and the Faroe Islands](docs/models/Coastlines.png)](docs/models/Coastlines.png) | [![The Financial District, the Golden Gate Bridge and the city seen from above](docs/models/SanFrancisco.png)](docs/models/SanFrancisco.png) |
 | **On foot, underwater and in orbit** | **DX12 lighting comparison** |
 | [![An astronaut walking on Mars, approaching the Explorer, diving on Earth and boarding Endurance](docs/models/Astronaut.png)](docs/models/Astronaut.png) | [![Ambient occlusion on the astronaut and Explorer with screen-space shading on the left and hardware ray tracing on the right](docs/models/AmbientOcclusion.png)](docs/models/AmbientOcclusion.png) |
+| **Sea Cliff, San Francisco** | **Explorer under changing light** |
+| [![An astronaut swims above rippled light on the seabed at Sea Cliff, with an aerial view of the Golden Gate Bridge](docs/models/SeaCliff.png)](docs/models/SeaCliff.png) | [![The Explorer lit from the front and back, with close-ups of the engines firing and the open cabin hatch](docs/models/MaterialLight.png)](docs/models/MaterialLight.png) |
 
 Open any capture at full size. In the DX12 comparison, look at the shadows under the astronaut's boots and the Explorer's hull. [Compare reflections on wet ground](docs/models/Materials.png) or [explore the San Francisco waterfront](docs/models/SFWaterfront.png).
+
+The [surface material comparison](docs/models/WorldMaterials.png) shows how light reflects off a coated visor, dry Martian soil and rain puddles. The puddle view uses DX12 hardware ray tracing.
+
+## 3D model gallery
+
+[Compare all seven spacecraft](docs/models/Fleet.png) in profile, from above and at a three-quarter angle. Open the [astronaut model sheet](docs/models/Eva.png) for a closer look at the visor, life-support pack and seated pose.
+
+| Aurelia passenger ship | Borealis mining ship |
+| :---: | :---: |
+| [![Three views of Aurelia's ivory hull and a view down the teal-carpeted aisle of its passenger cabin](docs/models/Aurelia.png)](docs/models/Aurelia.png) | [![Borealis from the side, above and in perspective, with a close-up of the harvester intake](docs/models/Borealis.png)](docs/models/Borealis.png) |
+| **Meridian and Pioneer rovers** | **Kestrel and Flux bikes** |
+| [![Side, overhead and angled views of the enclosed Meridian expedition rover and open Pioneer survey rover](docs/models/Rovers.png)](docs/models/Rovers.png) | [![The orange Kestrel trail bike on two wheels and the teal Flux lift bike with twin lift fans](docs/models/Bikes.png)](docs/models/Bikes.png) |
+
+![Aurelia's ivory and teal lounge alongside Nocturne's wood and plum interior](docs/models/Solenne.png)
+
+Search **Solenne** in the **Tab** catalogue to tour the two passenger ships. Follow the centre aisle past [Aurelia's tea bar or Nocturne's espresso bar](docs/models/SolenneDetails.png) to the cockpit. The cabins are walkable and the furnishings are decorative.
+
+[Flight deck controls](docs/models/FlightDeck.png) · [Wayfarer living quarters](docs/models/WayfarerLiving.png) · [Atlas hauler and Scout robot](docs/models/Utility.png) · [Full model gallery](docs/MODELS.md)
 
 ## Documentation
 
@@ -119,6 +145,8 @@ You can leave the seat in flight with **hold Y** or **Shift+V**. The ship contin
 | ![Rear hatch open and boarding ramp deployed](assets/screenshots/player-ship-ramp.png) | ![Interactive cockpit displays](assets/screenshots/player-ship-console-controls.png) |
 
 ### Flight controls
+
+From the pilot seat, switch to cockpit view with **V**. Hold **F** and click below the centre display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
 
 Press **C** while piloting to switch between assisted and inertial flight. Assisted flight brakes toward a hover when you release thrust. Use the mouse wheel in the assisted cockpit to adjust the speed limit. In inertial flight you can turn independently while coasting under gravity and drag.
 

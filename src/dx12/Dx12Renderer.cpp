@@ -325,13 +325,19 @@ void Renderer::CreatePipelines() {
   make(optics, "Present", DXGI_FORMAT_R8G8B8A8_UNORM, finalPipeline);
 }
 void Renderer::Wait(UINT64 value) {
-  if (fence->GetCompletedValue() == UINT64_MAX)
-    Check(device->GetDeviceRemovedReason(), "DX12 device removed");
-  if (fence->GetCompletedValue() >= value)
+  const auto completed = fence->GetCompletedValue();
+  if (completed != UINT64_MAX && completed >= value)
     return;
-  Check(fence->SetEventOnCompletion(value, fenceEvent), "Arm GPU fence");
-  if (WaitForSingleObject(fenceEvent, 30000) != WAIT_OBJECT_0)
-    throw std::runtime_error("GPU fence timed out");
+  if (completed != UINT64_MAX) {
+    Check(fence->SetEventOnCompletion(value, fenceEvent), "Arm GPU fence");
+    if (WaitForSingleObject(fenceEvent, 30000) != WAIT_OBJECT_0)
+      throw std::runtime_error("GPU fence timed out");
+    // Removal can also wake the event. Never reuse that slot's memory.
+    if (fence->GetCompletedValue() != UINT64_MAX)
+      return;
+  }
+  Check(device->GetDeviceRemovedReason(), "DX12 device removed");
+  throw std::runtime_error("Invalid DX12 fence completion value");
 }
 void Renderer::WaitIdle() {
   if (!queue)

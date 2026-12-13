@@ -73,6 +73,16 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <AssimpLibrary>assimp-vc143-mtd.lib</AssimpLibrary>
+    <AssimpRuntime>$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll</AssimpRuntime>
+    <AssimpReleaseRoot Condition="'$(AssimpReleaseRoot)'==''">$(ProjectDir)..\External_Lib\build\assimp-5.4.3</AssimpReleaseRoot>
+  </PropertyGroup>
+  <!-- Keep the DLL and import library paired for both Windows renderers. -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64' and Exists('$(AssimpReleaseRoot)\lib\Release\assimp-vc143-mt.lib') and Exists('$(AssimpReleaseRoot)\bin\Release\assimp-vc143-mt.dll')">
+    <AssimpLibrary>$(AssimpReleaseRoot)\lib\Release\assimp-vc143-mt.lib</AssimpLibrary>
+    <AssimpRuntime>$(AssimpReleaseRoot)\bin\Release\assimp-vc143-mt.dll</AssimpRuntime>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <LinkIncremental>true</LinkIncremental>
   </PropertyGroup>
@@ -159,7 +169,7 @@
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(ProjectDir)..\External_Lib\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>$(CoreLibraryDependencies);glfw3.lib;opengl32.lib;assimp-vc143-mtd.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(CoreLibraryDependencies);glfw3.lib;opengl32.lib;$(AssimpLibrary);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -360,7 +370,7 @@ copy /Y "$(ProjectDir)assets\sf\CREDITS.md" "$(TargetDir)assets\sf\CREDITS.md"
 if not exist "$(TargetDir)assets\great-wall" mkdir "$(TargetDir)assets\great-wall"
 copy /Y "$(ProjectDir)assets\great-wall\routes.bin" "$(TargetDir)assets\great-wall\routes.bin"
 copy /Y "$(ProjectDir)assets\great-wall\CREDITS.md" "$(TargetDir)assets\great-wall\CREDITS.md"
-copy /Y "$(ProjectDir)..\External_Lib\lib\assimp-vc143-mtd.dll" "$(TargetDir)assimp-vc143-mtd.dll"</Command>
+copy /Y "$(AssimpRuntime)" "$(TargetDir)"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
