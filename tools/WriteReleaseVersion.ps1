@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$Repository) { $Repository = Join-Path $PSScriptRoot '..' }
 $baseline = 'f1633013250d33b9d73ceee269020ff4df8ed2e8'
-$pushRef = 'refs/remotes/origin/build/dx12'
+$pushRef = 'refs/remotes/origin/main'
 $tagPrefix = 'refs/tags/render-engine-beta/push-'
 $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $minor = 0
@@ -23,7 +23,9 @@ function Test-Ancestor([string]$Ancestor, [string]$Tip) {
 }
 
 if ($git -and (Read-Git @('rev-parse','--verify','HEAD')) -and (Test-Ancestor $baseline HEAD)) {
-    $patch = [int](Read-Git @('rev-list','--count',"$baseline..HEAD"))
+    # Follow the beta line through the consolidation merge. The previous
+    # main branch also contains older, pre-beta commits with build output.
+    $patch = [int](Read-Git @('rev-list','--first-parent','--count',"$baseline..HEAD"))
     $anchor = $baseline
     $tags = Read-Git @('for-each-ref','--merged=HEAD','--sort=-version:refname',
         '--format=%(refname)%09%(objectname)',"$tagPrefix*")
@@ -36,7 +38,7 @@ if ($git -and (Read-Git @('rev-parse','--verify','HEAD')) -and (Test-Ancestor $b
         }
     }
 
-    if ((Read-Git @('symbolic-ref','--short','-q','HEAD')) -eq 'build/dx12') {
+    if ((Read-Git @('symbolic-ref','--short','-q','HEAD')) -eq 'main') {
         # Git records an "update by push" only after the remote accepts the
         # branch update. Pending local pushes bridge the time until the
         # matching GitHub tag has been fetched.

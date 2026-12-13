@@ -64,7 +64,7 @@ Please keep the complete fan build noncommercial. The MIT license permits commer
 
 OpenGL and native DirectX 12 share the same Planetorium and Quantum simulations. Launch OpenGL from `build/current/bin/Render-Engine.exe` or DX12 from `build/dx12/Release/bin/Render-Engine-DX12.exe`. To build DX12, run `Build-DX12.cmd Release`.
 
-Beta versions start at `1.0.0`. Each commit since the beta baseline adds one to the patch number. Each successful push that updates `build/dx12` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
+Beta versions start at `1.0.0`. Each commit on the beta line adds one to the patch number. Each successful push that updates `main` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
 
 On supported hardware, DX12 offers optional hardware ray tracing for reflections, water refraction, indirect lighting, ambient occlusion, and subsurface scattering on terrain. Screen-space reflections are used with hardware ray tracing off. DX12 also supports NVIDIA DLSS Super Resolution. [DX12 migration notes](docs/DX12_MIGRATION.md) · [DLSS integration notes](docs/DLSS_2026-11-12.md)
 

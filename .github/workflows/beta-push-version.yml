@@ -3,7 +3,7 @@ name: Record beta branch push
 on:
   push:
     branches:
-      - build/dx12
+      - main
 
 permissions:
   contents: write
