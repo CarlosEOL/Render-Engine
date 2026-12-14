@@ -6,11 +6,11 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.26.34 Beta
+### In 1.27.35 Beta
 
-Search **NYC** or **SF** with **F3** and fly over the city in a Solenne yacht. Hold **Tab** and search **Solenne** to find **Meridian** and **Vespera**. Both have three decks, a hangar and a sky lounge. Press **V** at the helm to switch between the cockpit and chase camera.
+Tour the [new Solenne yacht interiors](#inside-the-solenne-yachts). Meridian and Vespera each have a redesigned bridge, a private bedroom and a walk-in spa. In Astronaut mode, hold **Tab** and search **Solenne** to find them. Press **V** at the helm to switch between the cockpit and chase camera.
 
-Choose a graphics preset, adjust render resolution or show live frame statistics under **Menu → Performance**. City blocks and yacht sections outside the view take less work to render. Wildlife shares calculations between flock members, and the server reuses vehicle updates across players.
+Search **NYC** or **SF** with **F3** to fly over either city. The renderer skips more offscreen buildings, and multiplayer sessions reuse shared crew updates. Choose a graphics preset, adjust render resolution or show live frame statistics under **Menu → Performance**.
 
 Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or **Monza** with **F3**. In Astronaut mode, hold **Tab** to browse vehicles. Left-click to spawn immediately or right-click to position a holographic preview.
 
@@ -50,6 +50,48 @@ The four DX12 cabins use onboard lights and ray-traced indirect lighting with di
 | **Meridian and Pioneer rovers** | **Kestrel and Flux bikes** |
 | [![Side, overhead and angled views of the enclosed Meridian expedition rover and open Pioneer survey rover](docs/models/Rovers.png)](docs/models/Rovers.png) | [![The orange Kestrel trail bike on two wheels and the teal Flux lift bike with twin lift fans](docs/models/Bikes.png)](docs/models/Bikes.png) |
 
+### Inside the Solenne yachts
+
+Hold **Y** to leave the helm and explore on foot. The bridge has two instrument panels. The flight panel groups the attitude indicator, navigation display and sticks together. The propulsion panel pairs engine gauges with twin throttle levers.
+
+Each yacht has a separate bedroom off the upper passage. Hold **F** at the bed and choose **Sleep** to take one of three places. Press **E** or **Space** to wake.
+
+These are Blender studio renders of the yacht meshes. Lighting and reflections differ in the running engine. Select a view to open it at full resolution.
+
+| Meridian | Vespera |
+| --- | --- |
+| [![Meridian's flight and propulsion panels beneath the forward windows](docs/models/meridian-bridge.png)](docs/models/meridian-bridge.png) | [![Vespera's flight panel with navigation, artificial horizon, switches and red stick grips](docs/models/vespera-bridge.png)](docs/models/vespera-bridge.png) |
+| **Bridge** · Flight and propulsion | **Flight panel** · Navigation and attitude |
+| [![Meridian suite with layered teal pillows, gold lilies and wave artwork](docs/models/meridian-suite.png)](docs/models/meridian-suite.png) | [![Vespera suite with crimson velvet, ribboned cushions, scarlet flowers and a copper sunburst](docs/models/vespera-suite.png)](docs/models/vespera-suite.png) |
+| **Meridian suite** · Teal, ivory and gold | **Vespera suite** · Crimson velvet and copper |
+
+**The spa** combines a whirlpool and a standing shower. Follow the curved handrails over the timber steps into the basin. A square rainfall head spans 2.56 metres overhead.
+
+| Meridian spa | Vespera cinema |
+| --- | --- |
+| [![Walk-in spa with timber treads, curved brass handrails and a square rainfall fixture](docs/models/meridian-spa.png)](docs/models/meridian-spa.png) | [![The wall-mounted screen seen from Vespera's submerged bench](docs/models/vespera-cinema.png)](docs/models/vespera-cinema.png) |
+
+**Watch together on board**
+
+1. Step into the spa and press **E** near the bench to take one of three seats. Look at the screen, hold **F** and select **Spa TV**.
+2. Paste a public HTTPS link and choose **Play / Share URL**. Each passenger can select **Join crew TV** and review the link before opening it. Only share public links. The crew receives the full address, including query parameters.
+3. Choose **Watch on wall** to return to the cabin. Reopen the controls to pause, resume or skip ten seconds. After seeking in the site's player, choose **Sync from here** to bring everyone to your position. **Leave TV** disconnects your player. **Stop for all** ends the screening.
+
+Each viewer streams directly from the site using [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). The server shares the playback clock and controls. Synchronization works with [embeddable YouTube videos](https://developers.google.com/youtube/iframe_api_reference) and accessible HTML5 media. Some sites require a click to start, restrict embedding, or prevent screen capture. Ads, buffering and site restrictions can put viewers out of sync. Shared viewing is available during ordinary yacht flight. The separate FTL travel rules still apply.
+
+<details>
+<summary>Engine captures of the boardroom, bar and lower-deck hangar</summary>
+
+| Vespera boardroom | Vespera bar |
+| --- | --- |
+| [![Vespera boardroom with high-backed chairs and three ring lights over the table](docs/models/vespera-boardroom.png)](docs/models/vespera-boardroom.png) | [![Vespera's dark wood bar with backlit shelves and copper trim](docs/models/vespera-bar.png)](docs/models/vespera-bar.png) |
+
+[![Meridian hangar with a marked centerline leading to the closed cargo doors](docs/models/meridian-hangar.png)](docs/models/meridian-hangar.png)
+
+</details>
+
+### Aurelia and Nocturne
+
 ![Aurelia's ivory and teal lounge alongside Nocturne's wood and plum interior](docs/models/Solenne.png)
 
 Search **Solenne** in the **Tab** catalogue to tour the four passenger ships. Inside [Aurelia or Nocturne](docs/models/SolenneDetails.png), hold **F** near the tables or galley to choose champagne, snacks, soda or a treat from the chocolate fountain. Up to three players can share the bed. Hold **F** near the pillows and choose **Sleep** to take the nearest free spot. **E** or **Space** wakes you without changing the world clock.
@@ -85,6 +127,8 @@ Please keep the complete fan build noncommercial. The MIT license permits commer
 > Do not copy this project and claim it as your own, I mean damn it just make your own, don't you think it's more impressive that way?
 
 ## Native DX12 and OpenGL builds
+
+For a source build, run `powershell -NoProfile -File tools/GetWebView2.ps1` once to install the pinned x64 WebView2 SDK in the sibling `External_Lib` directory. The Windows release includes the loader.
 
 Run `Build-Release.cmd` from the repository root to build both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
 
@@ -239,10 +283,10 @@ Press **C** while piloting to switch between assisted and inertial flight. Assis
 
 ### Assisted interstellar flight
 
-The **Explorer**, **Wayfarer**, **Aurelia** and **Nocturne** have a fictional faster-than-light drive. You stay in the pilot seat while the destination loads in the background.
+The **Explorer**, **Wayfarer**, **Aurelia**, **Nocturne**, **Ranger** and **Endurance** have a fictional faster-than-light drive. You stay in the pilot seat while the destination loads in the background.
 
-1. Power up your own ship, seal the doors and lift off. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
-2. Hold **F** in the pilot seat. Use the arrows on **FTL Navigation** to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
+1. Power up your own ship, seal the doors and lift off. On worlds with an atmosphere, climb to **240 km** or higher. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
+2. From the pilot seat, hold **F** and click **FTL** above the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
 3. A burn costs **200 kg** within a system or **800 kg** between systems. The ship spends the fuel once at ignition. Press **Esc** or **WASD** to drop out without a refund. **V** switches between cockpit and chase view.
 
 You can also select a destination in **F3**. Choose **Go to** or press **G** to align for free, then press **G** again to engage FTL. **Ctrl+G** engages immediately.

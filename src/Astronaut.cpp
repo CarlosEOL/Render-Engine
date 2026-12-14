@@ -1230,6 +1230,8 @@ void main(){
             previewProgram=0;
             return;
         }
+        const auto loc=[&](const char* name){return glGetUniformLocation(previewProgram,name);};
+        previewUniform={loc("viewProjection"),loc("bone"),loc("projectionColor"),loc("sweep")};
     }
     const auto transform=glm::translate(glm::mat4(1),relativeMetres)*glm::mat4(axes);
     if(id>=0){
@@ -1253,12 +1255,11 @@ void Astronaut::DrawPreview(const glm::mat4& vp) const {
     glDepthMask(GL_FALSE);glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);
     glUseProgram(previewProgram);glBindVertexArray(preview.vao);
-    const auto uniform=[&](const char* name){return glGetUniformLocation(previewProgram,name);};
-    glUniformMatrix4fv(uniform("viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-    glUniformMatrix4fv(uniform("bone"),1,GL_FALSE,glm::value_ptr(preview.transform));
+    glUniformMatrix4fv(previewUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix4fv(previewUniform.bone,1,GL_FALSE,glm::value_ptr(preview.transform));
     const auto tint=preview.valid?glm::vec3(.035f,1.2f,1.75f):glm::vec3(1.9f,.10f,.045f);
-    glUniform3fv(uniform("projectionColor"),1,glm::value_ptr(tint));
-    glUniform1f(uniform("sweep"),float(std::fmod(glfwGetTime()*2.,6.28318530718)));
+    glUniform3fv(previewUniform.projectionColor,1,glm::value_ptr(tint));
+    glUniform1f(previewUniform.sweep,float(std::fmod(glfwGetTime()*2.,6.28318530718)));
     glDrawArrays(GL_TRIANGLES,preview.first,preview.count);
     glDepthMask(write);glBlendFuncSeparate(src,dst,srcA,dstA);glDisable(GL_BLEND);
     glUseProgram(program);
@@ -1283,6 +1284,8 @@ uniform vec4 suitBlood,suitWater;
 uniform vec4 visorLight;
 uniform mat4 bone;
 uniform sampler2D wovenNormal;
+uniform sampler2D spaVideo;
+uniform vec4 spaScreen;
 layout(location=0) out vec4 color;
 layout(location=1) out vec4 rayNormal;
 
@@ -1455,6 +1458,14 @@ void main(){
         gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
         return;
     }
+    if(shipModel && abs(finish-26.)<.5 && spaScreen.z>0.){
+        vec2 uv=.5-(restPosition.xy-spaScreen.xy)*spaScreen.zw;
+        vec3 video=textureLod(spaVideo,clamp(uv,vec2(0.),vec2(1.)),0.).rgb;
+        color=vec4(pow(video,vec3(2.2))*1.22,1.);
+        rayNormal=vec4(0.,0.,0.,-6.);
+        gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
+        return;
+    }
     float ao=ambientVisibility(restPosition,localNormal);
     float visibility=1.;
     if(finish>3.5 && finish<4.5)localNormal=fabricNormal(localNormal,visibility);
@@ -1521,7 +1532,7 @@ void main(){
         vec3 base=tint,emission=vec3(0);
         float roughness=.68,metallic=0.,f0=.04;
         if(abs(finish-25.)<.5){
-            vec2 p=restPosition.xz-vec2(3.15,-11.55);
+            vec2 p=restPosition.xz-vec2(4.4,-10.92);
             vec2 q=p+vec2(.022*sin(14.*p.y+spaTime),.019*cos(17.*p.x-spaTime));
             float ripple=sin(32.*length(q)-3.*spaTime+sin(17.*q.x)+cos(23.*q.y));
             float foam=smoothstep(.69,.98,length(q))*smoothstep(.62,.96,
@@ -1667,6 +1678,13 @@ void main(){
     int linked=0;
     if(program)glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if(!linked || !exhaust.Prepare() || !pulses.Prepare()){Release();return false;}
+    // All suit, crew, vehicle and cabin draws share the same linked program.
+    const auto loc=[&](const char* name){return glGetUniformLocation(program,name);};
+    drawUniform={loc("wovenNormal"),loc("viewProjection"),loc("light"),loc("radial"),loc("bone"),
+        loc("solenne"),loc("spaTime"),loc("wayfarer"),loc("projectionSide"),loc("headlamp"),
+        loc("visorLight"),loc("shipModel"),loc("vehicleSize"),loc("fixtureType"),loc("fixtureFrame"),
+        loc("fixtureThrust"),loc("fixtureGain"),loc("suitBlood"),loc("suitWater"),
+        loc("vehicleWearDamage"),loc("enginePower"),loc("liftPower"),loc("spaVideo"),loc("spaScreen")};
     weaveMap=CreateWeaveMap();
     using Vertex=AstronautMesh::Vertex;
     std::vector<Vertex> batch;
@@ -1802,13 +1820,20 @@ std::array<glm::vec3,2> Astronaut::Soles() const {
             glm::vec3(root*pose[AstronautMesh::BootNegX]*glm::vec4(-.145f,0,0,1))};
 }
 
-void Astronaut::BindShadows(unsigned shader,const Astronaut* player,ShadowQuality quality){
+void SuitShadowUniforms::Resolve(unsigned shader){
+    level=glGetUniformLocation(shader,"suitShadowLevel");
+    bootA=glGetUniformLocation(shader,"explorerBootA");
+    bootB=glGetUniformLocation(shader,"explorerBootB");
+    segments=glGetUniformLocation(shader,"suitShadowSegments");
+}
+
+void Astronaut::BindShadows(const SuitShadowUniforms& locations,const Astronaut* player,ShadowQuality quality){
     const bool casting=player && player->active && player->swim<.5f;
-    glUniform1i(glGetUniformLocation(shader,"suitShadowLevel"),casting?int(quality):-1);
+    glUniform1i(locations.level,casting?int(quality):-1);
     if(!casting)return;
     const auto soles=player->Soles();
-    glUniform3fv(glGetUniformLocation(shader,"explorerBootA"),1,glm::value_ptr(soles[0]));
-    glUniform3fv(glGetUniformLocation(shader,"explorerBootB"),1,glm::value_ptr(soles[1]));
+    glUniform3fv(locations.bootA,1,glm::value_ptr(soles[0]));
+    glUniform3fv(locations.bootB,1,glm::value_ptr(soles[1]));
     if(quality!=ShadowQuality::High)return;
 
     // Endpoints in the same camera-relative metre frame as the sole contacts.
@@ -1830,7 +1855,7 @@ void Astronaut::BindShadows(unsigned shader,const Astronaut* player,ShadowQualit
         limb(ThighX+2*i,{s*.145f,.91f,0},{s*.145f,.49f,0},.125f);
         limb(ShinX+2*i,{s*.145f,.49f,0},{s*.145f,.08f,0},.105f);
     }
-    glUniform4fv(glGetUniformLocation(shader,"suitShadowSegments"),int(segments.size()),glm::value_ptr(segments.front()));
+    glUniform4fv(locations.segments,int(segments.size()),glm::value_ptr(segments.front()));
 }
 
 void Astronaut::Export(Multiplayer::Pose& target)const {
@@ -1845,7 +1870,7 @@ void Astronaut::Export(Multiplayer::Pose& target)const {
 
 void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self,
                            glm::vec3 thrust,float density,float groundDistance,float cargoRamp,
-                           glm::vec4 sticks,bool holographic,float platformOffset,bool access,float spin,bool tunnel,glm::vec4 swivel,float tramZ){
+                           glm::vec4 sticks,bool holographic,float platformOffset,bool access,float spin,bool tunnel,glm::vec4 swivel,float tramZ,unsigned video){
     if(visitor.mode!=Multiplayer::Pose::Suit && visitor.mode!=Multiplayer::Pose::Ship)return;
     if(!Prepare())return;
     auto transform=glm::translate(glm::mat4(1),relative)*glm::mat4(visitor.axes);
@@ -1888,7 +1913,7 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
             }
         }
         ships.push_back({transform,visitor.radial,visitor.throttle,visitor.hatch,visitor.ramp,visitor.rampFoot,
-                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,platformOffset,spin,tunnel,swivel,tramZ});
+                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,platformOffset,spin,tunnel,swivel,tramZ,video});
         if(!self && visitor.walking){
             const auto occupant=glm::translate(transform,visitor.crew);
             visitors.push_back({occupant,visitor.bones,false,{},false,visitor.style});
@@ -1975,17 +2000,19 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
     glBindTexture(GL_TEXTURE_2D,weaveMap);
-    glUniform1i(glGetUniformLocation(program,"wovenNormal"),0);
-    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-    glUniform3fv(glGetUniformLocation(program,"light"),1,glm::value_ptr(light));
-    glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(upAxis));
-    const auto location=glGetUniformLocation(program,"bone");
-    const auto solenne=glGetUniformLocation(program,"solenne");
+    glUniform1i(drawUniform.wovenNormal,0);
+    glUniform1i(drawUniform.spaVideo,0);
+    glUniform4f(drawUniform.spaScreen,0,0,0,0);
+    glUniformMatrix4fv(drawUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
+    glUniform3fv(drawUniform.light,1,glm::value_ptr(light));
+    glUniform3fv(drawUniform.radial,1,glm::value_ptr(upAxis));
+    const auto location=drawUniform.bone;
+    const auto solenne=drawUniform.solenne;
     glUniform1f(solenne,0.f);
-    glUniform1f(glGetUniformLocation(program,"spaTime"),float(std::fmod(glfwGetTime(),3600.)));
-    const auto wayfarer=glGetUniformLocation(program,"wayfarer");
+    glUniform1f(drawUniform.spaTime,float(std::fmod(glfwGetTime(),3600.)));
+    const auto wayfarer=drawUniform.wayfarer;
     glUniform1i(wayfarer,0);
-    const auto projectionSide=glGetUniformLocation(program,"projectionSide");
+    const auto projectionSide=drawUniform.projectionSide;
     glUniform1f(projectionSide,0);
     int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
     const auto rows=glm::transpose(vp);
@@ -2056,14 +2083,14 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         if(j==AstronautMesh::Head)NativeDX12::SetRayMaterial(suit);
 #endif
     };
-    const auto lamp=glGetUniformLocation(program,"headlamp");
-    const auto visor=glGetUniformLocation(program,"visorLight");
-    const auto shipModel=glGetUniformLocation(program,"shipModel");
-    const auto vehicleSize=glGetUniformLocation(program,"vehicleSize");
-    const auto fixtureType=glGetUniformLocation(program,"fixtureType");
-    const auto fixtureFrame=glGetUniformLocation(program,"fixtureFrame");
-    const auto fixtureThrust=glGetUniformLocation(program,"fixtureThrust");
-    glUniform1f(glGetUniformLocation(program,"fixtureGain"),captureRays?.65f:1.f);
+    const auto lamp=drawUniform.headlamp;
+    const auto visor=drawUniform.visorLight;
+    const auto shipModel=drawUniform.shipModel;
+    const auto vehicleSize=drawUniform.vehicleSize;
+    const auto fixtureType=drawUniform.fixtureType;
+    const auto fixtureFrame=drawUniform.fixtureFrame;
+    const auto fixtureThrust=drawUniform.fixtureThrust;
+    glUniform1f(drawUniform.fixtureGain,captureRays?.65f:1.f);
     const auto bindLights=[&](const Ship* ship){
         if(!ship){glUniform1i(fixtureType,0);return;}
         const int rig=ship->carrier?2:ship->fighter?5:ship->variant==1?3:ship->variant==2?4:1;
@@ -2090,8 +2117,8 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     const auto& local=detail(root,1.94f,150.f);
     if(active){
         lightOccupant(root);
-        const auto blood=glGetUniformLocation(program,"suitBlood");
-        const auto water=glGetUniformLocation(program,"suitWater");
+        const auto blood=drawUniform.suitBlood;
+        const auto water=drawUniform.suitWater;
         glUniform4fv(blood,1,glm::value_ptr(suitBlood));
         glUniform4fv(water,1,glm::value_ptr(suitWater));
         const bool sign=Signing(pose);
@@ -2109,7 +2136,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         lightOccupant(guest.transform);
         glUniform1i(lamp,guest.headlamp);
         glUniform4fv(visor,1,glm::value_ptr(guest.visorLight));
-        glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(guest.transform[1]));
+        glUniform3fv(drawUniform.radial,1,glm::value_ptr(guest.transform[1]));
         const auto& model=detail(guest.transform,1.94f,150.f);
         const bool sign=Signing(guest.joints);
         const bool gloves=guest.wearer<Multiplayer::MaxPlayers && handSockets[guest.wearer].has_value();
@@ -2125,8 +2152,8 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
 #endif
     glUniform1i(shipModel,1);
     if(parkedCount){
-        const auto radial=glGetUniformLocation(program,"radial");
-        const auto condition=glGetUniformLocation(program,"vehicleWearDamage");
+        const auto radial=drawUniform.radial;
+        const auto condition=drawUniform.vehicleWearDamage;
         for(size_t index=0;index<vehicleMeshes.size();++index){
             const auto& mesh=vehicleMeshes[index];
             if(!mesh.count)continue;
@@ -2183,30 +2210,55 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             ship.carrier?lod.carrier:ship.fighter?lod.fighter:
             ship.variant && ship.variant<=lod.variants.size()?lod.variants[ship.variant-1]:lod.explorer;
         const int doors=model.doors,ramp=model.ramp;
-        glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(ship.radial));
-        glUniform1f(glGetUniformLocation(program,"enginePower"),ship.throttle*std::max(0.f,ship.thrust.z));
-        glUniform1f(glGetUniformLocation(program,"liftPower"),ship.throttle*std::max(0.f,ship.thrust.y));
+        glUniform3fv(drawUniform.radial,1,glm::value_ptr(ship.radial));
+        glUniform1f(drawUniform.enginePower,ship.throttle*std::max(0.f,ship.thrust.z));
+        glUniform1f(drawUniform.liftPower,ship.throttle*std::max(0.f,ship.thrust.y));
         auto part=[&](const glm::mat4& m,int start,int end){
             glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(m));
             glDrawArrays(GL_TRIANGLES,start,end-start);
         };
         const bool indexed=model.firstIndex>=0;
+        auto indexedPart=[&](int start,int end){
+            const auto first=size_t(model.firstIndex+start-model.shipStart);
+            glDrawElements(GL_TRIANGLES,end-start,GL_UNSIGNED_INT,reinterpret_cast<void*>(first*sizeof(unsigned)));
+        };
         auto hullPart=[&](const glm::mat4& m,int start,int end){
             if(!indexed)return part(m,start,end);
-            const auto first=size_t(model.firstIndex+start-model.shipStart);
             glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(m));
-            glDrawElements(GL_TRIANGLES,end-start,GL_UNSIGNED_INT,reinterpret_cast<void*>(first*sizeof(unsigned)));
+            indexedPart(start,end);
+        };
+        // All stationary yacht fittings share one transform. Pull the side
+        // planes into hull space once, leaving two dot products per box.
+        struct LocalPlane {glm::vec3 normal,extent;float offset;};
+        LocalPlane hullPlanes[4];
+        if(indexed && !captureRays){
+            const auto inverse=glm::transpose(glm::mat3(ship.transform));
+            for(int i=0;i<4;++i){
+                const glm::vec3 normal(planes[i]);
+                const auto local=inverse*normal;
+                hullPlanes[i]={local,glm::abs(local),
+                    glm::dot(normal,glm::vec3(ship.transform[3]))+planes[i].w*float(Astronomy::metresPerAu)};
+            }
+        }
+        auto hidden=[&](const Bounds& box){
+            for(const auto& p:hullPlanes){
+                const float distance=glm::dot(p.normal,box.center)+p.offset;
+                if(distance<0 && distance+glm::dot(p.extent,box.extent)<0)return true;
+            }
+            return false;
         };
         // Keep adjacent visible sections in one draw. Ray capture also needs
         // the hidden geometry, in its original unsplit submission ranges.
         auto section=model.sections.begin();
         auto fixed=[&](int start,int end){
-            if(!captureRays)for(;section!=model.sections.end() && section->start<end;++section){
-                if(!outsideView(section->bounds,ship.transform))continue;
-                if(start<section->start)hullPart(ship.transform,start,section->start);
+            if(!indexed || captureRays)return hullPart(ship.transform,start,end);
+            glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(ship.transform));
+            for(;section!=model.sections.end() && section->start<end;++section){
+                if(!hidden(section->bounds))continue;
+                if(start<section->start)indexedPart(start,section->start);
                 start=section->end;
             }
-            if(start<end)hullPart(ship.transform,start,end);
+            if(start<end)indexedPart(start,end);
         };
         glUniform1f(solenne,ship.variant<=2?float(ship.variant):0.f);
         glUniform1i(wayfarer,ship.carrier);
@@ -2215,7 +2267,22 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         const bool batchDoors=ship.hatch==0.f && !captureRays;
         if(model.chairEnd && !outsideView(model.fixedBounds,ship.transform)){
             glUniform1f(solenne,float(ship.variant-6));
+            int savedVideo=0;
+            if(ship.video){
+                glActiveTexture(GL_TEXTURE1);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&savedVideo);
+                glBindTexture(GL_TEXTURE_2D,ship.video);
+                glUniform1i(drawUniform.spaVideo,1);
+                glUniform4f(drawUniform.spaScreen,GrandDeck::television.x,GrandDeck::television.y,
+                            1.f/GrandDeck::tvWidth,16.f/(9.f*GrandDeck::tvWidth));
+            }
             fixed(model.shipStart,model.chairs);
+            if(ship.video){
+                glUniform4f(drawUniform.spaScreen,0,0,0,0);
+                glUniform1i(drawUniform.spaVideo,0);
+                glBindTexture(GL_TEXTURE_2D,savedVideo);
+                glActiveTexture(GL_TEXTURE0);
+            }
             const auto count=(model.chairEnd-model.chairs)/4;
             for(int i=0;i<4;++i){
                 const auto pivot=GrandDeck::Seat(i);
@@ -2298,7 +2365,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         for(const auto& ship:ships)if(ship.variant==Multiplayer::EnduranceHull){
             const auto& model=detail(ship.transform,62.f,220.f).variants[Multiplayer::EnduranceHull-1];
             bindLights(&ship);
-            glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(ship.radial));
+            glUniform3fv(drawUniform.radial,1,glm::value_ptr(ship.radial));
             const auto rotor=glm::rotate(ship.transform,-ship.spin,glm::vec3(0,1,0));
             glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(rotor));
             glDrawArrays(GL_TRIANGLES,model.rotorEnd-RingInterior::glassVertices,RingInterior::glassVertices);

@@ -62,18 +62,17 @@ OrbitalMechanics::Orbit InterstellarWorlds::DepartureOrbit() {
           mann.ascendingNode, glm::pi<double>()};
 }
 glm::dmat3 InterstellarWorlds::Orientation() {
-  return glm::dmat3(
+  static const glm::dmat3 orientation(
       glm::rotate(glm::dmat4(1), glm::radians(67.0), glm::dvec3(1, 0, 0)));
+  return orientation;
 }
 OrbitalMechanics::ParticleState
 InterstellarWorlds::DepartureState(double seconds) {
-  const auto position =
-      Orientation() * OrbitalMechanics::PositionAtTimeDouble(
-                          Get(1).orbit, Astronomy::gargantuaGravityAu, seconds);
-  const auto velocity =
-      Orientation() *
-      glm::dvec3(OrbitalMechanics::VelocityAtTime(
-          Get(1).orbit, Astronomy::gargantuaGravityAu, seconds));
+  const auto orbit=OrbitalMechanics::StateAtTime(Get(1).orbit,Astronomy::gargantuaGravityAu,seconds);
+  const auto axes=Orientation();
+  const auto position=axes*orbit.position;
+  // Preserve the original single-precision velocity used to seed the mission.
+  const auto velocity=axes*glm::dvec3(glm::vec3(orbit.velocity));
   const double r = glm::length(position),
                peri = MissionPeriapsisHorizons * Astronomy::gargantuaHorizonAu;
   const auto radial = position / r,

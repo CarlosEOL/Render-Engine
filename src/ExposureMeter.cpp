@@ -176,6 +176,16 @@ void main(){
     return false;
   }
   glGenVertexArrays(1, &vao);
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        meterUniform={
+            .blackHoleHint=loc("blackHoleHint"), .scene=loc("scene"), .stellarHint=loc("stellarHint"),
+            .history=loc("history"), .initialize=loc("initialize"), .cachedTarget=loc("cachedTarget"),
+            .cameraMetering=loc("cameraMetering"), .atmosphereMetering=loc("atmosphereMetering"),
+            .marineMetering=loc("marineMetering"), .galacticCore=loc("galacticCore"),
+            .realSeconds=loc("realSeconds"),
+        };
+    }
   glGenFramebuffers(1, &framebuffer);
   glGenTextures(2, textures);
   const float zero[4] = {};
@@ -242,22 +252,22 @@ void ExposureMeter::Update(unsigned int scene, const glm::vec3 &stellarHint,
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_BLEND);
   glUseProgram(program);
-  glUniform3fv(glGetUniformLocation(program,"blackHoleHint"),1,glm::value_ptr(blackHoleHint));
+  glUniform3fv(meterUniform.blackHoleHint,1,glm::value_ptr(blackHoleHint));
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, scene);
   glActiveTexture(GL_TEXTURE2);
   glBindTexture(GL_TEXTURE_2D, textures[current]);
-  glUniform1i(glGetUniformLocation(program, "scene"), 0);
-  glUniform3fv(glGetUniformLocation(program, "stellarHint"), 1,
+  glUniform1i(meterUniform.scene, 0);
+  glUniform3fv(meterUniform.stellarHint, 1,
                glm::value_ptr(stellarHint));
-  glUniform1i(glGetUniformLocation(program, "history"), 2);
-  glUniform1i(glGetUniformLocation(program, "initialize"), initialize);
-  glUniform1i(glGetUniformLocation(program, "cachedTarget"), cachedTarget);
-  glUniform1i(glGetUniformLocation(program, "cameraMetering"), cameraMetering);
-  glUniform1f(glGetUniformLocation(program, "atmosphereMetering"), atmosphereMetering);
-  glUniform1f(glGetUniformLocation(program, "marineMetering"), marineMetering);
-  glUniform1i(glGetUniformLocation(program, "galacticCore"), galacticCore);
-  glUniform1f(glGetUniformLocation(program, "realSeconds"), elapsed);
+  glUniform1i(meterUniform.history, 2);
+  glUniform1i(meterUniform.initialize, initialize);
+  glUniform1i(meterUniform.cachedTarget, cachedTarget);
+  glUniform1i(meterUniform.cameraMetering, cameraMetering);
+  glUniform1f(meterUniform.atmosphereMetering, atmosphereMetering);
+  glUniform1f(meterUniform.marineMetering, marineMetering);
+  glUniform1i(meterUniform.galacticCore, galacticCore);
+  glUniform1f(meterUniform.realSeconds, elapsed);
   glBindVertexArray(vao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   current = next;

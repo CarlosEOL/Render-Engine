@@ -67,6 +67,25 @@ namespace {
         {InterstellarWorlds::CompanionOrbit(4), static_cast<float>(InterstellarWorlds::neutronStarRadiusMetres/Astronomy::metresPerAu), {0.82f, 0.88f, 1.0f}, Star, static_cast<float>(InterstellarWorlds::neutronStarTemperature)},
     };
 
+    // These orbits and the disk orientation are fixed. Share the sample
+    // across terrain, atmosphere, lighting and reflection faces at the exact
+    // simulation time. Server work can use a different clock concurrently.
+    struct BodySample {
+        double time=std::numeric_limits<double>::quiet_NaN();
+        glm::dvec3 center{};
+        glm::vec3 velocity{};
+    };
+    const BodySample& SampleBody(int index,double seconds){
+        thread_local std::array<BodySample,std::size(bodies)> samples{};
+        auto& result=samples[index];
+        if(result.time!=seconds){
+            const auto orbit=OrbitalMechanics::StateAtTime(bodies[index].orbit,gravitationalParameter,seconds);
+            const auto frame=InterstellarWorlds::Orientation();
+            result={seconds,frame*orbit.position,glm::mat3(frame)*glm::vec3(orbit.velocity)};
+        }
+        return result;
+    }
+
     glm::mat4 DiskOrientation() {
         return glm::mat4(glm::mat3(InterstellarWorlds::Orientation()));
     }
@@ -900,6 +919,50 @@ bool BlackHole::Initialize() {
         return false;
     }
 
+    weatherUniforms.Resolve(program);
+    patchUniforms.Resolve(program);
+    suitShadowUniforms.Resolve(program);
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        bodyUniform={
+            .viewProjection=loc("viewProjection"), .model=loc("model"), .surface=loc("surface"),
+            .bodyColor=loc("bodyColor"), .oceanWorld=loc("oceanWorld"),
+            .millerSeabedElevation=loc("millerSeabedElevation"), .physicalObserver=loc("physicalObserver"),
+            .seaLevel=loc("seaLevel"), .terrainRelief=loc("terrainRelief"),
+            .waterWaveHeight=loc("waterWaveHeight"), .observerBeta=loc("observerBeta"),
+            .terrainSeed=loc("terrainSeed"), .cameraPosition=loc("cameraPosition"),
+            .horizonRadius=loc("horizonRadius"), .wavePhase=loc("wavePhase"),
+            .interstellarPlanet=loc("interstellarPlanet"),
+            .groundClearanceMetres=loc("groundClearanceMetres"), .patchEnabled=loc("patchEnabled"),
+            .patchDrawing=loc("patchDrawing"), .velocityBeta=loc("velocityBeta"),
+            .temperature=loc("temperature"), .craftDisk=loc("craftDisk"), .cameraLow=loc("cameraLow"),
+            .detectorHigh=loc("detectorHigh"), .detectorLow=loc("detectorLow"),
+            .stellarPackets=loc("stellarPackets"), .streamed=loc("streamed"),
+            .stellarSeconds=loc("stellarSeconds"), .limitingMagnitude=loc("limitingMagnitude"),
+            .telescopeStars=loc("telescopeStars"), .infraredStars=loc("infraredStars"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(lensProgram,name);};
+        lensUniform={
+            .rayPixelAngle=loc("rayPixelAngle"), .accretionCloudsEnabled=loc("accretionCloudsEnabled"),
+            .accretionPlaneEnabled=loc("accretionPlaneEnabled"),
+            .gargantuaAppearance=loc("gargantuaAppearance"),
+            .inverseViewProjection=loc("inverseViewProjection"), .viewProjection=loc("viewProjection"),
+            .inverseDiskOrientation=loc("inverseDiskOrientation"), .cameraPosition=loc("cameraPosition"),
+            .observerBeta=loc("observerBeta"), .physicalObserverBeta=loc("physicalObserverBeta"),
+            .physicalObserver=loc("physicalObserver"), .diskAxis=loc("diskAxis"),
+            .horizonRadius=loc("horizonRadius"), .diskEmission=loc("diskEmission"),
+            .diskTemperature=loc("diskTemperature"), .diskThickness=loc("diskThickness"),
+            .quasarJet=loc("quasarJet"), .accretionModel=loc("accretionModel"),
+            .hotFlowDiagnostic=loc("hotFlowDiagnostic"), .flowTime=loc("flowTime"),
+            .blackHoleSpin=loc("blackHoleSpin"), .blackHoleCharge=loc("blackHoleCharge"),
+            .rayStepBudget=loc("rayStepBudget"), .lensingDiagnostic=loc("lensingDiagnostic"),
+            .captureRadius=loc("captureRadius"), .captureStopRadius=loc("captureStopRadius"),
+            .diskRadii=loc("diskRadii"), .diskPhase=loc("diskPhase"), .plasmaTime=loc("plasmaTime"),
+            .sourceScene=loc("sourceScene"), .sourceDepth=loc("sourceDepth"), .sky=loc("sky"),
+        };
+    }
     const auto upload = [](Mesh& mesh, const std::vector<glm::vec3>& vertices) {
         mesh.vertexCount = static_cast<int>(vertices.size());
         glGenVertexArrays(1, &mesh.vao);
@@ -989,7 +1052,8 @@ bool BlackHole::Initialize() {
             starLuminosities[index]=static_cast<float>(luminosity);brightest=std::max(brightest,static_cast<float>(luminosity));
             low=glm::min(low,position);highBound=glm::max(highBound,position);
         }
-        starBatches.push_back({(low+highBound)*.5,glm::length(highBound-low)*.5,brightest,first,count});
+        starBatches.push_back({(low+highBound)*.5,glm::length(highBound-low)*.5,
+                               std::sqrt(double(brightest)),first,count});
     }
     // The authored Solar preset shares the same far-point tier when left behind.
     stars.push_back(glm::vec3(0));residuals.push_back(glm::vec3(0));
@@ -1005,13 +1069,13 @@ bool BlackHole::Initialize() {
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     ResetSpacecraft(0.0);
-    if (!atmosphere.Initialize() || !stellarActivity.Initialize() || !gargantuaWormhole.Initialize()) {
+    if (!atmosphere.Initialize() || !stellarActivity.Initialize(program) || !gargantuaWormhole.Initialize()) {
         Release();
         return false;
     }
     StartupScreen::Report(StartupScreen::Stage::Galaxies);
     galaxies.Initialize();
-    if(!milkyWay.Initialize()){Release();return false;}
+    if(!milkyWay.Initialize(program)){Release();return false;}
     glGenTextures(1,&skyCube);
     StartupScreen::Report(StartupScreen::Stage::Sky);
     BuildSkyCube();
@@ -1233,7 +1297,7 @@ BlackHole::VehiclePose BlackHole::CockpitPose(int vehicle,double seconds) const 
 }
 
 glm::dvec3 BlackHole::PlanetPosition(double seconds, int planet) {
-    return InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(bodies[planet].orbit,gravitationalParameter,seconds);
+    return SampleBody(planet,seconds).center;
 }
 
 int BlackHole::NearestPlanet(const glm::dvec3& position, double seconds) {
@@ -1256,7 +1320,7 @@ BlackHole::Target BlackHole::ResolveTarget(int id, double seconds) const {
         return {glm::vec3(0), horizonRadius, "Black hole"};
     if (id >= 1 && id <= 8) {
         const auto& body = bodies[id - 1];
-        const auto position=InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(body.orbit,gravitationalParameter,seconds);
+        const auto position=PlanetPosition(seconds,id-1);
         return {position, body.radius, body.surface == Planet
             ? InterstellarWorlds::Get(id-1).name : id==InterstellarWorlds::neutronStarId?"Panurge":"Orbiting star " + std::to_string(id - 3)};
     }
@@ -1301,10 +1365,14 @@ int BlackHole::PickCatalogueStar(const glm::dvec3& origin,const glm::vec3& direc
     };
     consider(-1);
     if(catalogue.GeneratedHidden())return selected;
+    const double solarReach=StellarPhotometry::SolarVisibilityDistanceAu(magnitudeLimit);
     for(const auto& batch:starBatches){
-        const auto delta=batch.center-origin;const double along=glm::dot(delta,ray),distance=glm::length(delta);
-        if(along+batch.radius<=0 || glm::length(delta-along*ray)>batch.radius+best*(distance+batch.radius))continue;
-        if(!StellarPhotometry::Visible(batch.maxLuminosity,std::max(3.0,distance-batch.radius),magnitudeLimit))continue;
+        const auto delta=batch.center-origin;
+        const double along=glm::dot(delta,ray),d2=glm::dot(delta,delta);
+        if(along+batch.radius<=0 || !batch.InRange(d2,solarReach,1.))continue;
+        const double limit=batch.radius+best*(std::sqrt(d2)+batch.radius);
+        const auto lateral=delta-along*ray;
+        if(glm::dot(lateral,lateral)>limit*limit)continue;
         for(int k=batch.first;k<batch.first+batch.count;++k)consider(order[k]);
     }
     for(const auto& star:catalogue.StreamStars())if(glm::length(star.position-origin)<star.radiusAu*.95)consider(star.index);
@@ -1335,24 +1403,30 @@ int BlackHole::PickTarget(const glm::dvec3& origin, const glm::vec3& direction, 
 
 void BlackHole::RenderCatalogueSelection(const glm::mat4& vp,const glm::dvec3& camera,int selected,double seconds) const {
     if(selected<10 || !guides.vao)return;
-    const auto target=glm::vec3(glm::normalize(ResolveTarget(selected,seconds).position-camera)*10.0);
+    const auto delta=ResolveTarget(selected,seconds).position-camera;
+    if(glm::dot(delta,delta)>0.)DrawSelection(vp,glm::vec3(glm::normalize(delta)*10.0));
+}
+
+void BlackHole::DrawSelection(const glm::mat4& vp,glm::vec3 target)const{
     const auto clip=vp*glm::vec4(target,1);
     if(clip.w<=0)return;
-    const auto forward=glm::normalize(target);
+    const float distance=glm::length(target);
+    if(distance<=.00001f)return;
+    const auto forward=target/distance;
     const auto reference=std::abs(forward.y)<.95f?glm::vec3(0,1,0):glm::vec3(1,0,0);
     const auto right=glm::normalize(glm::cross(forward,reference)),up=glm::cross(right,forward);
-    const float distance=glm::length(target);
-    std::vector<glm::vec3> vertices;
+    std::array<glm::vec3,8> vertices;
+    int n=0;
     for(auto axis:{right,up})for(int sign:{-1,1}){
-        vertices.push_back(target+axis*(sign*distance*.005f));
-        vertices.push_back(target+axis*(sign*distance*.014f));
+        vertices[n++]=target+axis*(sign*distance*.005f);
+        vertices[n++]=target+axis*(sign*distance*.014f);
     }
     glUseProgram(program);
-    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix4fv(bodyUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
     const glm::mat4 identity(1);
-    glUniformMatrix4fv(glGetUniformLocation(program,"model"),1,GL_FALSE,glm::value_ptr(identity));
-    glUniform1i(glGetUniformLocation(program,"surface"),4);
-    glUniform3f(glGetUniformLocation(program,"bodyColor"),.15f,1,.65f);
+    glUniformMatrix4fv(bodyUniform.model,1,GL_FALSE,glm::value_ptr(identity));
+    glUniform1i(bodyUniform.surface,4);
+    glUniform3f(bodyUniform.bodyColor,.15f,1,.65f);
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(guides.vao);glBindBuffer(GL_ARRAY_BUFFER,guides.buffer);
     glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec3),vertices.data(),GL_DYNAMIC_DRAW);
@@ -1389,9 +1463,11 @@ float BlackHole::MarineMeteringWeight(const glm::dvec3& camera,double seconds) c
     return static_cast<float>(1.0-glm::smoothstep(15000.0,100000.0,altitude));
 }
 
-PlanetWeather::State BlackHole::MillerWeather(double seconds) const {
-    return PlanetWeather::Make(PlanetWeather::Miller(),seconds,
-        weatherEnabled?weatherWindScale:0,weatherEnabled?weatherStormScale:0);
+const PlanetWeather::State& BlackHole::MillerWeather(double seconds) const {
+    const float wind=weatherEnabled?weatherWindScale:0,storm=weatherEnabled?weatherStormScale:0;
+    if(miller.time!=seconds || miller.wind!=wind || miller.storm!=storm)
+        miller={seconds,wind,storm,PlanetWeather::Make(PlanetWeather::Miller(),seconds,wind,storm)};
+    return miller.state;
 }
 
 PlanetAudio::Environment BlackHole::LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
@@ -1409,7 +1485,7 @@ PlanetAudio::Environment BlackHole::LocalAudio(const glm::dvec3& camera,double s
         const auto local=glm::transpose(rotation)*radial;
         const float height=planet==0?altitude:static_cast<float>((distance-PlanetLandingRadius(local,planet)
             +Astronomy::observerClearanceAu)*Astronomy::metresPerAu);
-        auto weather=MillerWeather(seconds);
+        PlanetWeather::State dryWeather{};
         if(planet!=0){
             PlanetWeather::Profile profile;
             profile.seed=4417+planet*271;
@@ -1418,10 +1494,10 @@ PlanetAudio::Environment BlackHole::LocalAudio(const glm::dvec3& camera,double s
             profile.radiusMetres=bodies[planet].radius*Astronomy::metresPerAu;
             profile.atmosphere=true;
             profile.waterCycle=false;
-            weather=PlanetWeather::Make(profile,seconds,weatherEnabled?weatherWindScale:0,0);
+            dryWeather=PlanetWeather::Make(profile,seconds,weatherEnabled?weatherWindScale:0,0);
         }
         const float daylight=glm::smoothstep(-.15f,.23f,static_cast<float>(glm::dot(radial,glm::normalize(-centre))));
-        return PlanetAudio::Sample(terrain[planet],weather,rotation,radial,altitude,height,
+        return PlanetAudio::Sample(terrain[planet],planet==0?MillerWeather(seconds):dryWeather,rotation,radial,altitude,height,
             planet==0?waterDepth:0.f,planet==0?1.f:0.f,daylight,listenerRight,seconds,listenerVelocity);
     }
     return {};
@@ -1430,7 +1506,7 @@ PlanetAudio::Environment BlackHole::LocalAudio(const glm::dvec3& camera,double s
 double BlackHole::PlanetSurfaceRadius(const glm::vec3& worldDirection, double seconds, int planet) const {
     const auto direction=glm::vec3(glm::transpose(PlanetRotationDouble(seconds,planet))*glm::dvec3(worldDirection));
     const float phase = static_cast<float>(std::remainder(seconds, glm::two_pi<double>()));
-    if(planet==0){const auto weather=MillerWeather(seconds);
+    if(planet==0){const auto& weather=MillerWeather(seconds);
         return bodies[planet].radius*(1.0+PlanetWeather::WaveHeight(weather,glm::dvec3(direction)*static_cast<double>(weather.parameters.w),direction)/weather.parameters.w);}
     return bodies[planet].radius*(1.0+InterstellarWorlds::Elevation(direction,planet,phase));
 }
@@ -1456,24 +1532,24 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         observerBeta = glm::normalize(observerBeta) * 0.99f;
 
     glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "oceanWorld"), true);
+    glUniform1i(bodyUniform.oceanWorld, true);
     const float seabedElevation=depthBelowMiller>0
         ?static_cast<float>(-MillerOceanDepthMetres/(bodies[0].radius*Astronomy::metresPerAu)):0;
-    glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),seabedElevation);
-    glUniform1i(glGetUniformLocation(program, "physicalObserver"), physicalObserver);
-    glUniform1f(glGetUniformLocation(program, "seaLevel"), 0.035f);
-    glUniform1f(glGetUniformLocation(program, "terrainRelief"), 0.1f);
-    glUniform1f(glGetUniformLocation(program, "waterWaveHeight"), 0.0015f);
-    glUniform3fv(glGetUniformLocation(program, "observerBeta"), 1, glm::value_ptr(observerBeta));
-    glUniform1f(glGetUniformLocation(program, "terrainSeed"), static_cast<float>(terrainSeed));
-    glUniform3fv(glGetUniformLocation(program, "cameraPosition"), 1, glm::value_ptr(cameraFloat));
-    glUniform1f(glGetUniformLocation(program, "horizonRadius"), horizonRadius);
+    glUniform1f(bodyUniform.millerSeabedElevation,seabedElevation);
+    glUniform1i(bodyUniform.physicalObserver, physicalObserver);
+    glUniform1f(bodyUniform.seaLevel, 0.035f);
+    glUniform1f(bodyUniform.terrainRelief, 0.1f);
+    glUniform1f(bodyUniform.waterWaveHeight, 0.0015f);
+    glUniform3fv(bodyUniform.observerBeta, 1, glm::value_ptr(observerBeta));
+    glUniform1f(bodyUniform.terrainSeed, static_cast<float>(terrainSeed));
+    glUniform3fv(bodyUniform.cameraPosition, 1, glm::value_ptr(cameraFloat));
+    glUniform1f(bodyUniform.horizonRadius, horizonRadius);
     const auto diskAxis = glm::vec3(diskTilt * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f));
-    glUniform1f(glGetUniformLocation(program, "wavePhase"), static_cast<float>(std::remainder(seconds, glm::two_pi<double>())));
-    glUniformMatrix4fv(glGetUniformLocation(program, "viewProjection"), 1, GL_FALSE, glm::value_ptr(viewProjection));
-    const int modelLocation = glGetUniformLocation(program, "model");
-    const int surfaceLocation = glGetUniformLocation(program, "surface");
-    const int colorLocation = glGetUniformLocation(program, "bodyColor");
+    glUniform1f(bodyUniform.wavePhase, static_cast<float>(std::remainder(seconds, glm::two_pi<double>())));
+    glUniformMatrix4fv(bodyUniform.viewProjection, 1, GL_FALSE, glm::value_ptr(viewProjection));
+    const int modelLocation = bodyUniform.model;
+    const int surfaceLocation = bodyUniform.surface;
+    const int colorLocation = bodyUniform.bodyColor;
 
     RenderBackground(viewProjection,cameraPosition,false,0,glm::dvec3(0),true,captureReflectionSky?2.f:7.f,1.f,false);
 
@@ -1498,7 +1574,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     }
 #endif
     glUseProgram(program);
-    const auto weather=MillerWeather(seconds);
+    const auto& weather=MillerWeather(seconds);
     const auto drawSphere = [&](const glm::dvec3& center, float radius, Surface surface, const glm::vec3& color, int seed, float temperature) {
         if(captureReflectionSky){
             const double distance=glm::length(center-cameraPosition);
@@ -1519,21 +1595,21 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniform3fv(colorLocation, 1, glm::value_ptr(color));
         if(surface==Star){
             stellarActivity.RenderCorona(viewProjection,model,temperature,seed);
-            stellarActivity.BindSurface(program,seed,seconds);
+            stellarActivity.BindSurface(seed,seconds);
         }
         const int planet=seed-1;
-        PlanetWeather::Upload(program,surface==Planet && planet==0?weather:PlanetWeather::State{});
-        glUniform1i(glGetUniformLocation(program,"interstellarPlanet"),glm::clamp(planet,0,2));
-        glUniform1i(glGetUniformLocation(program,"oceanWorld"),planet==0);
+        weatherUniforms.Upload(surface==Planet && planet==0?weather:PlanetWeather::State{});
+        glUniform1i(bodyUniform.interstellarPlanet,glm::clamp(planet,0,2));
+        glUniform1i(bodyUniform.oceanWorld,planet==0);
         double groundClearance=20000.0;
         if(surface==Planet)
             groundClearance=(glm::length(cameraPosition-center)-
                 PlanetSurfaceRadius(glm::normalize(glm::vec3(cameraPosition-center)),seconds,planet))*Astronomy::metresPerAu;
         const bool patch=groundClearance<20000.0;
-        Astronaut::BindShadows(program,patch?player:nullptr,atmosphere.shadowQuality);
-        glUniform1f(glGetUniformLocation(program,"groundClearanceMetres"),static_cast<float>(std::max(0.0,groundClearance)));
-        glUniform1i(glGetUniformLocation(program,"patchEnabled"),patch);
-        glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
+        Astronaut::BindShadows(suitShadowUniforms,patch?player:nullptr,atmosphere.shadowQuality);
+        glUniform1f(bodyUniform.groundClearanceMetres,static_cast<float>(std::max(0.0,groundClearance)));
+        glUniform1i(bodyUniform.patchEnabled,patch);
+        glUniform1i(bodyUniform.patchDrawing,false);
         if(patch) {
             const auto rotation=PlanetRotationDouble(seconds,planet);
             const auto direction=glm::normalize(glm::transpose(rotation)*(cameraPosition-center));
@@ -1548,7 +1624,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             const float elevation=planet==0?(depthBelowMiller>0?seabedElevation:
                 static_cast<float>(PlanetWeather::WaveHeight(weather,waterPatchDirection*metres,glm::vec3(waterPatchDirection))/metres)):
                 InterstellarWorlds::Elevation(glm::vec3(waterPatchDirection),planet,static_cast<float>(std::remainder(seconds,glm::two_pi<double>())));
-            PlanetTerrain::ConfigureSurfacePatch(program,waterGrid,rotation,center-cameraPosition,metres,elevation);
+            patchUniforms.Upload(waterGrid,rotation,center-cameraPosition,metres,elevation);
         }
 #ifdef RENDER_ENGINE_DX12
         const bool rayPlanet=rayScene && surface==Planet && groundClearance<125000.0;
@@ -1565,55 +1641,51 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         if(rayPlanet && !patch)NativeDX12::SetRayMaterial({});
 #endif
         if(patch) {
-            glUniform1i(glGetUniformLocation(program,"patchDrawing"),true);
+            glUniform1i(bodyUniform.patchDrawing,true);
 #ifdef RENDER_ENGINE_DX12
             if(rayPlanet)NativeDX12::SetRayMaterial(raySurface);
 #endif
             waterPatch.Draw();
 #ifdef RENDER_ENGINE_DX12
             if(rayScene && planet==0 && depthBelowMiller<=0){
-                glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),
+                glUniform1f(bodyUniform.millerSeabedElevation,
                     static_cast<float>(-MillerOceanDepthMetres/(radius*Astronomy::metresPerAu)));
                 NativeDX12::SetRayMaterial({NativeDX12::RayKind::Bottom,NativeDX12::RaySpace::RelativeAu,
                     {.15f,.24f,.23f},0,true,false,0.f,.84f,0.f},true);
                 waterPatch.Draw();
-                glUniform1f(glGetUniformLocation(program,"millerSeabedElevation"),seabedElevation);
+                glUniform1f(bodyUniform.millerSeabedElevation,seabedElevation);
             }
             if(rayScene)NativeDX12::SetRayMaterial({});
 #endif
         }
-        glUniform1i(glGetUniformLocation(program,"patchEnabled"),false);
-        glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
+        glUniform1i(bodyUniform.patchEnabled,false);
+        glUniform1i(bodyUniform.patchDrawing,false);
         if(surface==Star)stellarActivity.Render(viewProjection,model,temperature,seed,seconds);
         if(blend)glEnable(GL_BLEND);
     };
-    int bodyIndex = 0;
-    for (const auto& body : bodies) {
-        glUniform1f(glGetUniformLocation(program, "terrainSeed"), static_cast<float>((terrainSeed + bodyIndex * 137) % 10000));
-        const auto orbitalPosition = OrbitalMechanics::PositionAtTime(body.orbit, gravitationalParameter, seconds);
-        const auto worldPosition = glm::vec3(diskTilt * glm::vec4(orbitalPosition, 1.0f));
-        const auto velocity = glm::vec3(diskTilt * glm::vec4(
-            OrbitalMechanics::VelocityAtTime(body.orbit, gravitationalParameter, seconds), 0.0f));
-        const auto beta = velocity / static_cast<float>(std::sqrt(2.0 * gravitationalParameter / horizonRadius));
-        glUniform3fv(glGetUniformLocation(program, "velocityBeta"), 1, glm::value_ptr(beta));
-        glUniform1f(glGetUniformLocation(program, "temperature"), body.temperature);
-        glUniform1f(glGetUniformLocation(program,"waterWaveHeight"),static_cast<float>(2.0/Astronomy::metresPerAu/body.radius));
-        const auto preciseCenter=InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(body.orbit,gravitationalParameter,seconds);
-        drawSphere(preciseCenter, body.radius, body.surface, body.color,bodyIndex+1,body.temperature);
-        ++bodyIndex;
+    const auto lightSpeed=static_cast<float>(std::sqrt(2.0 * gravitationalParameter / horizonRadius));
+    for (int bodyIndex=0;bodyIndex<int(std::size(bodies));++bodyIndex) {
+        const auto& body=bodies[bodyIndex];
+        const auto& sample=SampleBody(bodyIndex,seconds);
+        glUniform1f(bodyUniform.terrainSeed, static_cast<float>((terrainSeed + bodyIndex * 137) % 10000));
+        const auto beta=sample.velocity/lightSpeed;
+        glUniform3fv(bodyUniform.velocityBeta, 1, glm::value_ptr(beta));
+        glUniform1f(bodyUniform.temperature, body.temperature);
+        glUniform1f(bodyUniform.waterWaveHeight,static_cast<float>(2.0/Astronomy::metresPerAu/body.radius));
+        drawSphere(sample.center,body.radius,body.surface,body.color,bodyIndex+1,body.temperature);
     }
-    glUniform3f(glGetUniformLocation(program, "velocityBeta"), 0, 0, 0);
+    glUniform3f(bodyUniform.velocityBeta, 0, 0, 0);
     for (int id : catalogue.Nearby(cameraPosition)) {
             const int star=Universe::StarIndex(id);
             const auto metadata=StarSystem::DescribeStar(id,"");
-            glUniform1f(glGetUniformLocation(program, "temperature"),static_cast<float>(metadata.temperature));
+            glUniform1f(bodyUniform.temperature,static_cast<float>(metadata.temperature));
             drawSphere(catalogue.Position(star),static_cast<float>(metadata.radiusSolar*Astronomy::solarRadiusAu), Star, glm::vec3(1),id,static_cast<float>(metadata.temperature));
     }
     if(!captureReflectionSky){
     // Nearby crew and the deck must share a single rotating reference frame.
     const auto observed = glm::distance(cameraPosition,spacecraft.position)*Astronomy::metresPerAu<60.
         ? FlightAt(seconds) : ObservedFlight(cameraPosition,seconds);
-    glUniform2f(glGetUniformLocation(program,"craftDisk"),DiskAppearance().y,diskBrightness);
+    glUniform2f(bodyUniform.craftDisk,DiskAppearance().y,diskBrightness);
     const float focalScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
     const auto ringFrame=AttitudeAlong(glm::vec3(observed.state.position))*
         glm::rotate(identity,static_cast<float>(std::remainder(observed.properTime*.4,glm::two_pi<double>())),
@@ -1818,31 +1890,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     if(!captureReflectionSky)
         gargantuaWormhole.Render(viewProjection,GargantuaWormholePosition(seconds)-cameraPosition,
             WormholePhysics::ThroatRadiusAu(),solarWormholeSky,wormholeSkyCache.Texture(),true);
-    if (selected>=0 && guides.vao) {
-        const auto target=glm::vec3(ResolveTarget(selected,seconds).position-cameraPosition);
-        const auto delta=target;
-        const float distance=glm::length(delta);
-        if (distance>.00001f) {
-            const auto forward=delta/distance;
-            const auto reference=std::abs(forward.y)<.95f?glm::vec3(0,1,0):glm::vec3(1,0,0);
-            const auto right=glm::normalize(glm::cross(forward,reference));
-            const auto up=glm::cross(right,forward);
-            std::vector<glm::vec3> vertices;
-            for (const auto axis:{right,up}) for (int sign:{-1,1}) {
-                vertices.push_back(target+axis*(sign*distance*.005f));
-                vertices.push_back(target+axis*(sign*distance*.014f));
-            }
-            glUseProgram(program);
-            glUniform1i(surfaceLocation,4);
-            glUniform3f(colorLocation,.15f,1,.65f);
-            glUniformMatrix4fv(modelLocation,1,GL_FALSE,glm::value_ptr(identity));
-            glDisable(GL_DEPTH_TEST);
-            glBindVertexArray(guides.vao); glBindBuffer(GL_ARRAY_BUFFER,guides.buffer);
-            glBufferData(GL_ARRAY_BUFFER,vertices.size()*sizeof(glm::vec3),vertices.data(),GL_DYNAMIC_DRAW);
-            glDrawArrays(GL_LINES,0,static_cast<int>(vertices.size()));
-            glBindVertexArray(0); glEnable(GL_DEPTH_TEST);
-        }
-    }
+    if(selected>=0 && guides.vao)
+        DrawSelection(viewProjection,glm::vec3(ResolveTarget(selected,seconds).position-cameraPosition));
     if(depthBelowMiller>0){
         const auto center=PlanetPosition(seconds)-cameraPosition;
         atmosphere.Render(viewProjection,glm::dvec3(0),center,bodies[0].radius,true,-cameraFloat,
@@ -1901,17 +1950,15 @@ void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camer
     const glm::dvec3 rowX(precise[0][0],precise[1][0],precise[2][0]),rowY(precise[0][1],precise[1][1],precise[2][1]),rowW(precise[0][3],precise[1][3],precise[2][3]);
     const double left=glm::length(rowW+rowX),right=glm::length(rowW-rowX),bottom=glm::length(rowW+rowY),top=glm::length(rowW-rowY);
     const double solarReach=StellarPhotometry::SolarVisibilityDistanceAu(magnitudeLimit);
-    const double reachSquared=solarReach*solarReach;
+    const double bandScale=infraredStars?2.:1.;
     for(const auto& batch:starBatches){
         const auto delta=batch.center-camera;
+        if(!batch.InRange(glm::dot(delta,delta),solarReach,bandScale))continue;
         if(!photons){
             const auto clip=precise*glm::dvec4(delta,1);
             if(clip.w+clip.x < -batch.radius*left || clip.w-clip.x < -batch.radius*right ||
                clip.w+clip.y < -batch.radius*bottom || clip.w-clip.y < -batch.radius*top)continue;
         }
-        const double distance=std::max(3.0,glm::length(delta)-batch.radius);
-        const double brightest=std::max(1e-12,batch.maxLuminosity*(infraredStars?4.0:1.0));
-        if(distance*distance>=reachSquared*brightest)continue;
         const int end=batch.first+batch.count;
         if(!starDrawRanges.empty() && starDrawRanges.back().end==batch.first)starDrawRanges.back().end=end;
         else starDrawRanges.push_back({batch.first,end});
@@ -1929,7 +1976,8 @@ void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camer
         return;
     }
     // With a fixed draw budget, leaving the largest gaps out submits the fewest vertices.
-    std::vector<size_t> splits(count-1);
+    auto& splits=starDrawSplits;
+    splits.resize(count-1);
     std::iota(splits.begin(),splits.end(),size_t{1});
     const auto gap=[&](size_t i){return starDrawRanges[i].first-starDrawRanges[i-1].end;};
     std::nth_element(splits.begin(),splits.begin()+maxDraws-1,splits.end(),
@@ -1961,20 +2009,20 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);
     glUseProgram(program);
     const glm::vec3 high(camera),low(camera-glm::dvec3(high)),detectorHigh(detector),detectorLow(detector-glm::dvec3(detectorHigh));
-    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-    glUniform1i(glGetUniformLocation(program,"surface"),7);
-    glUniform3fv(glGetUniformLocation(program,"cameraPosition"),1,glm::value_ptr(high));
-    glUniform3fv(glGetUniformLocation(program,"cameraLow"),1,glm::value_ptr(low));
-    glUniform3fv(glGetUniformLocation(program,"detectorHigh"),1,glm::value_ptr(detectorHigh));
-    glUniform3fv(glGetUniformLocation(program,"detectorLow"),1,glm::value_ptr(detectorLow));
-    glUniform1i(glGetUniformLocation(program,"stellarPackets"),photons);
-    glUniform1i(glGetUniformLocation(program,"streamed"),false);
-    glUniform1f(glGetUniformLocation(program,"stellarSeconds"),static_cast<float>(seconds));
-    glUniform1f(glGetUniformLocation(program,"limitingMagnitude"),magnitudeLimit);
-    glUniform1i(glGetUniformLocation(program,"telescopeStars"),telescopeStars);
-    glUniform1i(glGetUniformLocation(program,"infraredStars"),infraredStars);
-    milkyWay.BindForegroundDust(program,!photons);
-    stellarActivity.BindCorona(program,3);
+    glUniformMatrix4fv(bodyUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
+    glUniform1i(bodyUniform.surface,7);
+    glUniform3fv(bodyUniform.cameraPosition,1,glm::value_ptr(high));
+    glUniform3fv(bodyUniform.cameraLow,1,glm::value_ptr(low));
+    glUniform3fv(bodyUniform.detectorHigh,1,glm::value_ptr(detectorHigh));
+    glUniform3fv(bodyUniform.detectorLow,1,glm::value_ptr(detectorLow));
+    glUniform1i(bodyUniform.stellarPackets,photons);
+    glUniform1i(bodyUniform.streamed,false);
+    glUniform1f(bodyUniform.stellarSeconds,static_cast<float>(seconds));
+    glUniform1f(bodyUniform.limitingMagnitude,magnitudeLimit);
+    glUniform1i(bodyUniform.telescopeStars,telescopeStars);
+    glUniform1i(bodyUniform.infraredStars,infraredStars);
+    milkyWay.BindForegroundDust(!photons);
+    stellarActivity.BindCorona(3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);
     UpdateStarDrawRanges(vp,camera,photons);
@@ -1996,12 +2044,12 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
         else glDrawArrays(GL_POINTS,backgroundStars.vertexCount-1,1);
     }
     if(drawStream){
-        glUniform1i(glGetUniformLocation(program,"streamed"),true);
+        glUniform1i(bodyUniform.streamed,true);
         glBindVertexArray(streamedStars.vao);
         if(photons)glDrawArraysInstanced(GL_POINTS,0,streamedStars.vertexCount,4);else glDrawArrays(GL_POINTS,0,streamedStars.vertexCount);
     }
-    glUniform1i(glGetUniformLocation(program,"streamed"),false);
-    glUniform1i(glGetUniformLocation(program,"stellarPackets"),false);
+    glUniform1i(bodyUniform.streamed,false);
+    glUniform1i(bodyUniform.stellarPackets,false);
     glBindVertexArray(0);
     glBlendFuncSeparate(src,dst,srcA,dstA);if(!blend)glDisable(GL_BLEND);
 }
@@ -2060,58 +2108,58 @@ void BlackHole::RenderLensing(const glm::mat4& vp,const glm::dvec3& camera,doubl
     glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_CUBE_MAP,skyCube);
     glUseProgram(lensProgram);
     const float projectionScale=glm::length(glm::vec3(vp[0][1],vp[1][1],vp[2][1]));
-    glUniform1f(glGetUniformLocation(lensProgram,"rayPixelAngle"),2.f/(std::max(1,viewport[3])*std::max(.001f,projectionScale)));
-    glUniform1i(glGetUniformLocation(lensProgram,"accretionCloudsEnabled"),accretionCloudsEnabled);
-    glUniform1i(glGetUniformLocation(lensProgram,"accretionPlaneEnabled"),accretionPlaneEnabled);
+    glUniform1f(lensUniform.rayPixelAngle,2.f/(std::max(1,viewport[3])*std::max(.001f,projectionScale)));
+    glUniform1i(lensUniform.accretionCloudsEnabled,accretionCloudsEnabled);
+    glUniform1i(lensUniform.accretionPlaneEnabled,accretionPlaneEnabled);
     const bool core=GalacticCores::IsCore(coreId);
-    glUniform1i(glGetUniformLocation(lensProgram,"gargantuaAppearance"),!core);
+    glUniform1i(lensUniform.gargantuaAppearance,!core);
     const auto preset=core?GalacticCores::Get(coreId):GalacticCores::Get(GalacticCores::firstId);
     const bool hotFlow=core && preset.hotFlow;
     const auto orientation=core?glm::mat4(preset.diskFrame):DiskOrientation();
     const auto inverse=glm::inverse(vp),diskInverse=glm::inverse(orientation);
     const auto cameraFloat=glm::vec3(camera),axis=glm::vec3(orientation*glm::vec4(0,0,1,0));
-    glUniformMatrix4fv(glGetUniformLocation(lensProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
-    glUniformMatrix4fv(glGetUniformLocation(lensProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-    glUniformMatrix4fv(glGetUniformLocation(lensProgram,"inverseDiskOrientation"),1,GL_FALSE,glm::value_ptr(diskInverse));
-    glUniform3fv(glGetUniformLocation(lensProgram,"cameraPosition"),1,glm::value_ptr(cameraFloat));
-    glUniform3fv(glGetUniformLocation(lensProgram,"observerBeta"),1,glm::value_ptr(beta));
-    glUniform3fv(glGetUniformLocation(lensProgram,"physicalObserverBeta"),1,glm::value_ptr(physicalBeta));
-    glUniform1i(glGetUniformLocation(lensProgram,"physicalObserver"),physicalObserver);
-    glUniform3fv(glGetUniformLocation(lensProgram,"diskAxis"),1,glm::value_ptr(axis));
-    glUniform1f(glGetUniformLocation(lensProgram,"horizonRadius"),horizonRadius);
-    glUniform1f(glGetUniformLocation(lensProgram,"diskEmission"),core?static_cast<float>(preset.emission):diskBrightness);
+    glUniformMatrix4fv(lensUniform.inverseViewProjection,1,GL_FALSE,glm::value_ptr(inverse));
+    glUniformMatrix4fv(lensUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix4fv(lensUniform.inverseDiskOrientation,1,GL_FALSE,glm::value_ptr(diskInverse));
+    glUniform3fv(lensUniform.cameraPosition,1,glm::value_ptr(cameraFloat));
+    glUniform3fv(lensUniform.observerBeta,1,glm::value_ptr(beta));
+    glUniform3fv(lensUniform.physicalObserverBeta,1,glm::value_ptr(physicalBeta));
+    glUniform1i(lensUniform.physicalObserver,physicalObserver);
+    glUniform3fv(lensUniform.diskAxis,1,glm::value_ptr(axis));
+    glUniform1f(lensUniform.horizonRadius,horizonRadius);
+    glUniform1f(lensUniform.diskEmission,core?static_cast<float>(preset.emission):diskBrightness);
     const auto appearance=DiskAppearance(core?coreId:0);
-    glUniform1f(glGetUniformLocation(lensProgram,"diskTemperature"),appearance.y);
-    glUniform1f(glGetUniformLocation(lensProgram,"diskThickness"),appearance.x);
-    glUniform1i(glGetUniformLocation(lensProgram,"quasarJet"),core && preset.quasar);
-    glUniform1i(glGetUniformLocation(lensProgram,"accretionModel"),hotFlow?1:core && preset.quasar?2:0);
-    glUniform1i(glGetUniformLocation(lensProgram,"hotFlowDiagnostic"),hotFlowDiagnostic);
-    glUniform1f(glGetUniformLocation(lensProgram,"flowTime"),static_cast<float>(seconds*Astronomy::lightSpeedAu/(.5*horizonRadius)));
+    glUniform1f(lensUniform.diskTemperature,appearance.y);
+    glUniform1f(lensUniform.diskThickness,appearance.x);
+    glUniform1i(lensUniform.quasarJet,core && preset.quasar);
+    glUniform1i(lensUniform.accretionModel,hotFlow?1:core && preset.quasar?2:0);
+    glUniform1i(lensUniform.hotFlowDiagnostic,hotFlowDiagnostic);
+    glUniform1f(lensUniform.flowTime,static_cast<float>(seconds*Astronomy::lightSpeedAu/(.5*horizonRadius)));
     const double lensSpin=core?preset.spin:spin;
     const double lensCharge=core?0:Charge();
     const bool spinning=std::abs(lensSpin)>.0001 || lensCharge!=0;
-    glUniform1f(glGetUniformLocation(lensProgram,"blackHoleSpin"),static_cast<float>(lensSpin));
-    glUniform1f(glGetUniformLocation(lensProgram,"blackHoleCharge"),static_cast<float>(lensCharge));
-    glUniform1i(glGetUniformLocation(lensProgram,"rayStepBudget"),core?std::max(256,rayBudget):rayBudget);
-    glUniform1i(glGetUniformLocation(lensProgram,"lensingDiagnostic"),static_cast<int>(lensingDiagnostic));
+    glUniform1f(lensUniform.blackHoleSpin,static_cast<float>(lensSpin));
+    glUniform1f(lensUniform.blackHoleCharge,static_cast<float>(lensCharge));
+    glUniform1i(lensUniform.rayStepBudget,core?std::max(256,rayBudget):rayBudget);
+    glUniform1i(lensUniform.lensingDiagnostic,static_cast<int>(lensingDiagnostic));
     const double horizon=KerrSpacetime::Horizon(horizonRadius,lensSpin,lensCharge);
-    glUniform1f(glGetUniformLocation(lensProgram,"captureRadius"),static_cast<float>(horizon));
+    glUniform1f(lensUniform.captureRadius,static_cast<float>(horizon));
     // Exterior incoming rays below the innermost photon orbit cannot scatter
     // back to infinity. Stop there before past-directed KS momenta diverge.
     // Near/interior observers retain the actual horizon/inner-limit handling.
     const double photonStop=KerrSpacetime::MinimumPhotonOrbit(horizonRadius,lensSpin,lensCharge)*.99;
     const double observerMetricRadius=KerrSpacetime::Radius(glm::dmat3(diskInverse)*camera,horizonRadius,lensSpin);
-    glUniform1f(glGetUniformLocation(lensProgram,"captureStopRadius"),static_cast<float>(
+    glUniform1f(lensUniform.captureStopRadius,static_cast<float>(
         spinning && observerMetricRadius>photonStop*1.02?std::max(horizon,photonStop):horizon*.9999));
     // Core-space camera and time are already normalized to the shader's
     // Schwarzschild radius. Keep the emitting boundary in those same units.
     const float outer=core?static_cast<float>(preset.diskOuterRadii*horizonRadius):GargantuaDiskOuterRadius();
-    glUniform2f(glGetUniformLocation(lensProgram,"diskRadii"),spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin,lensCharge)):innerDiskRadius,outer);
+    glUniform2f(lensUniform.diskRadii,spinning?static_cast<float>(KerrSpacetime::ProgradeIsco(horizonRadius,lensSpin,lensCharge)):innerDiskRadius,outer);
     const double frequency=core?Astronomy::lightSpeedAu/(.5*horizonRadius*(std::pow(2*preset.diskOuterRadii,1.5)+lensSpin))
         :OrbitalMechanics::MeanMotion(gravitationalParameter,outer);
-    glUniform1f(glGetUniformLocation(lensProgram,"diskPhase"),static_cast<float>(std::remainder(frequency*seconds,glm::two_pi<double>())));
-    glUniform1f(glGetUniformLocation(lensProgram,"plasmaTime"),static_cast<float>(seconds/timeScale));
-    glUniform1i(glGetUniformLocation(lensProgram,"sourceScene"),0);glUniform1i(glGetUniformLocation(lensProgram,"sourceDepth"),1);glUniform1i(glGetUniformLocation(lensProgram,"sky"),2);
+    glUniform1f(lensUniform.diskPhase,static_cast<float>(std::remainder(frequency*seconds,glm::two_pi<double>())));
+    glUniform1f(lensUniform.plasmaTime,static_cast<float>(seconds/timeScale));
+    glUniform1i(lensUniform.sourceScene,0);glUniform1i(lensUniform.sourceDepth,1);glUniform1i(lensUniform.sky,2);
     const bool blending=glIsEnabled(GL_BLEND);glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);glBindVertexArray(screenVao);glDrawArrays(GL_TRIANGLES,0,3);
     if(blending)glEnable(GL_BLEND);

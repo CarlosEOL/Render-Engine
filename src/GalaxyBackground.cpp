@@ -245,6 +245,33 @@ void main(){
         return false;
     }
     struct Vertex {glm::vec3 high,low,normal,major;glm::vec4 properties;float id;};
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(volumeBake,name);};
+        bakeUniform={
+            .localCamera=loc("localCamera"), .variant=loc("variant"), .cloudSeed=loc("cloudSeed"),
+            .marchSteps=loc("marchSteps"), .galaxy=loc("galaxy"), .galaxyVariants=loc("galaxyVariants"),
+            .hoag=loc("hoag"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(volumeDisplay,name);};
+        volumeUniform={
+            .inverseViewProjection=loc("inverseViewProjection"), .worldToGalaxy=loc("worldToGalaxy"),
+            .currentVolume=loc("currentVolume"), .previousVolume=loc("previousVolume"),
+            .cacheBlend=loc("cacheBlend"), .weight=loc("weight"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        spriteUniform={
+            .closeIds=loc("closeIds"), .closeWeights=loc("closeWeights"), .galaxy=loc("galaxy"),
+            .galaxyVariants=loc("galaxyVariants"), .hoag=loc("hoag"), .viewProjection=loc("viewProjection"),
+            .cameraHigh=loc("cameraHigh"), .cameraLow=loc("cameraLow"), .magnitudeLimit=loc("magnitudeLimit"),
+            .catalogueVertexCount=loc("catalogueVertexCount"),
+            .galaxyMagnitudeLimit=loc("galaxyMagnitudeLimit"),
+            .fictionalFieldVisibility=loc("fictionalFieldVisibility"),
+        };
+    }
     std::vector<Vertex> vertices;vertices.reserve((NearbyGalaxies::Catalog.size()+3+DistantGalaxyCount)*6);
     volumeGalaxies.clear();
     const auto append=[&](int id,const glm::dvec3& center,double radius,const glm::dmat3& rotation,int variant,float magnitude){
@@ -288,8 +315,12 @@ void main(){
 void GalaxyBackground::ObserveCamera(const glm::dvec3& camera,double seconds) const {
     if(motionValid && adaptive && seconds>0 && std::isfinite(seconds)){
         const double speed=glm::length(camera-observedCamera)/seconds;
-        for(const auto& galaxy:volumeGalaxies)
-            if(glm::length(camera-galaxy.centre)<galaxy.radius*3.25 && speed>galaxy.radius*.002){lastMotion=glfwGetTime();break;}
+        for(const auto& galaxy:volumeGalaxies){
+            if(speed<=galaxy.radius*.002)continue;
+            const auto delta=camera-galaxy.centre;
+            const double limit=galaxy.radius*3.25;
+            if(glm::dot(delta,delta)<limit*limit){lastMotion=glfwGetTime();break;}
+        }
     }
     observedCamera=camera;motionValid=true;
 }
@@ -321,13 +352,13 @@ void GalaxyBackground::BakeVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,cache.texture,0);
     glViewport(0,0,width,width/2);glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
     glUseProgram(volumeBake);
-    const auto p=glm::vec3(local);glUniform3fv(glGetUniformLocation(volumeBake,"localCamera"),1,glm::value_ptr(p));
-    glUniform1i(glGetUniformLocation(volumeBake,"variant"),galaxy.morphology);
-    glUniform1f(glGetUniformLocation(volumeBake,"cloudSeed"),static_cast<float>(galaxy.id));
-    glUniform1i(glGetUniformLocation(volumeBake,"marchSteps"),moving?40:96);
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);glUniform1i(glGetUniformLocation(volumeBake,"galaxy"),0);
-    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,variants?variants:texture);glUniform1i(glGetUniformLocation(volumeBake,"galaxyVariants"),1);
-    glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,hoagTexture);glUniform1i(glGetUniformLocation(volumeBake,"hoag"),2);
+    const auto p=glm::vec3(local);glUniform3fv(bakeUniform.localCamera,1,glm::value_ptr(p));
+    glUniform1i(bakeUniform.variant,galaxy.morphology);
+    glUniform1f(bakeUniform.cloudSeed,static_cast<float>(galaxy.id));
+    glUniform1i(bakeUniform.marchSteps,moving?40:96);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);glUniform1i(bakeUniform.galaxy,0);
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,variants?variants:texture);glUniform1i(bakeUniform.galaxyVariants,1);
+    glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,hoagTexture);glUniform1i(bakeUniform.hoag,2);
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER,target);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
     if(depth)glEnable(GL_DEPTH_TEST);if(blend)glEnable(GL_BLEND);if(cull)glEnable(GL_CULL_FACE);
@@ -338,13 +369,13 @@ void GalaxyBackground::BakeVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,
 void GalaxyBackground::DrawVolume(VolumeCache& cache,const VolumeGalaxy& galaxy,const glm::mat4& vp,float weight,float brightness) const {
     glUseProgram(volumeDisplay);
     const auto inverse=glm::inverse(vp);const auto orientation=glm::mat3(glm::transpose(galaxy.frame));
-    glUniformMatrix4fv(glGetUniformLocation(volumeDisplay,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
-    glUniformMatrix3fv(glGetUniformLocation(volumeDisplay,"worldToGalaxy"),1,GL_FALSE,glm::value_ptr(orientation));
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,cache.texture);glUniform1i(glGetUniformLocation(volumeDisplay,"currentVolume"),0);
-    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,cache.blending?cache.previous:cache.texture);glUniform1i(glGetUniformLocation(volumeDisplay,"previousVolume"),1);
+    glUniformMatrix4fv(volumeUniform.inverseViewProjection,1,GL_FALSE,glm::value_ptr(inverse));
+    glUniformMatrix3fv(volumeUniform.worldToGalaxy,1,GL_FALSE,glm::value_ptr(orientation));
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,cache.texture);glUniform1i(volumeUniform.currentVolume,0);
+    glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,cache.blending?cache.previous:cache.texture);glUniform1i(volumeUniform.previousVolume,1);
     const float t=cache.blending?glm::clamp(static_cast<float>((glfwGetTime()-cache.baked)/.18),0.f,1.f):1.f;
-    cache.lastBlend=t*t*(3-2*t);glUniform1f(glGetUniformLocation(volumeDisplay,"cacheBlend"),cache.lastBlend);
-    glUniform1f(glGetUniformLocation(volumeDisplay,"weight"),weight*brightness);
+    cache.lastBlend=t*t*(3-2*t);glUniform1f(volumeUniform.cacheBlend,cache.lastBlend);
+    glUniform1f(volumeUniform.weight,weight*brightness);
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);glActiveTexture(GL_TEXTURE0);
 }
 
@@ -359,9 +390,14 @@ void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3&
     const auto visibleCount=hideGenerated?NearbyGalaxies::Catalog.size():volumeGalaxies.size();
     if(localVolumes)for(size_t index=0;index<visibleCount;++index){
         const auto& galaxy=volumeGalaxies[index];
-        const double distance=glm::length(cameraPosition-galaxy.centre)/galaxy.radius;
+        // Only a nearby volume can replace its sprite. Reject the distant
+        // catalogue before computing magnitudes and ordering candidates.
+        const auto delta=cameraPosition-galaxy.centre;
+        const double distance2=glm::dot(delta,delta),limit=galaxy.radius*3.25;
+        if(distance2>=limit*limit)continue;
+        const double distance=std::sqrt(distance2)/galaxy.radius;
         const double apparent=galaxy.absoluteMagnitude+5*std::log10(std::max(1e-12,distance*galaxy.radius/206264.806247/10));
-        if(distance>=3.25 || apparent>magnitudeLimit+.3)continue;
+        if(apparent>magnitudeLimit+.3)continue;
         if(distance<distances[1]){
             const int slot=distance<distances[0]?0:1;
             if(slot==0){selected[1]=selected[0];distances[1]=distances[0];}
@@ -384,22 +420,22 @@ void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3&
         weights[i]=static_cast<float>(1-glm::smoothstep(2.25,3.25,distances[i]));
     }
     glUseProgram(program);
-    glUniform2f(glGetUniformLocation(program,"closeIds"),selected[0]?static_cast<float>(selected[0]->id):-1.f,selected[1]?static_cast<float>(selected[1]->id):-1.f);
-    glUniform2f(glGetUniformLocation(program,"closeWeights"),weights[0],weights[1]);
+    glUniform2f(spriteUniform.closeIds,selected[0]?static_cast<float>(selected[0]->id):-1.f,selected[1]?static_cast<float>(selected[1]->id):-1.f);
+    glUniform2f(spriteUniform.closeWeights,weights[0],weights[1]);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glUniform1i(glGetUniformLocation(program, "galaxy"), 0);
+    glUniform1i(spriteUniform.galaxy, 0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,variants?variants:texture);
-    glUniform1i(glGetUniformLocation(program,"galaxyVariants"),1);glActiveTexture(GL_TEXTURE0);
+    glUniform1i(spriteUniform.galaxyVariants,1);glActiveTexture(GL_TEXTURE0);
     glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,hoagTexture);
-    glUniform1i(glGetUniformLocation(program,"hoag"),2);glActiveTexture(GL_TEXTURE0);
-    glUniformMatrix4fv(glGetUniformLocation(program, "viewProjection"), 1, GL_FALSE, glm::value_ptr(viewProjection));
+    glUniform1i(spriteUniform.hoag,2);glActiveTexture(GL_TEXTURE0);
+    glUniformMatrix4fv(spriteUniform.viewProjection, 1, GL_FALSE, glm::value_ptr(viewProjection));
     const glm::vec3 high(cameraPosition),low(cameraPosition-glm::dvec3(high));
-    glUniform3fv(glGetUniformLocation(program,"cameraHigh"),1,glm::value_ptr(high));
-    glUniform3fv(glGetUniformLocation(program,"cameraLow"),1,glm::value_ptr(low));
-    glUniform1f(glGetUniformLocation(program,"magnitudeLimit"),magnitudeLimit);
-    glUniform1i(glGetUniformLocation(program,"catalogueVertexCount"),static_cast<int>(NearbyGalaxies::Catalog.size()*6));
+    glUniform3fv(spriteUniform.cameraHigh,1,glm::value_ptr(high));
+    glUniform3fv(spriteUniform.cameraLow,1,glm::value_ptr(low));
+    glUniform1f(spriteUniform.magnitudeLimit,magnitudeLimit);
+    glUniform1i(spriteUniform.catalogueVertexCount,static_cast<int>(NearbyGalaxies::Catalog.size()*6));
     // Only galaxy visibility responds to a large foreground galaxy here. Star
     // batches keep the user's own limiting magnitude and catalogue identities.
     double limit=magnitudeLimit;
@@ -412,9 +448,9 @@ void GalaxyBackground::Render(const glm::mat4& viewProjection, const glm::dvec3&
             }
         }
     }
-    glUniform1f(glGetUniformLocation(program,"galaxyMagnitudeLimit"),static_cast<float>(limit));
+    glUniform1f(spriteUniform.galaxyMagnitudeLimit,static_cast<float>(limit));
     const double distanceKpc=glm::length(cameraPosition-MilkyWayModel::CenterAu())/MilkyWayModel::auPerKpc;
-    glUniform1f(glGetUniformLocation(program,"fictionalFieldVisibility"),static_cast<float>(glm::smoothstep(40.0,100.0,distanceKpc)));
+    glUniform1f(spriteUniform.fictionalFieldVisibility,static_cast<float>(glm::smoothstep(40.0,100.0,distanceKpc)));
     GLboolean depthMask;glGetBooleanv(GL_DEPTH_WRITEMASK,&depthMask);
     const bool culling=glIsEnabled(GL_CULL_FACE)==GL_TRUE;
     GLint src,dst,srcAlpha,dstAlpha;glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcAlpha);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstAlpha);

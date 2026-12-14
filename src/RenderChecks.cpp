@@ -1084,9 +1084,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         const auto room=GrandDeck::at;
         yachtView("meridian",{-65,49,59},{0,4,-24},39);
         yachtView("vespera",{64,56,56},{0,4,-24},39,true);
-        yachtView("meridian-spa",room(1.6f,1.65f,-2.58f),room(4.25f,1.03f,-5.83f),73);
+        yachtView("meridian-spa",room(1.28f,1.54f,-2.19f),room(4.26f,1.40f,-5.12f),79);
+        yachtView("meridian-suite",room(5.98f,1.54f,1.39f),room(2.49f,1.02f,.16f),54);
+        yachtView("vespera-suite",room(5.98f,1.54f,1.39f),room(2.49f,1.02f,.16f),54,true);
         yachtView("vespera-boardroom",room(.21f,1.64f,0),room(-4.f,1.08f,0),76,true);
-        yachtView("meridian-bridge",room(.14f,1.58f,3.33f),room(0,1.24f,7.1f),76);
+        yachtView("meridian-bridge",room(0,1.84f,3.98f),room(0,1.23f,6.95f),75);
+        yachtView("vespera-bridge",room(1.22f,1.87f,5.04f),room(1.48f,1.35f,6.93f),57,true);
         yachtView("vespera-bar",room(-1.97f,1.65f,-4.07f),room(-4.12f,1.31f,-7.59f),70,true);
         yachtView("meridian-hangar",{0,2.4f,-15.f},{0,1.1f,-55.f},76);
         view("explorer-side",{-38,0,.4f},{0,0,.4f},up,13);
@@ -1250,17 +1253,29 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(spawnMenu.open)fail();
         }
         if(!pilot.Active() || pilot.grounded || pilot.body!=2)return false;
-        const auto navClick=[&](int control){
-            shipCursor=flightNav.Center(control);
+        const auto clickHelm=[&](){
             MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
             MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,0);
         };
+        const auto navClick=[&](int control){shipCursor=flightNav.Center(control);clickHelm();};
         const auto plotCourse=[&](int body){
             const double fuel=pilot.fuel;
             KeyCallback(window,GLFW_KEY_F,0,GLFW_PRESS,0);
-            ShipControls(false);
             const auto& nav=flightNav;
-            if(nav.targets.empty() || nav.selected!=-1)return false;
+            int width,height;
+            glfwGetWindowSize(window,&width,&height);
+            const glm::vec2 size(width-scenePanel.Width(),height);
+            ExplorerInteraction helm;
+            helm.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(size.x/size.y),
+                        size,holographicSticks,showShipMarkers,true);
+            const auto end=helm.targets.begin()+helm.count;
+            const auto ftl=std::find_if(helm.targets.begin(),end,[](const auto& t){return t.action==ShipAction::FlightNav;});
+            if(ftl==end || !shipFocus)return false;
+            shipCursor=ftl->pixel;
+            if(ShipControls(false)!=ShipAction::FlightNav || !nav.targets.empty())return false;
+            clickHelm();
+            ShipControls(false);
+            if(!shipFocus || nav.targets.empty() || nav.selected!=-1)return false;
             for(const auto& t:nav.targets)if(t.system==-2 && t.body==pilot.body)return false;
             for(int i=0;i<int(nav.targets.size());++i){
                 if(nav.targets[i].system!=-2 || nav.targets[i].body!=body)continue;
@@ -1278,12 +1293,21 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         navClick(flightNav.previous);
         navClick(0);
         const double reserve=pilot.fuel;
+        // A live panel must re-check clearance when the ship drops below
+        // the atmosphere limit between plotting the course and ignition.
+        const auto high=pilot.position;
+        pilot.position=glm::normalize(high)*(pilot.radius+ExplorerFlight::atmosphereTop-1.);
+        navClick(flightNav.burn);
+        if(!shipFocus || flight.active || pilot.fuel!=reserve || pilot.AboveAtmosphere())fail();
+        pilot.position=high;
+        const auto limb=glm::dvec3((pilot.radius+ExplorerFlight::atmosphereTop+1.)/Astronomy::metresPerAu,0,0);
+        if(!FtlPathClear(earth+limb,earth+limb*2.) || FtlPathClear(earth-limb,earth+limb))fail();
         pilot.fuel=0;
         navClick(flightNav.burn);
         if(!shipFocus || flight.active || pilot.fuel!=0)fail();
         pilot.fuel=reserve;
         KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);
-        if(shipFocus || flight.active || pilot.fuel!=reserve)fail();
+        if(shipFocus || !flightNav.targets.empty() || flight.active || pilot.fuel!=reserve)fail();
         const auto hull=ShipSnapshot();
         const auto go=[&](int mods=0){KeyCallback(window,GLFW_KEY_G,0,GLFW_PRESS,mods);};
         const double interstellarFuel=Multiplayer::FtlCostKg(-2,0);
@@ -5669,7 +5693,9 @@ void main(){
             const float winter=PlanetTerrain::ArcticWinter(date);
             glUniform3fv(glGetUniformLocation(program,"windNormal"),1,glm::value_ptr(normal));
             glUniform1f(glGetUniformLocation(program,"arcticWinter"),winter);
-            PlanetTerrain::BindEarthReliefDetail(program,normal,earthDetail,earthDetailOrigin);
+            PlanetTerrain::BindEarthReliefDetail(normal,earthDetail,earthDetailOrigin);
+            glUniform1i(glGetUniformLocation(program,"earthDetailed"),true);
+            glUniform2f(glGetUniformLocation(program,"earthDetailOrigin"),float(earthDetailOrigin.x),float(earthDetailOrigin.y));
             const auto values=probe({},0);
             const float cpuHeight=PlanetTerrain::SurfaceElevation(normal,polarEarth.seed,0,polarEarth.seaLevel,1,0,
                 false,nullptr,true,winter);

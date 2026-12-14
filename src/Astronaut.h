@@ -124,12 +124,12 @@ public:
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
-                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},float tramZ=0);
+                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},float tramZ=0,unsigned video=0);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
     std::array<glm::vec3,2> Soles() const;
-    static void BindShadows(unsigned shader,const Astronaut* player,ShadowQuality quality);
+    static void BindShadows(const SuitShadowUniforms& locations,const Astronaut* player,ShadowQuality quality);
     const char* Activity() const;
     bool active=false,firstPerson=false,headlamp=false;
     float range=4.1f;
@@ -170,6 +170,7 @@ private:
         bool tunnel;
         glm::vec4 swivel;
         float tramZ;
+        unsigned video;
     };
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
@@ -253,6 +254,13 @@ private:
         int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
+    struct DrawUniforms {
+        int wovenNormal,viewProjection,light,radial,bone,solenne,spaTime,wayfarer,projectionSide;
+        int headlamp,visorLight,shipModel,vehicleSize,fixtureType,fixtureFrame,fixtureThrust,fixtureGain;
+        int suitBlood,suitWater,vehicleWearDamage,enginePower,liftPower;
+        int spaVideo,spaScreen;
+    } drawUniform{};
+    struct PreviewUniforms {int viewProjection,bone,projectionColor,sweep;} previewUniform{};
     SuitPhysics physics;
     HeldMotion heldMotion;
     float localGravity=9.81f;

@@ -19,6 +19,15 @@ public:
         return scattering==Scattering::Standard?0:1;
     }
     static const char* SunlightShaderFunctions();
+    // A system pass can reject an invisible shell before sampling weather
+    // or rotating the planet, then reuse the same bounds in the compositor.
+    struct Coverage {
+        glm::ivec4 viewport{},region{};
+        double distance=0;
+        bool Visible()const{return region.z>0 && region.w>0;}
+    };
+    static Coverage Project(const glm::mat4& viewProjection,const glm::dvec3& center,
+                            double distance,double radius,const int* viewport);
 
     bool Initialize();
     void Render(const glm::mat4& viewProjection, const glm::dvec3& camera,
@@ -28,7 +37,8 @@ public:
                 const PlanetWeather::State* weather=nullptr,
                 glm::vec2 marineHazeLight=glm::vec2(0),bool captureDiskForeground=false,bool renderAir=true,
                 float depthBelowWater=0,bool reflectionCapture=false,Scattering scattering=Scattering::Standard,
-                float surfaceGravity=9.80665f,const GiantAtmosphere::Profile* giant=nullptr,float airDensity=1) const;
+                float surfaceGravity=9.80665f,const GiantAtmosphere::Profile* giant=nullptr,float airDensity=1,
+                const Coverage* projected=nullptr) const;
     void ResetDiskForeground() const { diskForegroundIndex=-1; }
     unsigned int DiskForegroundTexture() const {
         return diskForegroundIndex<0?0:diskForeground[diskForegroundIndex].texture;
@@ -36,6 +46,19 @@ public:
     void Release();
 private:
     unsigned int program = 0;
+    struct AirUniforms {
+        int cloudShadowLevel,cloudStepBudget,cloudLattice,earthSunColumns,inverseViewProjection;
+        int viewProjection,cameraPosition,planetCenter,lightPosition,marineHazeLight,planetRadius;
+        int martianAtmosphere,venusAtmosphere,ruggedGround,airDensity,venusWindPhase,surfaceSunModel;
+        int saturnAurora,auroraFlattening,giantDepthScale,giantVolumeWeight,giantWindPhase,giantGas,giantHaze;
+        int giantUpperDeck,giantMiddleDeck,giantLowerDeck,earthAtmosphere,detailedScattering,depthBelowWater;
+        int earthClouds,orbitalCloudHeightKm,oceanReflections,reflectionOnly,deferWaterAtmosphere;
+        int cloudClimate,waveTime,waterSpecularScale,waterOriginMetres,waterParticleDrift,cloudFrame,lowerAir;
+        int precipitationCloud,localPrecipitation,lightningOffset,scene,sceneDepth,diskForegroundPass;
+        int logarithmicDepth,weatherMapMode,weatherMap,weatherMapFrame,shaftGridWeight,shaftGrid;
+        int previousDiskForeground;
+    } airUniform{};
+    PlanetWeather::Uniforms weatherUniforms{};
     unsigned int vao = 0;
     struct SceneCopy {
         unsigned color=0,depth=0;

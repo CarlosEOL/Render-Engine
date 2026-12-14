@@ -73,13 +73,13 @@ struct SpawnCatalog {
             "2,000 kg mineral capacity");
         Add(Borealis,ShipName(Borealis),ship+"miner industrial heavy asteroid ore iron nickel ice","Strata Works","Mining",
             "12,000 kg mineral capacity");
-        Add(Ranger,ShipName(Ranger),ship+"interstellar mission lander shuttle dock docking",{},"Shuttle",
+        Add(Ranger,ShipName(Ranger),ship+"FTL interstellar mission lander shuttle dock docking",{},"Shuttle",
             "Match speed and press Alt+D to dock.");
-        Add(Endurance,ShipName(Endurance),ship+"interstellar mission ring station dock docking",{},"Ring ship",
+        Add(Endurance,ShipName(Endurance),ship+"FTL interstellar mission ring station dock docking",{},"Ring ship",
             "Allow 64 m of clear ground. Match speed and press Alt+D to dock.");
-        const auto yacht=ship+"superyacht luxury jacuzzi spa bath shower bar meeting boardroom sofa bridge";
+        const auto yacht=ship+"superyacht luxury jacuzzi spa bath shower bar meeting boardroom bedroom suite bridge";
         Add(Meridian,ShipName(Meridian),yacht,"Solenne","Luxury","Ivory three-deck yacht with hangar, spa and sky lounge");
-        Add(Vespera,ShipName(Vespera),yacht,"Solenne","Luxury","Copper three-deck flagship with hangar, boardroom and three helms");
+        Add(Vespera,ShipName(Vespera),yacht,"Solenne","Luxury","Copper three-deck flagship with private suite, boardroom and twin flight panels");
         if(practice)Add(Practice,ShipName(Practice),"target solo laser dummy explorer",{},"Training");
     }
     void AddCompanions(){

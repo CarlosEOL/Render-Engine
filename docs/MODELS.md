@@ -145,6 +145,8 @@ Hold **Y** to stand up from the helm. Walk aft to the lit chevrons in the lower 
 
 ### Solenne living quarters
 
+[Tour the Meridian and Vespera yachts](../README.md#inside-the-solenne-yachts) to see the two bridge consoles, private bedrooms and combined bath and rainfall shower. The upper suites share the same three sleeping positions. Meridian features a gold wave relief and teal upholstery. Vespera pairs a copper sunburst with crimson velvet.
+
 ![Walkable Solenne interiors](models/Solenne.png)
 
 Aurelia pairs ivory and teal upholstery with brass inlays, a backlit island panorama and a marble tea bar. Nocturne pairs plum upholstery and dark wood with copper trim, an eclipse relief and an espresso bar. [Compare the lounges and wall art](models/SolenneArt.png).

@@ -78,7 +78,7 @@ vec3 stellarSurface(vec3 radial, vec3 tint, float mu, float temperature) {
 )";
 }
 
-bool StellarActivity::Initialize() {
+bool StellarActivity::Initialize(unsigned int surfaceProgram) {
   const auto vertex =
       std::string("#version 330 core\n") + ShaderFunctions() + R"(
 layout(location=0) in vec2 parameter;
@@ -231,15 +231,28 @@ void main(){
 #endif
   coronaTexture=AssetManager::LoadTexture(path.string().c_str(),true);
   if(!linked || !coronaTexture){Release();return false;}
+  const auto times=[](unsigned id){
+    return TimeLocations{glGetUniformLocation(id,"stellarEnabled"),glGetUniformLocation(id,"stellarWarmColor"),
+                         glGetUniformLocation(id,"stellarSeed"),glGetUniformLocation(id,"stellarTime"),
+                         glGetUniformLocation(id,"stellarPulse")};
+  };
+  surfaceTime=times(surfaceProgram);
+  plasmaTime=times(program);
+  surfaceCorona=glGetUniformLocation(surfaceProgram,"stellarCorona");
+  plasma={glGetUniformLocation(program,"viewProjection"),glGetUniformLocation(program,"model"),
+          glGetUniformLocation(program,"temperature")};
+  const auto loc=[this](const char* name){return glGetUniformLocation(coronaProgram,name);};
+  corona={loc("viewProjection"),loc("center"),loc("radius"),loc("temperature"),loc("warmColor"),
+          loc("seed"),loc("stellarCorona")};
   glBindTexture(GL_TEXTURE_2D,coronaTexture);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
   glGenVertexArrays(1,&coronaVao);
   return true;
 }
 
-void StellarActivity::BindCorona(unsigned target,int unit) const{
+void StellarActivity::BindCorona(int unit) const{
   glActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,coronaTexture);
-  glUniform1i(glGetUniformLocation(target,"stellarCorona"),unit);
+  glUniform1i(surfaceCorona,unit);
 }
 
 void StellarActivity::RenderCorona(const glm::mat4& vp,const glm::mat4& model,float temperature,int seed) const{
@@ -252,35 +265,36 @@ void StellarActivity::RenderCorona(const glm::mat4& vp,const glm::mat4& model,fl
   glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
   glGetBooleanv(GL_DEPTH_WRITEMASK,&mask);
   const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE);
-  glUseProgram(coronaProgram);BindCorona(coronaProgram,0);
-  glUniformMatrix4fv(glGetUniformLocation(coronaProgram,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
-  glUniform3fv(glGetUniformLocation(coronaProgram,"center"),1,glm::value_ptr(glm::vec3(model[3])));
-  glUniform1f(glGetUniformLocation(coronaProgram,"radius"),glm::length(glm::vec3(model[0])));
-  glUniform1f(glGetUniformLocation(coronaProgram,"temperature"),temperature);
-  glUniform1i(glGetUniformLocation(coronaProgram,"warmColor"),warmColor);
-  glUniform1f(glGetUniformLocation(coronaProgram,"seed"),static_cast<float>(seed%10000));
+  glUseProgram(coronaProgram);
+  glBindTexture(GL_TEXTURE_2D,coronaTexture);
+  glUniform1i(corona.sampler,0);
+  glUniformMatrix4fv(corona.vp,1,GL_FALSE,glm::value_ptr(vp));
+  glUniform3fv(corona.center,1,glm::value_ptr(glm::vec3(model[3])));
+  glUniform1f(corona.radius,glm::length(glm::vec3(model[0])));
+  glUniform1f(corona.temperature,temperature);
+  glUniform1i(corona.warm,warmColor);
+  glUniform1f(corona.seed,static_cast<float>(seed%10000));
   glEnable(GL_BLEND);glBlendFuncSeparate(GL_ONE,GL_ONE,GL_ONE,GL_ONE);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);
   glBindVertexArray(coronaVao);glDrawArrays(GL_TRIANGLES,0,6);
   glDepthMask(mask);glBlendFuncSeparate(src,dst,srcA,dstA);if(!blend)glDisable(GL_BLEND);if(cull)glEnable(GL_CULL_FACE);
   glBindTexture(GL_TEXTURE_2D,texture);glActiveTexture(active);glBindVertexArray(oldVao);glUseProgram(oldProgram);
 }
 
-void StellarActivity::BindTime(unsigned int target, int seed,
+void StellarActivity::BindTime(const TimeLocations& loc, int seed,
                                double seconds) const {
-  glUniform1i(glGetUniformLocation(target, "stellarEnabled"), enabled);
-  glUniform1i(glGetUniformLocation(target, "stellarWarmColor"), warmColor);
-  glUniform1f(glGetUniformLocation(target, "stellarSeed"),
+  glUniform1i(loc.enabled, enabled);
+  glUniform1i(loc.warm, warmColor);
+  glUniform1f(loc.seed,
               static_cast<float>(seed % 10000));
-  glUniform1f(glGetUniformLocation(target, "stellarTime"),
+  glUniform1f(loc.time,
               static_cast<float>(seconds - std::floor(seconds / 3600) * 3600));
   const double age = seconds - eruptionStart;
-  glUniform1f(glGetUniformLocation(target, "stellarPulse"),
+  glUniform1f(loc.pulse,
               age >= 0 ? static_cast<float>(std::exp(-age / 240)) : 0);
 }
 
-void StellarActivity::BindSurface(unsigned int target, int seed,
-                                  double seconds) const {
-  BindTime(target, seed, seconds);
+void StellarActivity::BindSurface(int seed, double seconds) const {
+  BindTime(surfaceTime, seed, seconds);
 }
 
 bool StellarActivity::Resolved(const glm::mat4 &vp,const glm::mat4 &model) const {
@@ -314,12 +328,12 @@ void StellarActivity::Render(const glm::mat4 &vp, const glm::mat4 &model,
   glGetIntegerv(GL_BLEND_DST_ALPHA, &dstAlpha);
   glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
   glUseProgram(program);
-  BindTime(program, seed, seconds);
-  glUniformMatrix4fv(glGetUniformLocation(program, "viewProjection"), 1,
+  BindTime(plasmaTime, seed, seconds);
+  glUniformMatrix4fv(plasma.vp, 1,
                      GL_FALSE, glm::value_ptr(vp));
-  glUniformMatrix4fv(glGetUniformLocation(program, "model"), 1, GL_FALSE,
+  glUniformMatrix4fv(plasma.model, 1, GL_FALSE,
                      glm::value_ptr(model));
-  glUniform1f(glGetUniformLocation(program, "temperature"), temperature);
+  glUniform1f(plasma.temperature, temperature);
   glEnable(GL_BLEND);
   // Alpha is optical-source eligibility in the HDR scene. Plasma adds visible
   // radiance but clears eligibility so bright strands cannot spawn lens flares.

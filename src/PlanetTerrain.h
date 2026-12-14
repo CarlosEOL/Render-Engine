@@ -22,7 +22,7 @@ namespace PlanetTerrain {
     glm::vec3 EarthGeography(const glm::vec3& direction,bool detailed=true);
     unsigned LoadEarthReliefTexture();
     unsigned LoadCityReliefTexture(bool sanFrancisco=false);
-    void BindEarthReliefDetail(unsigned program,const glm::vec3& direction,unsigned& texture,glm::ivec2& origin);
+    void BindEarthReliefDetail(const glm::vec3& direction,unsigned& texture,glm::ivec2& origin);
     float ArcticWinter(double seconds);
     float WaterCoverage(const glm::vec3& direction,unsigned seed,float height,float seaLevel,bool earth,float arcticWinter);
     float WaterDepthMetres(const glm::vec3& direction,unsigned seed,float seaLevel,double radiusMetres,
@@ -53,8 +53,14 @@ namespace PlanetTerrain {
         glm::dvec2 offset{},eye{};
         void Track(glm::dvec3 direction,double radiusMetres,bool reset=false);
     };
-    void ConfigureSurfacePatch(unsigned int program,const SurfaceGrid& grid,
-        const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth=false);
+    struct PatchUniforms {
+        int gridOffset,center,rightAxis,upAxis,relativeOrigin,textureAnchor,worldFrame,radius,anchorElevation;
+        int circuitBasis,circuitHeight,circuitPad,cliffBasis,cliffShape;
+        int reliefOrigin,detailOrigin,eastNorth,cityUv;
+        void Resolve(unsigned program);
+        void Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,
+                    double radiusMetres,float elevation,bool mappedEarth=false)const;
+    };
     float SurfaceRadius(const glm::vec3& direction, unsigned int seed, float wavePhase,
                         float seaLevel = 0.035f, float relief = 0.10f, float waves = 0.0015f);
     std::vector<glm::vec3> SpherePatch(const glm::vec3& direction,int segments=96);

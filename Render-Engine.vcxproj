@@ -303,6 +303,10 @@
     <ClCompile Include="src\PropLoader.cpp" />
     <ClCompile Include="src\TinyObjectLoaderImpl.cpp" />
     <ClCompile Include="src\WindowManager.cpp" />
+    <ClCompile Include="src\SpaTelevision.cpp" />
+    <ClInclude Include="src\SpaTelevision.h" />
+    <ClInclude Include="src\SpaMediaUrl.h" />
+    <ClInclude Include="src\ScreenPass.h" />
     <ClCompile Include="src\PlanetAudio.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -411,6 +415,7 @@
           WorkingDirectory="$(ProjectDir)" />
   </Target>
   <Target Name="DeployProjectNotice" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)..\External_Lib\lib\WebView2-LICENSE.txt;$(ProjectDir)..\External_Lib\lib\WebView2-NOTICE.txt" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\NOTICE.txt" DestinationFolder="$(OutDir)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\LICENSE" DestinationFiles="$(OutDir)LICENSE-Render-Engine.txt" />
   </Target>

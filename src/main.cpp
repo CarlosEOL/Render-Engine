@@ -1,9 +1,12 @@
 #include <iostream>
+#include <array>
 #include <string_view>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 #include "WindowManager.h"
+#include "InterstellarWorlds.h"
 #include "ReleaseVersion.h"
 #include "StartupScreen.h"
 #ifdef RENDER_ENGINE_DX12
@@ -20,13 +23,35 @@ int RunEngine(int argc,char** argv) {
         return 0;
     }
     if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
-    Multiplayer::Session::SetFtlBodyCheck([](int id,int body){
-        // The host validates generated destinations against the same deterministic catalogue.
-        auto model=std::make_unique<StarSystem>();
-        try{model->Generate(id,{});}
-        catch(const std::exception&){return false;}
-        const auto& planets=model->Planets();
-        return body>=0 && body<int(planets.size()) && !planets[body].gas && !planets[body].wormhole;
+    Multiplayer::Session::SetFtlBodyCheck([](int id,int body,double distance){
+        if(id==0)return body>=0 && body<3 &&
+            distance>=ExplorerFlight::AtmosphereRadius(InterstellarWorlds::Get(body).radiusEarth);
+        // Validate both ends of each transition without regenerating the
+        // departure system when checking an arrival or a retransmission.
+        struct Clearance {int id=0;std::vector<double> radii;};
+        static thread_local std::array<Clearance,2> cache;
+        static thread_local unsigned recent=0;
+        if(cache[recent].id!=id)recent^=1;
+        auto& limits=cache[recent];
+        if(limits.id!=id){
+            try{
+                std::unique_ptr<StarSystem> model;
+                if(id!=-2){
+                    model=std::make_unique<StarSystem>();
+                    model->Generate(id,{});
+                }
+                const auto& planets=model?model->Planets():StarSystem::SolarCatalogue().Planets();
+                limits.radii.resize(planets.size());
+                for(size_t i=0;i<planets.size();++i){
+                    const auto& p=planets[i];
+                    limits.radii[i]=p.gas || p.wormhole ? -1. :
+                        p.atmosphere ? ExplorerFlight::AtmosphereRadius(p.radiusEarth) : 0.;
+                }
+                limits.id=id;
+            }catch(const std::exception&){return false;}
+        }
+        return body>=0 && body<int(limits.radii.size()) && limits.radii[body]>=0 &&
+            distance>=limits.radii[body];
     });
     if(option=="--server")return Multiplayer::Session::Server(argc,argv);
     if(option=="--multiplayer-check")return Multiplayer::Session::Check();

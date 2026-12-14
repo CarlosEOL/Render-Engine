@@ -872,6 +872,53 @@ void main(){
     if(!linked){Release();return false;}
     glGenFramebuffers(1,&bloomFramebuffer);glGenTextures(1,&bloomTexture);
     if(!exposureMeter.Initialize()) { Release(); return false; }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(flashlightProgram,name);};
+        lampUniform={
+            .scene=loc("scene"), .sceneDepth=loc("sceneDepth"), .projection=loc("projection"),
+            .inverseViewProjection=loc("inverseViewProjection"), .logarithmicDepth=loc("logarithmicDepth"),
+            .screenOcclusion=loc("screenOcclusion"), .lampCount=loc("lampCount"),
+            .lampMounts=loc("lampMounts"), .lampAxes=loc("lampAxes"), .water=loc("water"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(hdrDiskProgram,name);};
+        diskUniform={
+            .scene=loc("scene"), .diskForeground=loc("diskForeground"),
+            .hasDiskForeground=loc("hasDiskForeground"), .exposureState=loc("exposureState"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(bloomProgram,name);};
+        bloomUniform={
+            .scene=loc("scene"), .localDepth=loc("localDepth"), .hdrMode=loc("hdrMode"),
+            .stellarAir=loc("stellarAir"), .stellarHint=loc("stellarHint"), .texel=loc("texel"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(flareProgram,name);};
+        flareUniform={
+            .scene=loc("scene"), .stellarHint=loc("stellarHint"), .systemSourceCount=loc("systemSourceCount"),
+            .systemSources=loc("systemSources"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        opticsUniform={
+            .stellarHint=loc("stellarHint"), .stellarAir=loc("stellarAir"), .scene=loc("scene"),
+            .flareSources=loc("flareSources"), .systemScoped=loc("systemScoped"),
+            .exposureState=loc("exposureState"), .automaticExposure=loc("automaticExposure"),
+            .atmosphereMetering=loc("atmosphereMetering"), .marineMetering=loc("marineMetering"),
+            .localDepth=loc("localDepth"), .bloom=loc("bloom"), .referenceGlare=loc("referenceGlare"),
+            .flareStrength=loc("flareStrength"), .profile=loc("profile"),
+            .distortionModel=loc("distortionModel"), .distortion=loc("distortion"), .redTca=loc("redTca"),
+            .blueTca=loc("blueTca"), .vignetting=loc("vignetting"), .sensorScale=loc("sensorScale"),
+            .captureSlope=loc("captureSlope"), .geometricVignetting=loc("geometricVignetting"),
+            .fixedInstrument=loc("fixedInstrument"), .nativeEdges=loc("nativeEdges"),
+            .webbDiffraction=loc("webbDiffraction"), .diffractionSigma=loc("diffractionSigma"),
+            .exposureGain=loc("exposureGain"), .hdrMode=loc("hdrMode"), .texel=loc("texel"),
+        };
+    }
     return true;
 }
 
@@ -946,19 +993,19 @@ void CameraOptics::IlluminateScene() const {
     glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     glBindVertexArray(vao);
     glUseProgram(flashlightProgram);
-    glUniform1i(glGetUniformLocation(flashlightProgram,"scene"),0);
+    glUniform1i(lampUniform.scene,0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D,depthTexture);
-    glUniform1i(glGetUniformLocation(flashlightProgram,"sceneDepth"),1);
+    glUniform1i(lampUniform.sceneDepth,1);
     const auto inverseProjection=glm::inverse(flashlightProjection);
-    glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"projection"),1,GL_FALSE,glm::value_ptr(flashlightProjection));
-    glUniformMatrix4fv(glGetUniformLocation(flashlightProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverseProjection));
-    glUniform1i(glGetUniformLocation(flashlightProgram,"logarithmicDepth"),flashlightLogarithmic);
-    glUniform1i(glGetUniformLocation(flashlightProgram,"screenOcclusion"),screenOcclusion);
-    glUniform1i(glGetUniformLocation(flashlightProgram,"lampCount"),lampCount);
-    glUniform4fv(glGetUniformLocation(flashlightProgram,"lampMounts"),lampCount,glm::value_ptr(lampMounts[0]));
-    glUniform4fv(glGetUniformLocation(flashlightProgram,"lampAxes"),lampCount,glm::value_ptr(lampAxes[0]));
-    glUniform4fv(glGetUniformLocation(flashlightProgram,"water"),1,glm::value_ptr(flashlightWater));
+    glUniformMatrix4fv(lampUniform.projection,1,GL_FALSE,glm::value_ptr(flashlightProjection));
+    glUniformMatrix4fv(lampUniform.inverseViewProjection,1,GL_FALSE,glm::value_ptr(inverseProjection));
+    glUniform1i(lampUniform.logarithmicDepth,flashlightLogarithmic);
+    glUniform1i(lampUniform.screenOcclusion,screenOcclusion);
+    glUniform1i(lampUniform.lampCount,lampCount);
+    glUniform4fv(lampUniform.lampMounts,lampCount,glm::value_ptr(lampMounts[0]));
+    glUniform4fv(lampUniform.lampAxes,lampCount,glm::value_ptr(lampAxes[0]));
+    glUniform4fv(lampUniform.water,1,glm::value_ptr(flashlightWater));
     glDrawArrays(GL_TRIANGLES,0,3);
     glActiveTexture(GL_TEXTURE0);
 }
@@ -989,10 +1036,10 @@ void CameraOptics::PrepareHdrDisk() const {
     glBindTexture(GL_TEXTURE_2D,sceneColor);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,diskForegroundTexture);
     glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,exposureMeter.Texture());
-    glUniform1i(glGetUniformLocation(hdrDiskProgram,"scene"),0);
-    glUniform1i(glGetUniformLocation(hdrDiskProgram,"diskForeground"),1);
-    glUniform1i(glGetUniformLocation(hdrDiskProgram,"hasDiskForeground"),diskForegroundTexture!=0);
-    glUniform1i(glGetUniformLocation(hdrDiskProgram,"exposureState"),2);
+    glUniform1i(diskUniform.scene,0);
+    glUniform1i(diskUniform.diskForeground,1);
+    glUniform1i(diskUniform.hasDiskForeground,diskForegroundTexture!=0);
+    glUniform1i(diskUniform.exposureState,2);
     glDrawArrays(GL_TRIANGLES,0,3);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glActiveTexture(GL_TEXTURE0);
@@ -1017,13 +1064,13 @@ void CameraOptics::PrepareBloom(unsigned source,bool hdrMode) const {
     glUseProgram(bloomProgram);
     glBindTexture(GL_TEXTURE_2D,source);
     glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,depthTexture);
-    glUniform1i(glGetUniformLocation(bloomProgram,"scene"),0);
-    glUniform1i(glGetUniformLocation(bloomProgram,"localDepth"),3);
-    glUniform1i(glGetUniformLocation(bloomProgram,"hdrMode"),hdrMode);
-    glUniform1f(glGetUniformLocation(bloomProgram,"stellarAir"),stellarAir);
+    glUniform1i(bloomUniform.scene,0);
+    glUniform1i(bloomUniform.localDepth,3);
+    glUniform1i(bloomUniform.hdrMode,hdrMode);
+    glUniform1f(bloomUniform.stellarAir,stellarAir);
     bloomAir=stellarAir;
-    glUniform3fv(glGetUniformLocation(bloomProgram,"stellarHint"),1,glm::value_ptr(stellarHint));
-    glUniform2f(glGetUniformLocation(bloomProgram,"texel"),1.f/resolvedExtent.x,1.f/resolvedExtent.y);
+    glUniform3fv(bloomUniform.stellarHint,1,glm::value_ptr(stellarHint));
+    glUniform2f(bloomUniform.texel,1.f/resolvedExtent.x,1.f/resolvedExtent.y);
     glDrawArrays(GL_TRIANGLES,0,3);
     bloomInput=source;
     bloomHdr=hdrMode;
@@ -1110,10 +1157,10 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         glDisable(GL_BLEND);
         glUseProgram(flareProgram);
-        glUniform1i(glGetUniformLocation(flareProgram, "scene"), 0);
-        glUniform3fv(glGetUniformLocation(flareProgram,"stellarHint"),1,glm::value_ptr(stellarHint));
-        glUniform1i(glGetUniformLocation(flareProgram,"systemSourceCount"),systemSourceCount);
-        glUniform4fv(glGetUniformLocation(flareProgram,"systemSources"),8,glm::value_ptr(systemSources[0]));
+        glUniform1i(flareUniform.scene, 0);
+        glUniform3fv(flareUniform.stellarHint,1,glm::value_ptr(stellarHint));
+        glUniform1i(flareUniform.systemSourceCount,systemSourceCount);
+        glUniform4fv(flareUniform.systemSources,8,glm::value_ptr(systemSources[0]));
         glBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         flareInput=source;
@@ -1123,49 +1170,49 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
     glUseProgram(program);
     const auto gradeHint=instrument?glm::vec3(-1,-1,0):stellarHint;
-    glUniform3fv(glGetUniformLocation(program,"stellarHint"),1,glm::value_ptr(gradeHint));
-    glUniform1f(glGetUniformLocation(program,"stellarAir"),stellarAir);
-    glUniform1i(glGetUniformLocation(program, "scene"), 0);
+    glUniform3fv(opticsUniform.stellarHint,1,glm::value_ptr(gradeHint));
+    glUniform1f(opticsUniform.stellarAir,stellarAir);
+    glUniform1i(opticsUniform.scene, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, flareTexture);
     glActiveTexture(GL_TEXTURE0);
-    glUniform1i(glGetUniformLocation(program, "flareSources"), 1);
-    glUniform1i(glGetUniformLocation(program,"systemScoped"),systemSourceCount>=0);
+    glUniform1i(opticsUniform.flareSources, 1);
+    glUniform1i(opticsUniform.systemScoped,systemSourceCount>=0);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D,exposureMeter.Texture());
-    glUniform1i(glGetUniformLocation(program,"exposureState"),2);
-    glUniform1i(glGetUniformLocation(program,"automaticExposure"),adaptive);
-    glUniform1f(glGetUniformLocation(program,"atmosphereMetering"),atmosphereMetering);
-    glUniform1f(glGetUniformLocation(program,"marineMetering"),marineMetering);
+    glUniform1i(opticsUniform.exposureState,2);
+    glUniform1i(opticsUniform.automaticExposure,adaptive);
+    glUniform1f(opticsUniform.atmosphereMetering,atmosphereMetering);
+    glUniform1f(opticsUniform.marineMetering,marineMetering);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D,depthTexture);
-    glUniform1i(glGetUniformLocation(program,"localDepth"),3);
+    glUniform1i(opticsUniform.localDepth,3);
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D,bloomTexture);
-    glUniform1i(glGetUniformLocation(program,"bloom"),4);
-    glUniform1i(glGetUniformLocation(program,"referenceGlare"),referenceGlare);
+    glUniform1i(opticsUniform.bloom,4);
+    glUniform1i(opticsUniform.referenceGlare,referenceGlare);
     glActiveTexture(GL_TEXTURE0);
-    glUniform1f(glGetUniformLocation(program, "flareStrength"), flareStrength);
-    glUniform1i(glGetUniformLocation(program, "profile"), profile);
+    glUniform1f(opticsUniform.flareStrength, flareStrength);
+    glUniform1i(opticsUniform.profile, profile);
     const auto &lens = profiles[profile];
-    glUniform1i(glGetUniformLocation(program, "distortionModel"), lens.distortionModel);
-    glUniform3fv(glGetUniformLocation(program, "distortion"), 1, glm::value_ptr(lens.distortion));
-    glUniform3fv(glGetUniformLocation(program, "redTca"), 1, glm::value_ptr(lens.redTca));
-    glUniform3fv(glGetUniformLocation(program, "blueTca"), 1, glm::value_ptr(lens.blueTca));
-    glUniform3fv(glGetUniformLocation(program, "vignetting"), 1, glm::value_ptr(lens.vignetting));
+    glUniform1i(opticsUniform.distortionModel, lens.distortionModel);
+    glUniform3fv(opticsUniform.distortion, 1, glm::value_ptr(lens.distortion));
+    glUniform3fv(opticsUniform.redTca, 1, glm::value_ptr(lens.redTca));
+    glUniform3fv(opticsUniform.blueTca, 1, glm::value_ptr(lens.blueTca));
+    glUniform3fv(opticsUniform.vignetting, 1, glm::value_ptr(lens.vignetting));
     const float aspect = static_cast<float>(width) / height;
     const float tangent=std::tan(glm::radians(fieldOfView*.5f));
     const float zoom=tangent/std::tan(glm::radians(FieldOfView(profile,aspect)*.5f));
-    glUniform2f(glGetUniformLocation(program, "sensorScale"), 1.5f * zoom, 1.5f * zoom / aspect);
-    glUniform2f(glGetUniformLocation(program,"captureSlope"),tangent*aspect,tangent);
-    glUniform1i(glGetUniformLocation(program,"geometricVignetting"),instrument && !hubble && lens.vignetting==glm::vec3(0));
-    glUniform1i(glGetUniformLocation(program,"fixedInstrument"),instrument);
-    glUniform1i(glGetUniformLocation(program,"nativeEdges"),!instrument && resolvedScene==sceneColor);
-    glUniform1i(glGetUniformLocation(program,"webbDiffraction"),webb);
-    glUniform1f(glGetUniformLocation(program,"diffractionSigma"),LensCalibration::TelescopeBlurPixels(profile,fieldOfView,resolvedExtent.y));
-    glUniform1f(glGetUniformLocation(program, "exposureGain"), LensCalibration::ExposureGain(profile,exposureEv));
-    glUniform1i(glGetUniformLocation(program, "hdrMode"), hdrMode);
-    glUniform2f(glGetUniformLocation(program, "texel"), 1.f/resolvedExtent.x, 1.f/resolvedExtent.y);
+    glUniform2f(opticsUniform.sensorScale, 1.5f * zoom, 1.5f * zoom / aspect);
+    glUniform2f(opticsUniform.captureSlope,tangent*aspect,tangent);
+    glUniform1i(opticsUniform.geometricVignetting,instrument && !hubble && lens.vignetting==glm::vec3(0));
+    glUniform1i(opticsUniform.fixedInstrument,instrument);
+    glUniform1i(opticsUniform.nativeEdges,!instrument && resolvedScene==sceneColor);
+    glUniform1i(opticsUniform.webbDiffraction,webb);
+    glUniform1f(opticsUniform.diffractionSigma,LensCalibration::TelescopeBlurPixels(profile,fieldOfView,resolvedExtent.y));
+    glUniform1f(opticsUniform.exposureGain, LensCalibration::ExposureGain(profile,exposureEv));
+    glUniform1i(opticsUniform.hdrMode, hdrMode);
+    glUniform2f(opticsUniform.texel, 1.f/resolvedExtent.x, 1.f/resolvedExtent.y);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);

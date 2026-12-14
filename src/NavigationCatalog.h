@@ -43,5 +43,6 @@ public:
 private:
     const Universe::Catalog* catalog=nullptr;
     std::vector<NavigationEntry> systems;
+    std::vector<std::string> searchNames;
     std::vector<NavigationEntry> Bodies(int system,double seconds);
 };

@@ -27,6 +27,16 @@ public:
 private:
     bool autoExposure=false;
     unsigned int program = 0;
+    struct BakeUniforms {
+        int localCamera,variant,cloudSeed,marchSteps,galaxy,galaxyVariants,hoag;
+    } bakeUniform{};
+    struct VolumeUniforms {
+        int inverseViewProjection,worldToGalaxy,currentVolume,previousVolume,cacheBlend,weight;
+    } volumeUniform{};
+    struct SpriteUniforms {
+        int closeIds,closeWeights,galaxy,galaxyVariants,hoag,viewProjection,cameraHigh,cameraLow;
+        int magnitudeLimit,catalogueVertexCount,galaxyMagnitudeLimit,fictionalFieldVisibility;
+    } spriteUniform{};
     unsigned int vao = 0;
     unsigned int buffer = 0;
     unsigned int texture = 0;

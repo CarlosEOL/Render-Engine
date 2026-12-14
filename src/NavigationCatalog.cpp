@@ -8,16 +8,44 @@
 #include "WormholePhysics.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 namespace {
 using Kind=NavigationEntry::Kind;
-std::string Normalize(const std::string& text){std::string out;for(unsigned char c:text)if(std::isalnum(c))out+=static_cast<char>(std::tolower(c));return out;}
+std::string Normalize(std::string_view text){
+    std::string out;
+    for(unsigned char c:text)if(std::isalnum(c))out+=static_cast<char>(std::tolower(c));
+    return out;
+}
 std::string Key(int id){return "system:"+std::to_string(id);}
 NavigationEntry Galaxy(int index){NavigationEntry e;e.kind=Kind::Galaxy;e.system=index>=Universe::MainStreamGalaxies?10000+index:index;e.key="galaxy:"+std::to_string(index);e.parentKey="universe";e.name=index==0?"Milky Way":index>=Universe::MainStreamGalaxies?"Field galaxy "+std::to_string(index-Universe::MainStreamGalaxies+1):"Galaxy "+std::to_string(index);e.parent="Universe";e.type=index==0?"Barred spiral galaxy":"Procedural galaxy";e.anchorAu=Universe::GalaxyAt(index).centerAu;e.color={.7,.56,.37};return e;}
 NavigationEntry NearbyGalaxy(int index){const auto& g=NearbyGalaxies::Catalog.at(index);NavigationEntry e;e.kind=Kind::Galaxy;e.system=NearbyGalaxies::firstId+index;e.key="nearby-galaxy:"+std::to_string(index);e.parentKey=index==5?"nearby-galaxy:0":"universe";e.name=g.name;e.parent=index==5?"Andromeda (M31)":"Universe";e.type=g.morphology==4?"Ring galaxy / Hubble observed image":g.morphology==5?"Compact elliptical companion galaxy":"Catalogued nearby galaxy / illustrative morphology";e.anchorAu=g.Center();e.diameterKm=g.Radius()*2*Astronomy::metresPerAu/1000;e.color={.65,.74,.9};return e;}
-void Load(StarSystem& model,int id,const std::string& name){if(id==-2)model.LoadSolarSystem(false);else if(GalacticCores::IsCore(id))model.LoadCore(id);else model.Generate(id,name);}
+const StarSystem& CatalogueModel(int id,const std::string& name){
+    if(id==-2)return StarSystem::SolarCatalogue();
+    // Reuse one CPU model for successive results in the same search.
+    // Callers copy their entries before requesting the next system.
+    static thread_local auto model=std::make_unique<StarSystem>();
+    if(GalacticCores::IsCore(id))model->LoadCore(id);
+    else model->Generate(id,name);
+    return *model;
+}
+
+NavigationEntry PlanetEntry(const NavigationEntry& root,const StarSystem& model,int i,double seconds){
+    const auto& body=model.Planets()[i];
+    NavigationEntry e;
+    e.kind=Kind::Planet;e.wormhole=body.wormhole;e.system=root.system;e.body=i;
+    e.key=root.key+"/"+std::to_string(i);
+    e.parentKey=body.parent<0?root.key:root.key+"/"+std::to_string(body.parent);
+    e.name=body.name;e.parent=body.parent<0?root.name:model.Planets()[body.parent].name;
+    e.type=body.classification;e.anchorAu=root.anchorAu;e.localAu=model.Position(i,seconds);
+    e.diameterKm=body.radiusEarth*6371.0084*2;e.temperature=body.temperature;
+    e.color=body.color;e.massEarth=body.massEarth;
+    return e;
+}
 }
 NavigationEntry NavigationCatalog::UniverseRoot() const{NavigationEntry e;e.kind=Kind::Universe;e.key="universe";e.name="Universe";e.type="Catalogue root";return e;}
 void NavigationCatalog::Initialize(const Universe::Catalog& source){
@@ -29,7 +57,7 @@ void NavigationCatalog::Initialize(const Universe::Catalog& source){
             e.parentKey=id==GalacticCores::tonId?"universe":"galaxy:"+std::to_string(id-GalacticCores::firstId);e.parent=id==GalacticCores::tonId?"TON 618 host galaxy":id==GalacticCores::firstId?"Milky Way":"Galaxy "+std::to_string(id-GalacticCores::firstId);
         }else if(id==0){e.kind=Kind::Core;e.type="Fictional supermassive black hole";e.parentKey="universe";e.parent="Authored Interstellar system";e.diameterKm=2*Astronomy::gargantuaHorizonAu*Astronomy::metresPerAu/1000;e.color={1,.65,.22};}
         else{
-            StarSystem::Star star;if(id==-2){StarSystem solar;solar.LoadSolarSystem();star=solar.Host();}else star=StarSystem::DescribeStar(id,name);
+            const auto star=id==-2?StarSystem::SolarCatalogue().Host():StarSystem::DescribeStar(id,name);
             e.type=star.classification;e.temperature=star.temperature;e.luminosity=star.luminositySolar;e.diameterKm=2*star.radiusSolar*Astronomy::solarRadiusAu*Astronomy::metresPerAu/1000;e.color=star.temperature>7500?glm::vec3(.55,.72,1):star.temperature<4500?glm::vec3(1,.45,.18):glm::vec3(1,.85,.50);
             const int galaxy=Universe::IsStar(id)?Universe::GalaxyForStar(Universe::StarIndex(id)):0;e.parentKey=id>=4 && id<=8?Key(0):"galaxy:"+std::to_string(galaxy);e.parent=id>=4 && id<=8?"Gargantua":galaxy==0?"Milky Way":"Galaxy "+std::to_string(galaxy);
         }
@@ -40,6 +68,9 @@ void NavigationCatalog::Initialize(const Universe::Catalog& source){
     for(int i=0;i<Universe::LegacyStarCount;++i)add(Universe::StarId(i),Universe::StarName(i),source.Positions()[i]);
     for(int i=0;i<GalacticCores::count;++i){const auto core=GalacticCores::Get(GalacticCores::firstId+i);add(core.id,core.name,core.position);}
     for(const auto& nebula:CelestialPhenomena::Nebulae()){NavigationEntry e;e.kind=Kind::Nebula;e.system=nebula.id;e.key="nebula:"+std::to_string(nebula.id);e.parentKey="galaxy:0";e.name=nebula.name;e.parent="Milky Way";e.type=nebula.classification;e.anchorAu=nebula.positionAu;e.diameterKm=nebula.radiusLy*2*Astronomy::auPerLightYear*Astronomy::metresPerAu/1000;e.color=nebula.color;systems.push_back(e);}
+    searchNames.clear();
+    searchNames.reserve(systems.size());
+    for(const auto& entry:systems)searchNames.push_back(Normalize(entry.name));
 }
 NavigationEntry NavigationCatalog::System(int id,double seconds) const{
     const int index=Universe::StarIndex(id);
@@ -76,10 +107,19 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
     }
     if(GalacticCores::IsCore(id) || CelestialPhenomena::IsNebula(id))return {};
     // Only instantiate a queried system; inactive systems never integrate orbits.
-    StarSystem model;Load(model,id,root.name);std::vector<NavigationEntry> out;out.reserve(model.Planets().size());
-    for(int i=0;i<static_cast<int>(model.Planets().size());++i){
-        const auto& body=model.Planets()[i];NavigationEntry e;e.kind=Kind::Planet;e.wormhole=body.wormhole;e.system=id;e.body=i;e.key=Key(id)+"/"+std::to_string(i);e.parentKey=body.parent<0?Key(id):Key(id)+"/"+std::to_string(body.parent);e.name=body.name;e.parent=body.parent<0?root.name:model.Planets()[body.parent].name;e.type=body.classification;e.anchorAu=root.anchorAu;e.localAu=model.Position(i,seconds);e.diameterKm=body.radiusEarth*6371.0084*2;e.temperature=body.temperature;e.color=body.color;e.massEarth=body.massEarth;out.push_back(e);
+    const auto& model=CatalogueModel(id,root.name);
+    const auto& planets=model.Planets();
+    std::vector<NavigationEntry> out;
+    out.reserve(planets.size()+(id==-2?EarthWonders::destinationCount+16:0));
+    std::vector<int> children(planets.size());
+    for(const auto& body:planets)if(body.parent>=0)++children[body.parent];
+    for(int i=0;i<static_cast<int>(planets.size());++i){
+        const auto& body=planets[i];
+        out.push_back(PlanetEntry(root,model,i,seconds));
+        out.back().satelliteCount=children[i];
         if(body.earthPoles){
+            const auto e=out.back();
+            const auto frame=model.WeatherFrame(i,seconds);
             for(int pole:{-1,1}){
                 NavigationEntry region;
                 region.kind=Kind::SurfaceRegion;region.system=id;region.body=i;
@@ -89,9 +129,9 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                 region.type=pole<0?"Ice-covered continent / South Pole":"Seasonal sea ice / North Pole";
                 region.surfaceNormal=glm::dvec3(0,pole,0);
                 region.anchorAu=e.anchorAu;
-                region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
+                region.localAu=e.localAu+frame*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
                 region.color={.69f,.84f,.96f};
-                out.push_back(region);
+                out.push_back(std::move(region));
             }
             struct Landmark {const char* key;const char* name;double latitude,longitude;NavigationEntry::SurfaceView view;};
             const Landmark landmarks[]={
@@ -110,9 +150,9 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                 const double lat=glm::radians(site.latitude),lon=glm::radians(site.longitude);
                 region.surfaceNormal={std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon)};
                 region.anchorAu=e.anchorAu;
-                region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
+                region.localAu=e.localAu+frame*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
                 region.color=site.view==NavigationEntry::SurfaceView::Seafloor?glm::vec3(.18,.65,.82):glm::vec3(.85,.81,.66);
-                out.push_back(region);
+                out.push_back(std::move(region));
             }
             for(unsigned wonder=0;wonder<EarthWonders::destinationCount;++wonder){
                 const auto& site=EarthWonders::Destination(wonder);
@@ -124,7 +164,7 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                     region.type=std::string(site.aliases)+" / procedural landmark";
                 region.surfaceView=site.submerged?NavigationEntry::SurfaceView::Seafloor:NavigationEntry::SurfaceView::Terrain;
                 region.anchorAu=e.anchorAu;
-                region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
+                region.localAu=e.localAu+frame*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
                 region.color=site.submerged?glm::vec3(.16f,.72f,.68f):glm::vec3(.86f,.73f,.46f);
                 out.push_back(std::move(region));
             }
@@ -137,7 +177,7 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
                 region.name=name;region.type=type;region.cityView=view;
                 region.surfaceNormal={std::cos(lat)*std::cos(lon),std::sin(lat),-std::cos(lat)*std::sin(lon)};
                 region.anchorAu=e.anchorAu;
-                region.localAu=e.localAu+model.WeatherFrame(i,seconds)*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
+                region.localAu=e.localAu+frame*region.surfaceNormal*(body.radiusEarth*Astronomy::earthRadiusAu);
                 region.color={.70f,.82f,.96f};
                 out.push_back(std::move(region));
             };
@@ -162,7 +202,6 @@ std::vector<NavigationEntry> NavigationCatalog::Bodies(int id,double seconds){
             cityView("sf-city-hall","San Francisco City Hall",37.77926,-122.41927,{255,109,58,44},sf);
         }
     }
-    for(auto& body:out)body.satelliteCount=static_cast<int>(std::count_if(out.begin(),out.end(),[&](const auto& child){return child.kind==Kind::Planet && child.parentKey==body.key;}));
     return out;
 }
 static bool VisibleSystem(int id,bool generatedHidden){
@@ -180,8 +219,8 @@ bool NavigationCatalog::Visible(const NavigationEntry& entry) const{
     return SystemVisible(entry.system);
 }
 std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,double seconds){
-    const auto normalized=Normalize(query);
-    const auto q=normalized=="artic"?std::string("arctic"):normalized;
+    auto q=Normalize(query);
+    if(q=="artic")q="arctic";
     std::vector<NavigationEntry> result;
     const auto matches=[&](const NavigationEntry& entry,const std::string* normalizedName=nullptr){
         if(q=="sf")return entry.city && entry.name=="San Francisco";
@@ -223,29 +262,48 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
     for(int i=0;i<(generated?4:1);++i){auto galaxy=Galaxy(i);if(matches(galaxy))result.push_back(galaxy);}
     if(generated)for(int i=Universe::MainStreamGalaxies;i<Universe::StreamGalaxyCount;++i){auto galaxy=Galaxy(i);if(matches(galaxy))result.push_back(galaxy);}
     for(int i=0;i<static_cast<int>(NearbyGalaxies::Catalog.size());++i){auto galaxy=NearbyGalaxy(i);if(matches(galaxy) || Normalize(NearbyGalaxies::Catalog[i].aliases).find(q)!=std::string::npos)result.push_back(galaxy);}
-    for(const auto& system:systems){
-        if(!Visible(system))continue;
-        const auto name=q.empty()?std::string{}:Normalize(system.name);
-        if(matches(system,&name)){
-            if(system.system>=4 && system.system<=8)result.push_back(System(system.system,seconds));
-            else result.push_back(system);
-        }
+    // Rank indices first. A broad search can match all 16,000 stars, but
+    // only the first page can survive the final merge with body results.
+    constexpr size_t limit=1000;
+    const bool barycentres=q.find("barycentre")!=std::string::npos;
+    std::vector<size_t> hits;
+    for(size_t i=0;i<systems.size();++i){
+        const auto& system=systems[i];
+        if(!VisibleSystem(system.system,!generated))continue;
+        const auto& name=searchNames[i];
+        if(matches(system,&name))hits.push_back(i);
         if(system.system==0 || system.system==-2 || (!q.empty() && q.find(name)!=std::string::npos))
-            for(auto entry:Bodies(system.system,seconds)){
+            for(const auto& entry:Bodies(system.system,seconds)){
                 if(matches(entry))result.push_back(entry);
-                if(q.find("barycentre")!=std::string::npos && entry.satelliteCount>0)
+                if(barycentres && entry.satelliteCount>0)
                     for(const auto& centre:Children(entry,seconds))if(centre.kind==Kind::Barycentre && matches(centre))result.push_back(centre);
             }
+    }
+    if(hits.size()>limit){
+        std::partial_sort(hits.begin(),hits.begin()+limit,hits.end(),[&](size_t a,size_t b){
+            const bool exactA=!q.empty() && searchNames[a]==q,exactB=!q.empty() && searchNames[b]==q;
+            if(exactA!=exactB)return exactA;
+            if(systems[a].name!=systems[b].name)return systems[a].name<systems[b].name;
+            return a<b;
+        });
+        hits.resize(limit);
+    }
+    result.reserve(result.size()+hits.size());
+    for(const auto i:hits){
+        const auto& system=systems[i];
+        if(system.system>=4 && system.system<=8)result.push_back(System(system.system,seconds));
+        else result.push_back(system);
     }
     // Every representative small body has a stable, searchable identity.
     if(q.find("asteroid")!=std::string::npos || q.find("kuiper")!=std::string::npos){
         NavigationEntry group;group.system=-2;group.kind=Kind::Group;group.key="small-bodies";group.name="Solar small bodies";
-        for(auto entry:Children(group,seconds))if(matches(entry))result.push_back(std::move(entry));
+        for(auto& entry:Children(group,seconds))if(matches(entry))result.push_back(std::move(entry));
     }
     // Preserve alphabetical order within the exact and partial matches.
     std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.name<b.name;});
     if(!q.empty())std::stable_partition(result.begin(),result.end(),[&](const auto& entry){return Normalize(entry.name)==q;});
-    if(result.size()>1000)result.resize(1000);return result;
+    if(result.size()>limit)result.resize(limit);
+    return result;
 }
 std::vector<NavigationEntry> NavigationCatalog::Nearby(const glm::dvec3& anchor,const glm::dvec3& local,double radiusLy,double seconds){
     return PrepareNearby(anchor,local,radiusLy,seconds)();
@@ -259,11 +317,17 @@ NavigationCatalog::NearbyTask NavigationCatalog::PrepareNearby(glm::dvec3 anchor
         struct Candidate {double distance;int id;};
         constexpr size_t limit=1000;
         std::vector<Candidate> candidates;
+        const double radiusSquared=radius*radius;
         for(const auto& system:systems){
             if(system.kind==Kind::Nebula || !VisibleSystem(system.system,hidden))continue;
-            const bool companion=system.system>=4 && system.system<=8;
-            const auto distance=companion?System(system.system,seconds).Distance(anchor,local):system.Distance(anchor,local);
-            if(distance<=radius)candidates.push_back({distance,system.system});
+            if(system.system>=4 && system.system<=8){
+                const auto distance=System(system.system,seconds).Distance(anchor,local);
+                if(distance<=radius)candidates.push_back({distance,system.system});
+                continue;
+            }
+            const auto delta=(system.anchorAu-anchor)+(system.localAu-local);
+            const double d2=glm::dot(delta,delta);
+            if(d2<=radiusSquared)candidates.push_back({std::sqrt(d2),system.system});
         }
         if(!hidden){
             Universe::Catalog stream;
@@ -285,8 +349,7 @@ NavigationCatalog::NearbyTask NavigationCatalog::PrepareNearby(glm::dvec3 anchor
             result.back().distanceAu=candidates[i].distance;
         }
         for(auto& entry:result)if(entry.kind==Kind::Star){
-            StarSystem model;
-            Load(model,entry.system,entry.name);
+            const auto& model=CatalogueModel(entry.system,entry.name);
             entry.planetCount=static_cast<int>(model.Planets().size());
         }
         return result;
@@ -333,6 +396,17 @@ std::vector<NavigationEntry> NavigationCatalog::Children(const NavigationEntry& 
 }
 NavigationEntry NavigationCatalog::Object(int system,int body,double seconds){
     if(body<0 || (system==0 && body==0))return System(system,seconds);
+    // A cockpit selection only needs one orbit. Avoid enumerating every
+    // surface site and calculating its world coordinates for a single body.
+    if(system!=0 && !GalacticCores::IsCore(system) && !CelestialPhenomena::IsNebula(system)){
+        const auto root=System(system,seconds);
+        const auto& model=CatalogueModel(system,root.name);
+        const auto& planets=model.Planets();
+        if(body>=int(planets.size()))return root;
+        auto entry=PlanetEntry(root,model,body,seconds);
+        for(const auto& p:planets)if(p.parent==body)++entry.satelliteCount;
+        return entry;
+    }
     for(const auto& entry:Bodies(system,seconds))if(entry.body==body)return entry;
     return System(system,seconds);
 }

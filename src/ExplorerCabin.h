@@ -64,6 +64,16 @@ struct ExplorerCabin {
     bool upper=false,grand=false,sky=false;
     float swivel=0;
     bool GrandSalon()const{return grand && upper && sky;}
+    // The upstairs suite uses the same mattress and pillow spacing as the
+    // smaller Solenne. Express its anchors in the ship's local coordinates.
+    glm::vec3 BedOffset()const{
+        if(!GrandSalon())return {};
+        return {GrandDeck::bedX-LuxuryMesh::berthX,GrandDeck::floor-deck,GrandDeck::bedZ-LuxuryMesh::berthZ};
+    }
+    bool CanReachAmenity(int item)const{
+        if(!luxury && !(GrandSalon() && item==LuxuryAmenities::bed))return false;
+        return LuxuryAmenities::Reach(item,Pelvis()-BedOffset(),deck);
+    }
     float UpperFloor()const{return GrandSalon()?GrandDeck::floor:upperDeck;}
     float UpperCeiling()const{return GrandSalon()?GrandDeck::ceiling:upperCeiling;}
     int BarServing()const{
@@ -352,7 +362,7 @@ struct ExplorerCabin {
         return inside?p.y>feet.y:p.y<feet.y;
     }
     float Floor(glm::vec2 p,float ground)const{
-        if(upper)return UpperFloor();
+        if(upper)return UpperFloor()+(GrandSalon()?GrandDeck::SpaHeight(p):0.f);
         if(std::abs(p.x)<(luxury?3.75f:1.4f) && p.y>=sill && p.y<=3.1f)return deck;
         if(carrier && CargoFloor(p))return float(CargoDeck::Level({p.x,0,p.y}));
         if(std::abs(p.x)<rampHalfWidth && p.y>=RampTip() && p.y<sill)
@@ -433,7 +443,7 @@ struct ExplorerCabin {
               const Sweep& constrain={},float elevation=0){
         auto floor=[&](glm::vec2 delta){
             auto p=feet+delta;
-            if(upper)return UpperFloor();
+            if(upper)return Floor(p,0);
             if(std::abs(p.x)<(luxury?3.75f:1.4f) && p.y>=sill && p.y<=3.1f)return deck;
             return Floor(p,terrain(p));
         };
@@ -472,7 +482,7 @@ struct ExplorerCabin {
     }
     glm::vec3 Pelvis()const{
         if(ring.aboard)return ring.Point(suit.Height());
-        if(amenities.Sleeping())return LuxuryAmenities::Berth(deck,AstronautMesh::Scale(suit.style),amenities.sleepSlot);
+        if(amenities.Sleeping())return BedOffset()+LuxuryAmenities::Berth(deck,AstronautMesh::Scale(suit.style),amenities.sleepSlot);
         if(GrandSalon() && passenger>=0)return GrandDeck::Seat(passenger);
         return passenger>=0?PassengerSeats::Pelvis(passenger,upper):glm::vec3(feet.x,suit.Height(),feet.y);
     }

@@ -48,6 +48,7 @@
 #include "AppMenu.h"
 #include "EngineMenu.h"
 #include "PerformanceGraph.h"
+#include "SpaTelevision.h"
 #include "QuantumSimulation.h"
 #include "BlackHoleJourney.h"
 #include "TesseractScene.h"
@@ -339,6 +340,9 @@ private:
     bool FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp);
     bool CrossDock();
     bool HasUnattended()const;
+    std::vector<Multiplayer::ShipState> renderShips;
+    std::vector<Multiplayer::Visitor> renderVisitors;
+    void SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)const;
     std::vector<Multiplayer::ShipState> WorldShips() const;
     void DismissOldest();
     void ForgetShip(unsigned slot);
@@ -361,6 +365,8 @@ private:
     void RestoreShip(const Multiplayer::ShipState& s);
     std::vector<Multiplayer::Visitor> WorldVisitors()const{return WorldVisitors(WorldShips());}
     std::vector<Multiplayer::Visitor> WorldVisitors(std::vector<Multiplayer::ShipState> ships)const;
+    void ResolvePassengers(std::vector<Multiplayer::ShipState>& ships,std::vector<Multiplayer::Visitor>& visitors,
+                           bool renderOnly)const;
     std::vector<WormholeSightline> wormholeSightlines;
     void ShowTransmittedShips(const std::vector<Multiplayer::ShipState>& ships,glm::dvec3 eye,double focal);
     void SyncShip();
@@ -630,6 +636,7 @@ private:
     double FlightSurface(int body,glm::dvec3 up)const;
     double FlightPressure(int body)const;
     Multiplayer::Session session;
+    SpaTelevision spaTv;
     void SessionChanged();
 #ifdef _WIN32
     HWND addressDialog=nullptr;
@@ -659,7 +666,8 @@ private:
     std::vector<CameraOptics::Flashlight> flashlights;
     unsigned lastVisitor=0;
     void ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seatOffset,int height);
-    bool ResolveVisitor(Multiplayer::Pose& pose) const;
+    struct VisitorFrame;
+    bool ResolveVisitor(Multiplayer::Pose& pose,VisitorFrame& frame) const;
     void MeetPlayer(unsigned playerNumber=0);
     int priorLens=0;
     float priorField=0;
@@ -703,6 +711,7 @@ private:
     void PlanDeparture(double standOff);
     void EngageFTL();
     const char* FlightBlockReason(int destination)const;
+    bool FtlPathClear(glm::dvec3 from,glm::dvec3 to)const;
     void AdvanceSystemFlight(double seconds);
     void CancelSystemFlight();
     void RefreshPanel();
@@ -890,6 +899,9 @@ private:
     float titleUpdateElapsed = 0.0f;
     bool showingDefaultCube = true;
     unsigned int overlayProgram = 0;
+    struct OverlayUniforms {
+        int bounds,opacity,overlay;
+    } overlayUniform{};
     unsigned int overlayVao = 0;
     unsigned int overlayVbo = 0;
     unsigned int overlayTexture = 0;

@@ -12,6 +12,10 @@ public:
                 unsigned int destinationSky,unsigned int localSky,bool reverse=false) const;
 private:
     unsigned int program=0,vao=0,color=0,depth=0;
+    struct PortalUniforms {
+        int inverseViewProjection,viewProjection,destinationRotation,mouth,radius,metricParameters,diagnostic;
+        int scene,sceneDepth,sky,localSky;
+    } portalUniform{};
     mutable int width=0,height=0;
     bool enabled=true,diagnostic=false;
 };

@@ -40,10 +40,13 @@ public:
     void WallContacts(SurfaceCollision& contacts,double radius) const;
 
 private:
+    struct Bounds {
+        glm::vec3 centre{},extent{};
+    };
     struct Mesh {
         unsigned vao=0,buffer=0;
         int vertices=0;
-        glm::vec3 centre{},extent{};
+        Bounds bounds;
     };
     struct Tile {
         int column=0,row=0;
@@ -66,23 +69,27 @@ private:
     bool Open();
     bool ReadArchive();
     void BuildBridges(bool upload);
+    static Bounds VertexBounds(const void* vertices,std::size_t count);
     static void Upload(Mesh& mesh,const void* vertices,std::size_t count);
     void Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contactsOnly=false);
     static void ReleaseMesh(Mesh& mesh);
 
     City city;
     struct Box {glm::vec4 placement,orientation;};
-    struct Candidate {std::size_t index;float distance;};
+    struct Candidate {std::size_t index;float distanceSquared;};
     std::vector<Candidate> candidates;
     std::vector<std::size_t> rangeTiles;
     glm::vec2 rangeCentre{};
     float cachedRadius=0,highestBoxRoof=0;
     std::vector<std::size_t> distant,uploadedTiles;
     std::vector<Box> boxes,visibleBoxes;
+    std::vector<Bounds> boxBounds;
     std::vector<char> compressed,bytes;
     Mesh unit;
     unsigned instanceBuffer=0,instanceUploads=0;
     Mesh bridges;
+    struct Crossing { Bounds bounds; int first=0,end=0; };
+    std::vector<Crossing> crossings;
     SurfaceWalls bridgeWalls;
     bool bridgeContacts=false;
     glm::dvec3 lastContactPoint{0};
@@ -90,6 +97,10 @@ private:
     std::ifstream archive;
     std::vector<Tile> tiles;
     std::unordered_map<std::size_t,TileMeshes> resident;
+    struct Uniforms {
+        int westCoast,viewProjection,cityFrame,cameraMetres,sun,weatherLightning,up;
+        int lodDistanceSquared,lod,originMetres,tileOffset;
+    } uniforms{};
     unsigned program=0,frame=0,drawnTiles=0,detailedTiles=0;
     bool attempted=false,streaming=false;
     std::size_t footprintCount=0;

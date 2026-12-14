@@ -3,21 +3,25 @@
 namespace {
 struct BedSpots {
     std::array<unsigned,LuxuryMesh::berthSpots> occupants;
-    BedSpots(const Multiplayer::Session& session,unsigned hull){
+    BedSpots(const Multiplayer::Session& session,unsigned hull,const ExplorerCabin& cabin){
         occupants.fill(Multiplayer::MaxPlayers);
+        const bool salon=cabin.GrandSalon();
+        const auto shift=cabin.BedOffset();
         for(const auto& peer:session.Visitors()){
             const auto& p=peer.pose;
             if(peer.id==session.Self() || p.mode!=Multiplayer::Pose::Suit || p.walking!=hull+1 ||
-               p.ragdoll || p.rescuable || !Multiplayer::LuxuryTier(p.variant))continue;
+               p.ragdoll || p.rescuable)continue;
+            if(salon?!Multiplayer::GrandYacht(p.variant):!Multiplayer::LuxuryTier(p.variant))continue;
             const auto scale=AstronautMesh::Scale(AstronautMesh::Style(p.style));
             int slot=int(p.sleepSlot)-1;
             if(!p.sleepSlot){
                 // Older clients used a single fixed anchor close to the centre pillow.
+                if(salon)continue;
                 const glm::vec3 previous(-2.565f-.70f*(1-scale),ExplorerCabin::deck+.70f+.32f*scale,-3.52f);
                 if(glm::distance(p.crew,previous)>.06f)continue;
                 slot=1;
             }else if(slot>=LuxuryMesh::berthSpots ||
-                     glm::distance(p.crew,LuxuryAmenities::Berth(ExplorerCabin::deck,scale,slot))>.10f)continue;
+                     glm::distance(p.crew,shift+LuxuryAmenities::Berth(ExplorerCabin::deck,scale,slot))>.10f)continue;
             occupants[slot]=std::min(occupants[slot],peer.id);
         }
     }
@@ -43,8 +47,8 @@ bool WindowManager::UseAmenity(ShipAction action){
         return true;
     }
     const int item=ExplorerInteraction::ServingIndex(action);
-    if(!RescueDeck() || !cabin.luxury || !cabin.Inside() || cabin.seatTime>0 || service.Busy() ||
-       !LuxuryAmenities::Reach(item,cabin.Pelvis(),ExplorerCabin::deck))return true;
+    if(!RescueDeck() || !cabin.Inside() || cabin.seatTime>0 || service.Busy() ||
+       !cabin.CanReachAmenity(item))return true;
     if(RescueBusy() || socialStatus!=Multiplayer::SocialStatus::None){
         ShowStatusToast("Finish the current interaction first");
         nextFlightStatus=glfwGetTime()+1.5;
@@ -52,8 +56,8 @@ bool WindowManager::UseAmenity(ShipAction action){
     }
     service={item};
     if(action==ShipAction::Sleep){
-        const BedSpots spots(session,ShipOwner());
-        service.sleepSlot=spots.Nearest(cabin.feet.y);
+        const BedSpots spots(session,ShipOwner(),cabin);
+        service.sleepSlot=spots.Nearest(cabin.feet.y-cabin.BedOffset().z);
         if(service.sleepSlot<0){
             service={};
             ShowStatusToast("Bed full   All three spots are occupied");
@@ -64,7 +68,7 @@ bool WindowManager::UseAmenity(ShipAction action){
         // residual stride so a full-speed approach cannot fling the suit.
         cabin.suit={};
         cabin.suit.style=astronaut.style;
-        cabin.suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[](glm::vec2){return ExplorerCabin::deck;});
+        cabin.suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[&](glm::vec2){return cabin.LiftFloor();});
     }
     sceneCacheValid=false;
     nextFlightStatus=0;
@@ -76,9 +80,9 @@ bool WindowManager::UseAmenity(ShipAction action){
 void WindowManager::ResolveBedSpot(){
     auto& service=cabin.amenities;
     if(!service.Sleeping() || !session.Connected())return;
-    const BedSpots spots(session,ShipOwner());
+    const BedSpots spots(session,ShipOwner(),cabin);
     if(spots.occupants[service.sleepSlot]>=session.Self())return;
-    const int slot=spots.Nearest(cabin.feet.y);
+    const int slot=spots.Nearest(cabin.feet.y-cabin.BedOffset().z);
     if(slot>=0)service.sleepSlot=slot;
     else{
         service={};

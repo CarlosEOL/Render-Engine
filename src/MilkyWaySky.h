@@ -5,9 +5,9 @@
 // than rotation. Resolved/navigable catalogue stars remain a separate pass.
 class MilkyWaySky {
 public:
-    bool Initialize();
+    bool Initialize(unsigned starProgram=0);
     void Render(const glm::mat4& viewProjection,const glm::dvec3& worldCamera,float diffuseGain=1.f) const;
-    void BindForegroundDust(unsigned starProgram,bool enabled) const;
+    void BindForegroundDust(bool enabled) const;
     void Invalidate() const { valid=false; blending=false; motionSampleValid=false; lastMotion=-1e30; }
     void ObserveCamera(const glm::dvec3& worldCamera,double realSeconds,float fieldOfView,int viewportHeight) const;
     void SetAdaptiveQuality(bool enabled) const {adaptive=enabled;motionSampleValid=false;lastMotion=-1e30;}
@@ -25,6 +25,17 @@ public:
 private:
     void Bake(const glm::dvec3& worldCamera,bool moving) const;
     unsigned bakeProgram=0,displayProgram=0,vao=0,framebuffer=0,illustration=0;
+    struct BakeUniforms {
+        int cameraKpc,marchSteps,nebulaSteps,exteriorWeight,hasIllustration,galacticIllustration,helixAxis;
+    } bakeUniform{};
+    struct DisplayUniforms {
+        int inverseViewProjection,worldToGalactic,milkyWay,previousMilkyWay,cacheBlend,diffuseGain;
+        int currentPreview,previousPreview,cameraKpc,exteriorWeight,hasIllustration,galacticIllustration;
+    } displayUniform{};
+    struct DustUniforms {
+        int galacticDustEnabled,galacticDust,previousGalacticDust,worldToGalactic,galacticDustBlend;
+    } dustUniform{};
+    int nebulaLocations[4]{};
     mutable unsigned texture=0,previousTexture=0;
     mutable glm::dvec3 bakedCamera{};
     mutable glm::dvec3 sampledCamera{};

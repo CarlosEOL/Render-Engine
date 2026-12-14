@@ -33,6 +33,10 @@ struct ExplorerFlight {
 
     bool Active()const{return body>=0;}
     double Altitude()const{return glm::length(position)-radius;}
+    bool AboveAtmosphere()const{return density<=0 || Altitude()>=atmosphereTop;}
+    static double AtmosphereRadius(double earthRadii){
+        return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+atmosphereTop;
+    }
     static double DensityFraction(double altitude){
         return altitude<atmosphereTop ? std::exp(-std::max(0.,altitude)/8500.) : 0.;
     }

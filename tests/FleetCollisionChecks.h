@@ -108,8 +108,18 @@ inline void CheckFleetCollision(){
                 auto seat=GrandDeck::Seat(i);
                 check(!GrandDeck::CanStand({seat.x,seat.z}),"Walked through office chair");
             }
-            check(!GrandDeck::CanStand({GrandDeck::spaX,GrandDeck::origin+GrandDeck::spaZ}) &&
-                   GrandDeck::CanStand({6.1f,GrandDeck::origin-6.85f}),"Spa floor collision");
+            const float spaZ=GrandDeck::origin+GrandDeck::spaZ;
+            for(int i=GrandDeck::officeSeats;i<GrandDeck::seatCount;++i){
+                const auto seat=GrandDeck::Seat(i),exit=GrandDeck::Stand(i);
+                check(GrandDeck::InSpa({seat.x,seat.z}) && !GrandDeck::CanStand({seat.x,seat.z}),"Spa bench collision");
+                check(GrandDeck::CanStand({exit.x,exit.z}) && GrandDeck::SpaHeight({exit.x,exit.z})==0,"Blocked spa seat exit");
+                check(glm::distance(seat,exit)<GrandDeck::chairReach,"Spa seat out of reach");
+            }
+            check(GrandDeck::CanStand({GrandDeck::spaX,spaZ}) &&
+                  !GrandDeck::CanStand({GrandDeck::spaX+GrandDeck::tubHalf,spaZ}) &&
+                  GrandDeck::CanStand({GrandDeck::tubEntry,spaZ}) &&
+                  GrandDeck::SpaHeight({GrandDeck::tubEntry,spaZ})==4*GrandDeck::stepRise &&
+                  GrandDeck::SpaHeight({GrandDeck::spaX,spaZ})==0,"Spa entry and rim collision");
             auto gate=[&](bool open){
                 s.cargoOpen=open;
                 V p=s.position+axes*V(4,1.,-53.),v=axes*V(0,0,160);

@@ -209,10 +209,9 @@ std::string WindowManager::ReaderMessage()const{
     if(!session.Connected() || EditingText() || mainMenu.Visible() || engineMenu.Open())return {};
     if(reader.ownerShip<MaxShips){
         std::string hull="Ship";
-        for(const auto& s:session.Ships())if(s.owner==reader.ownerShip){
-            hull=SpawnCatalog::ShipName(s.carrier?SpawnCatalog::Carrier:s.fighter?SpawnCatalog::Fighter:
-                SpawnCatalog::VariantId(s.variant));
-            break;
+        if(const auto s=session.ShipById(reader.ownerShip)){
+            hull=SpawnCatalog::ShipName(s->carrier?SpawnCatalog::Carrier:s->fighter?SpawnCatalog::Fighter:
+                SpawnCatalog::VariantId(s->variant));
         }
         return session.PlayerName(reader.guest)+" requests full access   /   "+hull+" #"+
             std::to_string(ShipSlot(reader.ownerShip)+1)+"   PgUp  Allow    PgDn  Deny";

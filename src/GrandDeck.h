@@ -1,4 +1,5 @@
 #pragma once
+#include "LuxuryLayout.h"
 #include <glm/glm.hpp>
 #include <cmath>
 
@@ -8,19 +9,42 @@ namespace GrandDeck {
 using V=glm::vec3;
 constexpr float floor=12.65f,ceiling=15.85f,origin=-6.f;
 constexpr float width=7.2f,length=8.3f;
-constexpr float boardX=-4.f,spaX=3.15f,spaZ=-5.55f;
+constexpr float boardX=-4.f,spaX=4.4f,spaZ=-4.92f;
+constexpr float tubHalf=1.88f,rimHalf=.14f,entryHalf=.88f;
+constexpr float tubEntry=spaX-tubHalf,stepRun=.31f,stepRise=.165f;
+constexpr float railOffset=entryHalf-.102f,railReach=rimHalf+2.5f*stepRun,railRadius=.032f;
+// Four shallow steps up to the coping, then down into the shower basin.
+inline float SpaHeight(glm::vec2 feet){
+    const auto x=std::abs(feet.x-tubEntry);
+    const auto z=std::abs(feet.y-origin-spaZ);
+    if(z>entryHalf || x>=rimHalf+3*stepRun)return 0;
+    if(x<=rimHalf)return 4*stepRise;
+    return stepRise*(3-std::floor((x-rimHalf)/stepRun));
+}
 constexpr float chairReach=1.68f;
+constexpr int officeSeats=4,seatCount=officeSeats+3;
+constexpr float benchZ=spaZ-1.275f,tvZ=-2.164f,tvHeight=1.65f,tvWidth=4.40f;
+constexpr V television{spaX,floor+tvHeight,origin+tvZ};
+inline bool InSpa(glm::vec2 p){
+    return p.x>1.18f && p.x<width && p.y<origin-2.08f && p.y>origin-length;
+}
+constexpr float bedX=2.54f,bedZ=origin+.26f;
+constexpr float bedroomDoor=2.94f,doorHalf=.78f;
+constexpr float helmX=1.54f,helmZ=6.96f,deskHalfWidth=1.50f,deskHalfDepth=.60f;
 constexpr V Seat(int i){
+    if(i>=officeSeats)return {spaX+.87f*(i-officeSeats-1),floor+.60f,origin+benchZ};
     return {boardX+(i%2?1.64f:-1.64f),floor+.6f,origin+(i<2?-1.16f:1.16f)};
 }
-constexpr float Facing(int i){return i%2?-1.5707963f:1.5707963f;}
+constexpr float Facing(int i){return i>=officeSeats?0.f:i%2?-1.5707963f:1.5707963f;}
 constexpr V Stand(int i){
-    auto p=Seat(i);p.z+=i<2?-1.12f:1.12f;p.y=floor;return p;
+    auto p=Seat(i);
+    if(i>=officeSeats){p.z=origin+spaZ;p.x=glm::max(p.x,3.83f);}
+    else p.z+=i<2?-1.12f:1.12f;
+    p.y=floor;return p;
 }
 inline bool Controls(glm::vec2 p){
     p.y-=origin;
-    return p.y>=5.14f && p.y<6.52f &&
-        (std::abs(p.x)<1.12f || std::abs(std::abs(p.x)-2.86f)<1.12f);
+    return p.y>=5.14f && p.y<helmZ-deskHalfDepth && std::abs(p.x)<helmX+deskHalfWidth;
 }
 inline bool CanStand(glm::vec2 p){
     p.y-=origin;
@@ -35,17 +59,28 @@ inline bool CanStand(glm::vec2 p){
     }
     if(blocked(boardX,0,.69f,1.79f) || blocked(-4.16f,-7.71f,2.98f,.58f) ||
        blocked(-5.96f,-4.39f,1.2f,.46f))return false;
-    for(int i=0;i<4;++i){
+    for(int i=0;i<officeSeats;++i){
         const V seat=Seat(i);
         if(glm::distance(p,glm::vec2(seat.x,seat.z-origin))<1.035f)return false;
     }
-    // Spa entry from the centre aisle. The shower entrance faces forward.
+    // The walls flank an open entry aligned with the steps into the bath.
+    if(blocked(spaX,tvZ,tvWidth*.5f+.06f,.046f) || blocked(spaX,benchZ,1.28f,.314f))return false;
     if(blocked(4.11f,-1.99f,3.09f,.09f) || blocked(1.1f,-2.55f,.08f,.56f) ||
-       blocked(1.1f,-6.96f,.08f,1.34f) || glm::distance(p,glm::vec2(spaX,spaZ))<1.88f ||
-       blocked(5.18f,-7.19f,.052f,1.09f) || blocked(6.16f,-7.99f,.99f,.26f))return false;
-    if(blocked(6.45f,.76f,.72f,2.02f) || blocked(4.2f,.76f,.66f,1.29f) ||
-       blocked(4.35f,3.1f,1.98f,.57f))return false;
-    for(float x:{-2.86f,0.f,2.86f})if(blocked(x,6.96f,1.24f,.61f))return false;
+       blocked(1.1f,-7.28f,.08f,1.02f) || blocked(spaX+tubHalf,spaZ,rimHalf,tubHalf))return false;
+    for(float side:{-1.f,1.f}){
+        if(blocked(spaX,spaZ+side*tubHalf,tubHalf+rimHalf,rimHalf) ||
+           blocked(tubEntry,spaZ+side*(entryHalf+tubHalf)*.5f,rimHalf,(tubHalf-entryHalf)*.5f) ||
+           blocked(tubEntry,spaZ+side*railOffset,railReach+railRadius,railRadius))return false;
+    }
+    // Turn in from the passage at the foot of the privacy screen. The
+    // wardrobe is against the shared spa wall, clear of the bedside aisle.
+    if(blocked(4.11f,3.95f,3.09f,.09f) ||
+       blocked(1.1f,(bedroomDoor-doorHalf-1.9f)*.5f,.10f,(bedroomDoor-doorHalf+1.9f)*.5f) ||
+       blocked(1.1f,(bedroomDoor+doorHalf+3.95f)*.5f,.10f,(3.95f-bedroomDoor-doorHalf)*.5f) ||
+       blocked(bedX,bedZ-origin,LuxuryMesh::berthHalfLength,LuxuryMesh::berthHalfWidth) ||
+       blocked(bedX-.198f,bedZ-origin+1.32f,.954f,.064f) ||
+       blocked(1.76f,-1.42f,.48f,.355f) || blocked(5.43f,-1.56f,1.36f,.36f))return false;
+    for(float x:{-helmX,helmX})if(blocked(x,helmZ,deskHalfWidth,deskHalfDepth))return false;
     return true;
 }
 }

@@ -50,7 +50,7 @@ vec3 illustratedLight(vec3 p,float lod){
 }
 )";
 }
-bool MilkyWaySky::Initialize(){
+bool MilkyWaySky::Initialize(unsigned starProgram){
     const std::string bake=std::string(R"(#version 330 core
 in vec2 screenPosition;out vec4 color;
 uniform vec3 cameraKpc;
@@ -254,6 +254,37 @@ void main(){
     bakeProgram=compileShaderProgram(vertex,bake.c_str());
     displayProgram=compileShaderProgram(vertex,display.c_str());
     if(!Linked(bakeProgram)||!Linked(displayProgram)){Release();return false;}
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(bakeProgram,name);};
+        bakeUniform={
+            .cameraKpc=loc("cameraKpc"), .marchSteps=loc("marchSteps"), .nebulaSteps=loc("nebulaSteps"),
+            .exteriorWeight=loc("exteriorWeight"), .hasIllustration=loc("hasIllustration"),
+            .galacticIllustration=loc("galacticIllustration"), .helixAxis=loc("helixAxis"),
+        };
+    }
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(displayProgram,name);};
+        displayUniform={
+            .inverseViewProjection=loc("inverseViewProjection"), .worldToGalactic=loc("worldToGalactic"),
+            .milkyWay=loc("milkyWay"), .previousMilkyWay=loc("previousMilkyWay"),
+            .cacheBlend=loc("cacheBlend"), .diffuseGain=loc("diffuseGain"),
+            .currentPreview=loc("currentPreview"), .previousPreview=loc("previousPreview"),
+            .cameraKpc=loc("cameraKpc"), .exteriorWeight=loc("exteriorWeight"),
+            .hasIllustration=loc("hasIllustration"), .galacticIllustration=loc("galacticIllustration"),
+        };
+    }
+    if(starProgram){
+        const auto loc=[starProgram](const char* name){return glGetUniformLocation(starProgram,name);};
+        dustUniform={
+            .galacticDustEnabled=loc("galacticDustEnabled"), .galacticDust=loc("galacticDust"),
+            .previousGalacticDust=loc("previousGalacticDust"), .worldToGalactic=loc("worldToGalactic"),
+            .galacticDustBlend=loc("galacticDustBlend"),
+        };
+    }
+    static_assert(std::extent_v<decltype(nebulaLocations)> ==
+        std::tuple_size_v<std::remove_cvref_t<decltype(CelestialPhenomena::Nebulae())>>);
+    for(size_t i=0;i<CelestialPhenomena::Nebulae().size();++i)
+        nebulaLocations[i]=glGetUniformLocation(bakeProgram,("nebula"+std::to_string(i)).c_str());
     std::filesystem::path artPath="assets/galactic/milky-way-nasa.jpg";
 #ifdef _WIN32
     wchar_t executable[32768];const auto length=GetModuleFileNameW(nullptr,executable,32768);
@@ -292,20 +323,20 @@ void MilkyWaySky::Bake(const glm::dvec3& camera,bool moving) const {
     glViewport(0,0,width,width/2);
     glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glUseProgram(bakeProgram);
     const auto local=glm::vec3(MilkyWayModel::ToModelKpc(camera));
-    glUniform3fv(glGetUniformLocation(bakeProgram,"cameraKpc"),1,glm::value_ptr(local));
-    glUniform1i(glGetUniformLocation(bakeProgram,"marchSteps"),moving?48:192);
-    glUniform1i(glGetUniformLocation(bakeProgram,"nebulaSteps"),moving?20:40);
-    glUniform1f(glGetUniformLocation(bakeProgram,"exteriorWeight"),illustration?static_cast<float>(MilkyWayModel::ExteriorWeight(glm::dvec3(local))):0.f);
-    glUniform1i(glGetUniformLocation(bakeProgram,"hasIllustration"),illustration?1:0);
+    glUniform3fv(bakeUniform.cameraKpc,1,glm::value_ptr(local));
+    glUniform1i(bakeUniform.marchSteps,moving?48:192);
+    glUniform1i(bakeUniform.nebulaSteps,moving?20:40);
+    glUniform1f(bakeUniform.exteriorWeight,illustration?static_cast<float>(MilkyWayModel::ExteriorWeight(glm::dvec3(local))):0.f);
+    glUniform1i(bakeUniform.hasIllustration,illustration?1:0);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,illustration);
-    glUniform1i(glGetUniformLocation(bakeProgram,"galacticIllustration"),0);
+    glUniform1i(bakeUniform.galacticIllustration,0);
     const auto frame=glm::transpose(MilkyWayModel::Orientation());
     const auto helixAxis=glm::vec3(glm::normalize(frame*CelestialPhenomena::Nebulae()[1].positionAu));
-    glUniform3fv(glGetUniformLocation(bakeProgram,"helixAxis"),1,glm::value_ptr(helixAxis));
+    glUniform3fv(bakeUniform.helixAxis,1,glm::value_ptr(helixAxis));
     for(size_t i=0;i<CelestialPhenomena::Nebulae().size();++i){
         const auto& nebula=CelestialPhenomena::Nebulae()[i];
         const auto origin=glm::vec3(frame*(camera-nebula.positionAu)/(nebula.radiusLy*Astronomy::auPerLightYear));
-        glUniform4f(glGetUniformLocation(bakeProgram,("nebula"+std::to_string(i)).c_str()),origin.x,origin.y,origin.z,1);
+        glUniform4f(nebulaLocations[i],origin.x,origin.y,origin.z,1);
     }
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
     glBindFramebuffer(GL_FRAMEBUFFER,target);glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
@@ -355,37 +386,37 @@ void MilkyWaySky::Render(const glm::mat4& vp,const glm::dvec3& camera,float diff
     glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);
     glUseProgram(displayProgram);const auto inverse=glm::inverse(vp);
     const auto orientation=glm::mat3(glm::transpose(MilkyWayModel::Orientation()));
-    glUniformMatrix4fv(glGetUniformLocation(displayProgram,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
-    glUniformMatrix3fv(glGetUniformLocation(displayProgram,"worldToGalactic"),1,GL_FALSE,glm::value_ptr(orientation));
+    glUniformMatrix4fv(displayUniform.inverseViewProjection,1,GL_FALSE,glm::value_ptr(inverse));
+    glUniformMatrix3fv(displayUniform.worldToGalactic,1,GL_FALSE,glm::value_ptr(orientation));
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);
-    glUniform1i(glGetUniformLocation(displayProgram,"milkyWay"),0);
+    glUniform1i(displayUniform.milkyWay,0);
     glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,blending?previousTexture:texture);
-    glUniform1i(glGetUniformLocation(displayProgram,"previousMilkyWay"),2);
+    glUniform1i(displayUniform.previousMilkyWay,2);
     lastDrawBlend=BlendFraction();
-    glUniform1f(glGetUniformLocation(displayProgram,"cacheBlend"),lastDrawBlend);
-    glUniform1f(glGetUniformLocation(displayProgram,"diffuseGain"),diffuseGain);
-    glUniform1i(glGetUniformLocation(displayProgram,"currentPreview"),bakedMoving);
-    glUniform1i(glGetUniformLocation(displayProgram,"previousPreview"),blending?previousMoving:bakedMoving);
+    glUniform1f(displayUniform.cacheBlend,lastDrawBlend);
+    glUniform1f(displayUniform.diffuseGain,diffuseGain);
+    glUniform1i(displayUniform.currentPreview,bakedMoving);
+    glUniform1i(displayUniform.previousPreview,blending?previousMoving:bakedMoving);
     const auto local=glm::vec3(MilkyWayModel::ToModelKpc(camera));
-    glUniform3fv(glGetUniformLocation(displayProgram,"cameraKpc"),1,glm::value_ptr(local));
-    glUniform1f(glGetUniformLocation(displayProgram,"exteriorWeight"),illustration?static_cast<float>(MilkyWayModel::ExteriorWeight(glm::dvec3(local))):0.f);
-    glUniform1i(glGetUniformLocation(displayProgram,"hasIllustration"),illustration?1:0);
+    glUniform3fv(displayUniform.cameraKpc,1,glm::value_ptr(local));
+    glUniform1f(displayUniform.exteriorWeight,illustration?static_cast<float>(MilkyWayModel::ExteriorWeight(glm::dvec3(local))):0.f);
+    glUniform1i(displayUniform.hasIllustration,illustration?1:0);
     glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,illustration);
-    glUniform1i(glGetUniformLocation(displayProgram,"galacticIllustration"),1);
+    glUniform1i(displayUniform.galacticIllustration,1);
     glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);glBindVertexArray(0);
     glBlendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);glDepthMask(depthMask);
     glActiveTexture(GL_TEXTURE0);
     if(!blend)glDisable(GL_BLEND);if(depth)glEnable(GL_DEPTH_TEST);
 }
-void MilkyWaySky::BindForegroundDust(unsigned starProgram,bool enabled) const {
+void MilkyWaySky::BindForegroundDust(bool enabled) const {
     const bool useDust=valid && enabled;
-    glUniform1i(glGetUniformLocation(starProgram,"galacticDustEnabled"),useDust);
-    glUniform1i(glGetUniformLocation(starProgram,"galacticDust"),4);
-    glUniform1i(glGetUniformLocation(starProgram,"previousGalacticDust"),5);
+    glUniform1i(dustUniform.galacticDustEnabled,useDust);
+    glUniform1i(dustUniform.galacticDust,4);
+    glUniform1i(dustUniform.previousGalacticDust,5);
     if(!useDust)return;
     const auto orientation=glm::mat3(glm::transpose(MilkyWayModel::Orientation()));
-    glUniformMatrix3fv(glGetUniformLocation(starProgram,"worldToGalactic"),1,GL_FALSE,glm::value_ptr(orientation));
-    glUniform1f(glGetUniformLocation(starProgram,"galacticDustBlend"),lastDrawBlend);
+    glUniformMatrix3fv(dustUniform.worldToGalactic,1,GL_FALSE,glm::value_ptr(orientation));
+    glUniform1f(dustUniform.galacticDustBlend,lastDrawBlend);
     glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,texture);
     glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,blending?previousTexture:texture);
     glActiveTexture(GL_TEXTURE0);

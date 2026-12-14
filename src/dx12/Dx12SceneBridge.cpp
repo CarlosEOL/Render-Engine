@@ -59,6 +59,9 @@ struct Texture {
   GLint minFilter = GL_LINEAR, magFilter = GL_LINEAR, wrapS = GL_REPEAT,
         wrapT = GL_REPEAT;
   std::vector<D3D12_RESOURCE_STATES> states;
+  // Mip prefix on every face already available to these shader stages.
+  UINT sampledLevels = 0;
+  D3D12_RESOURCE_STATES sampledState = D3D12_RESOURCE_STATE_COMMON;
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvs, dsvs;
 };
 struct Buffer {
@@ -103,6 +106,11 @@ struct ShaderStage {
   Com<ID3DBlob> code;
   std::vector<UniformMember> uniforms;
   UINT constants = 16;
+  // Upload addresses are immutable and reusable only on this recording.
+  UINT64 recordingId = 0;
+  D3D12_GPU_VIRTUAL_ADDRESS address = 0;
+  glm::vec2 jitter{0};
+  bool hasProjection = false;
 };
 struct SamplerBinding {
   GLint location;
@@ -110,8 +118,20 @@ struct SamplerBinding {
   D3D_SRV_DIMENSION dimension = D3D_SRV_DIMENSION_TEXTURE2D;
 };
 struct UniformValue {
-  std::array<unsigned char, 256> data{};
+  // Scalars, vectors and a single mat4 fit inline. Only arrays need an
+  // allocation, which is retained across draws and smaller updates.
+  std::array<unsigned char, 64> local{};
+  std::vector<unsigned char> array;
   UINT bytes = 0;
+  bool vertex = false, pixel = false;
+  const unsigned char *Data() const {
+    return bytes <= local.size() ? local.data() : array.data();
+  }
+  void Assign(const void *value, UINT count) {
+    if (count > local.size() && count > array.size()) array.resize(count);
+    bytes = count;
+    std::memcpy(count <= local.size() ? local.data() : array.data(), value, count);
+  }
 };
 struct RasterState {
   DXGI_FORMAT format;
@@ -183,6 +203,7 @@ struct TextureTable {
   std::array<TextureView, 8> views{};
   SamplerSet sampling{};
   D3D12_GPU_DESCRIPTOR_HANDLE resources{}, samplers{};
+  UINT64 recordingId = 0;
 };
 UINT Mips(UINT w, UINT h) {
   UINT count = 1;
@@ -301,6 +322,9 @@ Com<ID3DBlob> SceneShaderCompiler::Compile(const std::string &source, const char
   return code;
 }
 void Reflect(ShaderStage &stage, Program &program) {
+  stage.uniforms.clear();
+  stage.recordingId = 0;
+  stage.hasProjection = false;
   Com<ID3D11ShaderReflection> reflection;
   Check(D3DReflect(stage.code->GetBufferPointer(), stage.code->GetBufferSize(),
                    IID_PPV_ARGS(&reflection)),
@@ -322,7 +346,12 @@ void Reflect(ShaderStage &stage, Program &program) {
       const auto projection = name == "inverseViewProjection" ? Projection::Inverse
           : name == "viewProjection" || name == "vp" || name == "projection"
               ? Projection::Forward : Projection::None;
-      stage.uniforms.push_back({program.UniformLocation(name), v.StartOffset, v.Size, type.Rows,
+      const auto location = program.UniformLocation(name);
+      auto &value = program.values[location];
+      if (&stage == &program.vs) value.vertex = true;
+      else value.pixel = true;
+      stage.hasProjection |= projection != Projection::None;
+      stage.uniforms.push_back({location, v.StartOffset, v.Size, type.Rows,
                                 type.Columns, type.Elements, type.Class, projection});
     }
   }
@@ -391,6 +420,21 @@ public:
   SceneShaderCompiler compiler;
   HWND window = nullptr;
   bool recording = false, vsync = true;
+  UINT64 recordingId = 0;
+  bool sceneBindings = false;
+  bool defaultExtentChecked = false;
+  // Valid between consecutive scene draws on one command list. Blits,
+  // ray tracing and reconstruction can install their own root and heaps.
+  struct DrawBindings {
+    ID3D12PipelineState *pipeline = nullptr;
+    std::array<GLint,4> viewport{};
+    D3D12_RECT clip{};
+    D3D_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    std::array<D3D12_VERTEX_BUFFER_VIEW,VertexArray::slotCount> vertices{};
+    D3D12_INDEX_BUFFER_VIEW indices{};
+    D3D12_GPU_VIRTUAL_ADDRESS constants[2]{};
+    UINT64 tables[4]{};
+  } bound;
   GLuint nextId = 1, boundBuffer = 0, boundVao = 0, boundFbo = 0,
          boundRenderbuffer = 0, boundProgram = 0;
   UINT activeUnit = 0, rtvCursor = 0, dsvCursor = 0, srvCursor = 0,
@@ -410,6 +454,8 @@ public:
   std::unordered_map<GLuint, Framebuffer> framebuffers;
   std::unordered_map<GLuint, Shader> shaders;
   std::unordered_map<GLuint, Program> programs;
+  // References into an unordered_map survive rehash. Invalidate on erase.
+  Program *activeProgram = nullptr;
   std::array<TextureUnit, 32> units;
   Texture defaultColor, defaultDepth;
   Dlss dlss;
@@ -441,7 +487,9 @@ public:
   UploadAllocation spill{};
   UINT64 spillRequests = 0, spillPages = 0;
   std::map<SamplerSet, D3D12_GPU_DESCRIPTOR_HANDLE> samplerTables;
-  std::array<TextureTable, 2> lastTables{};
+  // Keep tables for alternating materials as well as consecutive draws.
+  // The same immutable descriptors can serve either shader stage.
+  std::array<TextureTable,64> textureTables{};
   UINT64 reusedTables = 0, createdTables = 0;
   UINT rtvStride = 0, dsvStride = 0, srvStride = 0, samplerStride = 0;
   ~SceneBridge() {
@@ -467,6 +515,10 @@ public:
   void Initialize(HWND hwnd);
   void Begin();
   void Flush();
+  void Finish() {
+    if (recording) Flush();
+    else gpu.WaitIdle();
+  }
   void Present();
   glm::uvec2 PrepareReconstruction(unsigned w, unsigned h, bool unchanged);
   bool ResolveReconstruction(unsigned color, unsigned depth, unsigned destination, float dt);
@@ -505,6 +557,28 @@ public:
     texture.rtvs.clear();
     texture.dsvs.clear();
   }
+  void RetireTexture(Texture &texture) {
+    // The resource and all of its descriptors stay valid until the fence
+    // for this command list passes, even when its application ID is gone.
+    const auto frame = gpu.frameIndex;
+    retired[frame].push_back(std::move(texture.resource));
+    retiredRtvs[frame].insert(retiredRtvs[frame].end(), texture.rtvs.begin(), texture.rtvs.end());
+    retiredDsvs[frame].insert(retiredDsvs[frame].end(), texture.dsvs.begin(), texture.dsvs.end());
+  }
+  void DeleteImages(std::unordered_map<GLuint, Texture> &images, GLsizei n, const GLuint *ids) {
+    bool waited = false;
+    for (GLsizei i = 0; i < n; ++i) {
+      auto found = images.find(ids[i]);
+      if (found == images.end()) continue;
+      if (recording) RetireTexture(found->second);
+      else {
+        if (!waited) gpu.WaitIdle();
+        waited = true;
+        RecycleViews(found->second);
+      }
+      images.erase(found);
+    }
+  }
   D3D12_CPU_DESCRIPTOR_HANDLE SrvCpu(UINT i) {
     auto h = srvs->GetCPUDescriptorHandleForHeapStart();
     h.ptr += static_cast<SIZE_T>(i) * srvStride;
@@ -539,6 +613,7 @@ public:
   Attachment Target() {
     return boundFbo ? framebuffers[boundFbo].color : Attachment{};
   }
+  void CheckDefaultExtent();
   void BindTargets(bool waterNormals);
   void BufferData(GLenum target, GLsizeiptr size, const void *data);
   void DeleteBuffers(GLsizei n, const GLuint *ids);
@@ -555,9 +630,9 @@ public:
   bool StartRays(const RayView& view);
   bool FinishRays(unsigned environment);
   int RayStreamSemantic(Program& program,RaySpace space,bool liquid=false);
-  D3D12_GPU_VIRTUAL_ADDRESS Constants(const ShaderStage &stage,
+  D3D12_GPU_VIRTUAL_ADDRESS Constants(ShaderStage &stage,
                                       const Program &program);
-  D3D12_GPU_DESCRIPTOR_HANDLE BindTextures(const Program &program, bool vertex=false);
+  void BindTextures(const Program &program, bool vertex=false);
   ID3D12PipelineState* Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state);
   std::vector<unsigned char> Read(Texture &texture, UINT level, UINT layer,
                                   UINT &pitch);
@@ -677,8 +752,10 @@ void SceneBridge::Begin() {
     Allocate(defaultDepth, w, h, DXGI_FORMAT_R32_TYPELESS, true);
   }
   gpu.Begin();
-  // SRVs and retired resources are valid only for this command list.
-  lastTables = {};
+  ++recordingId;
+  sceneBindings = false;
+  defaultExtentChecked = false;
+  // Tables from previous recordings are rejected by their recording ID.
   spill = {};
   retired[gpu.frameIndex].clear();
   freeRtvs.insert(freeRtvs.end(), retiredRtvs[gpu.frameIndex].begin(),
@@ -742,11 +819,7 @@ void SceneBridge::Allocate(Texture &t, UINT w, UINT h, DXGI_FORMAT f,
                            bool depth, UINT layers, bool unordered) {
   if (t.resource) {
     if (recording) {
-      retired[gpu.frameIndex].push_back(t.resource);
-      retiredRtvs[gpu.frameIndex].insert(retiredRtvs[gpu.frameIndex].end(),
-                                         t.rtvs.begin(), t.rtvs.end());
-      retiredDsvs[gpu.frameIndex].insert(retiredDsvs[gpu.frameIndex].end(),
-                                         t.dsvs.begin(), t.dsvs.end());
+      RetireTexture(t);
     } else {
       gpu.WaitIdle();
       RecycleViews(t);
@@ -759,6 +832,7 @@ void SceneBridge::Allocate(Texture &t, UINT w, UINT h, DXGI_FORMAT f,
   t.layers = layers;
   t.levels = depth ? 1 : Mips(t.width, t.height);
   t.mips = false;
+  t.sampledLevels = 0;
   D3D12_RESOURCE_DESC d{};
   d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
   d.Width = t.width;
@@ -815,22 +889,27 @@ void SceneBridge::State(Texture &t, D3D12_RESOURCE_STATES next, UINT level,
   const UINT sub = level + layer * t.levels;
   if (t.states[sub] == next)
     return;
+  t.sampledLevels = std::min(t.sampledLevels,level);
   D3D12_RESOURCE_BARRIER barrier{};
   barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
   barrier.Transition = {t.resource.Get(), sub, t.states[sub], next};
   gpu.commands->ResourceBarrier(1, &barrier);
   t.states[sub] = next;
 }
-void SceneBridge::BindTargets(bool waterNormals) {
-  if (!boundFbo) {
-    RECT size{};
-    GetClientRect(window, &size);
-    if (static_cast<UINT>(size.right) != gpu.width ||
-        static_cast<UINT>(size.bottom) != gpu.height) {
-      Flush();
-      Begin();
-    }
+void SceneBridge::CheckDefaultExtent() {
+  // Native menus can resize the client after uploads begin. Check at the
+  // first screen draw or viewport change, not once per mesh in that pass.
+  RECT size{};
+  if (GetClientRect(window, &size) &&
+      (static_cast<UINT>(std::max<LONG>(1, size.right)) != gpu.width ||
+       static_cast<UINT>(std::max<LONG>(1, size.bottom)) != gpu.height)) {
+    Flush();
+    Begin();
   }
+  defaultExtentChecked = true;
+}
+void SceneBridge::BindTargets(bool waterNormals) {
+  if (!boundFbo && !defaultExtentChecked) CheckDefaultExtent();
   auto &color = Color();
   const auto target = Target();
   State(color, D3D12_RESOURCE_STATE_RENDER_TARGET, target.level, target.layer);
@@ -934,21 +1013,34 @@ void SceneBridge::TexImage(GLenum target, GLint level, GLint internal,
   const UINT sourceComponent = type == GL_FLOAT ? 4 : 1;
   const UINT sourcePitch =
       (w * channels * sourceComponent + unpack - 1) / unpack * unpack;
-  for (int y = 0; y < h; ++y)
+  // Matching formats need no component conversion. In particular, every
+  // 960-wide TV frame is already aligned to the D3D12 row pitch.
+  const bool direct = (format == GL_RGBA &&
+                       ((native == DXGI_FORMAT_R8G8B8A8_UNORM && type == GL_UNSIGNED_BYTE) ||
+                        (native == DXGI_FORMAT_R32G32B32A32_FLOAT && type == GL_FLOAT))) ||
+                      (depth && format == GL_DEPTH_COMPONENT && type == GL_FLOAT);
+  const size_t rowBytes = static_cast<size_t>(w) * channels * sourceComponent;
+  if (direct && sourcePitch == rowBytes && layout.Footprint.RowPitch == rowBytes) {
+    std::memcpy(uploadMemory.first, data, rowBytes * h);
+  } else for (int y = 0; y < h; ++y) {
+    const auto *srcRow = static_cast<const unsigned char *>(data) +
+                         static_cast<size_t>(y) * sourcePitch;
+    auto *dstRow = uploadMemory.first +
+                   static_cast<size_t>(y) * layout.Footprint.RowPitch;
+    if (direct) {
+      std::memcpy(dstRow, srcRow, rowBytes);
+      continue;
+    }
     for (int x = 0; x < w; ++x) {
       float values[4] = {0, 0, 0, 1};
       for (UINT c = 0; c < channels; ++c) {
-        const auto *p = static_cast<const unsigned char *>(data) +
-                        static_cast<size_t>(y) * sourcePitch +
-                        (x * channels + c) * sourceComponent;
+        const auto *p = srcRow + (x * channels + c) * sourceComponent;
         if (type == GL_FLOAT)
           std::memcpy(&values[c], p, 4);
         else
           values[c] = *p / 255.f;
       }
-      auto *destination = uploadMemory.first +
-                          static_cast<size_t>(y) * layout.Footprint.RowPitch +
-                          x * PixelBytes(native);
+      auto *destination = dstRow + x * PixelBytes(native);
       if (native == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         for (UINT c = 0; c < 4; ++c) {
           const auto value = Half(values[c]);
@@ -963,6 +1055,7 @@ void SceneBridge::TexImage(GLenum target, GLint level, GLint internal,
           destination[c] = static_cast<unsigned char>(
               std::clamp(values[c], 0.f, 1.f) * 255 + .5f);
     }
+  }
   State(texture, D3D12_RESOURCE_STATE_COPY_DEST, level, layer);
   D3D12_TEXTURE_COPY_LOCATION source{};
   source.pResource = uploadMemory.resource;
@@ -1008,16 +1101,8 @@ void SceneBridge::CopyTexture(GLenum target, GLint level, GLint dx, GLint dy,
         destinationLayer);
 }
 void SceneBridge::Clear(GLbitfield bits) {
-  // Native menus/panels can change the client extent after state uploads
-  // have started. Retire those uploads before resizing the first scene frame.
-  if (!boundFbo && recording) {
-    RECT size{};
-    GetClientRect(window, &size);
-    if (static_cast<UINT>(size.right) != gpu.width ||
-        static_cast<UINT>(size.bottom) != gpu.height)
-      Flush();
-  }
-  Begin();
+  if (!boundFbo && recording) CheckDefaultExtent();
+  else Begin();
   auto &color = Color();
   const auto target = Target();
   const auto rtv = color.rtvs[target.level + target.layer * color.levels];
@@ -1162,33 +1247,41 @@ void SceneBridge::Link(Program &program) {
   }
 }
 void SceneBridge::SetUniform(GLint location, const void *value, UINT bytes) {
-  if (location < 0)
+  if (!activeProgram || static_cast<size_t>(location) >= activeProgram->values.size())
     return;
-  auto &program = programs[boundProgram];
-  if (static_cast<size_t>(location) >= program.values.size())
+  if (!bytes) return;
+  if (!value || bytes > D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16u) {
+    error = GL_INVALID_VALUE;
     return;
-  auto &uniform = program.values[location];
-  uniform.bytes = std::min<UINT>(bytes, static_cast<UINT>(uniform.data.size()));
-  std::memcpy(uniform.data.data(), value, uniform.bytes);
+  }
+  auto &uniform = activeProgram->values[location];
+  if (uniform.bytes == bytes && !std::memcmp(uniform.Data(), value, bytes)) return;
+  uniform.Assign(value,bytes);
+  if (uniform.vertex) activeProgram->vs.recordingId = 0;
+  if (uniform.pixel) activeProgram->ps.recordingId = 0;
 }
-D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(const ShaderStage &stage,
+D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(ShaderStage &stage,
                                                  const Program &program) {
-  auto memory = Upload((stage.constants + 255) & ~255u);
-  std::memset(memory.first, 0, (stage.constants + 255) & ~255u);
   GLint guideOverlay = 0;
-  if (dlssFrame && program.guideOverlay >= 0) {
+  if (stage.hasProjection && dlssFrame && program.guideOverlay >= 0) {
     const auto &guide = program.values[program.guideOverlay];
     if (guide.bytes >= sizeof(guideOverlay))
-      std::memcpy(&guideOverlay, guide.data.data(), sizeof(guideOverlay));
+      std::memcpy(&guideOverlay, guide.Data(), sizeof(guideOverlay));
   }
-  const bool jitterProjection = dlssFrame && !guideOverlay &&
+  const bool jitterProjection = stage.hasProjection && dlssFrame && !guideOverlay &&
       viewport[2] == static_cast<GLint>(dlss.InputSize().x) &&
       viewport[3] == static_cast<GLint>(dlss.InputSize().y) && Color().layers == 1;
+  const glm::vec2 shift = jitterProjection
+      ? glm::vec2(-2 * dlssJitter.x / dlss.InputSize().x, 2 * dlssJitter.y / dlss.InputSize().y)
+      : glm::vec2(0);
+  if (stage.recordingId == recordingId && stage.jitter == shift) return stage.address;
+  auto memory = Upload((stage.constants + 255) & ~255u);
+  std::memset(memory.first, 0, stage.constants);
   for (const auto &variable : stage.uniforms) {
     const auto &value = program.values[variable.location];
     if (!value.bytes)
       continue;
-    const auto *data = value.data.data();
+    const auto *data = value.Data();
     glm::mat4 matrix;
     // Jitter the actual projection/ray inverse, never the finished image. GL
     // images use bottom-up Y; NGX receives top-down pixel jitter below.
@@ -1196,8 +1289,8 @@ D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(const ShaderStage &stage,
         value.bytes == sizeof(matrix)) {
       glm::mat4 jitter(1);
       std::memcpy(&matrix, data, sizeof(matrix));
-      jitter[3][0] = -2 * dlssJitter.x / dlss.InputSize().x;
-      jitter[3][1] = 2 * dlssJitter.y / dlss.InputSize().y;
+      jitter[3][0] = shift.x;
+      jitter[3][1] = shift.y;
       matrix = variable.projection == UniformMember::Projection::Inverse
                    ? matrix * glm::inverse(jitter) : jitter * matrix;
       data = reinterpret_cast<const unsigned char *>(&matrix);
@@ -1216,15 +1309,26 @@ D3D12_GPU_VIRTUAL_ADDRESS SceneBridge::Constants(const ShaderStage &stage,
             std::memcpy(memory.first + variable.offset + destination,
                         data + source, 4);
         }
+    } else if (variable.elements && variable.columns > 0 && variable.columns < 4) {
+      // Packed GL vec3 arrays (orbit parent origins) have a 12-byte stride.
+      // Each HLSL constant-buffer array element starts a fresh 16-byte row.
+      const UINT stride = variable.columns * sizeof(float);
+      const UINT count = std::min(variable.elements,value.bytes / stride);
+      for (UINT i = 0; i < count && i * 16 + stride <= variable.bytes; ++i)
+        std::memcpy(memory.first + variable.offset + i * 16, data + i * stride, stride);
     } else
       std::memcpy(memory.first + variable.offset, data,
                   std::min(variable.bytes, value.bytes));
   }
-  return memory.second;
+  stage.recordingId = recordingId;
+  stage.address = memory.second;
+  stage.jitter = shift;
+  return stage.address;
 }
 
-D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bool vertex) {
+void SceneBridge::BindTextures(const Program &program, bool vertex) {
   TextureTable current;
+  UINT key = 0;
   const auto state = vertex ? (D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
                             : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -1235,11 +1339,13 @@ D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bo
     int unit = 0;
     const auto &value = program.values[binding.location];
     if (value.bytes >= sizeof(unit))
-      std::memcpy(&unit, value.data.data(), sizeof(unit));
-    const auto &bound = units[std::clamp(unit, 0, 31)];
+      std::memcpy(&unit, value.Data(), sizeof(unit));
+    const auto &textureUnit = units[std::clamp(unit, 0, 31)];
     auto &view = current.views[slot];
     view.cube = binding.dimension == D3D_SRV_DIMENSION_TEXTURECUBE;
-    auto found = textures.find(view.cube ? bound.cube : bound.image);
+    const auto image = view.cube ? textureUnit.cube : textureUnit.image;
+    key = (key ^ image) * 2654435761u;
+    auto found = textures.find(image);
     if (found == textures.end() || !found->second.resource)
       continue;
     auto &texture = found->second;
@@ -1248,9 +1354,13 @@ D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bo
     view.levels = texture.mips ? texture.levels : 1;
     // The image may have become a render target since the last bind. Resource
     // transitions are required even if the immutable descriptors can be reused.
-    for (UINT layer = 0; layer < texture.layers; ++layer)
-      for (UINT level = 0; level < view.levels; ++level)
-        State(texture, state, level, layer);
+    if (texture.sampledLevels < view.levels || (texture.sampledState & state) != state) {
+      for (UINT layer = 0; layer < texture.layers; ++layer)
+        for (UINT level = 0; level < view.levels; ++level)
+          State(texture, state, level, layer);
+      texture.sampledState = state;
+      texture.sampledLevels = view.levels;
+    }
     auto &sampler = current.sampling[slot];
     sampler.point = texture.minFilter == GL_NEAREST && texture.magFilter == GL_NEAREST;
     sampler.repeatU = texture.wrapS == GL_REPEAT;
@@ -1261,12 +1371,21 @@ D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bo
       sampler.maxLod = view.levels - 1;
   }
 
-  auto &last = lastTables[vertex ? 1 : 0];
-  const UINT samplerRoot = vertex ? 6 : 4;
-  if (last.resources.ptr && last.views == current.views && last.sampling == current.sampling) {
+  // Names select a bucket only. Validate all views and sampler states so
+  // a collision, resized target or recycled name can only cause a miss.
+  auto &cached = textureTables[key >> 26];
+  const auto bind=[&](UINT index,D3D12_GPU_DESCRIPTOR_HANDLE handle){
+    if(bound.tables[index]==handle.ptr)return;
+    gpu.commands->SetGraphicsRootDescriptorTable(3+index,handle);
+    bound.tables[index]=handle.ptr;
+  };
+  const UINT first = vertex ? 2 : 0;
+  if (cached.recordingId == recordingId && cached.views == current.views &&
+      cached.sampling == current.sampling) {
     ++reusedTables;
-    gpu.commands->SetGraphicsRootDescriptorTable(samplerRoot, last.samplers);
-    return last.resources;
+    bind(first,cached.resources);
+    bind(first+1,cached.samplers);
+    return;
   }
   ++createdTables;
   constexpr UINT count = static_cast<UINT>(std::tuple_size_v<SamplerSet>);
@@ -1309,9 +1428,10 @@ D3D12_GPU_DESCRIPTOR_HANDLE SceneBridge::BindTextures(const Program &program, bo
     table = samplerTables.emplace(current.sampling, handle).first;
   }
   current.samplers = table->second;
-  last = current;
-  gpu.commands->SetGraphicsRootDescriptorTable(samplerRoot, current.samplers);
-  return current.resources;
+  current.recordingId = recordingId;
+  cached = current;
+  bind(first,current.resources);
+  bind(first+1,current.samplers);
 }
 namespace {
 D3D12_BLEND Blend(GLenum value) {
@@ -1430,7 +1550,9 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   if (count <= 0 || instances <= 0)
     return;
   Begin();
-  auto &program = programs[boundProgram];
+  if (!activeProgram)
+    throw std::runtime_error("Drawing without a scene shader");
+  auto &program = *activeProgram;
   if (!program.linked)
     throw std::runtime_error("Drawing an unlinked scene shader: " +
                              program.log);
@@ -1451,13 +1573,22 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
                             program.writesWaterNormal && Color().layers == 1 && Target().level == 0;
   if(rayOnly)gpu.commands->OMSetRenderTargets(0,nullptr,FALSE,nullptr);
   else BindTargets(waterNormals);
-  ID3D12DescriptorHeap *heaps[] = {srvs.Get(), samplers.Get()};
-  gpu.commands->SetDescriptorHeaps(2, heaps);
-  gpu.commands->SetGraphicsRootSignature(root.Get());
-  gpu.commands->SetGraphicsRootConstantBufferView(
-      0, Constants(program.vs, program));
-  gpu.commands->SetGraphicsRootConstantBufferView(
-      1, Constants(program.ps, program));
+  if (!sceneBindings) {
+    ID3D12DescriptorHeap *heaps[] = {srvs.Get(), samplers.Get()};
+    gpu.commands->SetDescriptorHeaps(2, heaps);
+    gpu.commands->SetGraphicsRootSignature(root.Get());
+    bound = {};
+    sceneBindings = true;
+  }
+  const auto bindConstants=[&](UINT slot, ShaderStage& stage){
+    const auto address=Constants(stage,program);
+    if(bound.constants[slot]!=address){
+      gpu.commands->SetGraphicsRootConstantBufferView(slot,address);
+      bound.constants[slot]=address;
+    }
+  };
+  bindConstants(0,program.vs);
+  bindConstants(1,program.ps);
   if (mode == GL_POINTS && program.gs) {
     auto point = Upload(256);
     const float pointValues[] = {static_cast<float>(viewport[2]),
@@ -1465,19 +1596,22 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
     std::memcpy(point.first, pointValues, sizeof(pointValues));
     gpu.commands->SetGraphicsRootConstantBufferView(2, point.second);
   }
-  if(!program.samplers.empty())
-    gpu.commands->SetGraphicsRootDescriptorTable(3, BindTextures(program));
-  if(!program.vertexSamplers.empty())
-    gpu.commands->SetGraphicsRootDescriptorTable(5, BindTextures(program,true));
-  gpu.commands->SetPipelineState(Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,
+  if(!program.samplers.empty())BindTextures(program);
+  if(!program.vertexSamplers.empty())BindTextures(program,true);
+  auto *pipeline=Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,
       {Color().format,Depth()!=nullptr,depthTest,depthMask,blend,cull,polygon,depthFunction,
-       sourceRgb,destRgb,sourceAlpha,destAlpha}));
-  const D3D12_VIEWPORT vp{static_cast<float>(viewport[0]),
-                          static_cast<float>(viewport[1]),
-                          static_cast<float>(viewport[2]),
-                          static_cast<float>(viewport[3]),
-                          0,
-                          1};
+       sourceRgb,destRgb,sourceAlpha,destAlpha});
+  const bool firstDraw=!bound.pipeline;
+  if(pipeline!=bound.pipeline){
+    gpu.commands->SetPipelineState(pipeline);
+    bound.pipeline=pipeline;
+  }
+  if(firstDraw || viewport!=bound.viewport){
+    const D3D12_VIEWPORT vp{static_cast<float>(viewport[0]),static_cast<float>(viewport[1]),
+                            static_cast<float>(viewport[2]),static_cast<float>(viewport[3]),0,1};
+    gpu.commands->RSSetViewports(1, &vp);
+    bound.viewport=viewport;
+  }
   D3D12_RECT rect{viewport[0], viewport[1], viewport[0] + viewport[2],
                   viewport[1] + viewport[3]};
   if (scissorTest) {
@@ -1486,14 +1620,18 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
     rect.right = std::min<LONG>(rect.right, scissor[0] + scissor[2]);
     rect.bottom = std::min<LONG>(rect.bottom, scissor[1] + scissor[3]);
   }
-  gpu.commands->RSSetViewports(1, &vp);
-  gpu.commands->RSSetScissorRects(1, &rect);
+  if(firstDraw || rect.left!=bound.clip.left || rect.right!=bound.clip.right ||
+     rect.top!=bound.clip.top || rect.bottom!=bound.clip.bottom){
+    gpu.commands->RSSetScissorRects(1, &rect);
+    bound.clip=rect;
+  }
   auto &vao = arrays[boundVao];
   for (const auto &input : program.inputs) {
     const auto &attribute = vao.attributes[input.InputSlot];
     D3D12_VERTEX_BUFFER_VIEW view{};
-    if (attribute.enabled && buffers[attribute.buffer].resource) {
-      const auto &buffer = buffers[attribute.buffer];
+    auto found=attribute.enabled?buffers.find(attribute.buffer):buffers.end();
+    if (found!=buffers.end() && found->second.resource) {
+      const auto &buffer = found->second;
       view.BufferLocation = buffer.resource->GetGPUVirtualAddress();
       view.SizeInBytes = buffer.bytes;
       view.StrideInBytes =
@@ -1503,7 +1641,12 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
       view.SizeInBytes = 16;
       view.StrideInBytes = 0;
     }
-    gpu.commands->IASetVertexBuffers(input.InputSlot, 1, &view);
+    auto &stored=bound.vertices[input.InputSlot];
+    if(stored.BufferLocation!=view.BufferLocation || stored.SizeInBytes!=view.SizeInBytes ||
+       stored.StrideInBytes!=view.StrideInBytes){
+      gpu.commands->IASetVertexBuffers(input.InputSlot,1,&view);
+      stored=view;
+    }
   }
   const auto topology = mode == GL_POINTS  ? D3D_PRIMITIVE_TOPOLOGY_POINTLIST
                         : mode == GL_LINES ? D3D_PRIMITIVE_TOPOLOGY_LINELIST
@@ -1512,7 +1655,10 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
                         : mode == GL_TRIANGLE_STRIP
                             ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
                             : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-  gpu.commands->IASetPrimitiveTopology(topology);
+  if(topology!=bound.topology){
+    gpu.commands->IASetPrimitiveTopology(topology);
+    bound.topology=topology;
+  }
   if(streamSemantic>=0)gpu.commands->SOSetTargets(0,1,&stream);
   if(indexed){
     const auto &indices=buffers.at(vao.elements);
@@ -1520,7 +1666,10 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
       throw std::runtime_error("Invalid indexed scene draw");
     const D3D12_INDEX_BUFFER_VIEW view{
         indices.resource->GetGPUVirtualAddress(),indices.bytes,DXGI_FORMAT_R32_UINT};
-    gpu.commands->IASetIndexBuffer(&view);
+    if(bound.indices.BufferLocation!=view.BufferLocation || bound.indices.SizeInBytes!=view.SizeInBytes){
+      gpu.commands->IASetIndexBuffer(&view);
+      bound.indices=view;
+    }
     gpu.commands->DrawIndexedInstanced(count,instances,first,0,0);
   }else gpu.commands->DrawInstanced(count,instances,first,0);
   for(const auto& range:remainingPoints)
@@ -1609,6 +1758,7 @@ bool SceneBridge::FinishRays(unsigned environment) {
   }
   if (rayNormalsReady)State(rayNormals, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
   const glm::uvec4 region(viewport[0], viewport[1], viewport[2], viewport[3]);
+  sceneBindings = false;
   const bool traced = rays.Resolve([&](UINT64 bytes) {
     const auto memory = Upload(bytes);
     return SurfaceRayTracing::Upload{memory.first, memory.resource, memory.offset, memory.second};
@@ -1711,6 +1861,7 @@ float4 main(Pixel p):SV_Target{float2 uv=float2(p.uv.x,flip>0?1-p.uv.y:p.uv.y);f
   view.Texture2D.MostDetailedMip=0;view.Texture2D.MipLevels=1;
   gpu.device->CreateShaderResourceView(alpha?alpha->resource.Get():nullptr,&view,SrvCpu(descriptor+1));
   ID3D12DescriptorHeap *heaps[] = {srvs.Get()};
+  sceneBindings = false;
   gpu.commands->SetDescriptorHeaps(1, heaps);
   gpu.commands->SetGraphicsRootSignature(utilityRoot.Get());
   const float values[] = {flip ? 1.f : 0.f,alpha ? 1.f : 0.f};
@@ -1740,14 +1891,14 @@ glm::uvec2 SceneBridge::PrepareReconstruction(unsigned w, unsigned h, bool uncha
   dlssFrame=false;
   if (dlssMode == DlssMode::Off || !dlss.Available()) {
     if(preparedMode != DlssMode::Off) {
-      Flush(); gpu.WaitIdle(); dlss.ReleaseFeature(); preparedMode=DlssMode::Off;
+      Finish(); dlss.ReleaseFeature(); preparedMode=DlssMode::Off;
       RecycleViews(dlssOutput); RecycleViews(dlssMotion);
       dlssOutput={}; dlssMotion={};
     }
     return {w,h};
   }
   if(preparedMode!=dlssMode || dlssExtent!=glm::uvec2(w,h)) {
-    Flush(); gpu.WaitIdle(); Begin();
+    Finish(); Begin();
     if(!dlss.Prepare(gpu.commands.Get(),dlssMode,w,h)) return {w,h};
     dlssExtent={w,h}; preparedMode=dlssMode; stableFrames=0;
     const auto input=dlss.InputSize();
@@ -1783,6 +1934,7 @@ bool SceneBridge::ResolveReconstruction(unsigned color, unsigned depth, unsigned
   // Zero non-jittered motion is exact for an unchanged scene. Changed scenes
   // reset history until all moving emitters, terrain and Kerr paths have
   // matching velocities; never silently supply fictitious zero velocities.
+  sceneBindings = false;
   const bool evaluated=dlss.Evaluate(gpu.commands.Get(),input.resource.Get(),guide.resource.Get(),
       dlssMotion.resource.Get(),dlssOutput.resource.Get(),dlssJitter,dlssReset,dt);
   D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -2035,11 +2187,21 @@ void APIENTRY dglGetProgramInfoLog(GLuint id, GLsizei size, GLsizei *length,
   Log(C().programs[id].log, size, length, output);
 }
 void APIENTRY dglDeleteProgram(GLuint id) {
-  C().Flush();
-  C().gpu.WaitIdle();
-  C().programs.erase(id);
+  auto &scene = C();
+  if (!id) return;
+  scene.Finish();
+  if (scene.boundProgram == id) {
+    scene.boundProgram = 0;
+    scene.activeProgram = nullptr;
+  }
+  scene.programs.erase(id);
 }
-void APIENTRY dglUseProgram(GLuint id) { C().boundProgram = id; }
+void APIENTRY dglUseProgram(GLuint id) {
+  auto &scene = C();
+  if (scene.boundProgram == id) return;
+  scene.activeProgram = id ? &scene.programs.at(id) : nullptr;
+  scene.boundProgram = id;
+}
 GLint APIENTRY dglGetUniformLocation(GLuint id, const GLchar *name) {
   return C().programs[id].UniformLocation(name);
 }
@@ -2135,15 +2297,7 @@ void APIENTRY dglGetTexLevelParameteriv(GLenum target, GLint level,
                                         : 0;
 }
 void APIENTRY dglDeleteTextures(GLsizei n, const GLuint *ids) {
-  C().Flush();
-  C().gpu.WaitIdle();
-  for (int i = 0; i < n; ++i) {
-    auto found = C().textures.find(ids[i]);
-    if (found != C().textures.end()) {
-      C().RecycleViews(found->second);
-      C().textures.erase(found);
-    }
-  }
+  C().DeleteImages(C().textures,n,ids);
 }
 void APIENTRY dglGenFramebuffers(GLsizei n, GLuint *ids) {
   for (int i = 0; i < n; ++i) {
@@ -2207,18 +2361,12 @@ void APIENTRY dglGetFramebufferAttachmentParameteriv(GLenum, GLenum attachment,
     throw std::runtime_error("Unsupported framebuffer attachment parameter");
 }
 void APIENTRY dglDeleteRenderbuffers(GLsizei n, const GLuint *ids) {
-  C().Flush();
-  C().gpu.WaitIdle();
-  for (int i = 0; i < n; ++i) {
-    auto found = C().renderbuffers.find(ids[i]);
-    if (found != C().renderbuffers.end()) {
-      C().RecycleViews(found->second);
-      C().renderbuffers.erase(found);
-    }
-  }
+  C().DeleteImages(C().renderbuffers,n,ids);
 }
 void APIENTRY dglViewport(GLint x, GLint y, GLsizei w, GLsizei h) {
-  C().viewport = {x, y, w, h};
+  auto &scene = C();
+  if (scene.viewport[2] != w || scene.viewport[3] != h) scene.defaultExtentChecked = false;
+  scene.viewport = {x, y, w, h};
 }
 void APIENTRY dglScissor(GLint x, GLint y, GLsizei w, GLsizei h) {
   C().scissor = {x, y, w, h};
@@ -2292,8 +2440,7 @@ void APIENTRY dglReadPixels(GLint x, GLint y, GLsizei w, GLsizei h,
   C().ReadPixels(x, y, w, h, format, type, output);
 }
 void APIENTRY dglFinish() {
-  C().Flush();
-  C().gpu.WaitIdle();
+  C().Finish();
 }
 void APIENTRY dglGetIntegerv(GLenum query, GLint *value) {
   auto &c = C();
@@ -2485,8 +2632,7 @@ void DrawPointRanges(std::span<const VertexRange> ranges,int instances) {
 }
 void SetSceneSwapInterval(int interval) { C().vsync = interval != 0; }
 unsigned SceneValidationErrors() {
-  C().Flush();
-  C().gpu.WaitIdle();
+  C().Finish();
   return C().gpu.ErrorCount();
 }
 bool HardwareRaysAvailable() { return bridge && C().rays.Available(); }

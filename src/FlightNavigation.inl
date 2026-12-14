@@ -17,41 +17,36 @@ glm::vec2 WindowManager::FlightNavigation::Center(int control)const{
 
 bool WindowManager::CanUseFlightNav()const{
     return shipFocus && pilot.Active() && !cabin.walking && !replica && !pilotPending &&
-        riding==Multiplayer::MaxShips && !flight.active && ShipSnapshot().HasFtl();
+        riding==Multiplayer::MaxShips && !flight.active && Multiplayer::FtlEquipped(shipVariant,fighterHull);
 }
 
 void WindowManager::PrepareFlightNav(){
     auto& nav=flightNav;
     nav={};
-    if(!CanUseFlightNav())return;
     shipPrompts.back().label.clear();
     const int here=inStarSystem?activeSystemTarget:0;
-    const auto addSystem=[&](int id,const StarSystem& model){
-        if(model.IsCore())return;
-        const auto& planets=model.Planets();
+    const auto addSystem=[&](int id,const auto& planets,const std::string& host){
+        nav.targets.reserve(nav.targets.size()+planets.size()+3);
         for(int i=0;i<int(planets.size());++i){
             const auto& p=planets[i];
             const bool mouth=id==-2 && i==WormholePhysics::SaturnIndex;
             if((id==here && i==pilot.body) || p.wormhole || (p.gas && !mouth))continue;
-            nav.targets.push_back({id,i,mouth?"Saturn wormhole":p.name,
-                id==-2?"Solar System":model.Host().name,p.color});
+            nav.targets.push_back({id,i,mouth?"Saturn wormhole":p.name,host,p.color});
         }
     };
     // Include the system selected in the finder as well as the local system
     // and the two permanent routes. Resolve full catalogue data only on burn.
-    if(inStarSystem)addSystem(here,starSystem);
+    if(inStarSystem && !starSystem.IsCore())
+        addSystem(here,starSystem.Planets(),here==-2?"Solar System":starSystem.Host().name);
     if(pendingSystemTarget!=here && pendingSystemTarget!=0 && pendingSystemTarget!=-2 &&
-       previewSystem.Host().id==pendingSystemTarget)addSystem(pendingSystemTarget,previewSystem);
+       previewSystem.Host().id==pendingSystemTarget && !previewSystem.IsCore())
+        addSystem(pendingSystemTarget,previewSystem.Planets(),previewSystem.Host().name);
     for(int i=0;i<3;++i){
         if(!here && i==pilot.body)continue;
         const auto& p=InterstellarWorlds::Get(i);
         nav.targets.push_back({0,i+1,p.name,"Gargantua",p.color});
     }
-    if(here!=-2){
-        StarSystem solar;
-        solar.LoadSolarSystem(false);
-        addSystem(-2,solar);
-    }
+    if(here!=-2)addSystem(-2,StarSystem::SolarCatalogue().Planets(),"Solar System");
     if(navigationSelectionValid){
         const auto it=std::find_if(nav.targets.begin(),nav.targets.end(),[&](const auto& target){
             return target.system==navigationSelection.system && target.body==navigationSelection.body;
@@ -62,7 +57,12 @@ void WindowManager::PrepareFlightNav(){
 
 void WindowManager::ClickFlightNav(){
     auto& nav=flightNav;
-    if(!CanUseFlightNav() || nav.hot<0)return;
+    if(!CanUseFlightNav())return;
+    if(nav.targets.empty()){
+        PrepareFlightNav();
+        return;
+    }
+    if(nav.hot<0)return;
     if(nav.hot==nav.previous || nav.hot==nav.next){
         const int pages=(int(nav.targets.size())+nav.perPage-1)/nav.perPage;
         nav.page=(nav.page+pages+(nav.hot==nav.next?1:-1))%pages;
@@ -91,7 +91,7 @@ bool WindowManager::FlightNavPanel(glm::vec2 viewport,bool draw){
     using FlightGlass::units;
     auto& nav=flightNav;
     const auto look=ExplorerInteraction::CockpitLook();
-    const auto offset=glm::vec3(0,.92f,2.566f)-ExplorerInteraction::CockpitEye();
+    const auto offset=ExplorerInteraction::FlightNavScreen()-ExplorerInteraction::CockpitEye();
     const float fov=ExplorerInteraction::PanelFov(viewport.x/viewport.y);
     const float scale=.5f*viewport.y/(std::tan(glm::radians(.5f*fov))*glm::dot(offset,look));
     const auto up=glm::vec3(0,look.z,-look.y);

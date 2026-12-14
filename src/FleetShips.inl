@@ -11,21 +11,30 @@ bool WindowManager::HasUnattended()const{
 }
 
 std::vector<Multiplayer::ShipState> WindowManager::WorldShips() const {
-    auto ships=session.Ships();
+    std::vector<Multiplayer::ShipState> ships;
+    SampleWorldShips(ships);
+    return ships;
+}
+
+void WindowManager::SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)const{
+    session.SampleShips(ships);
+    // Local slot order and network owner IDs are both ascending. Merge once,
+    // leaving new local deployments after the network prefix as before.
+    const auto networkCount=ships.size();
+    std::size_t cursor=0;
     for(unsigned slot=0;slot<unattended.size();++slot){
         const auto& s=unattended[slot];
         if(s.body<0)continue;
         const auto id=LocalShipId(slot);
-        const auto it=std::find_if(ships.begin(),ships.end(),[&](const auto& p){return p.owner==id;});
-        if(it==ships.end()){
+        while(cursor<networkCount && ships[cursor].owner<id)++cursor;
+        if(cursor==networkCount || ships[cursor].owner!=id){
             ships.push_back(s);
             ships.back().owner=id;
-        }else if(it->pilot==Multiplayer::MaxPlayers && it->health>0){
-            *it=s;
-            it->owner=id;
+        }else if(ships[cursor].pilot==Multiplayer::MaxPlayers && ships[cursor].health>0){
+            ships[cursor]=s;
+            ships[cursor].owner=id;
         }
     }
-    return ships;
 }
 
 void WindowManager::ForgetShip(unsigned slot){
@@ -48,7 +57,7 @@ void WindowManager::StoreShip(){
     saved=ShipSnapshot();
     saved.pilot=Multiplayer::MaxPlayers;
     if(replica){
-        for(const auto& ship:session.Ships())if(ship.owner==saved.owner){saved=ship;break;}
+        if(const auto ship=session.ShipById(saved.owner))saved=*ship;
     }else session.PublishShip(saved);
 }
 

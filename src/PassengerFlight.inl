@@ -12,21 +12,34 @@ int WindowManager::NearbyChair()const{
     if(!upper && cabin.CanToggleDoor(pilot.grounded) && look.z<-std::abs(look.x))return -1;
     int selected=-1;
     float best=3.f;
-    for(int i=0;i<PassengerSeats::count;++i){
-        const auto delta=(cabin.GrandSalon()?GrandDeck::Seat(i):PassengerSeats::Pelvis(i,upper))-cabin.Pelvis();
+    const bool grand=cabin.GrandSalon();
+    const bool spa=grand && GrandDeck::InSpa(cabin.feet);
+    if(spa && (cabin.feet.x<GrandDeck::tubEntry+GrandDeck::rimHalf || cabin.feet.y<GrandDeck::origin+GrandDeck::benchZ))return -1;
+    const int lastSeat=grand?(spa?GrandDeck::seatCount:GrandDeck::officeSeats):PassengerSeats::count;
+    const auto pelvis=cabin.Pelvis();
+    const auto limit=grand?GrandDeck::chairReach:PassengerSeats::Reach(upper);
+    const auto owner=ShipOwner();
+    unsigned occupied=0;
+    bool checkedSeats=false;
+    for(int i=spa?GrandDeck::officeSeats:0;i<lastSeat;++i){
+        const auto delta=(grand?GrandDeck::Seat(i):PassengerSeats::Pelvis(i,upper))-pelvis;
         const glm::vec2 across(delta.x,delta.z);
-        const float reach=glm::length(across);
-        if(reach>(cabin.GrandSalon()?GrandDeck::chairReach:PassengerSeats::Reach(upper)) || std::abs(delta.y)>1.1f)continue;
-        if(upper && !cabin.GrandSalon() && delta.z>0)continue; // No boarding through the sofa back.
-        bool occupied=false;
-        for(unsigned player=0;player<Multiplayer::MaxPlayers;++player)
-            if(session.SeatedShip(player)==ShipOwner() && session.SeatOf(player)==i+(cabin.GrandSalon()?PassengerSeats::count:0)){
-                occupied=true;break;
+        const float distance2=glm::dot(across,across);
+        if(distance2>limit*limit || std::abs(delta.y)>1.1f)continue;
+        if(upper && !grand && delta.z>0)continue; // No boarding through the sofa back.
+        if(!checkedSeats && session.Active()){
+            for(unsigned player=0;player<Multiplayer::MaxPlayers;++player){
+                if(session.SeatedShip(player)!=owner)continue;
+                const int seat=session.SeatOf(player)-(grand?PassengerSeats::count:0);
+                if(seat>=0 && seat<lastSeat)occupied|=1u<<seat;
             }
+            checkedSeats=true;
+        }
+        if(occupied&(1u<<i))continue;
         // Both sides are often in reach. Looking across the aisle selects
         // the opposite seat without having to walk through its armrest.
-        const float score=reach-.4f*glm::dot(across,glm::vec2(look.x,look.z));
-        if(!occupied && score<best){selected=i;best=score;}
+        const float score=std::sqrt(distance2)-.4f*glm::dot(across,glm::vec2(look.x,look.z));
+        if(score<best){selected=i;best=score;}
     }
     return selected;
 }
@@ -51,7 +64,8 @@ void WindowManager::MoveToChair(int seat){
         cabin.seatTime=0;
         if(seat>=0){
             cabin.swivel=GrandDeck::Facing(seat);
-            cameraFront=shipAxes*glm::vec3(std::sin(cabin.swivel),0,std::cos(cabin.swivel));
+            cameraFront=shipAxes*(seat>=GrandDeck::officeSeats?glm::normalize(GrandDeck::television-cabin.Eye()):
+                glm::vec3(std::sin(cabin.swivel),0,std::cos(cabin.swivel)));
         }
     }
     if(seat<0)WalkShip(0,{},false);

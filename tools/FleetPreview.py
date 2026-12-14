@@ -51,7 +51,7 @@ def material(i):
     return m
 
 
-mats=[material(i) for i in range(26)]
+mats=[material(i) for i in range(27)]
 def mesh(name,data):
     m=bpy.data.meshes.new(name)
     ob=bpy.data.objects.new(name,m)
@@ -235,7 +235,14 @@ elif sys.argv[-1]=='yachts':
         else:
             light((3.1,15.61,-11.3),(3.1,12.65,-11.3),165,3.2)
             light((6.1,15.61,-12.8),(6.1,13,-12.8),65,1.6,(.61,.8,1))
-            shot(name+'-whirlpool',(1.57,14.38,-8.7),(4.29,13.63,-11.67),17,1200,750,32)
+            shot(name+'-whirlpool',(1.28,14.19,-8.19),(4.26,14.05,-11.12),13,1200,675,32)
+        light((3.6,15.665,-5.5),(3,12.65,-5.9),132,2.9)
+        light((6.85,14.38,-5.95),(1.65,13.35,-5.95),142,2.6,(.64,.88,1))
+        shot(name+'-suite',(5.98,14.19,-4.61),(2.49,13.67,-5.84),22,1200,675,32)
+        light((0,15.63,-.95),(0,13.45,.9),157,3.3)
+        for side in (-1,1):
+            light((side*3.64,15.10,.86),(side*1.6,13.25,.51),87,1.65,(.64,.88,1))
+        shot(name+'-bridge',(0,14.49,-2.02),(0,13.88,.95),14,1200,675,32)
 elif sys.argv[-1]=='ring':
     reset()
     opening(ship(8),0)

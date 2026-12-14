@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,9 @@ constexpr bool GrandYacht(unsigned v){return v==MeridianHull || v==VesperaHull;}
 constexpr unsigned LuxuryTier(unsigned v){return v<=2?v:0;}
 constexpr bool StandardCabin(unsigned variant){
     return variant==0 || variant==RangerHull || variant==EnduranceHull;
+}
+constexpr bool FtlEquipped(unsigned variant,bool fighter){
+    return !fighter && (LuxuryTier(variant) || StandardCabin(variant));
 }
 constexpr unsigned MineralCapacity(unsigned variant){
     return variant==3?2000u:variant==4?12000u:0u;
@@ -164,7 +168,7 @@ struct ShipState {
     float health=1,wear=0;
     unsigned fighter=0,carrier=0,cargoOpen=0,variant=0;
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
-    bool HasFtl() const {return !fighter && (LuxuryTier(variant) || StandardCabin(variant));}
+    bool HasFtl() const {return FtlEquipped(variant,fighter);}
     // In the moving mouth frame the orbit vector stores passage direction and time.
     bool InPassage() const {return body==127 && orbitNormal!=glm::dvec3(0);}
 };
@@ -198,6 +202,13 @@ struct ActionEvent {
     unsigned seed=0; // Planet seed of a surface vehicle.
     int vehicleModel=-1;
 };
+struct TvState {
+    std::string url;
+    double seconds=0;
+    bool playing=false;
+    unsigned revision=0;
+    unsigned controller=MaxPlayers;
+};
 class Session {
 public:
     Session();
@@ -226,7 +237,9 @@ public:
     void Tick(const Pose& local,double& seconds,int& rate,bool& playing);
     // Blocks only on a dedicated host. Call between simulation ticks.
     void WaitForActivity();
-    std::vector<Visitor> Visitors() const;
+    std::vector<Visitor> Visitors(std::size_t extraCapacity=0) const;
+    void SampleVisitors(std::vector<Visitor>& out,std::size_t extraCapacity=0)const;
+    glm::vec4 PilotSticks(unsigned player,unsigned ship) const;
     unsigned Self() const;
     bool PlayerConnected(unsigned slot) const;
     // Host-measured gameplay round trip. The host has 0 ms, unavailable samples -1.
@@ -249,11 +262,18 @@ public:
     void PublishCompanion(const CompanionPose& companion);
     CompanionPose CompanionOf(unsigned player) const;
     std::vector<ShipState> Ships() const;
+    // Ascending flat owner IDs. Reuses storage across render frames.
+    void SampleShips(std::vector<ShipState>& out)const;
+    std::optional<ShipState> ShipById(unsigned owner) const;
+    // Playback advances in real seconds. Empty URLs stop playback. The
+    // caller decides whether to open a received address on this device.
+    TvState ShipTv(unsigned owner) const;
+    bool SetShipTv(unsigned owner,const std::string& url,double seconds,bool playing);
     unsigned ShipGeneration(unsigned owner) const;
     // Only the owner may take an unladen ship into interstellar flight.
     bool CanStartFtl(const ShipState& ship) const;
-    // Install the generated-planet validator once, before starting any host.
-    static void SetFtlBodyCheck(bool (*check)(int system,int body));
+    // Validate the body's type and radial distance on both ends of a jump.
+    static void SetFtlBodyCheck(bool (*check)(int system,int body,double distanceMetres));
     // Only the pilot (or owner of an empty ship) publishes motion. The host
     // arbitrates seat requests and the door target, including for its own ship.
     void PublishShip(const ShipState& ship);
@@ -305,6 +325,7 @@ public:
     static int Check();
 private:
     struct State;
+    ShipState SampleShip(unsigned owner,double now) const;
     std::unique_ptr<State> state;
 };
 }

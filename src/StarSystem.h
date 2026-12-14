@@ -150,7 +150,7 @@ class StarSystem
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
-    PlanetWeather::State WeatherState(int planet,double seconds) const;
+    PlanetWeather::State WeatherState(int planet,double seconds) const {return SampleWeather(planet,seconds);}
     PlanetAudio::Environment LocalAudio(double seconds,const glm::vec3& listenerRight,
         const glm::vec3& listenerVelocity={}) const;
     glm::dmat3 WeatherFrame(int planet,double seconds) const {return RotationDouble(planet,seconds);}
@@ -159,6 +159,7 @@ class StarSystem
     }
     void SetWormholeEnabled(bool enabled){wormhole.SetEnabled(enabled);}
     void SetWormholeDiagnostic(bool enabled){wormhole.SetDiagnostic(enabled);}
+    static const StarSystem& SolarCatalogue();
     static glm::dvec3 SaturnWormholePosition(double seconds);
     using WormholeBackground=std::function<void(const glm::mat4&,const glm::dvec3&)>;
     unsigned WormholeSky(double seconds=0,const WormholeBackground& background={});
@@ -286,6 +287,14 @@ class StarSystem
         int planet=-1;
         double depthMetres=0;
     };
+    struct WaterSample {
+        double time=std::numeric_limits<double>::quiet_NaN();
+        glm::dvec3 camera{};
+        int landing=-1;
+        float wind=0,storm=0;
+        Immersion immersion;
+    };
+    mutable WaterSample waterSample;
     Immersion WaterAtCamera(double seconds) const;
     void UpdateLandingRadius(double seconds,double descentMetres=0);
     void UpdatePatch(const glm::dvec3 &direction,double radiusMetres,bool cliffDetail);
@@ -321,9 +330,20 @@ class StarSystem
     void CacheAsteroids(double seconds);
     void PrepareOrbitPaths();
     void BuildOrbitPaths();
+    mutable double detailRadius=0;
     mutable double cachedPositionTime = std::numeric_limits<double>::quiet_NaN();
     mutable size_t positionEvaluations=0;
     mutable std::vector<glm::dvec3> cachedPositions;
+    // A surface, its reflection, local audio and its atmosphere all sample the
+    // same simulation instant. Preference changes still apply while paused.
+    struct WeatherSample {
+        double time=std::numeric_limits<double>::quiet_NaN();
+        float wind=0,storm=0;
+        bool auroras=false;
+        PlanetWeather::State state{};
+    };
+    mutable std::vector<WeatherSample> weatherSamples;
+    const PlanetWeather::State& SampleWeather(int planet,double seconds)const;
     static constexpr int orbitParentsPerDraw=32;
     struct OrbitPathVertex {glm::vec3 high, low;float parentSlot;};
     struct OrbitPathRange {int parent, first, count;};
@@ -350,7 +370,25 @@ class StarSystem
     glm::dvec3 photonDetector = glm::dvec3(0);
     unsigned int program = 0;
     unsigned int guideProgram = 0;
+    PlanetWeather::Uniforms weatherUniforms{};
+    SuitShadowUniforms suitShadowUniforms;
+    PlanetTerrain::PatchUniforms patchUniforms{};
+    struct SurfaceUniforms {
+        int earthReliefMap,earthColorMap,earthDetailMap,cityReliefMap,marsReliefMap,rockyPlanetPhotoMap;
+        int viewProjection,starPosition,phase,surfPhase,waterRefraction,earthShoreDetail,layeredTerrain;
+        int model,bodyKind,seabedRendering,patchEnabled,patchDrawing,terrainSeed,temperature;
+        int weatherLightning,saturnSurface,saturnSunAngularRadius,marsMapped,lunarMapped,earthFromMoon;
+        int mercuryMapped,giantCloudStyle,giantWeather,groundRain,bodyRadiusKm,surfaceSunModel;
+        int surfaceAirDensity,surfacePalette,lifeBearing,seaLevel,earthPoles,earthMapped,arcticWinter;
+        int terrainRelief,waterWaveHeight,albedo,cityMapped,cityExtent,groundClearanceMetres;
+        int earthDetailed,earthDetailOffset,rayCaptureLiquid;
+    } surfaceUniform{};
+    struct GuideUniforms {
+        int sceneDepth,inverseViewport,reticle,distortionModel,distortion,sensorScale,viewProjection;
+        int albedo,orbitOriginHigh,orbitOriginLow,orbitPath;
+    } guideUniform{};
     PlanetTerrain::RenderMesh sphereMesh,patchMesh;
+    std::vector<glm::vec3> guideVertices;
     unsigned int lineVao = 0, lineBuffer = 0;
     unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
     unsigned int beltVao=0,beltBuffer=0;

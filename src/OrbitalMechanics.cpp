@@ -43,14 +43,14 @@ namespace {
         return anomaly;
     }
 
-    double OrbitAnomaly(const OrbitalMechanics::Orbit& orbit, double gravitationalParameter, double seconds) {
+    double OrbitAnomaly(const OrbitalMechanics::Orbit& orbit, double meanMotion, double seconds) {
         if (!std::isfinite(orbit.eccentricity) || orbit.eccentricity < 0.0 || orbit.eccentricity >= 1.0
             || !std::isfinite(seconds) || !std::isfinite(orbit.inclination)
             || !std::isfinite(orbit.ascendingNode) || !std::isfinite(orbit.initialMeanAnomaly)
             || !std::isfinite(orbit.argumentOfPeriapsis))
             throw std::invalid_argument("Elliptical orbit requires finite angles, time, and 0 <= eccentricity < 1.");
         const double meanAnomaly = std::remainder(
-            orbit.initialMeanAnomaly + OrbitalMechanics::MeanMotion(gravitationalParameter, orbit.semiMajorAxis) * seconds,
+            orbit.initialMeanAnomaly + meanMotion * seconds,
             2.0 * pi);
         return EccentricAnomaly(meanAnomaly, orbit.eccentricity);
     }
@@ -66,6 +66,27 @@ namespace {
                          x * nodeSin + projectedY * nodeCos,
                          y * std::sin(orbit.inclination));
     }
+
+    // A position and its Doppler velocity share one eccentric anomaly.
+    // Position-only callers still skip the derivative and second rotation.
+    struct OrbitSample {
+        const OrbitalMechanics::Orbit& orbit;
+        double motion,cosine,sine,minorAxis;
+
+        OrbitSample(const OrbitalMechanics::Orbit& o,double mu,double time)
+            :orbit(o),motion(OrbitalMechanics::MeanMotion(mu,o.semiMajorAxis)){
+            const auto anomaly=OrbitAnomaly(o,motion,time);
+            cosine=std::cos(anomaly);sine=std::sin(anomaly);
+            minorAxis=o.semiMajorAxis*std::sqrt(1.0-o.eccentricity*o.eccentricity);
+        }
+        glm::dvec3 Position()const{
+            return RotateOrbitPlane(orbit,orbit.semiMajorAxis*(cosine-orbit.eccentricity),minorAxis*sine);
+        }
+        glm::dvec3 Velocity()const{
+            const double rate=motion/(1.0-orbit.eccentricity*cosine);
+            return RotateOrbitPlane(orbit,-orbit.semiMajorAxis*sine*rate,minorAxis*cosine*rate);
+        }
+    };
 }
 
 double OrbitalMechanics::MeanMotion(double gravitationalParameter, double semiMajorAxis) {
@@ -80,21 +101,16 @@ glm::vec3 OrbitalMechanics::PositionAtTime(const Orbit& orbit, double gravitatio
 }
 
 glm::dvec3 OrbitalMechanics::PositionAtTimeDouble(const Orbit& orbit, double gravitationalParameter, double seconds) {
-    const double anomaly = OrbitAnomaly(orbit, gravitationalParameter, seconds);
-    const double x = orbit.semiMajorAxis * (std::cos(anomaly) - orbit.eccentricity);
-    const double y = orbit.semiMajorAxis * std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity)
-        * std::sin(anomaly);
-    return RotateOrbitPlane(orbit, x, y);
+    return OrbitSample(orbit,gravitationalParameter,seconds).Position();
+}
+
+OrbitalMechanics::ParticleState OrbitalMechanics::StateAtTime(const Orbit& orbit,double gravitationalParameter,double seconds) {
+    const OrbitSample sample(orbit,gravitationalParameter,seconds);
+    return {sample.Position(),sample.Velocity()};
 }
 
 glm::vec3 OrbitalMechanics::VelocityAtTime(const Orbit& orbit, double gravitationalParameter, double seconds) {
-    const double anomaly = OrbitAnomaly(orbit, gravitationalParameter, seconds);
-    const double anomalyRate = MeanMotion(gravitationalParameter, orbit.semiMajorAxis)
-        / (1.0 - orbit.eccentricity * std::cos(anomaly));
-    return glm::vec3(RotateOrbitPlane(orbit,
-        -orbit.semiMajorAxis * std::sin(anomaly) * anomalyRate,
-        orbit.semiMajorAxis * std::sqrt(1.0 - orbit.eccentricity * orbit.eccentricity)
-            * std::cos(anomaly) * anomalyRate));
+    return glm::vec3(OrbitSample(orbit,gravitationalParameter,seconds).Velocity());
 }
 
 double OrbitalMechanics::GravitationalFrequencyRatio(double emitterRadius, double observerRadius, double horizonRadius) {

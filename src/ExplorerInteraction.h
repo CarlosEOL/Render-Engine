@@ -8,7 +8,7 @@ struct ExplorerInteraction {
     enum class Action { None, Hatch, Ramp, Sit, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
                         GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard,
-                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift };
+                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television };
     static bool Amenity(Action action){return action>=Action::Champagne && action<=Action::Sleep;}
     static int ServingIndex(Action action){return int(action)-int(Action::Champagne);}
     static_assert(int(Action::Sleep)-int(Action::Champagne)==LuxuryAmenities::bed);
@@ -18,7 +18,7 @@ struct ExplorerInteraction {
         const char* label;
         bool enabled;
     };
-    static constexpr int maxTargets=10;
+    static constexpr int maxTargets=11;
     std::array<Target,maxTargets> targets{};
     int count=0;
     // A stationary cursor must not override the wheel on the next frame.
@@ -66,6 +66,7 @@ struct ExplorerInteraction {
     }
     static glm::vec3 CockpitEye(){return PilotSeat::eye;}
     static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
+    static glm::vec3 FlightNavScreen(){return {0,.92f,2.566f};}
     static glm::vec3 GravitySwitch(){return {.625f,.34f,2.615f};}
     // Surface cameras may be following the suit from several metres back.
     // Aim with the rendered eye, but only offer a panel the suit can reach.
@@ -110,7 +111,7 @@ struct ExplorerInteraction {
     }
 
     void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
-                glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true){
+                glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,bool showFtl=false){
         count=0;
         if(size.x<=0 || size.y<=0)return;
         if(cabin.walking && cabin.amenities.Sleeping()){
@@ -133,7 +134,11 @@ struct ExplorerInteraction {
         };
         const char* gravity=cabin.gravity?"Disable gravity":"Enable gravity";
         if(cabin.walking){
-            if(cabin.luxury && cabin.Inside() && !cabin.downed && cabin.passenger<0 &&
+            if(cabin.GrandSalon() && GrandDeck::InSpa(cabin.feet) && !cabin.downed){
+                add(Action::Television,GrandDeck::television,"Spa TV   Watch together");
+                if(count)return;
+            }
+            if((cabin.luxury || cabin.GrandSalon()) && cabin.Inside() && !cabin.downed && cabin.passenger<0 &&
                cabin.seatTime<=0 && !cabin.amenities.Busy()){
                 // Aim at the physical setting. Stack the available servings
                 // on one tray so adjacent small items never overlap in the HUD.
@@ -142,8 +147,9 @@ struct ExplorerInteraction {
                 float nearest=.46f*size.y;
                 for(int item:{int(LuxuryMesh::Flute),int(LuxuryMesh::Strawberry),int(LuxuryMesh::Orange),
                               int(LuxuryMesh::DippedBerry),LuxuryAmenities::bed}){
-                    if(!LuxuryAmenities::Reach(item,cabin.Pelvis(),ExplorerCabin::deck))continue;
-                    const auto delta=LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z)-eye;
+                    if(!cabin.CanReachAmenity(item))continue;
+                    const auto shift=cabin.BedOffset();
+                    const auto delta=shift+LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z-shift.z)-eye;
                     const float depth=glm::dot(delta,look);
                     if(depth<.06f)continue;
                     const auto offset=glm::vec2(glm::dot(delta,x),-glm::dot(delta,y))*(focal/depth);
@@ -211,6 +217,7 @@ struct ExplorerInteraction {
         add(Action::SteerGrip,PilotSeat::Pivot(-1)+glm::vec3(0,.147f,0),"Drag to steer",powered);
         add(Action::Markers,{-.625f,.60f,2.566f},MarkerLabel(markers));
         add(Action::Ramp,{0,grounded?.60f:.405f,2.566f},RampLabel(cabin.rampEnabled),!grounded || !powered);
+        if(showFtl)add(Action::FlightNav,FlightNavScreen(),"FTL");
     }
 
     // Screen right is negative hull X. Use a circular dead zone with

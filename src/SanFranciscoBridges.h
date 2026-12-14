@@ -9,8 +9,8 @@ namespace SanFrancisco {
 // in metres at 37.7749 N, 122.4194 W. Apply earth curvature once at upload.
 // Pier locations follow NOAA chart 18649 and USCG Light List VI (2022).
 // Approach grades and the skyway alignment are approximations.
-template<class Box>
-void BuildBridges(Box box){
+template<class Box,class FinishCrossing>
+void BuildBridges(Box box,FinishCrossing finishCrossing){
     using V=glm::dvec3;
     enum Material { orange,steel,asphalt,concrete,cable,white };
     const V up(0,1,0);
@@ -112,6 +112,8 @@ void BuildBridges(Box box){
         }
     }
 
+    finishCrossing();
+
     // West crossing, twin double-deck suspension bridges about Pier C.
     // USCG D11 PN 11-165-25, sheet 2. Each main span measures 2,310 ft.
     const Axis west{{3650.65,0,-2590.26},glm::normalize(V(454.71,0,-537.65))};
@@ -143,6 +145,8 @@ void BuildBridges(Box box){
             box(west(x,-5),west(x,59+(grade-68)*t),9,9,concrete);
         }
     }
+
+    finishCrossing();
 
     // MTC East Span: 160 m single tower with splayed cables, 385 m
     // main span and two adjacent carriageways sweeping toward Oakland.
@@ -187,5 +191,6 @@ void BuildBridges(Box box){
         };
         for(int i=0;i<24;++i)skyway(bend(i/24.),bend((i+1)/24.),i%2==0);
     }
+    finishCrossing();
 }
 }

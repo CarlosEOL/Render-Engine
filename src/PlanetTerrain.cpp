@@ -430,7 +430,7 @@ unsigned PlanetTerrain::LoadCityReliefTexture(bool sanFrancisco){
     return texture;
 }
 
-void PlanetTerrain::BindEarthReliefDetail(unsigned program,const glm::vec3& direction,unsigned& texture,glm::ivec2& origin){
+void PlanetTerrain::BindEarthReliefDetail(const glm::vec3& direction,unsigned& texture,glm::ivec2& origin){
     constexpr int window=384, stride=128;
     const glm::dvec2 coords=EarthCoordinates(direction,elevationWidth,elevationHeight);
     glm::ivec2 next(glm::floor(coords/static_cast<double>(stride))*static_cast<double>(stride)-static_cast<double>(stride));
@@ -470,9 +470,6 @@ void PlanetTerrain::BindEarthReliefDetail(unsigned program,const glm::vec3& dire
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
     }else glBindTexture(GL_TEXTURE_2D,texture);
-    glUniform1i(glGetUniformLocation(program,"earthDetailMap"),6);
-    glUniform2f(glGetUniformLocation(program,"earthDetailOrigin"),static_cast<float>(origin.x),static_cast<float>(origin.y));
-    glUniform1i(glGetUniformLocation(program,"earthDetailed"),true);
     glActiveTexture(GL_TEXTURE0);
 }
 
@@ -631,58 +628,69 @@ void PlanetTerrain::SurfaceGrid::Track(glm::dvec3 direction,double radiusMetres,
     }
 }
 
-void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const SurfaceGrid& grid,
-    const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth) {
+void PlanetTerrain::PatchUniforms::Resolve(unsigned program){
+    const auto loc=[program](const char* name){return glGetUniformLocation(program,name);};
+    gridOffset=loc("patchGrid");center=loc("patchCenter");rightAxis=loc("patchRight");upAxis=loc("patchUp");
+    relativeOrigin=loc("patchRelativeOrigin");textureAnchor=loc("patchTextureOrigin");worldFrame=loc("patchWorldFrame");
+    radius=loc("patchRadiusMetres");anchorElevation=loc("patchAnchorElevation");
+    circuitBasis=loc("circuitBasis");circuitHeight=loc("circuitHeight");circuitPad=loc("circuitPad");
+    cliffBasis=loc("cliffBasis");cliffShape=loc("cliffShape");
+    reliefOrigin=loc("earthPatchReliefOrigin");detailOrigin=loc("earthPatchDetailOrigin");
+    eastNorth=loc("earthPatchEastNorth");cityUv=loc("cityPatchUv");
+}
+
+void PlanetTerrain::PatchUniforms::Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,
+    const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth)const{
     const auto anchor=grid.anchor,right=grid.right,up=glm::cross(anchor,right);
-    glUniform4f(glGetUniformLocation(program,"patchGrid"),float(grid.offset.x),float(grid.offset.y),
+    glUniform4f(gridOffset,float(grid.offset.x),float(grid.offset.y),
         float(grid.eye.x),float(grid.eye.y));
     const auto frame=glm::mat3(rotation*glm::dmat3(right,up,anchor));
     const auto origin=glm::vec3(centerRelativeAu+rotation*anchor*(radiusMetres*(1.0+elevation)/Astronomy::metresPerAu));
     const auto textureOrigin=glm::vec3(glm::mod(anchor*(radiusMetres*(1.0+elevation)),glm::dvec3(4096)));
-    const auto v3=[&](const char* name,const glm::vec3& value){glUniform3fv(glGetUniformLocation(program,name),1,glm::value_ptr(value));};
-    v3("patchCenter",glm::vec3(anchor));v3("patchRight",glm::vec3(right));v3("patchUp",glm::vec3(up));
-    v3("patchRelativeOrigin",origin);v3("patchTextureOrigin",textureOrigin);
-    glUniformMatrix3fv(glGetUniformLocation(program,"patchWorldFrame"),1,GL_FALSE,glm::value_ptr(frame));
-    glUniform1f(glGetUniformLocation(program,"patchRadiusMetres"),static_cast<float>(radiusMetres));
-    glUniform1f(glGetUniformLocation(program,"patchAnchorElevation"),elevation);
+    const auto v3=[](int location,const glm::vec3& value){glUniform3fv(location,1,glm::value_ptr(value));};
+    v3(center,glm::vec3(anchor));v3(rightAxis,glm::vec3(right));v3(upAxis,glm::vec3(up));
+    v3(relativeOrigin,origin);v3(textureAnchor,textureOrigin);
+    glUniformMatrix3fv(worldFrame,1,GL_FALSE,glm::value_ptr(frame));
+    glUniform1f(radius,static_cast<float>(radiusMetres));
+    glUniform1f(anchorElevation,elevation);
     glm::vec4 paddock(0);
     if(mappedEarth)if(const auto* pad=Racing::Nearby(anchor,32000)){
         const auto offset=pad->Project((anchor-pad->up)*radiusMetres);
         paddock={offset,pad->half};
         const glm::vec4 basis(pad->Project(right),pad->Project(up));
-        glUniform4fv(glGetUniformLocation(program,"circuitBasis"),1,glm::value_ptr(basis));
-        glUniform1f(glGetUniformLocation(program,"circuitHeight"),float(pad->elevation));
+        glUniform4fv(circuitBasis,1,glm::value_ptr(basis));
+        glUniform1f(circuitHeight,float(pad->elevation));
     }
-    glUniform4fv(glGetUniformLocation(program,"circuitPad"),1,glm::value_ptr(paddock));
+    glUniform4fv(circuitPad,1,glm::value_ptr(paddock));
     glm::vec4 shape(0);
     if(mappedEarth){
         if(const auto* cliff=CoastalRelief::Nearby(anchor,32000)){
             const auto offset=cliff->Project((anchor-cliff->up)*radiusMetres);
             const glm::vec4 basis(cliff->Project(right),cliff->Project(up));
             shape={offset,cliff->height,cliff->rise};
-            glUniform4fv(glGetUniformLocation(program,"cliffBasis"),1,glm::value_ptr(basis));
+            glUniform4fv(cliffBasis,1,glm::value_ptr(basis));
         }
     }
-    glUniform4fv(glGetUniformLocation(program,"cliffShape"),1,glm::value_ptr(shape));
+    glUniform4fv(cliffShape,1,glm::value_ptr(shape));
     const double horizontal=glm::length(glm::dvec2(anchor.x,anchor.z));
     if(mappedEarth && horizontal>.001){
         const glm::dvec3 east(anchor.z/horizontal,0,-anchor.x/horizontal);
         const auto north=glm::cross(anchor,east);
         const auto& map=Geography();
-        const auto setTexelOrigin=[&](const char* name,glm::dvec2 size){
+        const auto setTexelOrigin=[&](int location,glm::dvec2 size){
             const auto pixel=EarthCoordinates(anchor,static_cast<int>(size.x),static_cast<int>(size.y));
             const auto base=glm::floor(pixel),fraction=pixel-base;
-            glUniform4f(glGetUniformLocation(program,name),float(base.x),float(base.y),float(fraction.x),float(fraction.y));
+            glUniform4f(location,float(base.x),float(base.y),float(fraction.x),float(fraction.y));
         };
-        setTexelOrigin("earthPatchReliefOrigin",{map.width,map.height});
-        setTexelOrigin("earthPatchDetailOrigin",{elevationWidth,elevationHeight});
-        glUniform4f(glGetUniformLocation(program,"earthPatchEastNorth"),
+        setTexelOrigin(reliefOrigin,{map.width,map.height});
+        setTexelOrigin(detailOrigin,{elevationWidth,elevationHeight});
+        glUniform4f(eastNorth,
             float(glm::dot(east,right)),float(glm::dot(east,up)),
             float(glm::dot(north,right)),float(glm::dot(north,up)));
         const auto b=anchor.x<0?NewYorkCity::sfBounds:NewYorkCity::reliefBounds;
         const auto geoDegrees=glm::degrees(glm::dvec2(std::atan2(-anchor.z,anchor.x),std::asin(anchor.y)));
         const auto uv=(geoDegrees-glm::dvec2(b))/glm::dvec2(b.z-b.x,b.w-b.y);
-        glUniform2f(glGetUniformLocation(program,"cityPatchUv"),float(uv.x),float(uv.y));
+        glUniform2f(cityUv,float(uv.x),float(uv.y));
     }
 }
 

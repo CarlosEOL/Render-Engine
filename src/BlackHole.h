@@ -4,9 +4,11 @@
 #include "VertexRange.h"
 
 #include <glm/mat4x4.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <vector>
 #include <string>
 #include "OrbitalMechanics.h"
@@ -164,6 +166,24 @@ private:
     };
 
     unsigned int program = 0;
+    struct BodyUniforms {
+        int viewProjection,model,surface,bodyColor,oceanWorld,millerSeabedElevation,physicalObserver,seaLevel;
+        int terrainRelief,waterWaveHeight,observerBeta,terrainSeed,cameraPosition,horizonRadius,wavePhase;
+        int interstellarPlanet,groundClearanceMetres,patchEnabled,patchDrawing,velocityBeta,temperature;
+        int craftDisk,cameraLow,detectorHigh,detectorLow,stellarPackets,streamed,stellarSeconds;
+        int limitingMagnitude,telescopeStars,infraredStars;
+    } bodyUniform{};
+    struct LensUniforms {
+        int rayPixelAngle,accretionCloudsEnabled,accretionPlaneEnabled,gargantuaAppearance;
+        int inverseViewProjection,viewProjection,inverseDiskOrientation,cameraPosition,observerBeta;
+        int physicalObserverBeta,physicalObserver,diskAxis,horizonRadius,diskEmission,diskTemperature;
+        int diskThickness,quasarJet,accretionModel,hotFlowDiagnostic,flowTime,blackHoleSpin,blackHoleCharge;
+        int rayStepBudget,lensingDiagnostic,captureRadius,captureStopRadius,diskRadii,diskPhase,plasmaTime;
+        int sourceScene,sourceDepth,sky;
+    } lensUniform{};
+    PlanetWeather::Uniforms weatherUniforms{};
+    SuitShadowUniforms suitShadowUniforms;
+    PlanetTerrain::PatchUniforms patchUniforms{};
     double spin=.8, chargeFraction=0;
     float magnitudeLimit=7;
     float galaxyMagnitudeLimit=14;
@@ -177,7 +197,13 @@ private:
     bool atmospheresEnabled=true;
     bool weatherCloudsEnabled=true;
     bool weatherEnabled=true;
-    PlanetWeather::State MillerWeather(double seconds) const;
+    struct WeatherSample {
+        double time=std::numeric_limits<double>::quiet_NaN();
+        float wind=0,storm=0;
+        PlanetWeather::State state{};
+    };
+    mutable WeatherSample miller{};
+    const PlanetWeather::State& MillerWeather(double seconds) const;
     std::array<glm::vec2,6> diskAppearance{};
     bool oceanReflectionsEnabled=true;
     float weatherWindScale=1,weatherStormScale=1;
@@ -195,9 +221,19 @@ private:
     mutable bool skyCubeDirty=true,skyCubeAllocated=false;
     bool skyRefreshDeferred=false;
     mutable size_t lastSubmittedStars=0;
-    struct StarBatch {glm::dvec3 center;double radius;float maxLuminosity;int first,count;};
+    struct StarBatch {
+        glm::dvec3 center;
+        double radius,reachScale;
+        int first,count;
+        bool InRange(double distanceSquared,double solarReach,double bandScale)const{
+            // The nearest possible star is max(3 AU, distance - radius).
+            const double reach=solarReach*std::max(1e-6,reachScale*bandScale);
+            return reach>3 && distanceSquared<(radius+reach)*(radius+reach);
+        }
+    };
     std::vector<StarBatch> starBatches;
     mutable std::vector<VertexRange> starDrawRanges;
+    mutable std::vector<size_t> starDrawSplits;
     mutable glm::dvec3 starDrawCamera{};
     mutable glm::mat4 starDrawProjection{1};
     mutable float starDrawMagnitude=0;
@@ -218,6 +254,7 @@ private:
     Mesh craftTrail;
     Mesh photonPackets;
     Mesh guides;
+    void DrawSelection(const glm::mat4& vp,glm::vec3 target)const;
     mutable PlanetTerrain::RenderMesh waterPatch;
     mutable PlanetTerrain::SurfaceGrid waterGrid;
     mutable double waterPatchRadiusMetres=0;

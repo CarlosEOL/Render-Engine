@@ -1,5 +1,6 @@
 #include "glad/glad.h"
 #include "Atmosphere.h"
+#include "ScreenPass.h"
 #include "GiantAtmosphere.h"
 #ifdef RENDER_ENGINE_DX12
 #include "dx12/Dx12SceneBridge.h"
@@ -1383,6 +1384,39 @@ void main() {
         Release();
         return false;
     }
+    weatherUniforms.Resolve(program);
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        airUniform={
+            .cloudShadowLevel=loc("cloudShadowLevel"), .cloudStepBudget=loc("cloudStepBudget"),
+            .cloudLattice=loc("cloudLattice"), .earthSunColumns=loc("earthSunColumns"),
+            .inverseViewProjection=loc("inverseViewProjection"), .viewProjection=loc("viewProjection"),
+            .cameraPosition=loc("cameraPosition"), .planetCenter=loc("planetCenter"),
+            .lightPosition=loc("lightPosition"), .marineHazeLight=loc("marineHazeLight"),
+            .planetRadius=loc("planetRadius"), .martianAtmosphere=loc("martianAtmosphere"),
+            .venusAtmosphere=loc("venusAtmosphere"), .ruggedGround=loc("ruggedGround"),
+            .airDensity=loc("airDensity"), .venusWindPhase=loc("venusWindPhase"),
+            .surfaceSunModel=loc("surfaceSunModel"), .saturnAurora=loc("saturnAurora"),
+            .auroraFlattening=loc("auroraFlattening"), .giantDepthScale=loc("giantDepthScale"),
+            .giantVolumeWeight=loc("giantVolumeWeight"), .giantWindPhase=loc("giantWindPhase"),
+            .giantGas=loc("giantGas"), .giantHaze=loc("giantHaze"), .giantUpperDeck=loc("giantUpperDeck"),
+            .giantMiddleDeck=loc("giantMiddleDeck"), .giantLowerDeck=loc("giantLowerDeck"),
+            .earthAtmosphere=loc("earthAtmosphere"), .detailedScattering=loc("detailedScattering"),
+            .depthBelowWater=loc("depthBelowWater"), .earthClouds=loc("earthClouds"),
+            .orbitalCloudHeightKm=loc("orbitalCloudHeightKm"), .oceanReflections=loc("oceanReflections"),
+            .reflectionOnly=loc("reflectionOnly"), .deferWaterAtmosphere=loc("deferWaterAtmosphere"),
+            .cloudClimate=loc("cloudClimate"), .waveTime=loc("waveTime"),
+            .waterSpecularScale=loc("waterSpecularScale"), .waterOriginMetres=loc("waterOriginMetres"),
+            .waterParticleDrift=loc("waterParticleDrift"), .cloudFrame=loc("cloudFrame"),
+            .lowerAir=loc("lowerAir"), .precipitationCloud=loc("precipitationCloud"),
+            .localPrecipitation=loc("localPrecipitation"), .lightningOffset=loc("lightningOffset"),
+            .scene=loc("scene"), .sceneDepth=loc("sceneDepth"), .diskForegroundPass=loc("diskForegroundPass"),
+            .logarithmicDepth=loc("logarithmicDepth"), .weatherMapMode=loc("weatherMapMode"),
+            .weatherMap=loc("weatherMap"), .weatherMapFrame=loc("weatherMapFrame"),
+            .shaftGridWeight=loc("shaftGridWeight"), .shaftGrid=loc("shaftGrid"),
+            .previousDiskForeground=loc("previousDiskForeground"),
+        };
+    }
     glGenVertexArrays(1, &vao);
     glGenFramebuffers(1,&diskForegroundFramebuffer);
     glGenFramebuffers(1,&shaftFramebuffer);
@@ -1392,46 +1426,39 @@ void main() {
     return false;
 }
 
+Atmosphere::Coverage Atmosphere::Project(const glm::mat4& viewProjection,const glm::dvec3& center,
+                                         double distance,double radius,const int* viewport){
+    Coverage result{};
+    if(viewport[2]<=0 || viewport[3]<=0)return result;
+    result.viewport={viewport[0],viewport[1],viewport[2],viewport[3]};
+    result.distance=distance;
+    result.region=distance>radius*2 ? ScreenPass::SphereBounds(viewProjection,center,radius*1.15,viewport,2.)
+                                    : glm::ivec4(0,0,viewport[2],viewport[3]);
+    return result;
+}
+
 void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camera,
                         const glm::dvec3& center, double radius, bool logarithmicDepth,
                         const glm::vec3& lightPosition,bool earthClouds,double seconds,const glm::dmat3& rotation,bool oceanReflections,float waterSpecularScale,
                         const PlanetWeather::State* weather,glm::vec2 marineHazeLight,bool captureDiskForeground,bool renderAir,
-                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity,const GiantAtmosphere::Profile* giant,float airDensity) const {
+                        float depthBelowWater,bool reflectionCapture,Scattering scattering,float surfaceGravity,const GiantAtmosphere::Profile* giant,float airDensity,const Coverage* projected) const {
 #ifdef RENDER_ENGINE_DX12
     oceanReflections = oceanReflections && NativeDX12::ScreenSpaceReflectionsEnabled();
 #endif
-    const bool reflectOcean=oceanReflections && depthBelowWater<=0 && glm::length(center-camera)<radius*1.32f;
+    const double distance=projected?projected->distance:glm::length(center-camera);
+    const bool reflectOcean=oceanReflections && depthBelowWater<=0 && distance<radius*1.32f;
     if(!renderAir && !reflectOcean)return;
-    int viewport[4];
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    if (viewport[2] <= 0 || viewport[3] <= 0)
-        return;
-    glm::ivec4 region(0,0,viewport[2],viewport[3]);
-    if(glm::length(center-camera)>radius*2) {
-        const glm::dmat4 vp(viewProjection);
-        const auto clip=vp*glm::dvec4(center,1);
-        const double shellRadius=radius*1.15;
-        const glm::dvec3 rowW(vp[0][3],vp[1][3],vp[2][3]);
-        const double extentW=shellRadius*glm::length(rowW);
-        if(clip.w+extentW<=0)return;
-        if(clip.w>extentW){
-            const glm::dvec2 ndc=glm::dvec2(clip)/clip.w;
-            glm::dvec2 extent;
-            for(int axis=0;axis<2;++axis){
-                const glm::dvec3 row(vp[0][axis],vp[1][axis],vp[2][axis]);
-                extent[axis]=shellRadius*glm::length(row-ndc[axis]*rowW)/(clip.w-extentW);
-            }
-            if(glm::any(glm::greaterThan(glm::abs(ndc)-extent,glm::dvec2(1))))return;
-            const glm::dvec2 size(viewport[2],viewport[3]);
-            if(std::max(extent.x*size.x,extent.y*size.y)<2.0)return;
-            if(!reflectOcean && !captureDiskForeground && depthBelowWater<=0){
-                const auto lo=glm::floor((ndc-extent)*size*.5+size*.5)-2.0;
-                const auto hi=glm::ceil((ndc+extent)*size*.5+size*.5)+2.0;
-                const glm::ivec2 start(glm::clamp(lo,glm::dvec2(0),size)),end(glm::clamp(hi,glm::dvec2(0),size));
-                region=glm::ivec4(start,end-start);
-            }
-        }
+    Coverage local;
+    if(!projected){
+        int size[4];
+        glGetIntegerv(GL_VIEWPORT,size);
+        local=Project(viewProjection,center,distance,radius,size);
+        projected=&local;
     }
+    if(!projected->Visible())return;
+    const int* viewport=glm::value_ptr(projected->viewport);
+    const glm::ivec4 region=reflectOcean || captureDiskForeground || depthBelowWater>0
+        ? glm::ivec4(0,0,viewport[2],viewport[3]):projected->region;
     GLint target=0,attachedDepth=0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING,&target);
     if(target && viewport[0]==0 && viewport[1]==0){
@@ -1497,72 +1524,72 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glActiveTexture(GL_TEXTURE1);
     }
     glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program,"cloudShadowLevel"),int(shadowQuality));
-    glUniform1f(glGetUniformLocation(program,"cloudStepBudget"),reducedFlightDetail && !reflectionCapture?48.f:128.f);
-    glUniform1i(glGetUniformLocation(program,"cloudLattice"),earthClouds?6:0);
-    glUniform1i(glGetUniformLocation(program,"earthSunColumns"),3);
-    PlanetWeather::Upload(program,weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
+    glUniform1i(airUniform.cloudShadowLevel,int(shadowQuality));
+    glUniform1f(airUniform.cloudStepBudget,reducedFlightDetail && !reflectionCapture?48.f:128.f);
+    glUniform1i(airUniform.cloudLattice,earthClouds?6:0);
+    glUniform1i(airUniform.earthSunColumns,3);
+    weatherUniforms.Upload(weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
     const auto inverse = glm::inverse(viewProjection);
-    glUniformMatrix4fv(glGetUniformLocation(program, "inverseViewProjection"), 1, GL_FALSE, glm::value_ptr(inverse));
-    glUniformMatrix4fv(glGetUniformLocation(program, "viewProjection"), 1, GL_FALSE, glm::value_ptr(viewProjection));
-    glUniform3fv(glGetUniformLocation(program, "cameraPosition"), 1, glm::value_ptr(glm::vec3(camera)));
-    glUniform3fv(glGetUniformLocation(program, "planetCenter"), 1, glm::value_ptr(glm::vec3(center)));
-    glUniform3fv(glGetUniformLocation(program, "lightPosition"), 1, glm::value_ptr(lightPosition));
-    glUniform2f(glGetUniformLocation(program, "marineHazeLight"), marineHazeLight.x, marineHazeLight.y);
-    glUniform1f(glGetUniformLocation(program, "planetRadius"), static_cast<float>(radius));
-    glUniform1i(glGetUniformLocation(program,"martianAtmosphere"),scattering==Scattering::Mars);
-    glUniform1i(glGetUniformLocation(program,"venusAtmosphere"),scattering==Scattering::Venus);
-    glUniform1i(glGetUniformLocation(program,"ruggedGround"),scattering==Scattering::RuggedGround);
-    glUniform1f(glGetUniformLocation(program,"airDensity"),airDensity);
+    glUniformMatrix4fv(airUniform.inverseViewProjection, 1, GL_FALSE, glm::value_ptr(inverse));
+    glUniformMatrix4fv(airUniform.viewProjection, 1, GL_FALSE, glm::value_ptr(viewProjection));
+    glUniform3fv(airUniform.cameraPosition, 1, glm::value_ptr(glm::vec3(camera)));
+    glUniform3fv(airUniform.planetCenter, 1, glm::value_ptr(glm::vec3(center)));
+    glUniform3fv(airUniform.lightPosition, 1, glm::value_ptr(lightPosition));
+    glUniform2f(airUniform.marineHazeLight, marineHazeLight.x, marineHazeLight.y);
+    glUniform1f(airUniform.planetRadius, static_cast<float>(radius));
+    glUniform1i(airUniform.martianAtmosphere,scattering==Scattering::Mars);
+    glUniform1i(airUniform.venusAtmosphere,scattering==Scattering::Venus);
+    glUniform1i(airUniform.ruggedGround,scattering==Scattering::RuggedGround);
+    glUniform1f(airUniform.airDensity,airDensity);
     if(scattering==Scattering::Venus){
         const double phase=6.283185307179586*std::remainder(seconds/(4.*86400.),1.);
-        glUniform1f(glGetUniformLocation(program,"venusWindPhase"),static_cast<float>(phase));
+        glUniform1f(airUniform.venusWindPhase,static_cast<float>(phase));
     }
-    glUniform1i(glGetUniformLocation(program,"surfaceSunModel"),renderAir?SurfaceSunModel(scattering):0);
-    glUniform1i(glGetUniformLocation(program,"saturnAurora"),giant==&GiantAtmosphere::saturn);
-    glUniform1f(glGetUniformLocation(program,"auroraFlattening"),
+    glUniform1i(airUniform.surfaceSunModel,renderAir?SurfaceSunModel(scattering):0);
+    glUniform1i(airUniform.saturnAurora,giant==&GiantAtmosphere::saturn);
+    glUniform1f(airUniform.auroraFlattening,
         giant?static_cast<float>(giant->FlatteningScale()):1.f);
     if(giant){
-        glUniform1f(glGetUniformLocation(program,"giantDepthScale"),static_cast<float>(giant->depthScale));
-        glUniform1f(glGetUniformLocation(program,"giantVolumeWeight"),
+        glUniform1f(airUniform.giantDepthScale,static_cast<float>(giant->depthScale));
+        glUniform1f(airUniform.giantVolumeWeight,
             GiantAtmosphere::VolumeWeight(*giant,GiantAtmosphere::AltitudeKm(*giant,camera-center,rotation[1])));
         const auto wind=[&](double speedKmPerSecond){
             return static_cast<float>(std::remainder(seconds*speedKmPerSecond/giant->equatorialKm,6.283185307179586));
         };
-        glUniform3f(glGetUniformLocation(program,"giantWindPhase"),wind(giant->windKmPerSecond.x),
+        glUniform3f(airUniform.giantWindPhase,wind(giant->windKmPerSecond.x),
             wind(giant->windKmPerSecond.y),wind(giant->windKmPerSecond.z));
-        glUniform3fv(glGetUniformLocation(program,"giantGas"),1,glm::value_ptr(giant->gas));
-        glUniform3fv(glGetUniformLocation(program,"giantHaze"),1,glm::value_ptr(giant->haze));
-        glUniform3fv(glGetUniformLocation(program,"giantUpperDeck"),1,glm::value_ptr(giant->upperDeck));
-        glUniform3fv(glGetUniformLocation(program,"giantMiddleDeck"),1,glm::value_ptr(giant->middleDeck));
-        glUniform3fv(glGetUniformLocation(program,"giantLowerDeck"),1,glm::value_ptr(giant->lowerDeck));
+        glUniform3fv(airUniform.giantGas,1,glm::value_ptr(giant->gas));
+        glUniform3fv(airUniform.giantHaze,1,glm::value_ptr(giant->haze));
+        glUniform3fv(airUniform.giantUpperDeck,1,glm::value_ptr(giant->upperDeck));
+        glUniform3fv(airUniform.giantMiddleDeck,1,glm::value_ptr(giant->middleDeck));
+        glUniform3fv(airUniform.giantLowerDeck,1,glm::value_ptr(giant->lowerDeck));
     }
-    glUniform1i(glGetUniformLocation(program,"earthAtmosphere"),earth);
-    glUniform1i(glGetUniformLocation(program, "detailedScattering"), scattering==Scattering::DetailedEarth);
-    glUniform1f(glGetUniformLocation(program,"depthBelowWater"),depthBelowWater);
-    glUniform1i(glGetUniformLocation(program,"earthClouds"),earthClouds);
+    glUniform1i(airUniform.earthAtmosphere,earth);
+    glUniform1i(airUniform.detailedScattering, scattering==Scattering::DetailedEarth);
+    glUniform1f(airUniform.depthBelowWater,depthBelowWater);
+    glUniform1i(airUniform.earthClouds,earthClouds);
     // The distant cloud sheet clears the maximum relief of the procedural globe.
     // The local march still resolves clouds that sit below mountains.
     const double orbitalCloudHeight=scattering==Scattering::Stellar?
         std::max(5.5,radius*149597870.7*.0039):5.5;
-    glUniform1f(glGetUniformLocation(program,"orbitalCloudHeightKm"),static_cast<float>(orbitalCloudHeight));
-    glUniform1i(glGetUniformLocation(program,"oceanReflections"),oceanReflections);
-    glUniform1i(glGetUniformLocation(program,"reflectionOnly"),false);
-    glUniform1i(glGetUniformLocation(program,"deferWaterAtmosphere"),renderAir && reflectOcean);
-    glUniform3f(glGetUniformLocation(program,"cloudClimate"),weather?weather->climate.temperature:288.f,
+    glUniform1f(airUniform.orbitalCloudHeightKm,static_cast<float>(orbitalCloudHeight));
+    glUniform1i(airUniform.oceanReflections,oceanReflections);
+    glUniform1i(airUniform.reflectionOnly,false);
+    glUniform1i(airUniform.deferWaterAtmosphere,renderAir && reflectOcean);
+    glUniform3f(airUniform.cloudClimate,weather?weather->climate.temperature:288.f,
         PlanetWeather::Season(seconds),weather && weather->climate.oceanOnly?1.f:0.f);
-    glUniform1f(glGetUniformLocation(program,"waveTime"),static_cast<float>(std::remainder(seconds,6.283185307179586)));
-    glUniform1f(glGetUniformLocation(program,"waterSpecularScale"),waterSpecularScale);
+    glUniform1f(airUniform.waveTime,static_cast<float>(std::remainder(seconds,6.283185307179586)));
+    glUniform1f(airUniform.waterSpecularScale,waterSpecularScale);
     const auto cloudFrame=glm::mat3(glm::transpose(rotation));
     const glm::dvec3 cameraMetres=glm::transpose(rotation)*(camera-center)*Astronomy::metresPerAu;
     const auto waterOrigin=glm::vec3(glm::mod(cameraMetres,glm::dvec3(4096)));
-    glUniform3fv(glGetUniformLocation(program,"waterOriginMetres"),1,glm::value_ptr(waterOrigin));
+    glUniform3fv(airUniform.waterOriginMetres,1,glm::value_ptr(waterOrigin));
     if(depthBelowWater>0){
         const auto drift=glm::vec3(glm::mod(seconds*glm::dvec3(.11,-.019,.076),glm::dvec3(4096)));
-        glUniform3fv(glGetUniformLocation(program,"waterParticleDrift"),1,glm::value_ptr(drift));
+        glUniform3fv(airUniform.waterParticleDrift,1,glm::value_ptr(drift));
     }
-    glUniformMatrix3fv(glGetUniformLocation(program,"cloudFrame"),1,GL_FALSE,glm::value_ptr(cloudFrame));
-    const bool localWeather=std::abs(glm::length(camera-center)-radius)*Astronomy::metresPerAu<13500;
+    glUniformMatrix3fv(airUniform.cloudFrame,1,GL_FALSE,glm::value_ptr(cloudFrame));
+    const bool localWeather=std::abs(distance-radius)*Astronomy::metresPerAu<13500;
     PlanetWeather::LocalConditions conditions;
     if(localWeather && earthClouds && weather && renderAir && depthBelowWater<=0)
         conditions=PlanetWeather::ConditionsAtView(*weather,camera-center,radius,rotation,seconds);
@@ -1578,21 +1605,21 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     const float moisture=.17f*conditions.rain+.27f*conditions.snow+
         .065f*glm::smoothstep(.70f,.98f,conditions.humidity);
     const float drift=float(std::remainder(seconds*driftSpeed/(radius*Astronomy::metresPerAu),glm::two_pi<double>()));
-    glUniform4f(glGetUniformLocation(program,"lowerAir"),moisture,conditions.dust,conditions.groundMetres*.001f,drift);
-    glUniform3f(glGetUniformLocation(program,"precipitationCloud"),amount,conditions.cloudBaseMetres*.001f,
+    glUniform4f(airUniform.lowerAir,moisture,conditions.dust,conditions.groundMetres*.001f,drift);
+    glUniform3f(airUniform.precipitationCloud,amount,conditions.cloudBaseMetres*.001f,
         glm::smoothstep(.74f,.96f,conditions.humidity)*(1-glm::smoothstep(.012f,.22f,amount)));
-    const int precipitationLocation=glGetUniformLocation(program,"localPrecipitation");
+    const int precipitationLocation=airUniform.localPrecipitation;
     if(reflectionCapture)glUniform3f(precipitationLocation,0,0,0);
     else glUniform3f(precipitationLocation,conditions.rain,conditions.snow,conditions.flash);
     if(!reflectionCapture && amount>.012f){
         const auto lightning=glm::vec3(rotation*glm::dvec3(conditions.bolt));
-        glUniform3fv(glGetUniformLocation(program,"lightningOffset"),1,glm::value_ptr(lightning));
+        glUniform3fv(airUniform.lightningOffset,1,glm::value_ptr(lightning));
     }
-    glUniform1i(glGetUniformLocation(program, "scene"), 0);
-    glUniform1i(glGetUniformLocation(program, "sceneDepth"), 1);
-    const int foregroundPass=glGetUniformLocation(program,"diskForegroundPass");
+    glUniform1i(airUniform.scene, 0);
+    glUniform1i(airUniform.sceneDepth, 1);
+    const int foregroundPass=airUniform.diskForegroundPass;
     glUniform1i(foregroundPass,0);
-    glUniform1i(glGetUniformLocation(program, "logarithmicDepth"), logarithmicDepth);
+    glUniform1i(airUniform.logarithmicDepth, logarithmicDepth);
     const bool blending=glIsEnabled(GL_BLEND);glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
@@ -1623,8 +1650,8 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     const bool localMaps=earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
         viewport[2]*viewport[3]>=300000 && !glIsEnabled(GL_SCISSOR_TEST);
     const bool mapLayers=localMaps && radius*Astronomy::metresPerAu>=3000000;
-    const int mapMode=glGetUniformLocation(program,"weatherMapMode");
-    glUniform1i(glGetUniformLocation(program,"weatherMap"),mapLayers?5:0);
+    const int mapMode=airUniform.weatherMapMode;
+    glUniform1i(airUniform.weatherMap,mapLayers?5:0);
     GLint previousWeather=0,previousGrid=0;
     float gridWeight=0;
     if(localMaps){
@@ -1634,11 +1661,11 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
             const auto pole=std::abs(glm::dot(up,rotation[1]))<.95?rotation[1]:rotation[0];
             const auto east=glm::normalize(glm::cross(pole,up));
             const glm::mat3 frame(glm::dmat3(east,glm::cross(up,east),up));
-            glUniformMatrix3fv(glGetUniformLocation(program,"weatherMapFrame"),1,GL_FALSE,glm::value_ptr(frame));
+            glUniformMatrix3fv(airUniform.weatherMapFrame,1,GL_FALSE,glm::value_ptr(frame));
             glUniform1i(mapMode,-1);
             drawMap(GL_TEXTURE5,previousWeather,weatherFramebuffer,weatherTexture,768,768);
         }
-        if((glm::length(camera-center)-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
+        if((distance-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
             // Low-angle light paths sweep across more of the field between
             // slices. Fade back to per-sample shadows near the horizon.
             const auto sun=glm::normalize(glm::dvec3(lightPosition)-camera);
@@ -1646,31 +1673,14 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         }
     }
     glUniform1i(mapMode,mapLayers?1:0);
-    const int gridUniform=glGetUniformLocation(program,"shaftGridWeight");
-    glUniform1i(glGetUniformLocation(program,"shaftGrid"),gridWeight>0?4:0);
+    const int gridUniform=airUniform.shaftGridWeight;
+    glUniform1i(airUniform.shaftGrid,gridWeight>0?4:0);
     if(gridWeight>0){
         glUniform1f(gridUniform,-1.f);
         drawMap(GL_TEXTURE4,previousGrid,shaftFramebuffer,shaftTexture,128*8,72*8);
     }
     glUniform1f(gridUniform,gridWeight);
-    const bool bounded=region.z!=viewport[2] || region.w!=viewport[3];
-    const bool scissor=bounded && glIsEnabled(GL_SCISSOR_TEST);
-    int previousScissor[4];
-    if(bounded){
-        glm::ivec2 lo(viewport[0]+region.x,viewport[1]+region.y),hi=lo+glm::ivec2(region.z,region.w);
-        if(scissor){
-            glGetIntegerv(GL_SCISSOR_BOX,previousScissor);
-            lo=glm::max(lo,glm::ivec2(previousScissor[0],previousScissor[1]));
-            hi=glm::min(hi,glm::ivec2(previousScissor[0]+previousScissor[2],previousScissor[1]+previousScissor[3]));
-        }else glEnable(GL_SCISSOR_TEST);
-        const auto size=glm::max(glm::ivec2(0),hi-lo);
-        glScissor(lo.x,lo.y,size.x,size.y);
-    }
-    if(renderAir)glDrawArrays(GL_TRIANGLES, 0, 3);
-    if(bounded){
-        if(scissor)glScissor(previousScissor[0],previousScissor[1],previousScissor[2],previousScissor[3]);
-        else glDisable(GL_SCISSOR_TEST);
-    }
+    if(renderAir)ScreenPass::Draw(viewport,region);
     if(captureDiskForeground){
         const int nextIndex=diskForegroundIndex==0?1:0;
         auto& layer=diskForeground[nextIndex];
@@ -1688,7 +1698,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glBindTexture(GL_TEXTURE_2D,DiskForegroundTexture());
         glBindFramebuffer(GL_FRAMEBUFFER,diskForegroundFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,layer.texture,0);
-        glUniform1i(glGetUniformLocation(program,"previousDiskForeground"),2);
+        glUniform1i(airUniform.previousDiskForeground,2);
         glUniform1i(foregroundPass,diskForegroundIndex<0?1:2);
         glDrawArrays(GL_TRIANGLES,0,3);
         glBindFramebuffer(GL_FRAMEBUFFER,target);
@@ -1702,7 +1712,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         // to the reflected surface signal exactly once.
         glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,sceneTexture);
         if(renderAir)glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,viewport[0],viewport[1],textureWidth,textureHeight);
-        glUniform1i(glGetUniformLocation(program,"reflectionOnly"),true);
+        glUniform1i(airUniform.reflectionOnly,true);
         glDrawArrays(GL_TRIANGLES,0,3);
     }
     glBindVertexArray(0);

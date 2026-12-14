@@ -189,6 +189,7 @@ void main(){
     glEnableVertexAttribArray(0);
   };
   std::vector<glm::vec3> vertices;
+  vertices.reserve(6*1024);
   const auto point = [](int i, float radius) {
     double a = glm::two_pi<double>() * i / 1024;
     return glm::vec3(radius * std::cos(a), 0, radius * std::sin(a));
@@ -217,9 +218,6 @@ void SaturnRings::Render(const glm::mat4 &vp, const glm::dvec3 &center,
                          const glm::dmat3 &frame, const glm::dvec3 &sunlight,
                          double gravity, double seconds) const {
   if (!program)
-    return;
-  const auto clip = vp * glm::vec4(glm::vec3(center), 1);
-  if (clip.w <= 0 && glm::length(center) > outerRadiusKm*1000 / Astronomy::metresPerAu)
     return;
   GLint oldProgram, oldVao, src, dst, srcAlpha, dstAlpha;
   GLboolean depthMask;

@@ -3,13 +3,22 @@
 #include "Astronomy.h"
 #include "InterstellarWorlds.h"
 #include <cmath>
+#include <limits>
 #include <glm/gtc/constants.hpp>
 #include <glm/trigonometric.hpp>
 
 double WormholePhysics::ThroatRadiusAu() {return ThroatRadiusKm*1000/Astronomy::metresPerAu;}
 glm::dvec3 WormholePhysics::GargantuaPosition(double seconds) {
-    const OrbitalMechanics::Orbit orbit{300.0,.02,.25,1.8,2.3,.4};
-    return InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::gargantuaGravityAu,seconds);
+    // Camera sweeps, portal views and nearby suits query the same instant.
+    // Physics substeps with distinct times still get their own exact solve.
+    static thread_local double at=std::numeric_limits<double>::quiet_NaN();
+    static thread_local glm::dvec3 position;
+    if(at!=seconds){
+        const OrbitalMechanics::Orbit orbit{300.0,.02,.25,1.8,2.3,.4};
+        position=InterstellarWorlds::Orientation()*OrbitalMechanics::PositionAtTimeDouble(orbit,Astronomy::gargantuaGravityAu,seconds);
+        at=seconds;
+    }
+    return position;
 }
 glm::dmat3 WormholePhysics::SaturnToGargantuaRotation() {
     const double c=.36,s=std::sqrt(1-c*c);

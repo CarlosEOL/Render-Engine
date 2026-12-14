@@ -16,6 +16,10 @@ public:
 
 private:
   unsigned int program = 0, vao = 0, framebuffer = 0, textures[2] = {};
+    struct MeterUniforms {
+        int blackHoleHint,scene,stellarHint,history,initialize,cachedTarget,cameraMetering,atmosphereMetering;
+        int marineMetering,galacticCore,realSeconds;
+    } meterUniform{};
   mutable int current = 0;
   mutable bool valid = false;
   mutable bool lastCameraMetering = true;

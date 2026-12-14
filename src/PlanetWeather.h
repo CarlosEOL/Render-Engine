@@ -266,19 +266,45 @@ inline double WaveHeight(const State& s,const glm::dvec3& metres,const glm::vec3
         height+=amplitude*(std::sin(phase)-steepness*std::cos(2*phase));
     }return height;
 }
+// A program keeps these locations until it is relinked. Keep the values
+// per renderer because the same weather state also feeds reflection views.
+struct Uniforms {
+    int weatherParameters,weatherAdvection,weatherStorms,weatherShapes,weatherSpectrum;
+    int weatherPhases,weatherRipplePhases,weatherRippleFrequencies,weatherFoamPhase;
+    int auroraAxis,auroraMotion,thinPolarClouds;
+    void Resolve(unsigned program){
+        weatherParameters=glGetUniformLocation(program,"weatherParameters");
+        weatherAdvection=glGetUniformLocation(program,"weatherAdvection");
+        weatherStorms=glGetUniformLocation(program,"weatherStorms");
+        weatherShapes=glGetUniformLocation(program,"weatherShapes");
+        weatherSpectrum=glGetUniformLocation(program,"weatherSpectrum");
+        weatherPhases=glGetUniformLocation(program,"weatherPhases");
+        weatherRipplePhases=glGetUniformLocation(program,"weatherRipplePhases");
+        weatherRippleFrequencies=glGetUniformLocation(program,"weatherRippleFrequencies");
+        weatherFoamPhase=glGetUniformLocation(program,"weatherFoamPhase");
+        auroraAxis=glGetUniformLocation(program,"auroraAxis");
+        auroraMotion=glGetUniformLocation(program,"auroraMotion");
+        thinPolarClouds=glGetUniformLocation(program,"thinPolarClouds");
+    }
+    void Upload(const State& s)const{
+        glUniform4fv(weatherParameters,1,glm::value_ptr(s.parameters));
+        glUniform3fv(weatherAdvection,1,glm::value_ptr(s.advection));
+        glUniform4fv(weatherStorms,3,glm::value_ptr(s.storms[0]));
+        glUniform4fv(weatherShapes,3,glm::value_ptr(s.shapes[0]));
+        glUniform4fv(weatherSpectrum,4,glm::value_ptr(s.spectrum[0]));
+        glUniform4fv(weatherPhases,1,glm::value_ptr(s.phases));
+        glUniform4fv(weatherRipplePhases,1,glm::value_ptr(s.ripplePhases));
+        glUniform4fv(weatherRippleFrequencies,1,glm::value_ptr(rippleFrequencies));
+        glUniform1f(weatherFoamPhase,s.foamPhase);
+        glUniform4fv(auroraAxis,1,glm::value_ptr(s.auroraAxis));
+        glUniform4fv(auroraMotion,1,glm::value_ptr(s.auroraMotion));
+        glUniform1i(thinPolarClouds,s.thinPolarClouds);
+    }
+};
 inline void Upload(unsigned program,const State& s){
-    glUniform4fv(glGetUniformLocation(program,"weatherParameters"),1,glm::value_ptr(s.parameters));
-    glUniform3fv(glGetUniformLocation(program,"weatherAdvection"),1,glm::value_ptr(s.advection));
-    glUniform4fv(glGetUniformLocation(program,"weatherStorms"),3,glm::value_ptr(s.storms[0]));
-    glUniform4fv(glGetUniformLocation(program,"weatherShapes"),3,glm::value_ptr(s.shapes[0]));
-    glUniform4fv(glGetUniformLocation(program,"weatherSpectrum"),4,glm::value_ptr(s.spectrum[0]));
-    glUniform4fv(glGetUniformLocation(program,"weatherPhases"),1,glm::value_ptr(s.phases));
-    glUniform4fv(glGetUniformLocation(program,"weatherRipplePhases"),1,glm::value_ptr(s.ripplePhases));
-    glUniform4fv(glGetUniformLocation(program,"weatherRippleFrequencies"),1,glm::value_ptr(rippleFrequencies));
-    glUniform1f(glGetUniformLocation(program,"weatherFoamPhase"),s.foamPhase);
-    glUniform4fv(glGetUniformLocation(program,"auroraAxis"),1,glm::value_ptr(s.auroraAxis));
-    glUniform4fv(glGetUniformLocation(program,"auroraMotion"),1,glm::value_ptr(s.auroraMotion));
-    glUniform1i(glGetUniformLocation(program,"thinPolarClouds"),s.thinPolarClouds);
+    Uniforms uniforms;
+    uniforms.Resolve(program);
+    uniforms.Upload(s);
 }
 inline const char* ShaderFunctions(){return R"(
 uniform vec4 weatherParameters,weatherPhases;

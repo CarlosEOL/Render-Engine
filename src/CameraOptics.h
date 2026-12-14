@@ -52,6 +52,25 @@ class CameraOptics
     void PrepareBloom(unsigned source,bool hdrMode) const;
     void IlluminateScene() const;
     unsigned int program = 0;
+    struct LampUniforms {
+        int scene,sceneDepth,projection,inverseViewProjection,logarithmicDepth,screenOcclusion,lampCount;
+        int lampMounts,lampAxes,water;
+    } lampUniform{};
+    struct DiskUniforms {
+        int scene,diskForeground,hasDiskForeground,exposureState;
+    } diskUniform{};
+    struct BloomUniforms {
+        int scene,localDepth,hdrMode,stellarAir,stellarHint,texel;
+    } bloomUniform{};
+    struct FlareUniforms {
+        int scene,stellarHint,systemSourceCount,systemSources;
+    } flareUniform{};
+    struct OpticsUniforms {
+        int stellarHint,stellarAir,scene,flareSources,systemScoped,exposureState,automaticExposure;
+        int atmosphereMetering,marineMetering,localDepth,bloom,referenceGlare,flareStrength,profile;
+        int distortionModel,distortion,redTca,blueTca,vignetting,sensorScale,captureSlope,geometricVignetting;
+        int fixedInstrument,nativeEdges,webbDiffraction,diffractionSigma,exposureGain,hdrMode,texel;
+    } opticsUniform{};
     unsigned int vao = 0;
     unsigned int reconstructionTexture = 0;
     unsigned int framebuffer = 0;

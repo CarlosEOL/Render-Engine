@@ -1,6 +1,7 @@
 #include "KerrWormhole.h"
 #include "WormholePhysics.h"
 #include "glad/glad.h"
+#include "ScreenPass.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <string>
 #include <algorithm>
@@ -82,6 +83,15 @@ void main(){
     program=compileShaderProgram(vertex,fragment.c_str());
     int linked=0;glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if(!linked){Release();return false;}
+    {
+        const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
+        portalUniform={
+            .inverseViewProjection=loc("inverseViewProjection"), .viewProjection=loc("viewProjection"),
+            .destinationRotation=loc("destinationRotation"), .mouth=loc("mouth"), .radius=loc("radius"),
+            .metricParameters=loc("metricParameters"), .diagnostic=loc("diagnostic"), .scene=loc("scene"),
+            .sceneDepth=loc("sceneDepth"), .sky=loc("sky"), .localSky=loc("localSky"),
+        };
+    }
     glGenVertexArrays(1,&vao);glGenTextures(1,&color);glGenTextures(1,&depth);
     return true;
 }
@@ -104,6 +114,9 @@ void KerrWormhole::Render(const glm::mat4& vp,const glm::dvec3& center,double ra
     if(!enabled || !program || !destinationSky || !localSky)return;
     int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
     if(!InView(vp,center,radiusAu,viewport[3]))return;
+    // The ray shader leaves every pixel beyond five throat radii unchanged.
+    const auto region=ScreenPass::SphereBounds(vp,center,5.*radiusAu,viewport);
+    if(region.z<=0 || region.w<=0)return;
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,color);
     if(width!=viewport[2] || height!=viewport[3]){
         width=viewport[2];height=viewport[3];
@@ -121,18 +134,19 @@ void KerrWormhole::Render(const glm::mat4& vp,const glm::dvec3& center,double ra
     glActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_CUBE_MAP,localSky);
     glUseProgram(program);
     const auto inverse=glm::inverse(vp);const auto mouth=glm::vec3(center);
-    glUniformMatrix4fv(glGetUniformLocation(program,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
-    glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix4fv(portalUniform.inverseViewProjection,1,GL_FALSE,glm::value_ptr(inverse));
+    glUniformMatrix4fv(portalUniform.viewProjection,1,GL_FALSE,glm::value_ptr(vp));
     const glm::mat3 rotation(reverse?glm::transpose(WormholePhysics::SaturnToGargantuaRotation()):WormholePhysics::SaturnToGargantuaRotation());
-    glUniformMatrix3fv(glGetUniformLocation(program,"destinationRotation"),1,GL_FALSE,glm::value_ptr(rotation));
-    glUniform3fv(glGetUniformLocation(program,"mouth"),1,glm::value_ptr(mouth));
-    glUniform1f(glGetUniformLocation(program,"radius"),static_cast<float>(radiusAu));
-    glUniform2f(glGetUniformLocation(program,"metricParameters"),static_cast<float>(WormholePhysics::MassLength()),static_cast<float>(WormholePhysics::SpinLength()));
-    glUniform1i(glGetUniformLocation(program,"diagnostic"),diagnostic);
-    glUniform1i(glGetUniformLocation(program,"scene"),0);glUniform1i(glGetUniformLocation(program,"sceneDepth"),1);glUniform1i(glGetUniformLocation(program,"sky"),2);
-    glUniform1i(glGetUniformLocation(program,"localSky"),3);
+    glUniformMatrix3fv(portalUniform.destinationRotation,1,GL_FALSE,glm::value_ptr(rotation));
+    glUniform3fv(portalUniform.mouth,1,glm::value_ptr(mouth));
+    glUniform1f(portalUniform.radius,static_cast<float>(radiusAu));
+    glUniform2f(portalUniform.metricParameters,static_cast<float>(WormholePhysics::MassLength()),static_cast<float>(WormholePhysics::SpinLength()));
+    glUniform1i(portalUniform.diagnostic,diagnostic);
+    glUniform1i(portalUniform.scene,0);glUniform1i(portalUniform.sceneDepth,1);glUniform1i(portalUniform.sky,2);
+    glUniform1i(portalUniform.localSky,3);
     const bool blending=glIsEnabled(GL_BLEND),testing=glIsEnabled(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glBindVertexArray(vao);glDrawArrays(GL_TRIANGLES,0,3);
+    glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glBindVertexArray(vao);
+    ScreenPass::Draw(viewport,region);
     glBindVertexArray(0);if(blending)glEnable(GL_BLEND);if(testing)glEnable(GL_DEPTH_TEST);glActiveTexture(GL_TEXTURE0);
 }
 

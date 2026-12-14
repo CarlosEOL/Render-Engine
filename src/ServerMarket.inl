@@ -115,7 +115,7 @@ Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& 
     if(!account.wallet.Add(reply.paid))return finish(Result::Limit);
     account.soldHulls[order.slot]=order.generation;
     EmptyCabin(id);
-    entry={};
+    ClearShip(id);
     return finish(Result::Accepted);
 }
 
