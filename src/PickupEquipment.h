@@ -4,6 +4,13 @@
 #include <cstddef>
 
 namespace PickupMesh {
+// Centre of each illuminated glyph in the original palm-space artwork.
+inline constexpr V ViewMark(Kind kind){
+    if(kind==Kind::Pulse)return {0,.197f,.034f};
+    if(kind==Kind::Arc)return {0,.252f,.056f};
+    return V(0);
+}
+
 namespace equipment {
 using P=glm::vec2;
 using AstronautMesh::Lamp;
@@ -75,6 +82,16 @@ struct Model {
         };
         disc(54,33,slate);
         disc(detailed?56.f:58.f,22,cyan,Lamp);
+        // Open cyan chevrons repeat the angled bands on the porcelain shell.
+        const V mark=ViewMark(Kind::Pulse);
+        for(float s:{-1.f,1.f}){
+            const V base=mark+mm(16*s,-30,0),elbow=mark+mm(21*s,-11,0);
+            const V corner=mark+mm(13*s,0,0),tip=mark+mm(21*s,5,0);
+            g.beam(base,elbow,.006f,.003f,slate,Metal);
+            g.beam(elbow,corner,.003f,.0018f,cyan,Lamp);
+            g.beam(corner,tip,.003f,.0018f,cyan,Lamp);
+            if(detailed)g.tube(elbow-mm(0,0,4),elbow+mm(0,0,4),.003f,.003f,silver,8,Metal);
+        }
         if(!detailed)return;
         disc(57,16,ink,Matte);
         disc(58,8,silver);
@@ -114,6 +131,15 @@ struct Model {
         }
         panel(55,3,lilac,{{-40,122},{16,166},{98,132},{21,89}});
         panel(detailed?57.f:59.f,1,orchid,{{-22,123},{19,150},{68,130},{20,104}},Lamp);
+        // A floating violet halo with two small orbiting crystal accents.
+        const V mark=ViewMark(Kind::Arc);
+        Fleet::Builder display{g.vertices,detailed};
+        display.ring(mark,{0,0,1},.024f,.002f,{.75f,.25f,1.64f},Lamp);
+        if(detailed)for(float s:{-1.f,1.f}){
+            const V gem=mark+mm(31*s,0,0);
+            g.tube(gem-mm(0,6,0),gem,0,.0035f,lilac,4,Metal);
+            g.tube(gem,gem+mm(0,6,0),.0035f,0,orchid,4,Lamp);
+        }
         if(!detailed)return;
         panel(59,2,slate,{{-4,124},{20,140},{47,128},{20,114}});
         crest(47,0,ink,{{161,164},{216,192},{302,211},{235,167},{180,144}});

@@ -20,9 +20,11 @@
 #include "WormholeSky.h"
 #include "OrbitalMechanics.h"
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <limits>
+#include <optional>
 #include <cstdint>
 #include <cmath>
 #include <functional>
@@ -109,10 +111,24 @@ class StarSystem
     unsigned VisibleOceanPlantKinds() const {return oceanPlants.DrawnKinds();}
     std::size_t VisibleSeabedRocks() const {return oceanPlants.DrawnRocks();}
     const MarsRocks& MartianSurface() const {return marsRocks;}
+    const MarsRocks* PrepareWheelRocks(int body,MarsRocks::Patch& patch,glm::dvec3 start,glm::dvec3 motion)const;
     void PrepareFooting();
-    void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals=true);
+    void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals=true,
+                            MarsRocks::Patch* wheelPatch=nullptr);
     std::string AnimalAction(int planet,glm::dvec3 origin,glm::dvec3 direction,float damage,float reach=3.f){
         return planet==wildlifePlanet?mammals.Action(origin,direction,damage,reach):std::string{};
+    }
+    unsigned AnimalSample(int body,glm::dvec3 origin,glm::dvec3 direction,float reach)const{
+        if(body<0 || body>=int(planets.size()) || body!=wildlifePlanet ||
+           !(reach>0 && std::isfinite(reach)))return 0;
+        if(const auto land=mammals.Sample(origin,direction,std::min(reach,3.f)))return land;
+        double skyReach=std::min(180.,double(reach));
+        const auto bird=birdsEnabled?birds.Scan(origin,direction,skyReach):0u;
+        double waterReach=std::min(12.,skyReach);
+        const auto sea=fishEnabled?fish.Scan(origin,direction,waterReach):0u;
+        if(sea)return unsigned(Mammal::Count)+sea;
+        if(waterReach<std::min(12.,skyReach))return 0; // Drifting prey.
+        return bird?unsigned(Mammal::Count)+unsigned(Wildlife::KindCount)+bird:0u;
     }
     void AnimalObserver(int planet,glm::dvec3 p){if(planet==wildlifePlanet)mammals.Observer(p);}
     void AnimalGrip(int planet,glm::dvec3 p){
@@ -123,6 +139,8 @@ class StarSystem
         if(planet==wildlifePlanet)mammals.Impact(centre,velocity,radius);
     }
     bool HoldingAnimal()const{return mammals.Holding();}
+    std::optional<glm::dvec3> CompanionTarget(int body,glm::dvec3 from,bool hunt,double range)const;
+    bool CompanionFeed(int body,glm::dvec3 from,bool hunt);
     void SetWildlifeGore(int level){mammals.SetGore(level);}
     float ConsumeAnimalSplatter(){return mammals.ConsumeSplatter();}
     bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
@@ -147,10 +165,11 @@ class StarSystem
     void TriggerStellarFlare(double seconds) { stellarActivity.Trigger(seconds); }
     void Release();
     void Update(double seconds, glm::vec3 &front, glm::vec3 &up);
-    void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up);
+    void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift=0);
     void MoveOnSurface(const glm::dvec3& displacementAu,double descentMetres,glm::vec3& front,glm::vec3& up);
     double DepthBelowWater() const;
     glm::dvec3 WaterSurfaceNormal() const;
+    int VisibleCircuit() const {return earthWonders.VisibleCircuit();}
     unsigned VisibleEarthWonders() const {return earthWonders.VisibleSites();}
     unsigned VisibleEarthLandmarks() const {return earthWonders.VisibleLandmarks();}
     unsigned VisibleGreatWallTiles() const {return earthWonders.VisibleWallTiles();}

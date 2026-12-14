@@ -1,6 +1,8 @@
 #pragma once
 #include "SuitPhysics.h"
 #include "PickupItems.h"
+#include "SharedProp.h"
+#include "WheelRig.h"
 #include "Wildlife.h"
 #include <array>
 #include <cstdint>
@@ -14,6 +16,9 @@ constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
 constexpr unsigned VehiclesPerPlayer=20;
 constexpr unsigned MaxShips=MaxPlayers*VehiclesPerPlayer;
+constexpr double FtlCostKg(int fromSystem,int toSystem){
+    return fromSystem==toSystem?200.:800.;
+}
 // Variant 0 retains the Explorer, fighter and carrier flags. The two
 // passenger yachts are 1/2, Prospector and Borealis are 3/4.
 constexpr unsigned MineralCapacity(unsigned variant){
@@ -29,7 +34,9 @@ struct Forward {
     unsigned short local,external;
     bool operator==(const Forward&)const=default;
 };
-struct VehiclePose {
+// This base is the fixed-size prop in a player pose and the original fleet
+// wire record. Wheel animation is an optional companion to a fleet update.
+struct PropPose {
     int model=-1,system=0,body=-1;
     unsigned seed=0;
     glm::dvec3 position{};
@@ -37,11 +44,34 @@ struct VehiclePose {
     glm::vec3 velocity{};
     float health=1,wear=0;
     unsigned driver=MaxPlayers;
+    // Preserve the passenger ID + 1 in the low byte of the old seat word.
+    std::uint8_t childSeat=0,modMask=0;
+    std::array<std::uint8_t,2> wornMods{}; // Chest and back, even with an empty hand.
+};
+struct VehiclePose : PropPose {
+    WheelRig::Poses wheels{};
 };
 using SurfaceFleet=std::array<VehiclePose,VehiclesPerPlayer>;
 struct VehicleControl { std::uint8_t target=MaxPlayers,keys=0,slot=0; };
+struct CompanionPose {
+    // Feet in rotating planet metres, or hull-local metres when walking is ship ID + 1.
+    glm::dvec3 position{};
+    glm::mat3 axes{1};
+    int system=-2,body=-1;
+    unsigned walking=0,form=0; // Zero form removes the independently moving companion.
+    float gait=0;
+};
 enum class Carry : std::uint8_t { None, Back, Shoulder };
 constexpr double CarryReachMetres=2.5;
+enum class SocialAction : std::uint8_t { None, HoldHands, Kiss, Procreate };
+enum class SocialStatus : std::uint8_t { None, Pending, Active };
+constexpr double SocialReachMetres=2.5,SocialRequestSeconds=12.,KissSeconds=3.,ProcreateSeconds=4.;
+struct SocialState {
+    SocialAction action=SocialAction::None;
+    SocialStatus status=SocialStatus::None;
+    unsigned initiator=MaxPlayers,partner=MaxPlayers,serial=0;
+    double elapsed=0; // Real seconds since the request or the host's acceptance.
+};
 struct Pose {
     glm::dvec3 position{}; // AU in a system, or in the body's rotating frame
     glm::mat3 axes{1};
@@ -57,15 +87,28 @@ struct Pose {
     std::uint8_t walking=0,adaptiveLamp=0;
     std::uint16_t candela=0;
     glm::vec3 crew{};
-    VehiclePose prop{};
+    PropPose prop{};
     VehicleControl controls{};
     // Voluntary ragdoll and dry surface eligibility. Only the host pairs suits.
     // Keep the flags together so an eight-player snapshot fits one datagram.
-    std::uint8_t ragdoll=0,rescuable=0,fighter=0,carrier=0;
-    unsigned variant=0;
+    std::uint8_t ragdoll=0,rescuable=0,fighter=0;
+    std::uint8_t carrier:5=0;
+    std::uint8_t style:3=0;
+    std::uint8_t companion=0;
+    // Hull variants use values 0..4. Keep the original four-byte slot
+    // and send cosmetic displacement with the same hand pose.
+    std::uint16_t variant=0;
+    std::uint8_t propMotion=0,reserved=0;
     SuitInventory inventory{};
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
+    // Attached suits reuse the ship-only fields so seats need no extra
+    // bytes in the datagram. These values drive visuals only.
+    void SetPilotSticks(glm::vec4 sticks){radial=glm::vec3(sticks);throttle=sticks.w;}
+    glm::vec4 PilotSticks()const{
+        const glm::vec4 sticks(radial,throttle);
+        return glm::all(glm::lessThanEqual(glm::abs(sticks),glm::vec4(1)))?sticks:glm::vec4(0);
+    }
 };
 struct Visitor {
     unsigned id;
@@ -136,8 +179,16 @@ public:
     unsigned CarrierOf(unsigned passenger) const;
     unsigned PassengerOf(unsigned carrier) const;
     Carry CarryStyle(unsigned passenger) const;
+    SocialState SocialOf(unsigned player) const;
+    bool RequestSocial(unsigned target,SocialAction action);
+    bool AcceptSocial(unsigned serial=0);
+    bool DeclineSocial(unsigned serial=0);
+    bool CancelSocial(unsigned serial=0);
+    bool ConsumeNewBaby(); // Only the initiator receives a completed family event.
     void PublishVehicles(const SurfaceFleet& fleet);
     const SurfaceFleet& Vehicles(unsigned player) const;
+    void PublishCompanion(const CompanionPose& companion);
+    CompanionPose CompanionOf(unsigned player) const;
     std::vector<ShipState> Ships() const;
     unsigned ShipGeneration(unsigned owner) const;
     // Only the owner may take an unladen ship into interstellar flight.
@@ -150,6 +201,13 @@ public:
     void FirePulse(unsigned owner);
     std::vector<Pulse> Pulses() const;
     void DismissShip(unsigned owner);
+    // A scan asks the hull owner to authorize a guest for this generation.
+    // PendingCard returns MaxPlayers when no request needs attention.
+    bool CanAccess(unsigned ship,unsigned player) const;
+    void ScanCard(unsigned ship);
+    unsigned PendingCard(unsigned ship) const;
+    void DecideCard(unsigned ship,unsigned player,bool allow);
+    void RevokeCards(unsigned ship);
     void RequestPilot(unsigned owner); // MaxShips releases the seat.
     // Passenger seats are distinct from the helm and granted only by the host.
     void RequestSeat(unsigned ship,unsigned seat); // MaxShips stands up.
@@ -159,6 +217,11 @@ public:
     void SetGravity(unsigned owner,bool enabled);
     Wildlife::View* Animals();
     bool ChatReady() const;
+    // A direct server assigns IDs as first + index in this session's catalog.
+    // Client submissions are queued until the host validates the model.
+    bool SubmitProp(SharedProp::Asset asset);
+    const SharedProp::Catalog& Props() const;
+    unsigned PropRevision() const;
     // Only local keyboard input can request a move. Zero means no target.
     bool SubmitChat(const std::string& text,unsigned& teleportPlayer);
     std::string PlayerName(unsigned slot) const;

@@ -42,6 +42,7 @@ int RunEngine(int argc,char** argv) {
         {"--weather-check",Check::Weather},
         {"--raytracing-check",Check::RayTracing},
         {"--wonders-check",Check::Wonders},
+        {"--circuit-check",Check::Circuits},
         {"--precipitation-check",Check::Precipitation},
         {"--shoreline-check",Check::Shoreline},
         {"--city-check",Check::City},

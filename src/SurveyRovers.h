@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VehicleBuilder.h"
+#include "VehicleCockpit.h"
 
 namespace Fleet {
 namespace Survey {
@@ -36,19 +37,22 @@ inline void array(Builder& b,V center,float w,float d,int cols,int rows){
 inline void Meridian(Builder& b){
     using namespace Survey;
     // Pressure cab with a single continuous canted bow, separate instrument bay aft.
-    b.box({0,.807f,0},{.942f,.275f,2.38f},graphite,Metal,.125f);
+    b.box({0,.724f,0},{.942f,.192f,2.38f},graphite,Metal,.125f);
     b.box({0,.51f,0},{.675f,.107f,2.1f},alloy,Metal,.077f);
     b.box({0,1.818f,-1.355f},{1.113f,.798f,1.047f},ceramic,Paint,.117f);
     b.box({0,1.803f,-.312f},{1.095f,.768f,.128f},graphite,Rubber,.085f);
-    const V contour[]={{0,1.045f,-.25f},{0,1.045f,2.35f},{0,1.36f,2.56f},
+    const V contour[]={{0,.91f,-.25f},{0,.91f,2.35f},{0,1.36f,2.56f},
         {0,1.54f,2.56f},{0,2.46f,1.78f},{0,2.58f,1.54f},{0,2.58f,-.25f}};
     const V half(1.11f,0,0);
     for(int i=0;i<7;i++){
+        if(i==3)continue; // Framed panes close the canted front.
         V a=contour[i],c=contour[(i+1)%7];
         b.quad(a-half,a+half,c+half,c-half,ceramic);
-        b.tri(V(-1.11f,1.8f,1),a-half,c-half,ceramic);
-        b.tri(V(1.11f,1.8f,1),c+half,a+half,ceramic);
     }
+    Cockpit::Driver(b,0,vermilion);
+    b.box({0,1.227f,2.33f},{1.067f,.294f,.076f},graphite,Metal,.041f);
+    b.box({0,1.486f,2.034f},{1.075f,.052f,.322f},graphite,Metal,.028f);
+    Cockpit::ChildSeat(b,0,vermilion);
     const auto rake=tilt(.92f,-.78f);
     b.box({0,1.428f,2.555f},{1.1f,.105f,.041f},vermilion,Paint,.025f);
     b.box({0,1.16f,2.485f},{1.15f,.158f,.115f},graphite,Metal,.056f);
@@ -65,16 +69,23 @@ inline void Meridian(Builder& b){
 
     for(float s:{-1.f,1.f}){
         // Six independent hub drives on linked rockers. Caps clear the tire crown.
+        const int first=b.nextWheel;
         for(float z:{-1.94f,-.22f,1.92f}){
-            b.wheel({1.36f*s,.54f,z},.54f,.42f,ceramic);
+            const V hub(1.36f*s,.54f,z);
+            const int slot=b.wheel(hub,.54f,.42f,ceramic);
+            b.section(slot,Motion::Link,hub,{.805f*s,.54f,z});
             b.tube({.805f*s,.54f,z},{1.25f*s,.54f,z},.122f,graphite,Metal,8);
+            b.section(slot,Motion::Hub,hub);
             b.box({1.32f*s,1.159f,z},{.263f,.046f,.346f},ceramic,Paint,.029f);
             for(float f:{-1.f,1.f}){
                 b.beam({1.32f*s,1.16f,z+.31f*f},{1.32f*s,1.012f,z+.503f*f},.26f,.037f,ceramic,Paint);
                 if(!b.detail)continue;
+                b.section(slot,Motion::Link,{1.126f*s,.543f,z},{.883f*s,.809f,z+.405f*f});
                 b.tube({.883f*s,.809f,z+.405f*f},{1.126f*s,.543f,z},.049f,alloy);
+                b.section(slot,Motion::Link,{1.122f*s,.578f,z},{1.057f*s,1.059f,z+.406f*f});
                 b.tube({1.122f*s,.578f,z},{1.081f*s,.933f,z+.299f*f},.031f,alloy);
                 b.tube({1.1f*s,.792f,z+.18f*f},{1.057f*s,1.059f,z+.406f*f},.065f,vermilion,Paint);
+                b.section(slot,Motion::Hub,hub);
                 b.box({1.32f*s,1.097f,z+.125f*f},{.245f,.017f,.042f},graphite,Metal);
             }
             if(b.detail){
@@ -84,16 +95,24 @@ inline void Meridian(Builder& b){
             }
         }
         for(float z:{-1.08f,.85f}){
-            for(float end:{-.22f,z<0?-1.94f:1.92f})
+            for(float end:{-.22f,z<0?-1.94f:1.92f}){
+                b.section(first+(end==-.22f?1:z<0?0:2),Motion::Link,{1.074f*s,.54f,end},{1.074f*s,.86f,z});
                 b.beam({1.074f*s,.54f,end},{1.074f*s,.86f,z},.067f,.077f,alloy);
+            }
+            b.section();
             b.tube({.90f*s,.86f,z},{1.247f*s,.86f,z},.14f,graphite,Metal,10);
             if(b.detail)b.tube({1.24f*s,.86f,z},{1.271f*s,.86f,z},.09f,vermilion,Paint);
         }
 
         // Armored nose, inset navigation lamps, windscreen seals and external wipers.
         V pane(.518f*s,2.f,2.17f);
-        b.box(pane+rake[2]*.017f,{.502f,.576f,.032f},seal,Rubber,.029f,rake);
-        b.box(pane+rake[2]*.047f,{.455f,.531f,.015f},glazing,Glass,.014f,rake);
+        Cockpit::Window(b,contour[3],contour[4],contour[4]+half*s,contour[3]+half*s,seal,glazing);
+        b.box({s*1.109f,1.225f,1.055f},{.033f,.318f,1.305f},ceramic,Paint,.025f);
+        b.box({s*1.109f,2.512f,.646f},{.033f,.068f,.897f},ceramic,Paint,.021f);
+        b.box({s*1.109f,1.992f,.058f},{.033f,.464f,.308f},ceramic,Paint,.022f);
+        b.tri(contour[4]+s*half,contour[5]+s*half,{1.11f*s,2.46f,1.54f},ceramic);
+        b.tri(contour[1]+s*half,contour[2]+s*half,{1.11f*s,1.54f,2.35f},ceramic);
+        b.tri(contour[2]+s*half,contour[3]+s*half,{1.11f*s,1.54f,2.35f},ceramic);
         b.box({.821f*s,1.175f,2.599f},{.235f,.12f,.043f},seal,Rubber,.037f);
         b.box({.817f*s,1.194f,2.643f},{.183f,.046f,.016f},ice,Light,.014f);
         b.box({1.014f*s,1.113f,2.642f},{.035f,.022f,.014f},amber,Light);
@@ -108,20 +127,13 @@ inline void Meridian(Builder& b){
             for(int k=-1;k<=1;k++)
                 b.box({(.817f+.065f*k)*s,1.194f,2.659f},{.007f,.048f,.005f},graphite,Metal);
         }
-        auto sideLite=[&](float x,float inset,V color,int finish){
-            V a(s*x,1.615f+inset,1.369f+inset),c(s*x,2.367f-inset,1.754f-inset*.43f);
-            V d(s*x,c.y,a.z),e(s*x,a.y,2.391f-2.f*inset);
-            if(s>0)b.quad(a,d,c,e,color,finish);
-            else b.quad(a,e,c,d,color,finish);
-        };
-        sideLite(1.113f,0,seal,Rubber);
-        sideLite(1.117f,.052f,glazing,Glass);
+        Cockpit::Window(b,{1.11f*s,1.54f,1.333f},{1.11f*s,2.46f,1.333f},
+                        contour[4]+s*half,contour[3]+s*half,seal,glazing);
 
         // Pressure door over a recessed two-step stirrup between wheel stations.
-        b.box({1.11f*s,1.817f,.839f},{.036f,.715f,.481f},seal,Rubber,.032f);
-        b.box({1.15f*s,1.817f,.839f},{.039f,.683f,.449f},ceramic,Paint,.036f);
-        b.box({1.19f*s,2.005f,.839f},{.023f,.384f,.365f},graphite,Rubber,.021f);
-        b.box({1.213f*s,2.005f,.839f},{.014f,.332f,.312f},glazing,Glass,.012f);
+        b.box({1.15f*s,1.349f,.839f},{.039f,.251f,.449f},ceramic,Paint,.036f);
+        Cockpit::Window(b,{1.138f*s,1.581f,.365f},{1.138f*s,2.456f,.365f},
+                        {1.138f*s,2.456f,1.306f},{1.138f*s,1.581f,1.306f},seal,glazing);
         b.box({1.19f*s,1.412f,.839f},{.006f,.087f,.448f},vermilion);
         b.box({1.111f*s,1.412f,1.926f},{.008f,.087f,.612f},vermilion);
         b.box({1.111f*s,1.412f,.065f},{.008f,.087f,.314f},vermilion);
@@ -303,28 +315,38 @@ inline void Pioneer(Builder& b){
     for(float s:{-1.f,1.f}){
         for(float f:{-1.f,1.f}){
             V hub(.983f*s,.388f,1.106f*f);
-            b.wheel(hub,.388f,.286f,saffron);
+            const int slot=b.wheel(hub,.388f,.286f,saffron);
+            b.section(slot,Motion::Link,hub,{.484f*s,.388f,hub.z});
             b.tube({.484f*s,.388f,hub.z},hub,.081f,graphite,Metal,8);
+            b.section(slot,Motion::Hub,hub);
             b.box({.897f*s,.842f,hub.z},{.247f,.035f,.249f},ceramic,Paint,.022f);
+            b.section();
             b.box({.729f*s,.693f,hub.z},{.042f,.139f,.18f},blue,Paint,.021f);
             b.tube({.679f*s,.567f,1.356f*f},{.69f*s,.525f,1.706f*f},.047f,graphite);
+            b.section(slot,Motion::Hub,hub);
             for(float q:{-1.f,1.f}){
                 b.beam({.897f*s,.84f,hub.z+q*.221f},{.897f*s,.714f,hub.z+q*.367f},.245f,.026f,ceramic,Paint);
                 if(!b.detail)continue;
+                b.section(slot,Motion::Link,{.817f*s,.356f,hub.z},{.526f*s,.318f,hub.z+q*.31f});
                 b.tube({.526f*s,.318f,hub.z+q*.31f},{.817f*s,.356f,hub.z},.025f,alloy);
                 V piston(.805f*s,.415f,hub.z+q*.041f),mount(.724f*s,.725f,hub.z+q*.143f);
+                b.section(slot,Motion::Link,piston,mount);
                 b.tube(piston,mount,.021f,alloy);
                 b.tube(glm::mix(piston,mount,.43f),mount,.039f,vermilion,Paint);
                 b.tube(glm::mix(piston,mount,.41f),glm::mix(piston,mount,.51f),.046f,graphite);
+                b.section(slot,Motion::Hub,hub);
                 b.box({1.145f*s,.843f,hub.z+q*.177f},{.008f,.017f,.039f},amber,Light);
             }
             if(b.detail){
                 for(float offset:{-.069f,0.f,.069f})
                     b.box({.977f*s,.879f,hub.z+offset},{.111f,.009f,.012f},graphite,Metal);
+                b.section();
                 b.tube({.33f*s,.501f,1.474f*f},{.33f*s,.518f,1.707f*f},.039f,alloy);
             }
+            b.section();
         }
-        bucket(b,.338f*s);
+        if(s<0)Cockpit::ChildSeat(b,1,saffron);
+        else Cockpit::Driver(b,1,saffron);
         b.box({.661f*s,.464f,0},{.099f,.08f,.695f},saffron,Paint,.032f);
         b.box({.342f*s,.599f,.49f},{.287f,.012f,.278f},seal,Rubber,.009f);
         b.tube({.737f*s,.431f,-.618f},{.892f*s,.326f,-.46f},.032f,alloy);
@@ -373,19 +395,14 @@ inline void Pioneer(Builder& b){
                 b.box({.265f*s,.735f+.034f*j,1.652f},{.069f,.007f,.009f},alloy,Metal);
         }
     }
-    // Central flight computer with twin hand controllers and illuminated telemetry.
+    // Secondary instruments for the survey operator, clear of the driver's knees.
     const auto panel=tilt(.86f,.67f);
-    V screen(0,1.039f,.644f);
-    b.box({0,.697f,.443f},{.093f,.114f,.389f},blue,Paint,.043f);
-    b.beam({0,.71f,.662f},screen,.124f,.083f,graphite,Metal,.015f);
-    b.box(screen,{.335f,.191f,.051f},graphite,Metal,.028f,panel);
+    V screen(-.334f,1.192f,.664f);
+    b.box({-.334f,.697f,.682f},{.093f,.114f,.119f},blue,Paint,.043f);
+    b.beam({-.334f,.71f,.662f},screen,.124f,.083f,graphite,Metal,.015f);
+    b.box(screen,{.317f,.191f,.051f},graphite,Metal,.028f,panel);
     b.box(screen-panel[2]*.053f,{.247f,.15f,.008f},seal,Glass,.005f,panel);
     for(float s:{-1.f,1.f}){
-        V stick(.37f*s,1.025f,.42f);
-        b.tube({.37f*s,.594f,.539f},stick,.027f,alloy);
-        b.cone({.37f*s,.601f,.537f},{.37f*s,.701f,.509f},.079f,.036f,seal,Rubber);
-        b.tube(stick-V(0,.073f,0),stick+V(0,.071f,0),.041f,graphite,Rubber);
-        b.tube(stick+V(0,.066f,0),stick+V(0,.088f,0),.024f,vermilion,Paint);
         if(!b.detail)continue;
         for(int i=0;i<5;i++){
             b.box(screen+panel*V(.29f*s,.116f-i*.057f,-.056f),{.023f,.014f,.011f},

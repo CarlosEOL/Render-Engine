@@ -569,14 +569,34 @@ void StarSystem::PrepareFooting(){
         marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
 }
 
-void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals){
+const MarsRocks* StarSystem::PrepareWheelRocks(int body,MarsRocks::Patch& patch,
+                                              glm::dvec3 start,glm::dvec3 motion)const{
+    if(!solarSystem || body!=3 || planets.size()<=3)return nullptr;
+    marsRocks.PreparePatch(patch,start,motion,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
+    return &marsRocks;
+}
+
+std::optional<glm::dvec3> StarSystem::CompanionTarget(int body,glm::dvec3 from,bool hunt,double range)const{
+    if(body!=wildlifePlanet || body<0 || body>=int(planets.size()) || !planets[body].HasMulticellularLife())
+        return std::nullopt;
+    return mammals.CompanionTarget(from,hunt,range);
+}
+
+bool StarSystem::CompanionFeed(int body,glm::dvec3 from,bool hunt){
+    return body==wildlifePlanet && body>=0 && body<int(planets.size()) && planets[body].HasMulticellularLife() &&
+        mammals.CompanionFeed(from,hunt);
+}
+
+void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals,
+                                    MarsRocks::Patch* wheelPatch){
     if(planet<0 || planet>=int(planets.size()))return;
     const auto& body=planets[planet];
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
     const bool urban=body.earthPoles && UrbanArea(contacts.centre,radius);
     if(solarSystem && planet==3){
-        marsRocks.PrepareContacts(contacts.up,radius);
-        marsRocks.SuitContacts(contacts);
+        if(wheelPatch)marsRocks.PreparePatch(*wheelPatch,contacts.centre,contacts.step,radius);
+        else marsRocks.PrepareContacts(contacts.up,radius);
+        marsRocks.SuitContacts(contacts,wheelPatch);
     }
     if(vegetationEnabled && body.HasMulticellularLife() && !swimming && !urban)
         vegetation.TrunkContacts(contacts,body.seed,radius);
@@ -589,9 +609,11 @@ void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool s
         earthWonders.WallContacts(contacts,radius,swimming);
     }
     if(planet==wildlifePlanet){
-        if(includeAnimals)mammals.SuitContacts(contacts);
-        if(birdsEnabled)birds.SuitContacts(contacts);
-        if(fishEnabled)fish.SuitContacts(contacts);
+        if(includeAnimals){
+            mammals.SuitContacts(contacts);
+            if(birdsEnabled)birds.SuitContacts(contacts);
+            if(fishEnabled)fish.SuitContacts(contacts);
+        }
         oceanPlants.SuitContacts(contacts);
     }
 }
@@ -685,7 +707,7 @@ void StarSystem::Update(double seconds, glm::vec3 &front, glm::vec3 &up)
     lastTime = seconds;
 }
 
-void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up)
+void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift)
 {
     double distance = speedAu * realSeconds;
     if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
@@ -716,10 +738,8 @@ void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, g
     }
     const bool shift=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
         || glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS;
-    if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS && !shift)
-        movement += glm::dvec3(up);
-    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS && !shift)
-        movement -= glm::dvec3(up);
+    if(!shift)lift+=(glfwGetKey(window,GLFW_KEY_R)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_F)==GLFW_PRESS);
+    movement+=glm::dvec3(up)*double(glm::clamp(lift,-1,1));
     auto displacement=distance*movement;
     const double freeDistance=glm::length(displacement);
     const double swimLimit=FlightUnits::swimSpeedAu*realSeconds;
@@ -1061,6 +1081,15 @@ float marsHeightMetres(vec3 n){
 uniform vec3 surfPhase;
 uniform bool earthShoreDetail;
 uniform vec4 cliffShape,cliffBasis;
+uniform vec4 circuitPad,circuitBasis;
+uniform float circuitHeight;
+void gradeCircuit(vec2 tangent,inout vec4 map,inout float sampled){
+    if(!patchDrawing || circuitPad.z==0.0)return;
+    vec2 d=abs(circuitPad.xy+circuitBasis.xy*tangent.x+circuitBasis.zw*tangent.y)-circuitPad.zw;
+    float nativeWeight=smoothstep(0.0,420.0,max(d.x,d.y));
+    sampled=mix(circuitHeight,sampled,nativeWeight);
+    map.ba*=nativeWeight;
+}
 bool surveyedCoast(){return cliffShape.z>0.0 && cliffShape.z<50.0 && cityMapped && cityExtent.x< -120.0;}
 // Same local section as CoastalRelief::Sample, with the anchor projected
 // in double precision before sending metre offsets to the GPU.
@@ -1127,6 +1156,7 @@ float mappedPatchLevel(vec2 tangent,vec3 radial,out vec4 geography){
     sampled=cityElevation(sampled,city);
     geography=cityWaterMask(geography,city);
     coastalProfile(tangent,geography,sampled);
+    gradeCircuit(tangent,geography,sampled);
     float level=terrainRelief*mappedLandHeight(geography,sampled);
     return seabedRendering?level-mappedWaterDepth(geography,sampled)/patchRadiusMetres:level;
 }
@@ -1479,6 +1509,7 @@ void main() {
             sampled=cityElevation(sampled,city);
             geography=cityWaterMask(geography,city);
             cliff=coastalProfile(patchTangentMetres,geography,sampled);
+            gradeCircuit(patchTangentMetres,geography,sampled);
             if(surveyedCoast())cliff.x=patchCoast.w;
             cityCoverage=city.a;
             height=mappedLandHeight(geography,sampled);

@@ -14,6 +14,7 @@
 #include "InterstellarWorlds.h"
 #include "EnduranceModel.h"
 #include "RangerModel.h"
+#include "PublicShipReader.h"
 #include "SurfaceMaterial.h"
 #include "ShipLighting.h"
 #include "KerrSpacetime.h"
@@ -921,9 +922,24 @@ bool BlackHole::Initialize() {
         glVertexAttribPointer(6,3,GL_FLOAT,GL_FALSE,sizeof(EnduranceModel::Vertex),reinterpret_cast<void*>(offsetof(EnduranceModel::Vertex,roughnessVisibilityMetallic)));
         glEnableVertexAttribArray(6);
     };
+    const auto fixture=[](std::vector<EnduranceModel::Vertex>& hull){
+        return [&hull](glm::vec3 p,glm::vec3,glm::vec3 tint,PublicShipReader::Finish finish){
+            const float exposure=finish.emission>0?-finish.emission:.93f;
+            hull.push_back({p,tint,{finish.roughness,exposure,finish.metallic}});
+        };
+    };
     for(bool detailed:{true,false}){
-        uploadCraft(detailed?craftRing:craftRingFar,EnduranceModel::Build(detailed));
-        const auto geometry=RangerModel::Build(detailed);
+        auto ring=EnduranceModel::Build(detailed);
+        // Far hulls omit the raised hatch. Seat both fixtures on the remaining skin.
+        auto deckReader=ShipReaders::EnduranceDeck(),entry=ShipReaders::EnduranceDeck(-1.f);
+        if(!detailed)deckReader.center.z=entry.center.z=3.9f;
+        PublicShipReader::Append(deckReader,detailed,fixture(ring));
+        PublicShipReader::AppendHatch(entry,detailed,HatchDisplay::State::Enter,fixture(ring));
+        uploadCraft(detailed?craftRing:craftRingFar,ring);
+        auto geometry=RangerModel::Build(detailed);
+        auto rangerReader=ShipReaders::Ranger();
+        if(!detailed)rangerReader.center.z=-.71f;
+        PublicShipReader::Append(rangerReader,detailed,fixture(geometry.hull));
         auto& meshes=detailed?rangerNear:rangerFar;
         uploadCraft(meshes.hull,geometry.hull);
         uploadCraft(meshes.glass,geometry.glass);

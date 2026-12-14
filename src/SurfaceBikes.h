@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VehicleBuilder.h"
+#include "VehicleSeats.h"
 #include <cmath>
 #include <initializer_list>
 
@@ -18,14 +19,12 @@ inline void shell(Builder& b,float x,V color,int material,std::initializer_list<
     V prev[8]{};
     for(auto it=stations.begin();it!=stations.end();++it){
         const auto [z,l,h,w]=*it;
-        const float a=b.detail?w*.72f:w, r=b.detail?(h-l)*.24f:0.f;
+        // Preserve the rider clearance envelope at the LOD transition.
+        const float a=w*.72f, r=(h-l)*.24f;
         const V p[]={{x-a,l,z},{x+a,l,z},{x+w,l+r,z},{x+w,h-r,z},
                      {x+a,h,z},{x-a,h,z},{x-w,h-r,z},{x-w,l+r,z}};
-        const int n=b.detail?8:4;
-        for(int i=0;i<n;++i){
-            const int j=(i+1)%n;
-            const int u=b.detail?i:i*2;
-            const int v=b.detail?j:j*2;
+        for(int u=0;u<8;++u){
+            const int v=(u+1)%8;
             if(it==stations.begin()) b.tri({x,(h+l)*.5f,z},p[v],p[u],color,material);
             else b.quad(prev[u],prev[v],p[v],p[u],color,material);
             if(it+1==stations.end()) b.tri({x,(h+l)*.5f,z},p[u],p[v],color,material);
@@ -34,11 +33,12 @@ inline void shell(Builder& b,float x,V color,int material,std::initializer_list<
     }
 }
 
-inline void controls(Builder& b,V mount,V paint){
+inline void controls(Builder& b,int model,V mount,V paint){
     b.tube(mount,mount+V(0,.085f,0),.048f,alloy);
     b.box(mount+V(0,.092f,0),{.105f,.032f,.044f},graphite,Metal,.013f);
     for(float s:{-1.f,1.f}){
-        const V elbow=mount+V(s*.28f,.178f,-.067f), tip=elbow+V(s*.195f,0,-.068f);
+        const V grip=VehicleSeats::Grip(model,s)+V(0,-.032f,.031f);
+        const V elbow=grip+V(-s*.10f,0,.034f), tip=grip+V(s*.095f,0,-.034f);
         b.tube(mount+V(s*.062f,.088f,0),elbow,.021f,alloy);
         b.tube(elbow,tip,.029f,carbon,Rubber);
         b.box(elbow,{.038f,.041f,.046f},graphite,Matte,.012f);
@@ -62,6 +62,36 @@ inline void controls(Builder& b,V mount,V paint){
     b.box(dash+tilt*V(-.023f,-.019f,-.025f),{.06f,.004f,.002f},ice,Light,0,tilt);
 }
 
+inline void saddle(Builder& b,int model,V piping){
+    const V hip=VehicleSeats::Pelvis(model);
+    const V pan=hip-V(0,.126f,0);
+    b.box(pan-V(0,.028f,0),{.094f,.038f,.169f},carbon,Fabric,.019f);
+    for(float s:{-1.f,1.f}){
+        const V foot=VehicleSeats::Ankle(model,s)-V(0,.135f,0);
+        b.box(foot+V(0,-.019f,.049f),{.09f,.018f,.117f},graphite,Metal,.011f);
+        if(!b.detail)continue;
+        for(int j=-2;j<=2;++j)
+            b.box(foot+V(0,.001f,.049f+.043f*j),{.078f,.003f,.009f},carbon,Rubber);
+        b.beam(pan+V(s*.094f,-.022f,-.133f),pan+V(s*.089f,-.022f,.118f),
+               .006f,.006f,piping,Paint);
+    }
+    if(b.detail)for(int j=-3;j<=3;++j)
+        b.box(pan+V(0,.011f,.039f*j),{.082f,.003f,.007f},graphite,Fabric,.002f);
+}
+
+inline void juniorKit(Builder& b,int model){
+    const V seat=VehicleSeats::Pelvis(model);
+    b.box(seat-V(0,.096f,0),{.057f,.025f,.103f},graphite,Fabric,.017f);
+    for(float s:{-1.f,1.f}){
+        const V peg=VehicleSeats::JuniorAnkle(model,s)-V(0,.085f,0);
+        b.box(peg,{.055f,.011f,.067f},carbon,Rubber,.007f);
+        b.tube(peg-V(0,.007f,0),VehicleSeats::Ankle(model,s)-V(0,.151f,0),.013f,alloy);
+        const V grip=seat+V(s*.205f,.122f,.298f);
+        b.tube(grip-V(s*.062f,0,0),grip+V(s*.055f,0,0),.017f,carbon,Rubber);
+        b.tube(grip-V(s*.062f,0,0),seat+V(s*.072f,.10f,.53f),.012f,alloy);
+    }
+}
+
 inline void mudguard(Builder& b,V hub,float radius,float start,float end,V color){
     const int count=b.detail?18:6;
     for(int i=0;i<count;++i){
@@ -82,72 +112,79 @@ inline void mudguard(Builder& b,V hub,float radius,float start,float end,V color
 }
 } // namespace Bike
 
-inline void Kestrel(Builder& b){
+inline void KestrelBody(Builder& b){
     using namespace Bike;
     const V ember(.99f,.175f,.031f), rear(0,.45f,-.89f), front(0,.43f,.91f);
-    b.wheel(rear,.45f,.27f,gold);
-    b.wheel(front,.43f,.248f,gold);
+    const int back=b.wheel(rear,.45f,.27f,gold);
+    const int nose=b.wheel(front,.43f,.248f,gold);
+    b.section(back,Motion::Hub,rear);
     mudguard(b,rear,.512f,-.88f,.95f,graphite);
+    b.section(nose,Motion::Hub,front);
     mudguard(b,front,.493f,-.88f,.79f,ember);
+    b.section();
 
     // Detachable battery with a replaceable rock plate and upper fairing.
     shell(b,0,alloy,Metal,{{-.41f,.34f,.43f,.156f},{.236f,.28f,.37f,.186f},{.415f,.425f,.48f,.173f}});
     shell(b,0,graphite,Metal,{{-.414f,.405f,.786f,.153f},{-.235f,.35f,.951f,.207f},
                               {.244f,.335f,.948f,.207f},{.396f,.46f,.834f,.175f}});
-    shell(b,0,ember,Paint,{{-.277f,.78f,.92f,.129f},{.04f,.743f,1.085f,.222f},
-                           {.337f,.698f,1.175f,.248f},{.535f,.952f,1.145f,.157f}});
+    shell(b,0,ember,Paint,{{-.277f,.78f,.92f,.129f},{.04f,.743f,1.085f,.155f},
+                           {.225f,.698f,1.15f,.189f},{.39f,.82f,1.175f,.237f},{.535f,.952f,1.145f,.157f}});
     shell(b,0,ivory,Paint,{{-1.143f,.982f,1.086f,.18f},{-.726f,.94f,1.096f,.205f},
                            {-.33f,.773f,.965f,.177f},{-.061f,.843f,.964f,.134f}});
     shell(b,0,carbon,Fabric,{{-.80f,1.032f,1.145f,.178f},{-.627f,.945f,1.125f,.176f},
-                             {-.34f,.913f,1.016f,.158f},{-.122f,.927f,1.017f,.14f},{.067f,1.01f,1.113f,.107f}});
+                             {-.34f,.913f,1.016f,.106f},{-.122f,.927f,1.017f,.094f},{.067f,1.01f,1.113f,.107f}});
     b.box({0,1.04f,-1.148f},{.131f,.027f,.012f},brake,Light,.008f);
     b.tube({0,1.008f,.539f},{0,1.237f,.439f},.088f,graphite);
-    controls(b,{0,1.199f,.437f},ember);
+    controls(b,2,{0,1.199f,.437f},ember);
+    saddle(b,2,ember);
     shell(b,0,ivory,Paint,{{.516f,1.021f,1.41f,.151f},{.691f,1.053f,1.355f,.178f},{.733f,1.12f,1.264f,.15f}});
     b.box({0,1.195f,.739f},{.142f,.068f,.019f},carbon,Matte,.017f);
     b.box({0,1.204f,.756f},{.114f,.028f,.009f},ice,Light,.006f);
     shell(b,0,V(.125f,.244f,.3f),Glass,{{.479f,1.45f,1.53f,.126f},{.604f,1.349f,1.414f,.165f}});
     for(float s:{-1.f,1.f}){
-        // Broad centre stand keeps the parked bike upright on soft ground.
-        const V stand(s*.172f,.363f,-.235f), shoe(s*.334f,.027f,-.329f);
-        b.tube(stand,shoe,.019f,graphite);
-        b.box(shoe,{.065f,.027f,.09f},graphite,Metal,.013f);
-        if(b.detail){
-            b.tube(stand,glm::mix(stand,shoe,.49f),.028f,alloy);
-            b.tube({s*.204f,.45f,-.318f},glm::mix(stand,shoe,.63f),.009f,gold);
-        }
         const V axle=front+V(s*.213f,0,0), crown(s*.213f,1.232f,.506f);
         const V slider=glm::mix(axle,crown,.51f);
+        b.section(nose,Motion::Fork,front,crown,axle);
         b.tube(axle,crown,.031f,alloy);
         b.tube(slider,crown,.047f,gold);
         b.cone(axle,glm::mix(axle,crown,.29f),.055f,.043f,ivory,Paint);
+        b.section();
         b.tube(crown,{0,crown.y,crown.z},.036f,graphite);
+        b.section(nose,Motion::Fork,front,crown,axle);
         b.tube(glm::mix(axle,crown,.77f),{0,1.039f,.604f},.036f,graphite);
         b.tube(glm::mix(axle,crown,.55f),{.135f*s,.889f,.733f},.018f,alloy);
         const V pivot(s*.208f,.49f,-.278f), drive=rear+V(s*.204f,0,0);
+        b.section(back,Motion::Link,drive,pivot);
         b.beam(drive,pivot,.041f,.071f,graphite,Metal,.016f);
         b.beam(drive+V(0,.036f,0),pivot+V(0,.17f,0),.027f,.029f,alloy);
+        b.section();
         b.tube(pivot,{s*.192f,.97f,.403f},.033f,ember,Paint);
         const V damper(s*.219f,.516f,-.719f), anchor(s*.214f,.936f,-.457f);
+        b.section(back,Motion::Link,damper,anchor);
         b.tube(damper,anchor,.025f,alloy);
         b.tube(glm::mix(damper,anchor,.38f),anchor,.048f,gold);
+        b.section();
         b.tube(anchor,{s*.106f,.931f,-.42f},.038f,graphite);
-        b.beam({s*.159f,.35f,-.117f},{s*.34f,.35f,-.117f},.053f,.026f,alloy);
+        b.beam({s*.159f,.35f,-.117f},{s*.401f,.35f,-.117f},.053f,.026f,alloy);
         // Locking hard cases and luggage frame, outboard of the swingarm.
         b.tube(pivot,{.196f*s,1.04f,-.91f},.027f,graphite);
         b.box({.318f*s,.889f,-.968f},{.121f,.167f,.235f},ember,Paint,.038f);
         b.box({.318f*s,1.039f,-.968f},{.13f,.045f,.241f},graphite,Matte,.023f);
         b.tube({s*.16f,1.118f,-1.155f},{s*.16f,1.118f,-.806f},.019f,alloy);
         for(const V hub:{drive,axle}){
+            if(hub.z>0)b.section(nose,Motion::Hub,front);
+            else b.section(back,Motion::Hub,rear);
             b.tube({0,hub.y,hub.z},hub+V(s*.06f,0,0),.061f,graphite);
             b.tube(hub+V(s*.057f,0,0),hub+V(s*.074f,0,0),.041f,gold,Metal,8);
         }
+        b.section();
         if(!b.detail) continue;
         for(int i=0;i<6;++i){
             const V p=glm::mix(damper,anchor,.41f+i*.081f);
+            b.section(back,Motion::Link,damper,anchor);
             b.tube(p,p+(anchor-damper)*.038f,.057f,carbon,Matte,10);
+            b.section();
             b.box({.213f*s,.568f,-.158f+i*.061f},{.013f,.112f,.013f},alloy,Metal,.005f);
-            b.box({.317f*s,.378f,-.158f+i*.016f},{.041f,.006f,.004f},carbon,Rubber);
         }
         for(float z:{-1.107f,-.83f}){
             b.box({.439f*s,.874f,z},{.009f,.132f,.026f},carbon,Fabric);
@@ -158,15 +195,19 @@ inline void Kestrel(Builder& b){
         b.box({.44f*s,.874f,-.968f},{.006f,.052f,.078f},ivory,Paint,.004f);
         for(int i=0;i<3;++i){
             float z=.129f+i*.06f;
-            b.beam({s*(.224f+.0875f*(z-.075f)),.864f,z-.035f},
-                   {s*(.224f+.0875f*z),1.015f,z+.04f},.012f,.018f,ivory,Paint);
+            b.beam({s*.167f,.864f,z-.035f},
+                   {s*(.147f+.21f*z),1.015f,z+.04f},.012f,.018f,ivory,Paint);
         }
+        b.section(nose,Motion::Fork,front,crown,axle);
         b.tube({.218f*s,.504f,.827f},{.257f*s,.504f,.827f},.031f,ember,Light,10);
+        b.section();
         b.tube({.225f*s,.495f,-.274f},{.257f*s,.495f,-.274f},.048f,alloy,Metal,8);
         b.box({s*.168f,1.294f,.68f},{.045f,.019f,.024f},gold,Light,.009f);
         const V wire(s*.252f,.77f,.661f);
+        b.section(nose,Motion::Fork,front,crown,axle);
         b.tube(axle,wire,.008f,carbon,Rubber,6);
         b.tube(wire,crown,.008f,carbon,Rubber,6);
+        b.section();
     }
 }
 
@@ -219,7 +260,7 @@ inline void duct(Builder& b,V center,V paint){
 }
 } // namespace Bike
 
-inline void Flux(Builder& b){
+inline void FluxBody(Builder& b){
     using namespace Bike;
     const V jade(.024f,.441f,.426f), deep(.023f,.11f,.159f), accent(.982f,.498f,.068f);
     // A narrow step-through dorsal frame above the power bus and belly pan.
@@ -239,7 +280,8 @@ inline void Flux(Builder& b){
                           {1.776f,.694f,.754f,.052f}});
     shell(b,0,V(.054f,.238f,.326f),Glass,{{.493f,1.129f,1.34f,.151f},
                                          {.81f,1.071f,1.202f,.188f},{1.098f,.992f,1.062f,.118f}});
-    controls(b,{0,1.03f,.338f},jade);
+    controls(b,3,{0,1.067f,.404f},jade);
+    saddle(b,3,accent);
     b.box({0,.674f,1.78f},{.05f,.039f,.011f},ice,Light,.008f);
     b.box({0,.942f,-1.563f},{.19f,.021f,.01f},brake,Light,.009f);
     for(float s:{-1.f,1.f}){
@@ -281,23 +323,9 @@ inline void Flux(Builder& b){
         b.beam({s*.16f,.382f,-.065f},{s*.352f,.394f,.167f},.049f,.037f,graphite);
         shell(b,s*.368f,deep,Paint,{{-.277f,.394f,.463f,.059f},{.278f,.374f,.469f,.112f},
                                    {.45f,.465f,.58f,.081f}});
-        for(float end:{-1.f,1.f}){
-            const V knee(s*.391f,.29f,.602f*end-.079f);
-            const V foot(s*.487f,.068f,.837f*end-.079f);
-            b.beam({s*.166f,.5f,.442f*end-.079f},knee,.061f,.049f,deep,Paint,.018f);
-            b.tube(knee,foot,.034f,alloy);
-            b.tube(knee,glm::mix(knee,foot,.56f),.056f,gold);
-            b.tube(knee-V(.067f,0,0),knee+V(.067f,0,0),.061f,graphite);
-            b.box({foot.x,.042f,foot.z},{.094f,.042f,.173f},graphite,Metal,.026f);
-            if(!b.detail)continue;
-            b.tube(foot,{.193f*s,.398f,.235f*end-.079f},.019f,graphite);
-            b.tube(knee+V(.069f*s,0,0),knee+V(.077f*s,0,0),.035f,alloy,Metal,8);
-            b.box({foot.x,.061f,foot.z+.133f},{.067f,.024f,.03f},accent,Paint,.012f);
-        }
         if(!b.detail) continue;
         for(int i=0;i<5;++i){
             b.box({x,.567f+i*.036f,-.311f},{.128f,.007f,.012f},alloy,Metal);
-            b.box({s*.361f,.469f,-.085f+i*.076f},{.07f,.006f,.016f},carbon,Rubber);
             const float z=-1.17f+i*.084f;
             b.beam({s*.831f,.56f,z},{s*.852f,.754f,z-.093f},.019f,.016f,deep,Paint);
         }
@@ -311,4 +339,37 @@ inline void Flux(Builder& b){
     }
 }
 
+inline void BikeStand(Builder& b,int model){
+    using namespace Bike;
+    for(float s:{-1.f,1.f}){
+        if(model==2){
+            // Broad centre stand keeps the parked bike upright on soft ground.
+            const V stand(s*.172f,.363f,-.235f), shoe(s*.334f,.027f,-.329f);
+            b.tube(stand,shoe,.019f,graphite);
+            b.box(shoe,{.065f,.027f,.09f},graphite,Metal,.013f);
+            if(b.detail){
+                b.tube(stand,glm::mix(stand,shoe,.49f),.028f,alloy);
+                b.tube({s*.204f,.45f,-.318f},glm::mix(stand,shoe,.63f),.009f,gold);
+            }
+            continue;
+        }
+        const V deep(.023f,.11f,.159f),accent(.982f,.498f,.068f);
+        for(float end:{-1.f,1.f}){
+            const V knee(s*.391f,.29f,.602f*end-.079f);
+            const V foot(s*.487f,.068f,.837f*end-.079f);
+            b.beam({s*.166f,.5f,.442f*end-.079f},knee,.061f,.049f,deep,Paint,.018f);
+            b.tube(knee,foot,.034f,alloy);
+            b.tube(knee,glm::mix(knee,foot,.56f),.056f,gold);
+            b.tube(knee-V(.067f,0,0),knee+V(.067f,0,0),.061f,graphite);
+            b.box({foot.x,.042f,foot.z},{.094f,.042f,.173f},graphite,Metal,.026f);
+            if(!b.detail)continue;
+            b.tube(foot,{.193f*s,.398f,.235f*end-.079f},.019f,graphite);
+            b.tube(knee+V(.069f*s,0,0),knee+V(.077f*s,0,0),.035f,alloy,Metal,8);
+            b.box({foot.x,.061f,foot.z+.133f},{.067f,.024f,.03f},accent,Paint,.012f);
+        }
+    }
+}
+
+inline void Kestrel(Builder& b){KestrelBody(b);BikeStand(b,2);}
+inline void Flux(Builder& b){FluxBody(b);BikeStand(b,3);}
 } // namespace Fleet

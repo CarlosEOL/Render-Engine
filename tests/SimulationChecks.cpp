@@ -6,6 +6,11 @@
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
 #include "ExplorerInteraction.h"
+#include "HatchDisplay.h"
+#include "Astronaut.h"
+#include "HybridCompanion.h"
+#include "HybridMesh.h"
+#include "VehicleRider.h"
 #include "ExplorerMesh.h"
 #include "FighterMesh.h"
 #include "CargoMesh.h"
@@ -59,6 +64,80 @@ void Require(bool result, const char *message)
     if (!result)
         throw std::runtime_error(message);
 }
+void CheckCrewModels(){
+    using namespace AstronautMesh;
+    auto finite=[](glm::vec3 v){return std::isfinite(glm::dot(v,v));};
+    for(unsigned id=1;id<=Hybrid::speciesCount;++id){
+        Hybrid::Companion pod;
+        pod.Start(id,10);
+        Require(!pod.Advance(69.99,100) && !pod.Riding(),"Companion hatched early");
+        Require(pod.Advance(70,100) && pod.Riding()==id,"Wrong hatchling");
+        Require(!pod.Advance(71,1000) && !pod.Advance(72,0) && pod.age==900,"Clock reset lost growth");
+        Require(pod.Advance(73,900) && pod.Riding()==id+Hybrid::speciesCount &&
+                !pod.Advance(74,901),"Wrong adult or repeated maturity event");
+        for(bool adult:{false,true})for(bool detail:{false,true}){
+            std::vector<Vertex> vertices;
+            Fleet::Builder builder{vertices,detail};
+            HybridMesh::Build(builder,id-1,adult);
+            Require(!vertices.empty() && vertices.size()%3==0,"Incomplete companion mesh");
+            for(const auto& v:vertices)
+                Require(finite(v.position) && finite(v.normal) && finite(v.color),"Invalid companion vertex");
+        }
+    }
+    for(auto style:{Style::Man,Style::Woman,Style::Boy,Style::Girl,Style::Aurora}){
+        for(bool detail:{false,true}){
+            auto suit=Build(detail,style);
+            Require(!suit.indices.empty() && suit.indices.size()%3==0,"Incomplete crew mesh");
+            for(auto i:suit.indices)
+                Require(i<suit.vertices.size() && finite(suit.vertices[i].position) &&
+                        finite(suit.vertices[i].normal),"Invalid crew vertex");
+            for(int bike:{2,3})for(float side:{-1.f,1.f}){
+                glm::vec3 motion(0,side,0);
+                const auto advance=[&](int frames,float speed,bool grounded=true){
+                    for(int k=0;k<frames;++k)VehicleRider::Advance(motion,1.f/60,speed,grounded);
+                    return VehicleRider::Sample(bike,motion,style);
+                };
+                Require(advance(30,0).folded==0,"Stand folded before the rider stepped up");
+                const auto idle=advance(60,0);
+                Require(idle.folded==1 && motion.y==side*.5f,"Rider did not balance at rest");
+                const auto boot=side>0?BootX:BootNegX;
+                float low=10;
+                for(const auto& v:suit.vertices)if(v.joint==float(boot)){
+                    const auto p=idle.pelvis+glm::vec3(idle.bones[boot]*glm::vec4(v.position,1));
+                    low=std::min(low,(idle.chassis*glm::vec4(p,1)).y);
+                }
+                Require(std::abs(low-idle.extension)<.005f,"Support boot missed the ground");
+                const auto riding=advance(30,4);
+                Require(riding.folded==1 && riding.extension==0 && motion.y==side,"Boot failed to retract");
+                for(float sign:{-1.f,1.f}){
+                    const glm::vec4 ankle(sign*.145f,.13f,0,1);
+                    const auto p=riding.pelvis+glm::vec3(riding.bones[sign>0?BootX:BootNegX]*ankle);
+                    const auto peg=Scale(style)<1?VehicleSeats::JuniorAnkle(bike,sign):VehicleSeats::Ankle(bike,sign);
+                    Require(glm::distance(p,peg)<.001f,"Cruising boot missed its peg");
+                }
+                advance(30,0);
+                Require(motion.y==side*.5f,"Support boot stayed on peg after braking");
+                advance(30,0,false);
+                Require(motion.y==side,"Support boot extended in the air");
+            }
+        }
+        SuitPhysics::Pose pose;
+        pose.fill(glm::mat4(1));
+        const glm::vec3 floor(0,-.91f,0);
+        SuitPhysics::SizePose(pose,style,floor);
+        Require(glm::distance(glm::vec3(pose[BootX]*glm::vec4(floor,1)),floor)<1e-5f &&
+                std::abs(pose[Head][1][1]-Scale(style))<1e-5f,"Suit lost its ground anchor");
+    }
+    for(int model=0;model<int(std::size(VehicleSeats::stations));++model)
+        for(float side:{-1.f,1.f})for(int step=0;step<=100;++step){
+            const auto rider=VehicleRider::Sample(model,{step*.01f,side,side});
+            Require(finite(rider.pelvis),"Invalid rider position");
+            if(step==100)Require(glm::distance(rider.pelvis,VehicleSeats::Pelvis(model))<1e-5f,
+                                 "Rider missed the saddle");
+            for(const auto& m:rider.bones)
+                Require(finite(m[3]) && std::abs(glm::determinant(m)-1.f)<.001f,"Invalid rider joint");
+        }
+}
 void CheckLiveApproach(StarSystem& solar){
     glm::vec3 front{},up{};
     for(int i:{2,13}){
@@ -102,6 +181,28 @@ void CheckExplorerFlight(){
         return controls.Quick(screen);
     };
     Require(target({0,0,1})==Action::Hatch && controls.count==2,"Hatch keypads");
+    using Display=HatchDisplay::State;
+    Require(HatchDisplay::Action(0,true,false)==Display::Open &&
+            HatchDisplay::Action(.5f,true,false)==Display::Cycling &&
+            HatchDisplay::Action(1,true,false)==Display::Close,"Hatch display follows actual door travel");
+    Require(HatchDisplay::Action(0,false,false)==Display::Locked &&
+            HatchDisplay::Action(0,false,true)==Display::Open &&
+            HatchDisplay::Action(1,false,true)==Display::Locked,"Revoked crew may still exit");
+    for(float side:{-1.f,1.f})for(float boom:{1.f,4.f}){
+        const auto face=ExplorerCabin::HatchPad(side,false)-glm::vec3(0,0,.018f);
+        ExplorerInteraction::ExteriorPad pad;
+        pad.pelvis=face+glm::vec3(0,-1.2f,-.95f);
+        pad.eye=face+glm::vec3(.3f,.15f,-boom);
+        pad.cameraToHull=glm::transpose(glm::mat3(glm::lookAt(pad.eye,face,glm::vec3(0,1,0))));
+        const auto centre=screen*.5f;
+        const auto miss=centre+glm::vec2(250,0);
+        Require(pad.Test(screen) && pad.Test(screen,&centre) && !pad.Test(screen,&miss),
+                "Exterior touch uses the projected panel in both camera views");
+        pad.pelvis.z=face.z+.1f;
+        Require(!pad.Test(screen,&centre),"Cannot reach through a hatch");
+        pad.pelvis.z=face.z-3.f;
+        Require(!pad.Test(screen,&centre),"Camera position cannot extend keypad reach");
+    }
     Require(target({0,0,-1})==Action::None,"Cannot interact behind you");
     cabin.feet.y=-18;
     Require(target({0,0,1})==Action::None,"Cannot open from a distance");
@@ -119,12 +220,33 @@ void CheckExplorerFlight(){
     march(-7,1);
     Require(cabin.OnRamp() && !cabin.ToggleDoor(true),"Ramp interlock");
     Require(target({0,0,1})==Action::None,"Can't close the ramp underfoot");
-    march(1.8f,1);
+    march(PilotSeat::stand,1);
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
+    Require(cabin.CanStand({0,PilotSeat::stand}) && !cabin.CanStand({0,PilotSeat::pelvis.z}),
+            "Pilot seat must block walking but leave space to disembark");
     Require(target({0,0,1})==Action::Sit,"Pilot station");
     Require(target(glm::normalize(ExplorerInteraction::GravitySwitch()-cabin.Eye()))==Action::Gravity,
             "Gravity switch can be targeted independently of pilot seat");
+    const auto entry=cabin.Pelvis();
+    cabin.Transfer(cabin.Eye(),{0,0,1},true);
     cabin.walking=false;
+    Require(glm::distance(cabin.SeatPelvis(),entry)<.001f,"Pilot snapped on entry");
+    cabin.Animate(.55f);
+    Require(glm::distance(cabin.SeatPelvis(),PilotSeat::pelvis)<.001f,"Pilot missed cushion");
+    for(float x:{-1.f,0.f,1.f})for(float y:{-1.f,0.f,1.f}){
+        const glm::vec4 sticks(x,y,-y,-x);
+        const auto pose=Astronaut::PilotPose(sticks,ExplorerInteraction::CockpitLook());
+        for(int i=0;i<2;++i){
+            const float side=i?-1.f:1.f;
+            const auto& lower=pose[AstronautMesh::ForearmX+2*i];
+            const glm::vec4 elbow(.34f*side,1.16f,0,1),palm(.355f*side,.85f,.016f,1);
+            Require(glm::distance(pose[AstronautMesh::ArmX+2*i]*elbow,lower*elbow)<.001f,
+                    "Pilot elbow separated");
+            const auto grip=PilotSeat::GripFrame(side,sticks)*glm::vec4(.033f*side,.124f,-.035f,1);
+            Require(glm::distance(glm::vec3(lower*palm)+PilotSeat::pelvis,glm::vec3(grip))<.001f,
+                    "Glove detached from stick");
+        }
+    }
     Require(ExplorerInteraction::GripInput({2,0},900)==glm::vec2(0) &&
             ExplorerInteraction::GripInput({0,-110},900).y>.99f &&
             ExplorerInteraction::GripInput({120,0},900).x<-.99f,"Stick dead zone and axis direction");
@@ -387,6 +509,24 @@ void CheckFlightModels(bool detailed){
     }
     for(bool present:joints)Require(present,"Missing articulated suit part");
 
+    // The displays are separately instanced, outside the fixed hull ranges.
+    float displayDepth=0;
+    for(int i=0;i<int(HatchDisplay::State::Count);++i){
+        std::vector<Vertex> panel;
+        Fleet::Builder builder{panel,detailed};
+        HatchDisplay::Append(builder,HatchDisplay::State(i));
+        Require(!panel.empty() && panel.size()%3==0,"Incomplete jamb display");
+        checkNormals(panel);
+        bool luminousLabel=false;
+        for(const auto& v:panel){
+            displayDepth=std::max(displayDepth,-v.position.z);
+            Require(std::abs(v.position.x)<=.1551f && std::abs(v.position.y)<=.2151f,
+                    "Hatch display exceeds touch area");
+            if(v.material==Fleet::Light && v.position.y<0 && std::abs(v.position.z-.018f)<.0001f)
+                luminousLabel=true;
+        }
+        Require(luminousLabel,"Hatch action text missing at this LOD");
+    }
     // The renderer splits the hatch into two telescoping leaves per jamb.
     const auto validateShip=[&](const std::vector<Vertex>& ship,int doors,int ramp){
     Require(doors>0 && doors%3==0 && ramp>doors && (ramp-doors)%(3*ExplorerCabin::leafCount)==0 &&
@@ -417,6 +557,9 @@ void CheckFlightModels(bool detailed){
     checkOutlets(ExplorerNozzles::brakeJets);
     checkOutlets(ExplorerNozzles::sideJets);
     checkOutlets(ExplorerNozzles::topJets);
+    };
+    const auto validateHatch=[&](const std::vector<Vertex>& ship,int doors,int ramp){
+    Require((ramp-doors)%(3*ExplorerCabin::leafCount)==0,"Unequal hatch draw ranges");
     const int leafSize=(ramp-doors)/ExplorerCabin::leafCount;
     float previousZ=0;
     for(int leaf=0;leaf<ExplorerCabin::leafCount;++leaf){
@@ -429,6 +572,9 @@ void CheckFlightModels(bool detailed){
         }
         Require(lo.z>ExplorerCabin::sill && (!(leaf%2) || lo.z>previousZ+.01f),
                 "Explorer leaf hits ramp or neighbouring track");
+        Require(ExplorerCabin::HatchPad(side,false).z+displayDepth<lo.z &&
+                ExplorerCabin::HatchPad(side,true).z-displayDepth>hi.z,
+                "Moving hatch leaf intersects jamb display");
         previousZ=hi.z;
         const auto travel=ExplorerCabin::LeafOffset(leaf,1.f);
         const float inner=side<0?-hi.x:lo.x;
@@ -452,13 +598,24 @@ void CheckFlightModels(bool detailed){
     int doors=0,ramp=0;
     ExplorerMesh::Append(ship,doors,ramp,detailed);
     validateShip(ship,doors,ramp);
+    validateHatch(ship,doors,ramp);
     FighterMesh::Append(fighter,doors,ramp,detailed);
     validateShip(fighter,doors,ramp);
+    validateHatch(fighter,doors,ramp);
     Require(fighter.size()!=ship.size(),"Fighter incorrectly uses Explorer mesh");
     std::vector<Vertex> hull;
     int gate=0;
     CargoMesh::Append(hull,doors,ramp,gate,detailed);
     Require(doors>0 && doors<ramp && ramp<gate && size_t(gate)<hull.size(),"Wayfarer ramp draw ranges");
+    validateHatch(hull,doors,ramp);
+    const auto lowered=glm::rotate(glm::mat4(1),CargoDeck::GateAngle(1),glm::vec3(1,0,0));
+    float toe=0;
+    for(size_t i=gate;i<hull.size();++i){
+        const auto p=lowered*glm::vec4(hull[i].position,1);
+        Require(p.y+CargoDeck::floor>=CargoDeck::ground-.001,"Loading gate penetrates landing surface");
+        toe=std::min(toe,p.z);
+    }
+    Require(std::abs(toe+CargoDeck::rampLength)<.001f,"Gate toe does not match walkable ramp");
     checkNormals(hull);
     std::cout<<(detailed?"Near":"Far")<<" fleet triangles: Wayfarer="<<hull.size()/3;
     for(unsigned v=1;v<=4;++v){
@@ -466,6 +623,7 @@ void CheckFlightModels(bool detailed){
         if(v<3)LuxuryMesh::Append(hull,doors,ramp,detailed,v==2);
         else MiningMesh::Append(hull,doors,ramp,detailed,v==4);
         Require(doors>0 && doors<ramp && size_t(ramp)<hull.size(),"Invalid moving hull ranges");
+        validateHatch(hull,doors,ramp);
         checkNormals(hull);
         std::cout<<" variant "<<v<<"="<<hull.size()/3;
     }
@@ -581,7 +739,10 @@ void CheckExplorerDrop();
 void CheckExplorerOrbit();
 void CheckWormholeTransit();
 void CheckVehiclePhysics();
+void CheckWheelTerrain();
 void CheckPickups();
+void CheckSharedProps();
+void CheckPropArchive();
 void CheckSuitRagdoll();
 void CheckModelPhysics();
 void CheckSurfaceCollision();
@@ -596,12 +757,16 @@ int main()
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
     try {
+    CheckCrewModels();
     CheckExplorerFlight();
     CheckExplorerDrop();
     CheckExplorerOrbit();
     CheckWormholeTransit();
     CheckVehiclePhysics();
+    CheckWheelTerrain();
     CheckPickups();
+    CheckSharedProps();
+    CheckPropArchive();
     CheckSuitRagdoll();
     CheckSystemFlight();
     CheckFlightModels(true);
@@ -747,6 +912,26 @@ int main()
     const double moonDistance = glm::length(solar.Position(13, 0) - solar.Position(2, 0));
     Require(moonDistance * Astronomy::metresPerAu > 350e6 && moonDistance * Astronomy::metresPerAu < 410e6,
             "Moon did not orbit Earth at physical distance");
+    {
+        CameraMotion::VerticalKeys keys;
+        keys.PressSpace(0,true);
+        Require(keys.Axis(.1)==0 && keys.ReleaseSpace(.1) && !keys.ReleaseSpace(.1),
+                "A short Space tap should pause once without motion");
+        keys.PressSpace(1,true);
+        Require(keys.Axis(1.25)==1 && keys.Axis(2)==1 && !keys.ReleaseSpace(2) && !keys.Axis(2),
+                "Holding Space should rise without pausing on release");
+        keys.PressControl(3);
+        Require(!keys.Axis(3.05) && keys.Axis(3.25)==-1,"Ctrl shortcut grace and sustained descent");
+        keys.PressSpace(4,true);
+        Require(!keys.Axis(4.05) && !keys.ReleaseSpace(4.1) && keys.Axis(4.1)==-1,
+                "Opposite vertical keys must cancel without pausing");
+        keys={};
+        keys.PressSpace(5,false);
+        Require(keys.Axis(5)==1 && !keys.ReleaseSpace(5.05),"Locked clocks should allow immediate lift");
+        keys.PressSpace(6,true);
+        keys={};
+        Require(!keys.ReleaseSpace(6.1) && !keys.Axis(7),"Lost focus must clear queued Space taps");
+    }
     glm::vec3 front(0, 0, -1), up(0, 1, 0);
     for (int i = 0; i < 10000; ++i)
     {
@@ -821,6 +1006,36 @@ int main()
         int closest=-2;double best=glm::dot(point,point);
         for(int j=0;j<Universe::StarCount;++j){const auto delta=catalogue.Positions()[j]-point;double distance=glm::dot(delta,delta);if(distance<best){best=distance;closest=Universe::StarId(j);}}
         Require(catalogue.Nearest(point)==closest,"Nearest-star tree disagrees with full catalogue");
+    }
+    {
+        // The Sun and its closest neighbour must exchange ownership halfway
+        // along their connecting segment, even after many short movements.
+        const auto& stars=catalogue.Positions();
+        const auto next=std::min_element(stars.begin(),stars.end(),[](const auto& a,const auto& b){
+            return glm::dot(a,a)<glm::dot(b,b);
+        });
+        const int neighbour=Universe::StarId(int(next-stars.begin()));
+        bool reused=false;
+        for(int i=0;i<1000;++i){
+            const auto camera=*next*((i+.5)/1000.);
+            Require(catalogue.Nearest(camera)==(i<500?-2:neighbour),"Nearest cache crossed a stellar midpoint");
+            reused|=catalogue.LastNearestTreeVisits()==0;
+        }
+        Require(reused,"Moving nearest search never reused a bounded result");
+        // Probe both sides of a galaxy coverage threshold. Compare each
+        // incremental update to a fresh stream with no prior camera history.
+        const auto field=Universe::GalaxyAt(22);
+        const double edge=Universe::StreamHalfSize(22).x+12000*Astronomy::auPerLightYear*std::pow(10.,.08*(-2-13));
+        Universe::Catalog moving;
+        for(double offsetAu:{-128.,-64.,-1.,1.,64.,128.,-1.}){
+            const auto p=field.centerAu+field.rotation*glm::dvec3(edge+offsetAu,0.,0.);
+            Universe::Catalog fresh;
+            fresh.UpdateStream(p,-2);moving.UpdateStream(p,-2);
+            Require(moving.ResidentCells()==fresh.ResidentCells() && moving.StreamStars().size()==fresh.StreamStars().size(),
+                    "Stream cache crossed a galaxy coverage boundary");
+            for(size_t i=0;i<fresh.StreamStars().size();++i)
+                Require(moving.StreamStars()[i].index==fresh.StreamStars()[i].index,"Stream cache changed star identities");
+        }
     }
     Require(FlightUnits::Label(1/Astronomy::metresPerAu).find("m/s")!=std::string::npos
         && FlightUnits::Label(Astronomy::lightSpeedAu).find("c")!=std::string::npos

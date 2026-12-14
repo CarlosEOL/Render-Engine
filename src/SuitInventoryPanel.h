@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <string>
 #include <vector>
 #include <objidl.h>
@@ -28,21 +29,30 @@ struct Layout {
         h=std::max(1,int(std::round(height*scale)));
         x=int(.025f*screenW);y=(screenH-h)/2;
     }
-    int Hit(double px,double py)const{
+    int Hit(double px,double py,int held=-1)const{
         const PointF p(float((px-x)*width/w),float((py-y)*height/h));
         if(!RectF(0,0,width,height).Contains(p))return outside;
         if(use.Contains(p))return interact;
         if(grip.Contains(p))return hand;
         for(int i=0;i<hand;++i)if(Slot(i).Contains(p))return i;
-        return pack.Contains(p)?stow:dismiss.Contains(p)?close:none;
+        return pack.Contains(p) && !SharedProp::IsId(held)?stow:dismiss.Contains(p)?close:none;
     }
 };
 
 inline std::wstring Name(int model){
-    const std::string label=Fleet::models[model].label;
+    if(const auto* prop=Fleet::Shared(model)){
+        const auto& label=prop->name;
+        std::wstring result(label.size(),L'\0');
+        result.resize(MultiByteToWideChar(CP_UTF8,0,label.data(),int(label.size()),result.data(),int(result.size())));
+        return result;
+    }
+    if(!Fleet::Known(model))return L"Unavailable";
+    const std::string label=Fleet::Get(model).label;
     return {label.begin(),label.end()};
 }
 inline int Grams(int model){
+    if(Fleet::Shared(model))return int(std::lround(Fleet::SharedMassKg(model)*1000));
+    if(!PickupMesh::IsItem(model))return 0;
     return int(std::lround(PickupMesh::massKg[model-PickupMesh::first]*1000));
 }
 inline std::wstring Mass(int grams){
@@ -54,51 +64,93 @@ inline std::wstring Mass(int grams){
 
 // Draw each thumbnail just once from the model's real triangles. A small
 // orthographic depth buffer avoids a second scene pass or any GPU readback.
-inline void Thumbnail(Graphics& g,int model,float x,float y,float size){
+inline void Rasterize(std::vector<ARGB>& pixels,std::vector<AstronautMesh::Vertex>& mesh,
+                      const glm::mat3& view,int w,int h,bool vertexColors=false){
     using V=glm::vec3;
-    constexpr int n=144;
+    pixels.assign(w*h,0);
+    std::vector<float> depth(w*h,-1e6f);
+    V low(1e6f),high(-1e6f);
+    for(auto& v:mesh){
+        v.position=view*v.position;
+        low=glm::min(v.position,low);high=glm::max(v.position,high);
+    }
+    const float scale=std::min((w-4)/(high.x-low.x),(h-4)/(high.y-low.y));
+    for(auto& v:mesh)v.position=(v.position-(high+low)*.5f)*scale+V(w/2,h/2,0);
+    const auto light=glm::normalize(V(-.5f,-.8f,.65f));
+    for(size_t i=0;i+2<mesh.size();i+=3){
+        const auto& v=mesh[i];
+        const V a=v.position,b=mesh[i+1].position,c=mesh[i+2].position;
+        const auto u=b-a,t=c-a;
+        const float det=u.x*t.y-u.y*t.x;
+        if(std::abs(det)<.0001f)continue;
+        const float shade=v.material==float(AstronautMesh::Lamp)?2.f:.45f+.83f*std::max(0.f,glm::dot(view*v.normal,light));
+        const auto color=[&](V tint){
+            const auto rgb=glm::ivec3(255.f*glm::sqrt(glm::clamp(tint*shade,0.f,1.f)));
+            return Color(255,BYTE(rgb.r),BYTE(rgb.g),BYTE(rgb.b)).GetValue();
+        };
+        const ARGB ink=color(v.color);
+        const bool gradient=vertexColors && (v.color!=mesh[i+1].color || v.color!=mesh[i+2].color);
+        const auto lo=glm::ivec2(glm::min(a,glm::min(b,c))),hi=glm::ivec2(glm::max(a,glm::max(b,c)));
+        for(int row=lo.y;row<=hi.y;++row)for(int col=lo.x;col<=hi.x;++col){
+            const float dx=col+.5f-a.x,dy=row+.5f-a.y;
+            const float s=(dx*t.y-dy*t.x)/det,r=(dy*u.x-dx*u.y)/det;
+            if(s<0 || r<0 || s+r>1)continue;
+            const float z=a.z+u.z*s+t.z*r;
+            const int p=row*w+col;
+            if(z>depth[p]){
+                pixels[p]=gradient?color((1-s-r)*v.color+s*mesh[i+1].color+r*mesh[i+2].color):ink;
+                depth[p]=z;
+            }
+        }
+    }
+}
+inline constexpr int itemPixels=144;
+inline std::vector<ARGB>& ItemPreview(int model){
+    using V=glm::vec3;
+    // Reconnecting can reuse a catalog slot. Cache the pixels without
+    // keeping the previous session's model alive.
+    if(Fleet::Shared(model)){
+        struct Preview {std::weak_ptr<const SharedProp::Model> source;std::vector<ARGB> pixels;};
+        static std::array<Preview,SharedProp::limit> previews;
+        const auto index=model-SharedProp::first;
+        const auto& asset=Fleet::shared[index];
+        auto& icon=previews[index];
+        if(icon.source.lock()!=asset){
+            std::vector<AstronautMesh::Vertex> mesh;
+            mesh.reserve(asset->vertices.size());
+            Fleet::Builder builder{mesh,true};
+            SharedProp::Append(builder,*asset);
+            const auto front=glm::normalize(V(.55f,.36f,1));
+            const auto right=glm::normalize(glm::cross(V(0,1,0),front));
+            const auto view=glm::transpose(glm::mat3(right,glm::cross(right,front),front));
+            Rasterize(icon.pixels,mesh,view,itemPixels,itemPixels,true);
+            icon.source=asset;
+        }
+        return icon.pixels;
+    }
+    if(!PickupMesh::IsItem(model)){
+        static std::vector<ARGB> missing(itemPixels*itemPixels,0);
+        return missing;
+    }
     static std::array<std::vector<ARGB>,int(PickupMesh::Kind::Count)> cache;
     auto& pixels=cache[model-PickupMesh::first];
     if(pixels.empty()){
-        pixels.resize(n*n);
-        std::vector<float> depth(n*n,-1e6f);
         std::vector<AstronautMesh::Vertex> mesh;
         Fleet::Builder builder{mesh,true};
-        Fleet::models[model].generate(builder);
+        Fleet::Get(model).generate(builder);
         const auto kind=PickupMesh::Kind(model-PickupMesh::first);
         const bool sideways=PickupMesh::mount(kind).onSide;
         const bool card=kind<=PickupMesh::Kind::Command;
         const auto front=glm::normalize(sideways?V(.18f,1,-.26f):card?V(-.12f,1,-.45f):V(.43f,.55f,-1));
         const auto right=glm::normalize(glm::cross(sideways?V(-1,0,.42f):card?V(.2f,0,1):V(0,1,0),front));
         const auto view=glm::transpose(glm::mat3(right,glm::cross(right,front),front));
-        V low(1e6f),high(-1e6f);
-        for(auto& v:mesh){
-            v.position=view*v.position;
-            low=glm::min(v.position,low);high=glm::max(v.position,high);
-        }
-        const float scale=(n-4)/std::max(high.x-low.x,high.y-low.y);
-        for(auto& v:mesh)v.position=(v.position-(high+low)*.5f)*scale+V(n/2,n/2,0);
-        const auto light=glm::normalize(V(-.5f,-.8f,.65f));
-        for(size_t i=0;i+2<mesh.size();i+=3){
-            const auto& v=mesh[i];
-            const V a=v.position,b=mesh[i+1].position,c=mesh[i+2].position;
-            const auto u=b-a,t=c-a;
-            const float det=u.x*t.y-u.y*t.x;
-            if(std::abs(det)<.0001f)continue;
-            const float shade=v.material==float(AstronautMesh::Lamp)?2.f:.45f+.83f*std::max(0.f,glm::dot(view*v.normal,light));
-            const auto rgb=glm::ivec3(255.f*glm::sqrt(glm::clamp(v.color*shade,0.f,1.f)));
-            const ARGB ink=Color(255,BYTE(rgb.r),BYTE(rgb.g),BYTE(rgb.b)).GetValue();
-            const auto lo=glm::ivec2(glm::min(a,glm::min(b,c))),hi=glm::ivec2(glm::max(a,glm::max(b,c)));
-            for(int row=lo.y;row<=hi.y;++row)for(int col=lo.x;col<=hi.x;++col){
-                const float dx=col+.5f-a.x,dy=row+.5f-a.y;
-                const float s=(dx*t.y-dy*t.x)/det,r=(dy*u.x-dx*u.y)/det;
-                if(s<0 || r<0 || s+r>1)continue;
-                const float z=a.z+u.z*s+t.z*r;
-                const int p=row*n+col;
-                if(z>depth[p]){pixels[p]=ink;depth[p]=z;}
-            }
-        }
+        Rasterize(pixels,mesh,view,itemPixels,itemPixels);
     }
+    return pixels;
+}
+inline void Thumbnail(Graphics& g,int model,float x,float y,float size){
+    constexpr int n=itemPixels;
+    auto& pixels=ItemPreview(model);
     Bitmap icon(n,n,4*n,PixelFormat32bppARGB,reinterpret_cast<BYTE*>(pixels.data()));
     g.DrawImage(&icon,RectF(x,y,size,size));
 }
@@ -198,7 +250,8 @@ inline void Paint(Graphics& g,const Items& items,int hot,int drag){
     Text(g,L"GEAR MASS",314,28,119,10.8f,sub,StringAlignmentFar);
     Text(g,Mass(grams),300,48,133,17,cyan,StringAlignmentFar);
     const bool ready=held>=0;
-    const bool canTake=drag>=0 && drag<hand;
+    const bool custom=SharedProp::IsId(held);
+    const bool canTake=!custom && drag>=0 && drag<hand;
     Box(g,grip,11,ready || canTake?Color(18,48,58):Color(23,37,54),
         hot==hand || canTake?cyan:Color(52,75,94));
     if(ready)Thumbnail(g,held,33,87,52);
@@ -237,8 +290,11 @@ inline void Paint(Graphics& g,const Items& items,int hot,int drag){
     g.DrawLine(&divider,22,513,434,513);
     Key(g,L"1\u20136",22,534,false,39);
     Text(g,L"Use slot",70,533,85,14,sub);
-    Key(g,L"Q",179,534,hot==stow);
-    Text(g,L"Auto-stow",211,533,92,14,hot==stow?white:sub);
+    if(custom)Text(g,L"Hand carry only",179,533,139,14,sub);
+    else{
+        Key(g,L"Q",179,534,hot==stow);
+        Text(g,L"Auto-stow",211,533,92,14,hot==stow?white:sub);
+    }
     Key(g,L"I",362,534,hot==close);
     Text(g,L"Close",394,533,41,14,hot==close?white:sub);
 }
@@ -252,16 +308,18 @@ struct Menu {
     std::array<Row,4> rows{};
     int count=0,hot=-1,model;
     bool held,space;
-    glm::vec2 origin,size;
+    glm::vec2 origin{},size{};
     Menu(int id,bool carrying,bool room,glm::vec2 anchor,glm::vec2 screen,glm::vec2 cursor,int dpi):
         model(id),held(carrying),space(room){
+        if(!Fleet::Portable(id))return;
+        const bool stowable=PickupMesh::IsItem(id);
         if(!held)rows[count++]={Action::GrabItem,L"Grab",true};
-        rows[count++]={Action::StowItem,space?L"Stow":L"Mounts full",space};
+        if(stowable)rows[count++]={Action::StowItem,space?L"Stow":L"Mounts full",space};
         if(held){
             rows[count++]={Action::PlaceItem,L"Place on ground",true};
             rows[count++]={Action::DropItem,L"Drop",true};
         }
-        rows[count++]={Action::ItemInventory,L"Suit inventory",true};
+        if(stowable)rows[count++]={Action::ItemInventory,L"Suit inventory",true};
         const int tall=top+step*count+9;
         const float scale=std::min({dpi/96.f,.85f*screen.y/tall,.68f*screen.x/span});
         size=glm::max(glm::vec2(1),glm::round(scale*glm::vec2(span,tall)));
@@ -274,6 +332,7 @@ struct Menu {
     }
     Action Hit()const{return hot>=0 && rows[hot].enabled?rows[hot].action:Action::None;}
     void PaintMenu(Graphics& g)const{
+        if(!count)return;
         g.ScaleTransform(size.x/span,size.y/(top+step*count+9));
         Box(g,{1,1,span-2,float(top+step*count+7)},13,Color(242,9,21,35),Color(81,114,138));
         Thumbnail(g,model,10,9,47);

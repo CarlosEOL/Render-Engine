@@ -1,4 +1,5 @@
 #pragma once
+#include "RaceCircuits.h"
 #include "Astronomy.h"
 #include "Atmosphere.h"
 #include "PlanetTerrain.h"
@@ -39,6 +40,7 @@ vec3 grasslandAlbedo(float wet){
 )";}
     static Habitat Sample(const Profile& p,const glm::dvec3& direction){
         Habitat h;if(!p.life || p.radiusMetres<1000)return h;
+        if(p.earthPoles)if(const auto* pad=Racing::Nearby(direction);pad && pad->Edge(direction)<0)return h;
         const auto n=glm::normalize(glm::vec3(direction));
         // Relief one gives the same clamped terrain height used by the material.
         const float height=PlanetTerrain::SurfaceElevation(n,p.seed,0,p.seaLevel,1,0,false,nullptr,p.earthPoles,0,!p.earthPoles);

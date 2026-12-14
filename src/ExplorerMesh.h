@@ -4,11 +4,125 @@
 #include "ExplorerNozzles.h"
 #include "ExplorerSeats.h"
 #include "LuxuryLayout.h"
+#include <array>
 #include <cmath>
+#include <iterator>
 
 namespace ExplorerMesh {
 // These finish IDs are read by the shared suit/vehicle shader in Astronaut.cpp.
 enum Finish { Cabin=6, Enamel=9, Thermal=10, Windscreen=11 };
+
+// Sweep a stepped seal around the crown and both jambs. The 120 mm inner
+// radius clears the corner of the passage at (0.94,1.12) on both LODs.
+template<class Face>
+inline void PressureFrame(Face& face,bool detailed,glm::vec3 ceramic){
+    using V=glm::vec3;
+    using namespace AstronautMesh;
+    const V gasket(.016f,.027f,.045f),graphite(.064f,.088f,.13f),steel(.33f,.41f,.51f);
+    const V signal(.95f,.29f,.04f),strip(.43f,.82f,1.05f);
+    struct Step {float radius,depth;V tint;};
+    const Step profile[]={
+        {.120f,0,gasket},{.124f,.014f,steel},{.137f,.018f,graphite},
+        {.149f,.018f,gasket},{.157f,.010f,gasket},{.166f,.010f,steel},
+        {.179f,.034f,graphite},{.213f,.034f,steel},{.221f,.043f,signal},
+        {.228f,.043f,ceramic},{.238f,.055f,ceramic},{.27f,.055f,steel},
+        {.280f,.047f,graphite},{.280f,0,graphite}
+    };
+    const Step distant[]={{.120f,0,gasket},{.15f,.026f,graphite},{.215f,.026f,ceramic},
+                          {.255f,.051f,ceramic},{.28f,0,graphite}};
+    const auto steps=detailed?profile:distant;
+    const int count=detailed?int(std::size(profile)):int(std::size(distant));
+    const int arcs=detailed?8:2;
+    for(float s:{-1.f,1.f})for(float n:{-1.f,1.f}){
+        const bool inside=n>0;
+        if(inside && !detailed)continue;
+        const float base=inside?-4.655f:-4.900f;
+        auto surface=[&](V a,V b,V c,V d,V tint,int mat=Cabin){
+            if(s*n>0)face(a,b,c,d,tint,mat);else face(d,c,b,a,tint,mat);
+        };
+        auto point=[&](Step p,int i){
+            const float z=!inside && p.depth==0?-4.89f:base+n*p.depth*(inside?.12f:1.f);
+            if(i==0)return V(s*(.86f+p.radius),-1.02f,z);
+            if(i==1)return V(s*(.86f+p.radius),-.285f,z);
+            if(i==2)return V(s*(.86f+p.radius),.535f,z);
+            if(i==arcs+4)return V(0,1.04f+p.radius,z);
+            const float a=(i-3)*1.57079633f/arcs;
+            return V(s*(.86f+p.radius*std::cos(a)),1.04f+p.radius*std::sin(a),z);
+        };
+        for(int j=1;j<count;++j){
+            const auto a=steps[j-1],b=steps[j];
+            for(int i=0;i<arcs+4;++i){
+                if(inside && i==1)continue; // Flat instrument bay.
+                surface(point(a,i),point(b,i),point(b,i+1),point(a,i+1),a.tint);
+            }
+        }
+        if(!detailed)continue;
+        // Flush ice-blue locator strips in the recessed graphite band.
+        const float z=base+n*(inside?.005f:.035f);
+        for(float y:{-.878f,.71f}){
+            const float x=1.056f*s;
+            surface({x-.009f*s,y,z},{x+.009f*s,y,z},{x+.009f*s,y+.163f,z},
+                    {x-.009f*s,y+.163f,z},strip,Lamp);
+        }
+        surface({.014f*s,1.226f,z},{.43f*s,1.226f,z},{.43f*s,1.246f,z},
+                {.014f*s,1.246f,z},strip,Lamp);
+    }
+}
+
+// Both faces of every leaf get the same topology. The slim dark inserts
+// and stamped ceramic skins fit inside the original 42 mm track envelope.
+template<class Face>
+inline void PressureSkin(Face& face,float s,float start,float z,glm::vec3 ceramic){
+    using V=glm::vec3;
+    using P=glm::vec2;
+    using namespace AstronautMesh;
+    const V gasket(.017f,.027f,.046f),steel(.28f,.37f,.44f),orange(.94f,.26f,.044f);
+    const bool outer=start>0;
+    for(float n:{-1.f,1.f}){
+        auto at=[&](P p,float depth){return V(s*(start+p.x),p.y,z+n*depth);};
+        auto quad=[&](V a,V b,V c,V d,V tint,int mat=Cabin){
+            if(s*n>0)face(a,b,c,d,tint,mat);else face(d,c,b,a,tint,mat);
+        };
+        auto line=[&](P a,P b,float width,V tint,int mat=Cabin){
+            const P v=glm::normalize(P(a.y-b.y,b.x-a.x))*(width*.5f);
+            quad(at(a-v,.0205f),at(b-v,.0205f),at(b+v,.0205f),at(a+v,.0205f),tint,mat);
+        };
+        // A bevel surrounds the eight-sided skin; use the same loops for
+        // the inset and its reflection-catching inner lip.
+        auto plate=[&](P low,P high,float cut,float inset,float base,float height,V rim,V tint,int mat){
+            auto corners=[&](float pad){
+                const auto a=low+pad,b=high-pad;
+                const float c=cut-.5f*pad;
+                return std::array<P,8>{{{a.x+c,a.y},{b.x-c,a.y},{b.x,a.y+c},{b.x,b.y-c},
+                                        {b.x-c,b.y},{a.x+c,b.y},{a.x,b.y-c},{a.x,a.y+c}}};
+            };
+            const auto a=corners(0),b=corners(inset);
+            for(int i=0;i<8;++i){
+                const int j=(i+1)%8;
+                quad(at(a[i],base),at(a[j],base),at(b[j],height),at(b[i],height),rim);
+            }
+            for(int i=0;i<3;++i)
+                quad(at(b[0],height),at(b[i*2+1],height),at(b[i*2+2],height),at(b[i*2+3],height),tint,mat);
+        };
+        plate({.008f,-.998f},{.472f,1.097f},outer?.103f:.056f,.014f,.012f,.017f,steel,ceramic,Cabin);
+        const float x=outer?.331f:.138f;
+        plate({x-.06f,.034f},{x+.06f,.51f},.024f,.012f,.017f,.019f,steel,gasket,Cabin);
+        plate({x-.043f,.052f},{x+.043f,.492f},.014f,.006f,.019f,.020f,gasket,
+              outer?steel:V(.024f,.104f,.155f),outer?Cabin:Visor);
+        line({x-.029f,.457f},{x+.029f,.457f},.008f,V(.33f,.78f,.94f),Lamp);
+        const float u=outer?.427f:.053f;
+        line({u,-.56f},{u,.55f},.007f,orange);
+        for(float y:{-.589f,.579f}){
+            const float d=outer?-.022f:.022f;
+            for(float sign:{-1.f,1.f})line({u,y},{u+d,y+sign*.015f},.006f,gasket);
+        }
+        line({.104f,-.79f},{.376f,-.79f},.009f,steel);
+        for(int j=0;j<5;++j){
+            const float t=.145f+j*.044f;
+            line({t,-.86f},{t+.017f,-.824f},.018f,orange);
+        }
+    }
+}
 // Static sections run from the engine deck (-Z) to the bow (+Z), in metres.
 // Bake each level into the shared suit buffer once. The distant exterior
 // keeps the same moving ranges but strips out the walkable cabin fittings.
@@ -64,26 +178,6 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     const V lining(.39,.46,.51),dark(.065,.088,.12);
     // Cabin picks up the internal lighting rig on both daytime and night flights.
     const V cyan(.085,.63,.9),amber(1,.36,.037),teal(.02,.2,.29);
-    auto keypad=[&](float side,bool inside){
-        const V center=ExplorerCabin::HatchPad(side,inside);
-        const float w=inside?.1075f:.14f;
-        const V normal(0,0,inside?1.f:-1.f);
-        // The face sits ahead of the sliding panels on both sides.
-        box(center-normal*.047f,{w,.18f,.022f},orange,Cabin);
-        box(center-normal*.025f,{w-.012f,.165f,.014f},carbon,Cabin);
-        box(center+V(0,-.118f,0)-normal*.006f,{w*.66f,.021f,.007f},amber,Lamp);
-        for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j){
-            const V key=center+V(w*.49f*i,.049f*j,0);
-            box(key-normal*.006f,{w*.181f,.018f,.006f},i==0 && j==0?cyan:teal,Lamp);
-        }
-        // Opposing chevrons mark the split hatch.
-        for(float sign:{-1.f,1.f})for(float dy:{-.028f,.028f}){
-            V tip=center+V(sign*w*.62f,.118f,0)-normal*.009f;
-            V tail=center+V(sign*w*.28f,.118f+dy,0)-normal*.009f;
-            V stroke(sign*.014f,0,0);
-            face(tail,tip,tip+stroke,tail+stroke,ice,Lamp);
-        }
-    };
     constexpr float deck=ExplorerCabin::deck,ceiling=ExplorerCabin::ceiling;
     constexpr float wall=ExplorerCabin::liningX,roof=ceiling+.18f;
     const V shell(.74f,.79f,.80f),slate(.16f,.23f,.28f),warm(1,.60f,.26f);
@@ -260,13 +354,12 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         }
         // Hollow jamb, with the control pads fixed to its two skins. The
         // telescoping leaves stack inside the pocket, clear of the nacelles.
-        box({1.277f*s,.09f,-4.85f},{.337f,1.29f,.041f},ivory);
+        // Terminate the outer jamb above the sliding ramp cassette.
+        box({1.277f*s,.1725f,-4.85f},{.337f,1.2075f,.041f},ivory);
         box({1.277f*s,.09f,-4.667f},{.337f,1.29f,.012f},ivory);
         box({1.546f*s,.09f,-4.744f},{.068f,1.29f,.065f},dark,Cabin);
-        box({1.058f*s,.02f,-4.91f},{.045f,1.09f,.021f},carbon);
-        box({1.058f*s,.06f,-4.94f},{.021f,.95f,.022f},ice,Lamp);
         if(!detailed)continue;
-        keypad(s,true);
+        box({s*1.075f,.29f,-4.645f},{.112f,.205f,.013f},carbon,Cabin);
         // Recessed side banks with paired tactile keys and lit indicators.
         box({s*1.17f,-.49f,1.86f},{.24f,.55f,.95f},slate,Cabin);
         box({s*1.15f,.08f,1.88f},{.255f,.022f,.69f},carbon,Cabin);
@@ -310,7 +403,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 box({s*.507f,ceiling-.043f,z+t*.50f},{.034f,.008f,.036f},slate,Cabin);
         }
     }
-    box({0,1.3f,-4.91f},{.78f,.034f,.018f},ice,Lamp);
+    PressureFrame(face,detailed,ivory);
     box({0,-.59f,2.73f},{1.4f,.58f,.19f},dark,Cabin);
     box({0,.019f,2.62f},{1.15f,.054f,.24f},titanium,Cabin);
     // Removable avionics covers, guarded breakers and footwell lamps.
@@ -708,14 +801,14 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         box(pt(1.34f,.67f,-4.933f),{.138f,.375f,.017f},ceramic);
         box(pt(1.34f,-.69f,-4.933f),{.138f,.264f,.017f},titanium);
         box(pt(1.315f,-.155f,-4.94f),{.133f,.163f,.022f},carbon);
-        if(detailed)keypad(sign,false);
+        if(detailed)box(pt(1.315f,-.155f,-4.962f),{.149f,.207f,.013f},carbon,Cabin);
         box(pt(1.34f,.936f,-4.959f),{.092f,.036f,.012f},ice,Lamp);
         box(pt(1.34f,-.817f,-4.96f),{.136f,.055f,.015f},orange);
         face(pt(1.1f,1.126f,-4.943f),pt(1.56f,1.126f,-4.943f),
              pt(1.34f,1.51f,-4.943f),pt(.911f,1.51f,-4.943f),ceramic);
         box(pt(1.151f,1.307f,-4.954f),{.121f,.04f,.013f},orange);
     }
-    if(hasSeats)ExplorerSeats::Append(batch,detailed);
+    ExplorerSeats::Append(batch,detailed,hasSeats);
     const auto jets=batch.size();
     ExplorerNozzles::Append(batch,detailed);
     if(suite)for(auto k=jets;k<batch.size();++k){
@@ -730,29 +823,34 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         const float z=ExplorerCabin::sill+(leaf%2?.089f:.031f);
         // Equal draw ranges on both tracks. The leading leaf overlaps its
         // partner by 10 mm when sealed, with 16 mm between their trims.
-        box({x,.05f,z},{ExplorerCabin::leafWidth*.5f,1.06f,.012f},titanium,Cabin);
-        if(!detailed)continue;
-        box({x,.08f,z},{.197f,.903f,.014f},lining,Cabin);
-        box({x,-.63f,z},{.197f,.082f,.016f},orange,Cabin);
-        box({x,.43f,z},{.166f,.22f,.018f},carbon,Cabin);
-        box({x,.43f,z},{.143f,.193f,.020f},glass,Visor);
-        box({s*(start+.021f),.03f,z},{.013f,1.029f,.021f},dark,Cabin);
-        box({x,.927f,z},{.114f,.012f,.016f},ice,Lamp);
+        box({x,.05f,z},{ExplorerCabin::leafWidth*.5f,1.06f,.012f},detailed?carbon:ivory,Cabin);
+        if(detailed)PressureSkin(face,s,start,z,ivory);
     }
     ramp=int(batch.size());
     // Telescoping ramp is transformed about the sill at draw time.
-    box({0,-.057f,-3},{1.04f,.057f,3},titanium,Cabin);
+    // Bevel the last 75 cm into the ground plane. A rectangular end cap
+    // would bury the underside and leave a hard step at the tip.
+    box({0,-.057f,-2.625f},{ExplorerCabin::rampHalfWidth,.057f,2.625f},titanium,Cabin);
+    const V r(ExplorerCabin::rampHalfWidth,0,0),heel(0,0,-5.25f),toe(0,0,-6);
+    const V low=heel-V(0,.114f,0);
+    face(heel-r,heel+r,toe+r,toe-r,titanium,Cabin);
+    face(low+r,low-r,toe-r,toe+r,titanium,Cabin);
+    for(float side:{-1.f,1.f}){
+        const auto edge=side*r;
+        for(auto p:{heel+edge,low+edge,toe+edge})
+            batch.push_back({p,V(side,0,0),titanium,0,float(Cabin)});
+    }
     if(detailed){
         for(int j=0;j<24;++j)
             box({0,.006f,-.13f-.25f*j},{.85f,.007f,.071f},dark,Cabin);
     }else face({-.85f,.013f,0},{.85f,.013f,0},{.85f,.013f,-6},{-.85f,.013f,-6},steel,Cabin);
     for(float s:{-1.f,1.f}){
-        box({s*.989f,.037f,-3},{.054f,.054f,3},orange,Cabin);
+        box({s*.886f,.037f,-2.935f},{.048f,.049f,2.935f},orange,Cabin);
         for(int j=0;j<8;++j){
             const float z=-.34f-j*.75f;
-            if(detailed)box({s*.904f,.02f,z},{.02f,.017f,.22f},ice,Lamp);
-            else face({s*.884f,.037f,z-.22f},{s*.924f,.037f,z-.22f},
-                      {s*.924f,.037f,z+.22f},{s*.884f,.037f,z+.22f},ice,Lamp);
+            if(detailed)box({s*.886f,.086f,z},{.018f,.003f,.22f},ice,Lamp);
+            else face({s*.868f,.089f,z-.22f},{s*.904f,.089f,z-.22f},
+                      {s*.904f,.089f,z+.22f},{s*.868f,.089f,z+.22f},ice,Lamp);
         }
     }
 }

@@ -6,7 +6,7 @@
 namespace SeatedSuit {
 // Relative to the deck beneath the pan centre. Work in the suit's +Z-forward
 // bind frame, then face the aisle on either side of the Explorer cabin.
-inline SuitPhysics::Pose Pose(float side,bool upper=false){
+inline SuitPhysics::Pose Pose(float side,bool upper=false,float seated=1.f){
     using namespace AstronautMesh;
     using glm::mat4;
     using glm::vec3;
@@ -18,7 +18,7 @@ inline SuitPhysics::Pose Pose(float side,bool upper=false){
     // Allow for the pressure pack behind the wearer and the thickness of
     // the suit on the 48 cm cushion. Keep the soles level on the deck.
     constexpr float hipHeight=.601f, shin=.36f, sole=.13f, thigh=.42f;
-    const float thighPitch=-std::acos((hipHeight-shin-sole)/thigh);
+    const float thighPitch=-std::acos((hipHeight-shin-sole)/thigh)*seated;
     const mat4 torso=glm::translate(seat,vec3(0,hipHeight-.91f,.055f));
     SuitPhysics::Pose bones;
     bones[Body]=torso;

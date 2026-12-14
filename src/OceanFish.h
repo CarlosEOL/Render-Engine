@@ -106,8 +106,9 @@ public:
             viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
         const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,float life=0,float roll=0,float bend=0){
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
-            if(WildlifeContacts::Nearby(relative))
-                AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint);
+            // 12 m scanner plus the third-person boom and a large animal's tail.
+            if(glm::dot(relative,relative)<24.f*24.f)
+                AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint,life<=0);
             if(life>0 && (!drift.length || glm::length(relative)<glm::length(drift.offset)))
                 drift={relative,glm::vec3(rotation*glm::dvec3(heading)),scale};
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
@@ -227,6 +228,9 @@ public:
     Sighting NearestDrifting() const {return drift;}
     void ClearCount(){lastDrawn.fill(0);drifting=0;drift={};bodies.Clear();}
     void SuitContacts(SurfaceCollision& contacts)const{bodies.Collect(contacts);}
+    unsigned Scan(glm::dvec3 origin,glm::dvec3 direction,double& reach)const{
+        return bodies.Sample(origin,direction,reach);
+    }
     void Reset(){schools.clear();haveTime=haveCell=false;stepRemainder=0;caught=0;ClearCount();}
     void Release(){
         if(program)glDeleteProgram(program);
@@ -240,10 +244,13 @@ public:
 private:
     WildlifeContacts bodies;
     void AddBody(unsigned animal,glm::dvec3 centre,glm::dvec3 forward,glm::dvec3 up,
-                 double scale,double phase,double tint){
+                 double scale,double phase,double tint,bool live){
+        const auto capsule=[&](glm::dvec3 a,glm::dvec3 b,double radius){
+            bodies.Add(a,b,radius,live?animal+1:0);
+        };
         if(animal!=Shark && animal!=Dolphin && animal!=Turtle){
             // Small schooling fish, including drifting prey.
-            bodies.Add(centre-forward*(.21*scale),centre+forward*(.24*scale),.115*scale);
+            capsule(centre-forward*(.21*scale),centre+forward*(.24*scale),.115*scale);
             return;
         }
         if(std::abs(glm::dot(forward,up))>.995)
@@ -253,13 +260,13 @@ private:
         if(animal==Turtle){
             for(double z:{-.12,.12}){
                 const auto line=centre+(across*z+vertical*.045)*scale;
-                bodies.Add(line-forward*(.25*scale),line+forward*(.15*scale),.145*scale);
+                capsule(line-forward*(.25*scale),line+forward*(.15*scale),.145*scale);
             }
-            bodies.Add(centre+forward*(.19*scale),centre+forward*(.44*scale),.085*scale);
+            capsule(centre+forward*(.19*scale),centre+forward*(.44*scale),.085*scale);
             const double beat=phase-.31*1.58+tint*.38;
             const double lift=.72*std::sin(beat)-.11*std::cos(2.*beat);
             for(double side:{-1.,1.})
-                bodies.Add(centre+(forward*.21+across*(side*.123)-vertical*.02)*scale,
+                capsule(centre+(forward*.21+across*(side*.123)-vertical*.02)*scale,
                     centre+(forward*.15+across*(side*(.123+.43*std::cos(lift)))
                     +vertical*(-.02+.43*std::sin(lift)))*scale,.063*scale);
             return;
@@ -275,7 +282,7 @@ private:
             const auto shift=(dolphin?vertical:across)*(.238*u*u*std::sin(phase+5.8*x));
             const auto point=centre+(forward*double(x)+vertical*double(shape.x)+shift)*scale;
             const double radius=.5*(shape.y+shape.z)*scale;
-            if(previousRadius>0)bodies.Add(previous,point,.5*(previousRadius+radius));
+            if(previousRadius>0)capsule(previous,point,.5*(previousRadius+radius));
             previous=point;
             previousRadius=radius;
         }

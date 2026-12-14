@@ -4,10 +4,12 @@
 #include <string>
 #include <vector>
 
-// Local keyboard overlay. Nonnegative IDs index the surface fleet.
+// IDs remain stable when the optional training ship is absent or the list is filtered.
 struct SpawnCatalog {
     static constexpr int Carrier=-5, Practice=-4, Fighter=-3, Ship=-2, None=-1;
     static constexpr int Aurelia=Carrier-1, Nocturne=Carrier-2, Prospector=Carrier-3, Borealis=Carrier-4;
+    static constexpr int BabyBoy=Borealis-1, BabyGirl=Borealis-2;
+    static constexpr bool IsBaby(int id){return id==BabyBoy || id==BabyGirl;}
     static constexpr unsigned Variant(int id){
         return id<=Aurelia && id>=Borealis?unsigned(Carrier-id):0u;
     }
@@ -24,18 +26,20 @@ struct SpawnCatalog {
         default:return "Spacecraft";
         }
     }
-    struct Entry {int id; std::string name,maker,role,info,search;};
+    enum Group { All, Ships, Vehicles, Props, Gear, Companions, Favorites, GroupCount };
+    struct Entry {int id; std::string name,maker,role,info,search; Group group; bool favorite=false;};
     std::vector<Entry> entries;
     std::vector<int> hits;
-    bool open=false;
-    int cursor=0;
+    bool open=false,practiceEnabled=true;
+    Group group=All;
+    int cursor=0,topRow=0;
     std::string query,maker,role;
 
     void Add(int id,std::string name,std::string tags,std::string brand={},
-             std::string category={},std::string info={}){
+             std::string category={},std::string info={},Group section=Vehicles){
         std::string search=name+" "+tags+" "+brand+" "+category+" "+info;
         for(auto& ch:search)ch=char(std::tolower(static_cast<unsigned char>(ch)));
-        entries.push_back({id,name,brand,category,info,search});
+        entries.push_back({id,name,brand,category,info,search,id>=Borealis && id<=Ship?Ships:section});
     }
     void AddShips(bool practice){
         const std::string ship="vehicle ship spacecraft spaceship space flight ";
@@ -54,11 +58,34 @@ struct SpawnCatalog {
             "12,000 kg mineral capacity");
         if(practice)Add(Practice,ShipName(Practice),"target solo laser dummy explorer",{},"Training");
     }
+    void AddCompanions(){
+        const auto tags="adopt adoption infant child npc";
+        const auto info="Adopt a baby companion. Your astronaut keeps the same appearance.";
+        Add(BabyBoy,"Human baby boy",tags,{},"Companion",info,Companions);
+        Add(BabyGirl,"Human baby girl",tags,{},"Companion",info,Companions);
+    }
+    bool Includes(const Entry& entry,Group section)const{
+        if(entry.id==Practice && !practiceEnabled)return false;
+        return section==All || entry.group==section || (section==Favorites && entry.favorite);
+    }
+    void Choose(Group section){
+        group=section;
+        maker.clear();role.clear();
+        Filter();
+    }
+    void ToggleFavorite(int index){
+        auto& entry=entries[hits[index]];
+        entry.favorite=!entry.favorite;
+        if(group!=Favorites)return;
+        hits.erase(hits.begin()+index);
+        cursor=std::min(index,std::max(0,int(hits.size())-1));
+    }
     // The class list follows the maker. Keep text in place while browsing
     // so the same search can be compared across manufacturers.
     void Cycle(bool byMaker,int delta){
         std::vector<std::string> options{""};
         for(const auto& entry:entries){
+            if(!Includes(entry,group))continue;
             if(!byMaker && !maker.empty() && maker!=entry.maker)continue;
             const auto& option=byMaker?entry.maker:entry.role;
             if(std::find(options.begin(),options.end(),option)==options.end())options.push_back(option);
@@ -71,13 +98,14 @@ struct SpawnCatalog {
         Filter();
     }
     void ResetFilters(){
-        maker.clear();role.clear();query.clear();
-        Filter();
+        query.clear();
+        Choose(All);
     }
     void Filter(){
         hits.clear();
-        cursor=0;
+        cursor=topRow=0;
         for(int i=0;i<int(entries.size());++i){
+            if(!Includes(entries[i],group))continue;
             if(!maker.empty() && maker!=entries[i].maker)continue;
             if(!role.empty() && role!=entries[i].role)continue;
             bool match=true;
@@ -99,25 +127,19 @@ struct SpawnCatalog {
         Filter();
     }
     void Move(int delta){
-        if(!hits.empty())cursor=(cursor+delta+int(hits.size()))%int(hits.size());
+        const int n=int(hits.size());
+        if(n)cursor=(cursor+delta%n+n)%n;
+    }
+    void Reveal(int columns,int rows){
+        const int last=std::max(0,(int(hits.size())+columns-1)/columns-rows);
+        topRow=std::clamp(std::clamp(topRow,cursor/columns-rows+1,cursor/columns),0,last);
+    }
+    void Scroll(int delta,int columns,int rows){
+        const int n=int(hits.size());
+        if(!n)return;
+        topRow=std::clamp(topRow+delta,0,std::max(0,(n+columns-1)/columns-rows));
+        const int row=std::clamp(cursor/columns,topRow,topRow+rows-1);
+        cursor=std::min(n-1,row*columns+cursor%columns);
     }
     int Selected()const{return hits.empty()?None:entries[hits[cursor]].id;}
-    std::string Panel()const{
-        const int n=int(hits.size()),first=std::clamp(cursor-3,0,std::max(0,n-7));
-        std::string text="SPAWN   "+std::to_string(n?cursor+1:0)+" / "+std::to_string(n)+"\n";
-        text+="Maker   < "+(maker.empty()?"All makers":maker)+" >      Class   "+
-              (role.empty()?"All classes":role)+"\n";
-        text+="Find   "+(query.empty()?"Type a maker, model, role or #tag":query+"|")+"\n";
-        for(int i=first;i<std::min(n,first+7);++i){
-            const auto& entry=entries[hits[i]];
-            text+=(i==cursor?">  ":"    ")+entry.name;
-            if(!entry.role.empty())text+="   "+entry.role;
-            if(maker.empty() && !entry.maker.empty())text+="   /   "+entry.maker;
-            text+="\n";
-        }
-        if(!n)text+="No matching objects\n";
-        else if(!entries[hits[cursor]].info.empty())text+="Details   "+entries[hits[cursor]].info+"\n";
-        text+="Left / Right   Maker     PgUp / PgDn   Class     Del   Reset\n";
-        return text+"Up / Down   Choose     Enter   Spawn     Esc   Close";
-    }
 };

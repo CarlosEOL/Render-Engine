@@ -119,18 +119,6 @@ static Multiplayer::Pose HullPose(const Multiplayer::ShipState& s){
 // offset with the displayed hull rather than interpolating a second path.
 std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors(std::vector<Multiplayer::ShipState> ships)const{
     auto visitors=session.Visitors();
-    // Rebuild the passenger from the carrier's latest displayed bones. The
-    // passenger's independently delayed packet would otherwise trail behind.
-    for(auto& v:visitors){
-        if(v.pose.mode!=Multiplayer::Pose::Suit || !v.pose.ragdoll)continue;
-        const auto carrier=session.CarrierOf(v.id);
-        if(carrier>=Multiplayer::MaxPlayers)continue;
-        const auto* source=carrier==session.Self()?&localPlayer:nullptr;
-        for(const auto& other:visitors)if(other.id==carrier)source=&other.pose;
-        if(source && source->mode==Multiplayer::Pose::Suit && source->body==v.pose.body &&
-           source->system==v.pose.system && !source->ragdoll)
-            Astronaut::CarryPose(v.pose,*source,unsigned(session.CarryStyle(v.id)));
-    }
     if(pilot.Active() && fighterHull && !session.Active() && fighterView.practice.body>=0)
         ships.push_back(fighterView.practice);
     const auto active=ShipOwner();
@@ -164,6 +152,18 @@ std::vector<Multiplayer::Visitor> WindowManager::WorldVisitors(std::vector<Multi
             p.position=(s.position+glm::dmat3(s.axes)*glm::dvec3(p.crew))/Astronomy::metresPerAu;
             p.axes=s.axes;
         }
+    }
+    // Rebuild the passenger from the carrier's latest displayed bones. The
+    // passenger's independently delayed packet would otherwise trail behind.
+    for(auto& v:visitors){
+        if(v.pose.mode!=Multiplayer::Pose::Suit || !v.pose.ragdoll)continue;
+        const auto carrier=session.CarrierOf(v.id);
+        if(carrier>=Multiplayer::MaxPlayers)continue;
+        const auto* source=carrier==session.Self()?&localPlayer:nullptr;
+        for(const auto& other:visitors)if(other.id==carrier)source=&other.pose;
+        if(source && source->mode==Multiplayer::Pose::Suit && source->body==v.pose.body &&
+           source->system==v.pose.system && !source->ragdoll)
+            Astronaut::CarryPose(v.pose,*source,unsigned(session.CarryStyle(v.id)));
     }
     for(const auto& s:ships){
         if((pilot.Active() && s.owner==active) || s.health<=0)continue;
@@ -223,6 +223,9 @@ void WindowManager::ShowTransmittedShips(const std::vector<Multiplayer::ShipStat
 }
 
 void WindowManager::SetRamp(bool open){
+    if(!ShipAllowed(ShipOwner()) && !(open && cabin.walking && cabin.Inside() && cabin.AtDoor())){
+        ShowStatusToast("Ship locked   Scan a keycard at the hatch");return;
+    }
     if(!open && session.Active()){
         // Closing on someone would remove their floor mid-step.
         for(const auto& v:session.Visitors()){
@@ -238,7 +241,7 @@ void WindowManager::SetRamp(bool open){
 
 void WindowManager::TakeSeat(){
     pilotPending=false;
-    cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront);
+    cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,true);
     cockpitView=true;
     cabin.walking=false;
     cameraUp=shipAxes[1];cameraFront=shipAxes[2];
@@ -261,7 +264,8 @@ void WindowManager::SyncShip(){
         if(s.system!=(inStarSystem?activeSystemTarget:0) || !ValidShipBody(s.body))break;
         const bool remote=s.pilot!=self && (borrowed || s.pilot!=Multiplayer::MaxPlayers);
         if(remote || replica || pilotPending){
-            if(pilot.grounded && !s.grounded && cabin.walking && !cabin.Inside() && !cabin.OnRamp() && !cabin.CargoFloor(cabin.feet)){
+            if(pilot.grounded && !s.grounded && cabin.walking &&
+               !cabin.SupportedAtLaunch(rescue.carrier<Multiplayer::MaxPlayers)){
                 const auto location=pilot.position+heading*glm::dvec3(cabin.Pelvis());
                 const auto body=pilot.body;
                 const bool first=!cabin.thirdPerson;
@@ -277,6 +281,23 @@ void WindowManager::SyncShip(){
                 hullCondition.Restore(s.health,std::max(double(s.wear),hullCondition.wear));
         }
         replica=remote;
+        if(borrowed && !ShipAllowed(owner)){
+            if(pilotPending){session.RequestPilot(Multiplayer::MaxShips);pilotPending=false;}
+            if(!cabin.walking && s.pilot!=self){
+                InteractShip();
+                ShowStatusToast("Ship access revoked   You can leave through the rear ramp");
+                nextFlightStatus=glfwGetTime()+2.;
+            }
+        }
+        if(remote){
+            flightSticks={};
+            if(s.pilot<Multiplayer::MaxPlayers)for(const auto& v:session.Visitors()){
+                if(v.id==s.pilot && v.pose.mode==Multiplayer::Pose::Suit && v.pose.walking==owner+1){
+                    flightSticks=v.pose.PilotSticks();
+                    break;
+                }
+            }
+        }
         if(pilotPending){
             if(s.pilot==self && cabin.AtControls()){TakeSeat();return;}
             if(!cabin.AtControls() || s.pilot!=Multiplayer::MaxPlayers || glfwGetTime()>seatDeadline){
@@ -294,38 +315,83 @@ void WindowManager::SyncShip(){
 bool WindowManager::BoardNearby(bool interact){
     if(!astronaut.active || eva.active || driving || !(inStarSystem?starSystem.IsLanded():landed))return false;
     const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
-    const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
-    auto ships=WorldShips();
-    for(auto& s:ships){
+    const auto suit=SuitInteractionPoint();
+    const auto ships=WorldShips();
+    const Multiplayer::ShipState* nearest=nullptr;
+    glm::vec2 feet{};
+    bool cargoEntry=false;
+    double best=0;
+    for(const auto& s:ships){
         if(!s.grounded || !s.health || s.system!=(inStarSystem?activeSystemTarget:0) || s.body!=body)continue;
-        const auto offset=glm::transpose(glm::dmat3(s.axes))*(anchor.direction*(anchor.radiusAu*Astronomy::metresPerAu)-s.position);
+        const auto offset=glm::transpose(glm::dmat3(s.axes))*(suit-s.position);
+        if(s.carrier && s.cargoOpen && CargoDeck::OnRamp(offset) &&
+           std::abs(offset.y-CargoDeck::Level(offset)-.9)<1.25){
+            constexpr float side=float(CargoDeck::rampWidth*.5-.44);
+            feet={glm::clamp(float(offset.x),-side,side),
+                  glm::max(float(offset.z),float(CargoDeck::rear-CargoDeck::rampLength))};
+            nearest=&s;
+            cargoEntry=true;
+            break;
+        }
         if(std::abs(offset.x)>2.75 || std::abs(offset.y+ExplorerCabin::belly)>3.5 ||
            offset.z< -15 || offset.z>ExplorerCabin::sill-.1)continue;
         if(!interact && (!s.open || s.hatch<.999f || std::abs(offset.x)>1.2 ||
                          offset.z<ExplorerCabin::edge-1.0f))continue;
-        const bool first=astronaut.firstPerson;
-        const auto look=cameraFront;
-        LeaveAstronaut();
-        priorLens=visionProfile;priorField=fieldOfView;
-        ApplyVisionProfile(0);fieldOfView=68;
-        starSystem.ReleaseCamera();
-        landed=followPlanet=followSelected=followSpacecraft=observerGravity=false;
-        const auto slot=Multiplayer::ShipSlot(s.owner);
-        const bool mine=s.owner==LocalShipId(slot);
-        riding=mine?Multiplayer::MaxShips:s.owner;
-        boardedGeneration=session.ShipGeneration(s.owner);
-        if(mine){activeShipSlot=slot;unattended[slot]={};}
-        replica=!mine || s.pilot!=Multiplayer::MaxPlayers;
-        cabin={};cabin.walking=true;cabin.thirdPerson=!first;
-        cabin.feet={float(offset.x),float(offset.z)};
-        RestoreShip(s);
-        cameraFront=look;
-        if(!s.open && interact)SetRamp(true);
-        WalkShip(0,{},false);
-        SyncCameraAngles();UpdatePlaybackControls();nextFlightStatus=0;
-        return true;
+        const double distance=glm::length(glm::dvec2(offset.x,offset.z-ExplorerCabin::edge));
+        if(nearest && distance>=best)continue;
+        nearest=&s;best=distance;
+        feet={float(offset.x),float(offset.z)};
     }
-    return false;
+    if(!nearest)return false;
+    if(!ShipAllowed(nearest->owner)){
+        if(interact){
+            if(NearbyReader()==nearest->owner)ScanReader(nearest->owner);
+            else ShowStatusToast("Private ship   Approach the amber reader beside the ramp");
+        }
+        return interact;
+    }
+    const bool thirdPerson=!astronaut.firstPerson;
+    const auto& hand=surfaceVehicles[cargoSlot];
+    if(hand.held && PickupMesh::Keycard(hand.model) && astronaut.inventory.Available(hand.model)>=0)
+        UseInventory(-1);
+    // Bring a nearby follower across the planet-to-deck frame change.
+    const auto& pet=companionMotion.pose;
+    if(companionMotion.order==CompanionOrder::Follow && !pet.walking && pet.body==body &&
+       pet.system==nearest->system && glm::distance(pet.position,suit)<3.)companionMotion={};
+    LeaveAstronaut(rescue.passenger<Multiplayer::MaxPlayers);
+    EnterCabin(*nearest,feet,thirdPerson);
+    if(interact && !cargoEntry && !nearest->open)SetRamp(true);
+    return true;
+}
+
+// Ramp entry and rendezvous attach the suit to the same hull. Neither
+// operation requests the helm or changes the ship's owner.
+void WindowManager::EnterCabin(const Multiplayer::ShipState& s,glm::vec2 feet,bool thirdPerson){
+    const auto look=cameraFront;
+    priorLens=visionProfile;priorField=fieldOfView;
+    ApplyVisionProfile(0);fieldOfView=68;
+    starSystem.ReleaseCamera();
+    landed=followPlanet=followSelected=followSpacecraft=observerGravity=false;
+    const auto slot=Multiplayer::ShipSlot(s.owner);
+    const bool mine=s.owner==LocalShipId(slot);
+    riding=mine?Multiplayer::MaxShips:s.owner;
+    boardedGeneration=session.ShipGeneration(s.owner);
+    if(mine){activeShipSlot=slot;unattended[slot]={};}
+    replica=!mine || s.pilot!=Multiplayer::MaxPlayers;
+    cabin={};cabin.walking=true;cabin.thirdPerson=thirdPerson;
+    cabin.feet=feet;
+    RestoreShip(s);
+    cargoRamp=carrierHull && s.cargoOpen?1.f:0.f;
+    cabin.carrier=carrierHull;
+    cabin.loading=cargoRamp>=.999f;
+    cabin.luxury=shipVariant<=2?shipVariant:0;
+    cabin.chairs=!fighterHull && !carrierHull && !shipVariant;
+    cameraFront=cabin.Inside()?shipAxes[2]:look;
+    WalkShip(0,{},false);
+    auto& eye=inStarSystem?starSystem.camera:cameraPos;
+    eye=ShipCenter(s.body,simulationTime)+shipFrame*(pilot.position+heading*glm::dvec3(cabin.Eye()))/Astronomy::metresPerAu;
+    SyncCameraAngles();UpdatePlaybackControls();nextFlightStatus=0;
+    sceneCacheValid=false;
 }
 
 void WindowManager::LandSuit(int body,glm::dvec3 position,bool firstPerson){
@@ -383,8 +449,12 @@ void WindowManager::AdvanceDrop(float dt){
     const auto frame=ShipFrame(body,simulationTime);
     const bool mouth=body==WormholeTransit::MouthBody;
     const auto before=suit.position;
+    const auto burnAxis=mouth?glm::transpose(frame)*glm::dvec3(cameraUp):glm::normalize(before);
+    const auto halfBurn=suit.LiftImpulse(SuitLift(),burnAxis,.5*dt);
+    suit.velocity+=halfBurn;
     if(mouth){
         WormholeTransit::AdvanceDrop(suit.position,suit.velocity,inStarSystem,simulationTime,dt);
+        suit.velocity+=halfBurn;
         const auto rotation=inStarSystem?WormholePhysics::SaturnToGargantuaRotation():
             glm::transpose(WormholePhysics::SaturnToGargantuaRotation());
         const auto crossing=WormholeTransit::Sweep(before,suit.position,{},{},{},rotation,
@@ -400,6 +470,7 @@ void WindowManager::AdvanceDrop(float dt){
         return;
     }
     if(!mouth){
+        suit.velocity+=halfBurn;
         const auto up=glm::vec3(frame*glm::normalize(suit.position));
         cameraFront=glm::normalize(glm::quat(cameraUp,up)*cameraFront);
         cameraUp=up;
@@ -412,7 +483,7 @@ void WindowManager::AdvanceDrop(float dt){
         std::ostringstream info;
         info<<(mouth?"EVA   ":"Free fall   ")<<std::fixed<<std::setprecision(1)
             <<(glm::length(suit.position)-suit.radius)*.001<<" km   |   "<<glm::length(suit.velocity)
-            <<" m/s   |   V Camera   Shift+V Free camera";
+            <<" m/s   |   "<<(suit.InVacuum()?"Space rise   Ctrl descend   ":"")<<"V Camera   Shift+V Free camera";
         ShowStatusToast(info.str());
     }
 }

@@ -1,4 +1,5 @@
 #include "VehicleInterior.h"
+#include "PublicShipReader.h"
 #include "SurfaceMaterial.h"
 #include "glad/glad.h"
 #ifdef RENDER_ENGINE_DX12
@@ -375,14 +376,19 @@ void main(){
       for (float y : {-.47f,.61f})
         relief({.457f,y,2.10f}, -X,Y,.123f,.11f,.068f,.016f,trim);
     }
+    const auto fixture = [&](glm::vec3 p, glm::vec3 n, glm::vec3 tint, PublicShipReader::Finish finish) {
+      vertices.push_back({p, n, glm::vec4(tint, -finish.emission),
+                          {0, 0, finish.roughness, finish.metallic}});
+    };
     if (!ranger) {
-      const auto pad = EnduranceCabin::HatchPad();
-      box(pad + glm::vec3(0, 0, .07f), {.20f, .27f, .10f}, seal);
-      box(pad + glm::vec3(0, 0, .01f), {.13f, .14f, .02f}, accent);
-      box(pad + glm::vec3(0, .10f, .01f), {.13f, .018f, .02f}, marker);
+      // Inset the back into the hatch skin and clear the upper locking dog.
+      const auto pad = ShipReaders::Aft(EnduranceCabin::HatchPad() + glm::vec3(-.08f, 0, .06f));
+      PublicShipReader::AppendHatch(pad, true, HatchDisplay::State::Exit, fixture);
       box(EnduranceCabin::Controls() + glm::vec3(0, 0, -.013f),
           {.18f, .044f, .026f}, accent);
     }
+    const auto reader = ranger ? ShipReaders::RangerInterior() : ShipReaders::EnduranceInterior();
+    PublicShipReader::Append(reader, true, fixture);
     count[type] = static_cast<int>(vertices.size());
     glGenVertexArrays(1, &vao[type]);
     glGenBuffers(1, &buffer[type]);

@@ -249,7 +249,7 @@ inline void BlackBearLeg(Sculpt& mesh,const Pose& j,int i,float w,V coat){
 }
 } // namespace Anatomy
 
-inline std::vector<Vertex> Build(Species s,bool detailed){
+inline std::vector<Vertex> Build(Species s,bool detailed,bool includeEyes=true){
     using namespace Anatomy;
     Sculpt mesh{detailed,{}};
     mesh.vertices.reserve(detailed?23500:4000);
@@ -437,8 +437,8 @@ inline std::vector<Vertex> Build(Species s,bool detailed){
         }
         const float r=s==Horse?.047f:s==BlackBear?.052f:bunny?.113f:feline?.092f:bear?.047f:.065f;
         const V out=glm::normalize(head.x*(s==Horse?.17f:.47f)+head.z*side+head.y*.15f);
-        mesh.oval(Nose,eye,V(1.38f,1.05f,.91f)*h*r,black,detailed?10:5);
-        if(detailed){
+        if(includeEyes)mesh.oval(Nose,eye,V(1.38f,1.05f,.91f)*h*r,black,detailed?10:5);
+        if(detailed && includeEyes){
             const V iris=feline?V(.359f,.321f,.103f):canine?V(.479f,.218f,.031f):V(.107f,.045f,.012f);
             mesh.oval(Nose,eye+out*(.48f*r*h),V(.82f,.77f,.68f)*r*h,iris);
             mesh.oval(Nose,eye+out*(.79f*r*h),V(.54f,.621f,.48f)*r*h,black);
@@ -446,6 +446,8 @@ inline std::vector<Vertex> Build(Species s,bool detailed){
             mesh.rod(Nose,eye+head.y*(1.18f*r*h)-head.x*(1.61f*r*h),
                           eye+(head.y-head.x*.06f)*(1.34f*r*h)+head.x*(1.26f*r*h),
                           h*r*.475f,h*r*.185f,canine || s==Raccoon?belly:throat*.74f);
+        }
+        if(detailed){
             if(s!=Horse)mesh.rod(Nose,mark(.68f,-.119f,side*jaw*1.077f),mark(.947f,-.111f,side*jaw*.81f),.012f*h,.007f*h,black);
             if(s==Boar)mesh.rod(Nose,mark(.73f,-.214f,side*.217f),mark(.81f,.017f,side*.39f),.065f*h,.023f*h,ivory);
             if(canine || feline)for(int i=0;i<4;++i){

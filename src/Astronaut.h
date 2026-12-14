@@ -9,9 +9,16 @@
 #include "CameraOptics.h"
 #include "ExplorerExhaust.h"
 #include "FighterEffects.h"
+#include "VehicleBuilder.h"
+#include "PickupView.h"
+#include "HeldMotion.h"
+#include "GearMods.h"
+#include "SharedProp.h"
 
+namespace VehicleRider { struct Frame; }
 class Astronaut {
 public:
+    AstronautMesh::Style style=AstronautMesh::Style::Man;
     bool Prepare();
     bool Begin(glm::vec3 localFront,glm::vec3 localUp,double water,double initialDepth,double radiusAu);
     void Jump(){if(swim<.5f && !limp && !recovering)physics.Jump();}
@@ -24,6 +31,10 @@ public:
     // 0 = no passenger, 1 = back, 2 = shoulder. Attach uses planet-fixed axes
     // and velocity, with height in metres above the same datum as Step.
     void SetCarrying(unsigned style){carrying=limp?0:style;}
+    void SupportCarry(SuitPhysics::Pose& bones) const;
+    // Offset is partner minus self in the rotating surface frame, or in hull metres on deck.
+    void PoseSocial(const Multiplayer::SocialState& state,unsigned self,glm::vec3 offset,
+                    AstronautMesh::Style partnerStyle,SuitPhysics::Pose* deckBones=nullptr);
     void Attach(unsigned style,glm::mat3 axes,float height,glm::vec3 velocity={},glm::vec3 up={});
     void Detach();
     static void CarryPose(Multiplayer::Pose& passenger,const Multiplayer::Pose& carrier,unsigned style);
@@ -52,28 +63,50 @@ public:
                    glm::vec3 localUp,double water,float gravity,const std::function<float(glm::vec3)>& floor);
     using CameraSweep=std::function<double(glm::dvec3,glm::dvec3)>;
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
-                     double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep);
+                     double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
+                     bool placementView=false);
     void Draw(const glm::mat4& viewProjection,glm::vec3 light) const;
     void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
     void LightVisors(const glm::mat3& view,std::span<const CameraOptics::Flashlight> lights);
-    bool HasModels()const{return active || !visitors.empty() || !ships.empty() || !rocks.empty() || parkedCount!=0 || !pulses.Empty();}
+    bool HasModels()const{return active || !visitors.empty() || !ships.empty() || !rocks.empty() || parkedCount!=0 || preview.count || !pulses.Empty();}
     void ClearVisitors(){
         visitors.clear();ships.clear();rocks.clear();pulses.Clear();
         for(auto& mesh:vehicleMeshes)mesh.count=0;
-        parkedCount=0;
+        parkedCount=0;wheelPoses.clear();
+        preview.count=0;
     }
-    void AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear=0,float health=1);
-    glm::mat4 HoldPickup(int model);
+    void AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear=0,float health=1,
+                    AstronautMesh::Style rider=AstronautMesh::Style::Man,
+                    const VehicleRider::Frame* riding=nullptr,const WheelRig::Poses* wheels=nullptr);
+    void AddGear(int model,const glm::mat4& transform,GearMods::Set mask,float wear=0,float health=1,
+                 glm::vec3 up={0,1,0},float propMotion=0);
+    void SetSharedProps(const SharedProp::Catalog& catalog);
+    glm::mat4 HoldShared(int model);
+    void AddSpawnPreview(int catalogId,glm::vec3 relativeMetres,glm::mat3 axes,bool valid);
+    // Hybrid form or human infant, zero for an empty mount. Centre in camera-relative metres.
+    void AddCompanion(unsigned companion,const glm::mat4& mount);
+    void ShowCompanion(unsigned companion);
+    // +Z forward. Gait is a walking phase in radians, or zero at rest.
+    void ShowGroundCompanion(unsigned form,glm::vec3 feetRelative,glm::mat3 axes,float gait);
+    PickupView pickupView;
+    glm::mat4 HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action=0);
     glm::vec3 HoldAnimal();
     void StrikePose(float phase,bool heavy);
     SuitInventory inventory;
-    void ShowInventory(){if(active)AddWorn(inventory,root,pose,helmetView);}
+    std::array<GearMods::Set,2> wornMods{};
+    void ShowInventory(int held=-1){
+        if(active){
+            AddWorn(inventory,wornMods,root,pose,helmetView);
+            if(PickupMesh::Pair(held))AddPair(held,root,pose);
+        }
+    }
     void AddRock(int material,glm::vec3 relative,glm::mat3 axes,float radius);
     void ExtractBeam(glm::vec3 origin,glm::mat3 axes,glm::vec3 end,bool industrial,float age);
     void AddPulse(glm::vec3 origin,glm::mat3 axes,glm::vec3 endpoint,float age,bool hit);
+    static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
-                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0);
+                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
@@ -83,9 +116,19 @@ public:
     bool active=false,firstPerson=false,headlamp=false;
     float range=4.1f;
     double depth=0;
-    int TriangleCount() const {return closeModel.joints.back()/3;}
+    int TriangleCount() const {
+        const auto& range=closeModel.suits[unsigned(style)].joints;
+        return (range.back()-range.front())/3;
+    }
 private:
-    struct Guest {glm::mat4 transform;SuitPhysics::Pose joints;bool headlamp=false;glm::vec4 visorLight{};};
+    struct Guest {
+        glm::mat4 transform;
+        SuitPhysics::Pose joints;
+        bool headlamp=false;
+        glm::vec4 visorLight{};
+        bool hideHelmet=false;
+        unsigned style=0;
+    };
     glm::vec4 visorLight{};
     // Exposure at boots, thighs, chest and helmet, from bottom to top.
     glm::vec4 suitBlood{},suitWater{};
@@ -106,11 +149,23 @@ private:
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
     std::vector<Ship> ships;
-    void AddWorn(const SuitInventory& items,const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet=false);
-    static constexpr unsigned MaxParked=(Multiplayer::VehiclesPerPlayer+1+SuitInventory::count)*Multiplayer::MaxPlayers;
+    void AddPair(int model,const glm::mat4& transform,const SuitPhysics::Pose& bones);
+    void AddWorn(const SuitInventory& items,const std::array<GearMods::Set,2>& mods,
+                 const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet=false);
+    void WearCompanion(unsigned companion,const glm::mat4& torso);
+    void AddInfant(unsigned form,const glm::mat4& transform,bool seated,float gait);
+    void AddHybrid(unsigned form,const glm::mat4& feet);
+    void QueueMesh(unsigned index,const glm::mat4& transform,float wear,float health,
+                   const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0);
+    // A nearby carrier can contribute four crew displays, three readers and
+    // a cargo display. Allocate instance storage only for meshes in use.
+    static constexpr unsigned MaxParked=(8*Multiplayer::VehiclesPerPlayer+4+SuitInventory::count)*Multiplayer::MaxPlayers;
     struct VehicleInstance {
         glm::mat4 transform;
         float wear,damage;
+        int wheels=-1;
+        float propMotion=0;
+        glm::vec3 up{};
     };
     struct Bounds {
         glm::vec3 center,extent;
@@ -119,17 +174,41 @@ private:
     struct VehicleMesh {
         unsigned vao=0,vbo=0;
         int nearCount=0,farCount=0;
+        glm::vec3 halfSize{};
         Bounds bounds{};
-        std::array<VehicleInstance,MaxParked> instances{};
+        std::array<std::vector<Fleet::WheelPart>,2> sections;
+        std::array<int,2> shellStart{}; // Absolute start in the shared VBO, per LOD.
+        float shellTravel=0;
+        std::vector<VehicleInstance> instances;
         unsigned count=0;
+        void Release();
     };
+    struct SharedSlot {SharedProp::Asset asset;glm::vec3 half{};};
+    std::array<SharedSlot,SharedProp::limit> sharedProps{};
+    int MeshIndex(int model)const;
+    struct PropLook {int model;GearMods::Set mask;};
+    std::vector<PropLook> propLooks;
     std::vector<VehicleMesh> vehicleMeshes;
+    std::vector<WheelRig::Poses> wheelPoses;
+    VehicleMesh& EnsureMesh(unsigned index);
+    struct SpawnPreview {
+        glm::mat4 transform{1};
+        unsigned vao=0;
+        int first=0,count=0;
+        bool valid=false;
+    } preview;
+    unsigned previewProgram=0;
+    void DrawPreview(const glm::mat4& vp) const;
     unsigned parkedCount=0;
     ExplorerExhaust exhaust;
     FighterEffects pulses;
-    struct ModelRanges {
+    struct SuitRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
         std::array<Bounds,AstronautMesh::JointCount> bounds{};
+        std::array<int,3> signGloves{};
+    };
+    struct ModelRanges {
+        std::array<SuitRanges,unsigned(AstronautMesh::Style::Count)> suits{};
         struct Hull {
             int shipStart=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0;
             Bounds fixedBounds{};
@@ -141,6 +220,8 @@ private:
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
     SuitPhysics physics;
+    HeldMotion heldMotion;
+    float localGravity=9.81f;
     SuitRagdoll ragdoll;
     bool limp=false,recovering=false,priorFirstPerson=false;
     unsigned carried=0,carrying=0;

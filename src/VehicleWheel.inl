@@ -1,5 +1,68 @@
+inline void Builder::section(int slot,Motion motion,V hub,V anchor,V end){
+    if(!parts)return;
+    const int first=int(vertices.size());
+    if(!parts->empty() && parts->back().first==first)parts->pop_back();
+    if(!parts->empty())parts->back().count=first-parts->back().first;
+    parts->push_back({first,0,slot,motion,hub,anchor,end});
+}
+
+// Pack all pieces on the same mount contiguously once at load time.
+inline void Builder::finishSections(){
+    if(!parts || parts->empty())return;
+    section();
+    parts->pop_back();
+    if(!nextWheel){parts->clear();return;}
+    const int first=parts->front().first;
+    std::stable_sort(parts->begin(),parts->end(),[](const auto& a,const auto& b){
+        return a.slot==b.slot?a.motion<b.motion:a.slot<b.slot;
+    });
+    std::vector<AstronautMesh::Vertex> ordered;
+    ordered.reserve(vertices.size()-first);
+    size_t count=0;
+    for(auto range:*parts){
+        ordered.insert(ordered.end(),vertices.begin()+range.first,vertices.begin()+range.first+range.count);
+        if(count){
+            auto& prior=(*parts)[count-1];
+            if(prior.slot==range.slot && prior.motion==range.motion && prior.hub==range.hub &&
+               prior.anchor==range.anchor && prior.end==range.end){
+                prior.count+=range.count;
+                continue;
+            }
+        }
+        range.first=first+int(ordered.size())-range.count;
+        (*parts)[count++]=range;
+    }
+    parts->resize(count);
+    std::copy(ordered.begin(),ordered.end(),vertices.begin()+first);
+}
+
+inline glm::mat4 WheelPart::Transform(const glm::mat4& chassis,const WheelRig::Poses& poses)const{
+    if(motion==Motion::Fixed)return chassis;
+    const auto& wheel=poses[slot];
+    const bool crawler=motion==Motion::Track || motion==Motion::Roller;
+    const float travel=crawler?.5f*(wheel.travel+poses[slot+1].travel):wheel.travel;
+    const V shift(0,travel,0);
+    if(motion==Motion::Axle || motion==Motion::Track)return glm::translate(chassis,shift);
+    const auto yaw=glm::rotate(glm::mat4(1),crawler?0.f:wheel.steer,V(0,1,0));
+    if(motion==Motion::Link || motion==Motion::Fork){
+        // Hold the chassis end fixed and send the other end to the moving
+        // axle. The front fork also follows the steered axle's lateral offset.
+        const bool fork=motion==Motion::Fork;
+        const V span=(fork?end:hub)-anchor;
+        const V movement=fork?shift+glm::mat3(yaw)*(end-hub)-(end-hub):shift;
+        const auto fit=glm::mat3(1)+glm::outerProduct(movement,span/glm::dot(span,span));
+        return glm::translate(glm::translate(chassis,anchor)*glm::mat4(fit),-anchor);
+    }
+    auto frame=glm::translate(chassis,hub+shift)*yaw;
+    if(motion==Motion::Tire || motion==Motion::Roller)
+        frame=glm::rotate(frame,wheel.angle,V(1,0,0));
+    return glm::translate(frame,-hub);
+}
+
 // X is the axle. Both faces are finished so the same wheel can sit in a bike fork.
-inline void Builder::wheel(V center, float radius, float width, V rimTint) {
+inline int Builder::wheel(V center, float radius, float width, V rimTint) {
+    const int slot=nextWheel++;
+    section(slot,Motion::Tire,center);
     constexpr float turn = 6.28318530718f;
     const V axle(1, 0, 0);
     const V belt(.024f, .029f, .036f), tread(.054f, .062f, .071f);
@@ -42,7 +105,8 @@ inline void Builder::wheel(V center, float radius, float width, V rimTint) {
             strip(side, .48f, .60f, .42f, .48f, rimTint, Paint);
             strip(side, .42f, .48f, .42f, 0, graphite, Metal);
         }
-        return;
+        section();
+        return slot;
     }
 
     auto rib = [&](V a, V b, float halfDepth, float halfThickness, V tint, int mat) {
@@ -112,4 +176,6 @@ inline void Builder::wheel(V center, float radius, float width, V rimTint) {
             quad(d, c, g, h, tread, Rubber);
         }
     }
+    section();
+    return slot;
 }

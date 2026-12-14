@@ -17,6 +17,42 @@ void CheckExplorerDrop(){
     walk(0);
     {
         const auto ground=[](glm::vec2){return -ExplorerCabin::belly;};
+        // Follow both stages through every reversal. The follower slides
+        // behind the lead, never exposing a gap in the middle of a panel.
+        ExplorerCabin gate;
+        float lastLead=0,lastRear=0,lastTip=0;
+        for(int frame=0;frame<=120;++frame){
+            gate.door=frame/120.f;
+            const float lead=gate.LeafOffset(2,gate.door),rear=gate.LeafOffset(3,gate.door);
+            const float panel=gate.RampExtension(gate.door);
+            check(lead>=lastLead && rear>=lastRear && panel>=lastTip &&
+                  lead>=rear && lead-rear<=gate.leafPitch+.0001f,"Hatch leaves separated or reversed");
+            check(gate.LeafOffset(0,gate.door)==-lead && gate.LeafOffset(1,gate.door)==-rear,
+                  "Hatch leaves crossed the centre");
+            const float tip=glm::mix(gate.sill,gate.edge,panel);
+            if(panel>.01f){
+                check(std::abs(gate.Floor({0,tip+.001f},-20)-glm::mix(gate.deck,gate.rampFoot,panel))<.001f,
+                      "Moving ramp lost its collision surface");
+                check(gate.Floor({0,tip-.001f},-20)==-20,"Invisible ramp floor");
+            }
+            lastLead=lead;lastRear=rear;lastTip=panel;
+        }
+        // Traverse Wayfarer's loading gate, hangar, bridge and pressure
+        // hatch in both directions, then step off the deployed gate.
+        ExplorerCabin carrier;
+        carrier.walking=carrier.carrier=carrier.loading=carrier.open=true;
+        carrier.door=1;
+        constexpr float toe=CargoDeck::rear-CargoDeck::rampLength;
+        carrier.feet={0,toe};
+        for(int i=0;i<1800 && carrier.feet.y< -3.f;++i)
+            carrier.Walk(1.f/60,{0,1},{0,1},true,9.81f,ground);
+        check(carrier.Inside() && carrier.feet.y>=-3.f,"Loading gate to crew deck blocked");
+        for(int i=0;i<1800 && carrier.feet.y>=toe;++i)
+            carrier.Walk(1.f/60,{0,-1},{0,1},true,9.81f,ground);
+        check(carrier.feet.y<toe && !carrier.CargoFloor(carrier.feet),"Cargo ramp exit blocked");
+        carrier.loading=false;
+        carrier.feet={0,CargoDeck::rear+1};
+        check(!carrier.CanStand({0,CargoDeck::rear+.2f}),"Suit clipped the raised cargo gate");
         // Approach from either ramp edge, at both walking and running speed.
         for(float side:{-1.f,1.f})for(float dt:{1.f/120,1.f/30,.1f})for(bool run:{false,true})
         for(bool seats:{false,true})for(float offset:{.60f,.90f,1.04f}){
@@ -36,7 +72,7 @@ void CheckExplorerDrop(){
             ExplorerCabin angled;
             angled.walking=angled.open=true;angled.door=1;
             angled.feet={side*.77f,-6.1f};
-            for(int i=0;i<120 && angled.feet.y< -4.3f;++i)
+            for(int i=0;i<120 && angled.feet.y<=angled.innerStop;++i)
                 angled.Walk(1.f/60,{0,1},glm::normalize(glm::vec2(side*.24f,1)),false,9.81f,ground);
             check(angled.Inside() && angled.feet.y>angled.innerStop,"Angled approach caught the jamb");
             angled.feet={side*.95f,-5.05f};
@@ -140,6 +176,7 @@ void CheckExplorerDrop(){
           glm::distance(drop.position,ship.position+offset)<1e-6 && glm::distance(drop.velocity,launch)<1e-6,
           "Release inherits hull, spin and suit motion");
     check(!drop.Begin(ship,cabin,heading),"Do not reattach a falling suit");
+    check(drop.LiftImpulse(1,{0,1,0},.1)==glm::dvec3(0),"Suit lift must not change an atmospheric drop");
     const auto start=drop.position;
     check(!drop.Advance(.1,sea) && drop.position.x>start.x+5 && drop.velocity.y<launch.y,
           "Motion remains continuous on release");
@@ -161,4 +198,21 @@ void CheckExplorerDrop(){
     vacuum.position={};
     vacuum.velocity={1,0,0};
     check(!vacuum.Advance(2,sea) && vacuum.position==glm::dvec3(2,0,0),"Drift without a planetary surface");
+    for(int axis:{-1,1}){
+        auto eva=vacuum;
+        const glm::dvec3 up(0,0,-1);
+        for(int frame=0;frame<20;++frame){
+            const auto impulse=eva.LiftImpulse(axis,up,.025);
+            eva.velocity+=impulse;
+            eva.Advance(.05,sea);
+            eva.velocity+=impulse;
+        }
+        check(glm::distance(eva.velocity,vacuum.velocity+up*(2.5*axis))<1e-8 &&
+              glm::distance(eva.position,vacuum.position+vacuum.velocity+up*(1.25*axis))<1e-8,
+              "Suit thrust must respect the EVA up axis and preserve inherited motion");
+        const auto coast=eva.velocity;
+        eva.velocity+=eva.LiftImpulse(0,up,.1);
+        eva.Advance(.1,sea);
+        check(eva.velocity==coast,"Released suit must coast without vertical input");
+    }
 }

@@ -190,7 +190,8 @@ std::vector<NavigationEntry> NavigationCatalog::Find(const std::string& query,do
             const auto index=static_cast<unsigned>(entry.earthWonder);
             const auto& site=EarthWonders::Destination(index);
             const bool landmark=EarthWonders::IsLandmark(index);
-            if(index>=EarthWonders::firstCoast && (q=="coast" || q=="coastlines" || q=="cliffs"))return true;
+            if(index>=EarthWonders::firstCircuit && (q=="f1" || q=="racing" || q=="race" || q=="grandprix" || q=="formula1" || q=="track" || q=="racetrack" || q=="racetracks" || q=="circuits" || q=="circuit"))return true;
+            if(index>=EarthWonders::firstCoast && index<EarthWonders::firstCircuit && (q=="coast" || q=="coastlines" || q=="cliffs"))return true;
             if((landmark && (q=="landmarks" || q=="worldlandmarks" || q=="earthlandmarks")) ||
                (index<EarthWonders::sites.size() && (q=="wonders" || q=="wondersoftheworld")) ||
                Normalize(site.aliases).find(q)!=std::string::npos)return true;

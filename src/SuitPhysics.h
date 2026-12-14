@@ -9,6 +9,8 @@ class SuitPhysics {
 public:
     using Floor=std::function<float(glm::vec2)>;
     using Pose=std::array<glm::mat4,AstronautMesh::JointCount>;
+    AstronautMesh::Style style=AstronautMesh::Style::Man;
+    static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor);
     struct Foot {
         glm::vec2 offset{},forward{0,1};
         glm::vec3 normal{0,1,0};

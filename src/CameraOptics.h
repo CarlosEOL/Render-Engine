@@ -33,6 +33,7 @@ class CameraOptics
         glm::vec3 mount,axis;
         float candela;
         bool adaptive;
+        bool redSpot=false;
     };
     void SetFlashlights(std::span<const Flashlight> lights,const glm::mat4& projection,
                         bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool screenAO=false);
@@ -60,7 +61,8 @@ class CameraOptics
     mutable glm::ivec2 flashlightExtent{0};
     glm::mat4 flashlightProjection{1};
     glm::vec4 flashlightWater{0};
-    std::array<glm::vec4,8> lampMounts{},lampAxes{};
+    // Up to eight avatars with a helmet and two independent prop effects.
+    std::array<glm::vec4,24> lampMounts{},lampAxes{};
     int lampCount=0;
     bool flashlightLogarithmic=false,screenOcclusion=false;
     unsigned int hdrDiskProgram=0,hdrDiskFramebuffer=0,hdrDiskTexture=0;

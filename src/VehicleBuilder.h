@@ -1,15 +1,31 @@
 #pragma once
 #include "AstronautMesh.h"
+#include "WheelRig.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
 namespace Fleet {
 using V=glm::vec3;
-enum Finish { Matte=0,Metal=2,Light=3,Fabric=4,Paint=12,Rubber=13,Glass=14 };
+enum Finish { Matte=0,Metal=2,Light=3,Fabric=4,Paint=12,Rubber=13,Glass=14,Wood=21,Leather=22,Polished=23 };
+
+// All parts retain chassis-space vertices so the same buffer can also be
+// rendered as one rigid model for placement previews and parked vehicles.
+enum class Motion { Fixed,Tire,Hub,Axle,Link,Fork,Track,Roller };
+struct WheelPart {
+    int first,count,slot;
+    Motion motion;
+    V hub,anchor,end;
+    glm::mat4 Transform(const glm::mat4& chassis,const WheelRig::Poses& poses)const;
+};
 
 struct Builder {
     std::vector<AstronautMesh::Vertex>& vertices;
     bool detail;
+    std::vector<WheelPart>* parts=nullptr;
+    int nextWheel=0;
+    void section(int slot=-1,Motion motion=Motion::Fixed,V hub={},V anchor={},V end={});
+    void finishSections();
     void vertex(V p,V n,V tint,int mat){
         vertices.push_back({p,n,tint,0,float(mat)});
     }
@@ -130,7 +146,7 @@ struct Builder {
             row[m]=row[0];
         });
     }
-    void wheel(V center,float radius,float width,V rimTint);
+    int wheel(V center,float radius,float width,V rimTint);
 };
 #include "VehicleWheel.inl"
 }

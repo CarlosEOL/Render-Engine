@@ -10,6 +10,8 @@
 #include "SessionConsole.h"
 #endif
 #include "VehicleInterior.h"
+#include "HybridCompanion.h"
+#include <optional>
 #include "EnduranceEva.h"
 #include "ModelPhysics.h"
 #include "Astronaut.h"
@@ -20,7 +22,10 @@
 #include "ExplorerCabin.h"
 #include "ExplorerDrop.h"
 #include "VehiclePhysics.h"
+#include "WheelTerrain.h"
 #include "SpawnCatalog.h"
+#include "SharedProp.h"
+#include <deque>
 #include "VehicleSlots.h"
 #include "CargoFlight.h"
 #include "MineField.h"
@@ -78,7 +83,7 @@ public:
     bool RunLocationPerformanceCheck(bool isolate);
     bool RunAstronautPerformanceCheck();
     enum class RenderCheck {
-        Disabled, All, UI, Galaxy, Lensing, Wormhole, Weather, RayTracing, Wonders, Precipitation,
+        Disabled, All, UI, Galaxy, Lensing, Wormhole, Weather, RayTracing, Wonders, Circuits, Precipitation,
         Shoreline, City, EarthAtmosphere, Exposure, Planet, EdmundAtmosphere, SolarPerformance, LocationPerformance, AstronautPerformance, Explorer
     };
     bool RunRenderChecks(const std::string& directory, RenderCheck check=RenderCheck::All);
@@ -123,6 +128,9 @@ private:
     static void ScrollCallback(GLFWwindow* window, double xOffset, double yOffset);
     static void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods);
     static void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+    CameraMotion::VerticalKeys cameraLift;
+    bool FreeSpaceCamera() const;
+    int SuitLift(bool swimming=false) const;
     void SelectAtScreen(double x, double y);
     bool HasSelection() const;
     void ClearSelection();
@@ -138,15 +146,20 @@ private:
     void UpdatePlaybackControls();
     bool WorldClockLocked() const;
     void ResetWorldClock();
-    void LeaveAstronaut();
+    void LeaveAstronaut(bool boarding=false);
     void MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius=0);
-    double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion,bool includeAnimals=true);
+    struct ParkedVehicle;
+    double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion,bool includeAnimals=true,
+                              const ParkedVehicle* ignore=nullptr);
     glm::mat3 LandingFrame() const;
     double LandingWater() const;
     Astronaut astronaut;
+    int HandViewModel() const;
     struct ParkedVehicle : VehiclePhysics::State {
         int model=-1,system=0,body=-1;
-        unsigned seed=0,driver=Multiplayer::MaxPlayers;
+        GearMods::Set modMask=0;
+        float propMotion=0;
+        unsigned seed=0,driver=Multiplayer::MaxPlayers,passenger=Multiplayer::MaxPlayers;
         bool held=false;
         Multiplayer::VehiclePose Snapshot() const;
     };
@@ -154,8 +167,55 @@ private:
     static constexpr unsigned cargoSlot=Multiplayer::VehiclesPerPlayer;
     static constexpr unsigned surfaceStride=cargoSlot+1;
     std::array<ParkedVehicle,surfaceStride> surfaceVehicles;
+    std::array<WheelTerrain,surfaceStride> wheelTerrain;
     std::vector<ParkedVehicle> remoteVehicles=std::vector<ParkedVehicle>(surfaceStride*Multiplayer::MaxPlayers);
     SpawnCatalog spawnMenu;
+    struct ImportResult {std::shared_ptr<SharedProp::Model> model;std::string error;};
+    struct PropImport {
+        std::deque<std::string> files;
+        std::future<ImportResult> loading;
+        std::shared_ptr<SharedProp::Model> model;
+        unsigned texture=0;
+        int width=0,height=0,hover=-1,pressed=-1;
+        bool dirty=true,restoreMouse=false,restoreHome=false,online=false;
+    } propImport;
+    SharedProp::Catalog offlineProps;
+    bool propsOnline=false;
+    void PollPropImport();
+    void PropAction(int action);
+    void PropMouse(int button,int action);
+    void DrawPropImport();
+    void ViewProp(const SharedProp::Model& model);
+    void SyncProps();
+    void RefreshSpawnProps();
+    struct SpawnHud {
+        unsigned texture=0;
+        int width=0,height=0,columns=0,rows=0,hover=-1,pressed=-1,slots=-1;
+        bool held=false,restoreMouse=false,dirty=true;
+        double wheel=0;
+    } spawnHud;
+    struct SpawnPlacement {
+        int id=SpawnCatalog::None,body=-1,system=-1;
+        bool valid=false,restoreMouse=false;
+        glm::dvec3 origin{},radial{},gaze{},position{};
+        glm::dmat3 axes{1};
+        float rampFoot=0;
+        bool Active()const{return id!=SpawnCatalog::None;}
+    } placement;
+    void BeginPlacement(int id);
+    void CancelPlacement();
+    void UpdatePlacement(glm::dvec3 eye);
+    void ConfirmPlacement();
+    bool PlacementContext()const;
+    bool FitSpawn(SpawnPlacement& target,bool aimed);
+    void SpawnSurfaceAt(const SpawnPlacement& target,unsigned slot,bool dropping,bool aimed);
+    void OpenSpawnMenu(bool held);
+    void CloseSpawnMenu();
+    void SpawnSelected(bool close);
+    void SpawnKey(int key,int action,int mods);
+    void SpawnMouse(int button,int action,double x,double y);
+    void ScrollSpawn(double delta);
+    void DrawSpawnMenu();
     bool inventoryOpen=false;
     struct InventoryHud {
         std::array<int,SuitInventory::count+1> items{};
@@ -163,12 +223,38 @@ private:
         bool restoreMouse=false;
         unsigned texture=0;
     } inventoryHud;
+    GearMods::Bag gearBag;
+    struct ModPanel {
+        unsigned texture=0;
+        int model=-1,selected=0,pressed=-1,w=0,h=0,hover=-1,lastSelection=-1;
+        double scroll=0;
+        GearMods::Set mask=0;
+        GearMods::Bag bag;
+        bool Open()const{return model>=0;}
+    } modPanel;
+    void AcquireMod(int part);
+    void OpenMods();
+    void ScrollMods(double delta);
+    void ModMouse(int button,int action);
+    void ModAction(int hit);
+    void DrawMods();
+    void ToggleMod(int part);
+    void SwitchMod(int part);
+    void CycleMods(int option);
     void UseInventory(int slot);
     void SetInventoryOpen(bool open);
     void InventoryMouse(int button,int action);
     void InventoryRelease(int hit);
     void DrawInventory();
     bool driving=false,drivingRemote=false;
+    glm::vec3 riderMotion{1,1,0};
+    struct RemoteDriver {
+        glm::vec3 motion{1,1,0};
+        AstronautMesh::Style style=AstronautMesh::Style::Man;
+        SuitInventory inventory{};
+        std::array<GearMods::Set,2> wornMods{};
+    };
+    std::array<RemoteDriver,Multiplayer::MaxPlayers> remoteDrivers{};
     std::array<double,Multiplayer::MaxPlayers> pushedAt{};
     Multiplayer::VehicleControl vehicleControls;
     int nextSurfaceModel=0;
@@ -178,10 +264,22 @@ private:
     void DeploySurfaceModel(int index,bool placing);
     void DismissVehicle(unsigned slot);
     void PublishSurfaceFleet();
-    bool InteractVehicle();
+    struct VehicleTarget {
+        unsigned owner=Multiplayer::MaxPlayers,slot=0;
+        int model=-1;
+        bool aimed=false;
+        bool operator==(const VehicleTarget&) const=default;
+    } vehicleFocus;
+    VehicleTarget FindVehicle(bool childSeat=false,bool* occupiedAim=nullptr);
+    int podChoice=-1;
+    const ParkedVehicle* InsideChangingPod() const;
+    bool PodKey(int key);
+    bool InteractVehicle(bool childSeat=false);
+    void UseVehicle(VehicleTarget target,bool childSeat=false);
+    void FinishVehicleFocus(bool activate);
     void UpdateVehicles(float dt);
     void UpdateCargoTransforms(float dt=0);
-    void CollectVehicles(SurfaceCollision& contacts,int body) const;
+    void CollectVehicles(SurfaceCollision& contacts,int body,const ParkedVehicle* ignore=nullptr) const;
     bool VehicleHere(const ParkedVehicle& object,int body) const;
     void ExitVehicle();
     bool VehiclePresent(int body) const;
@@ -222,6 +320,7 @@ private:
     void SyncShip();
     void AdvanceUnattended(float seconds);
     bool BoardNearby(bool interact);
+    void EnterCabin(const Multiplayer::ShipState& ship,glm::vec2 feet,bool thirdPerson);
     void SetRamp(bool open);
     void TakeSeat();
     void LeaveHull(bool destroy=false);
@@ -247,7 +346,80 @@ private:
         int width=0,height=0,dpi=0;
         std::string label;
     };
-    std::array<ShipPrompt,ExplorerInteraction::maxTargets> shipPrompts{};
+    std::array<ShipPrompt,ExplorerInteraction::maxTargets+1> shipPrompts{};
+    ShipPrompt companionPrompt{},cardPrompt{};
+    struct ReaderState {
+        unsigned focus=Multiplayer::MaxShips,request=Multiplayer::MaxShips;
+        unsigned ownerShip=Multiplayer::MaxShips,guest=Multiplayer::MaxPlayers;
+        unsigned generation=0;
+        double started=0,noticeUntil=0;
+        bool acknowledged=false;
+        std::string notice;
+    } reader;
+    bool ShipAllowed(unsigned id) const;
+    struct SurfacePad {
+        unsigned ship=Multiplayer::MaxShips,generation=0;
+        bool focused=false,open=false;
+        ExplorerInteraction::ExteriorPad aim;
+    } surfacePad;
+    void FindSurfacePad(const std::vector<Multiplayer::ShipState>& ships,glm::dvec3 eye);
+    void PressSurfacePad();
+    bool HasCrewCard() const;
+    unsigned NearbyReader() const;
+    bool ReaderKey(int key,int mods);
+    void ScanReader(unsigned id);
+    void UpdateReaders();
+    std::string ReaderMessage() const;
+    void DrawReaderMessage(const std::string& text,float width,float height);
+    struct CompanionPanel {
+        bool open=false;
+        int selected=0;
+        double wheel=0;
+        glm::vec2 origin{},size{};
+        void Scroll(double delta);
+        int Hit(glm::vec2 mouse) const;
+    } companionPanel;
+    void DrawCompanionPanel(glm::vec2 viewport);
+    void DrawInteractionPointer(glm::vec2 viewport,bool hot);
+    ShipPrompt socialPrompt{};
+    struct SocialPanel {
+        bool open=false;
+        int selected=0,count=0;
+        double wheel=0;
+        glm::vec2 origin{},size{};
+        unsigned target=Multiplayer::MaxPlayers;
+        std::string name,title;
+        std::array<std::string,3> labels;
+        Multiplayer::SocialState state{};
+        void Scroll(double delta);
+        int Hit(glm::vec2 mouse)const;
+    } socialPanel;
+    void DrawSocialPanel(glm::vec2 viewport);
+    bool BeginSocialFocus(bool nearby=false);
+    void UseSocial();
+    void SyncSocial(float seconds);
+    bool SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& delta);
+    glm::vec2 SocialWalk(glm::vec2 input,bool& run);
+    void ApplySocialPose(SuitPhysics::Pose* deckBones=nullptr);
+    unsigned socialSerial=0;
+    Multiplayer::SocialStatus socialStatus{};
+    glm::vec2 socialMotion{};
+    struct FlightNavigation {
+        struct Target {
+            int system,body;
+            std::string name,host;
+            glm::vec3 color;
+        };
+        std::vector<Target> targets;
+        static constexpr int perPage=6,previous=perPage,next=previous+1,burn=next+1;
+        int page=0,selected=-1,hot=-1;
+        glm::vec2 origin{},size{};
+        glm::vec2 Center(int control)const;
+    } flightNav;
+    bool CanUseFlightNav()const;
+    void PrepareFlightNav();
+    bool FlightNavPanel(glm::vec2 viewport,bool draw);
+    void ClickFlightNav();
     static constexpr int ShipMarkersCommand=1395;
     bool showShipMarkers=true;
     void ToggleShipMarkers();
@@ -276,13 +448,37 @@ private:
     glm::dvec3 SuitInteractionPoint() const;
     bool AnimalInteraction(float damage);
     bool CanHoldAnimal() const;
+    float AnimalReach(double reach=3.);
+    void CompanionAction(bool release);
+    void AdvanceCompanion(double now);
+    Hybrid::Companion companion;
+    enum class CompanionOrder { Carry,Follow,Stay,Food,Hunt };
+    struct CompanionMotion {
+        bool loose=false;
+        CompanionOrder order=CompanionOrder::Carry;
+        Multiplayer::CompanionPose pose{};
+        unsigned generation=0;
+        std::optional<glm::dvec3> target;
+        double repath=0,stalled=0,stride=0;
+    } companionMotion;
+    unsigned CarriedCompanion()const{return companionMotion.loose?0:companion.Riding();}
+    void AdoptBaby(unsigned form);
+    bool CompanionInReach();
+    bool BeginCompanionFocus(bool prefer);
+    void UseCompanion(int row);
+    bool MoveCompanion(glm::dvec3 from,glm::dvec3 step);
+    void StepCompanion(float seconds);
+    void ShowGroundCompanions(glm::dvec3 eye,glm::vec3 seatOffset);
+    std::array<std::uint8_t,Multiplayer::MaxPlayers> driverCompanions{};
     void VehicleAnimalImpact(float dt);
     void UpdateSuitFinish(float elapsed);
     glm::dvec3 animalAimOrigin{},animalAimDirection{};
+    int propActionModel=-1;
+    double propActionStart=0;
     double nextAnimalStrike=0;
     float animalStrikeDuration=0;
     bool CanReachItem(bool requireAim);
-    bool BeginItemFocus();
+    bool BeginItemFocus(bool nearby=false);
     void UseItemControl(ShipAction action,bool requireAim=true);
     double shipFocusStart=0,leaveSeatStart=-1;
     glm::vec2 shipCursor{},gripStart{},gripInput{};
@@ -290,6 +486,11 @@ private:
     unsigned shipPointer=0;
     void BeginShipFocus();
     void EndShipFocus();
+    struct ContextSearch {
+        bool held=false,preferCompanion=false;
+        double started=0,next=0;
+    } contextSearch;
+    void ScanInteractions(double now);
     void UseShipControl(ShipAction action);
     ShipAction ShipControls(bool draw,bool quick=false);
     struct Rescue {
@@ -298,10 +499,15 @@ private:
         Multiplayer::Carry style=Multiplayer::Carry::None;
         glm::dvec3 position{};
         glm::vec3 velocity{},outward{};
+        SuitPhysics::Pose deckPose{};
     } rescue;
+    SuitRagdoll deckRagdoll;
+    void FollowRescuer(const Multiplayer::Pose& carrier);
+    void StepDeckRagdoll(float seconds);
     bool RescueSurface() const;
+    bool RescueDeck() const;
     bool RescueBusy() const;
-    unsigned RescueTarget();
+    unsigned RescueTarget(bool nearby=false);
     bool RescueInput(int key,int mods);
     void RescueMenu(ExplorerInteraction& view,glm::vec2 size) const;
     void UseRescueControl(ShipAction action);
@@ -364,13 +570,19 @@ private:
     static INT_PTR CALLBACK AddressProcedure(HWND dialog,UINT message,WPARAM w,LPARAM l);
 #endif
     bool typingChat=false;
-    bool EditingText()const{return typingChat || spawnMenu.open || inventoryOpen;}
-    std::string chatDraft,chatPanel;
-    unsigned chatTexture=0,chatRevision=0;
-    int chatWidth=0,chatHeight=0,chatDpi=0;
+    bool EditingText()const{return typingChat || spawnMenu.open || inventoryOpen || propImport.model;}
+    std::string chatDraft;
+    unsigned chatRevision=0;
+    struct ChatHud {
+        // Cache the composed panel between messages, including its viewport constraints.
+        std::string draft,name;
+        unsigned texture=0,revision=0;
+        int width=0,height=0,viewportW=0,viewportH=0,dpi=0;
+        bool typing=false;
+    } chatHud;
     double chatUntil=0;
     void AppendChat(unsigned codepoint);
-    void DrawChat();
+    bool DrawChat(int availableW,int availableH);
     Multiplayer::Pose localPlayer{};
     std::vector<CameraOptics::Flashlight> flashlights;
     unsigned lastVisitor=0;
@@ -418,7 +630,7 @@ private:
     bool SaturnApproachSelected()const;
     void PlanDeparture(double standOff);
     void EngageFTL();
-    bool FlightReady();
+    const char* FlightBlockReason(int destination)const;
     void AdvanceSystemFlight(double seconds);
     void CancelSystemFlight();
     void RefreshPanel();
@@ -526,6 +738,9 @@ private:
     int wildlifeGore=1;
     bool flashlightEnabled=false, flashlightAdaptive=true;
     int flashlightBrightness=1, flashlightReach=2;
+    enum class WindSource { World,ShipExterior,Cabin,Freefall };
+    WindSource windSource=WindSource::World;
+    void UpdateWindListener(float elapsed,const glm::dvec3& movementAu);
     void UpdateEnvironmentalAudio(float elapsed,double previousTime,const glm::dvec3& movementAu={});
     PlanetAudio::Player environmentAudio;
     bool environmentAudioEnabled=true;

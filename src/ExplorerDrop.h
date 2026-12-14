@@ -11,6 +11,15 @@ struct ExplorerDrop {
     glm::dvec3 position{},velocity{};
 
     bool Active()const{return body>=0;}
+    bool InVacuum()const{
+        return Active() && (density<=0 || glm::length(position)-radius>=ExplorerFlight::atmosphereTop);
+    }
+    // Use the same 2.5 m/s² as the floating cabin suit. Add to the inherited
+    // orbital velocity so the suit coasts after the controls are released.
+    glm::dvec3 LiftImpulse(int axis,glm::dvec3 up,double seconds)const{
+        if(!axis || !(seconds>0) || !InVacuum())return {};
+        return up*(2.5*axis*seconds);
+    }
 
     bool Begin(const ExplorerFlight& ship,const ExplorerCabin& cabin,glm::dmat3 heading,bool detach=false){
         if(Active() || !ship.Active() || ship.grounded || (!detach && !cabin.SteppedOffRamp(false)))return false;

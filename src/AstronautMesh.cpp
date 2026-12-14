@@ -20,6 +20,9 @@ struct Suit {
     Mesh mesh;
     int joint=Body;
     bool distantLOD=false;
+    Style style;
+    explicit Suit(Style cut):style(cut){}
+    bool child()const{return style==Style::Boy || style==Style::Girl;}
 
     unsigned vertex(V p,V n,V tint,int material){
         const auto index=static_cast<unsigned>(mesh.vertices.size());
@@ -234,6 +237,9 @@ struct Suit {
     void torso();
     void arm(float s);
     void leg(float s);
+    void fittings();
+    void aurora();
+    void finish();
 };
 
 // Match the bind pivots of the close mesh. At distance the pressure
@@ -245,11 +251,15 @@ void Suit::distant(){
     oval({0,1.748f,.092f},{.17f,.142f,.108f},V(.24f,.102f,.019f),16,9,Visor);
     box({0,1.718f,-.182f},{.065f,.012f,.012f},.003f,cyan,Lamp);
     joint=Body;
-    oval({0,1.39f,0},{.27f,.21f,.19f},white,12,7);
-    oval({0,1.10f,0},{.244f,.275f,.18f},ivory,12,8);
+    if(style!=Style::Aurora){
+    const bool fitted=style==Style::Woman;
+    oval({0,1.39f,0},fitted?V(.248f,.192f,.192f):V(.27f,.21f,.19f),white,12,7);
+    oval({0,1.10f,0},fitted?V(.189f,.25f,.152f):V(.244f,.275f,.18f),ivory,12,8);
+    if(fitted)oval({0,.976f,0},{.264f,.158f,.175f},ivory,10,5);
     cylinder({0,1.538f,0},{0,1.613f,0},.158f,graphite,12);
     box({0,1.36f,.159f},{.304f,.202f,.095f},.023f,graphite);
     box({0,1.391f,.21f},{.234f,.079f,.018f},.007f,blue);
+    }
     box({0,1.313f,-.245f},{.409f,.601f,.296f},.043f,ivory);
     box({0,1.508f,-.396f},{.318f,.073f,.019f},.009f,graphite);
     cylinder({0,1.355f,-.39f},{0,1.355f,-.41f},.091f,blue,10);
@@ -280,7 +290,8 @@ void Suit::distant(){
         cylinder(ankle,knee,.105f,ivory,10,Fabric);
         oval(knee+V(0,0,.02f),{.102f,.112f,.143f},grey,10,6,Matte);
         joint=s>0?BootX:BootNegX;
-        box({ankle.x,.038f,.05f},{.201f,.076f,.346f},.02f,graphite);
+        // Match the toe contact plane of the close tread when pitched down.
+        box({ankle.x,.038f,.0445f},{.201f,.076f,.335f},.02f,graphite);
         oval(ankle+V(0,-.018f,.05f),{.10f,.097f,.176f},ivory,10,6,Matte);
     }
 }
@@ -464,9 +475,34 @@ void Suit::backpack(){
 
 void Suit::torso(){
     joint=Body;
-    oval({0,1.01f,0},{.248f,.186f,.17f},ivory,36,19);
-    cloth({0,.982f,0},{0,1.449f,0},.219f,.251f,-.031f,.79f,.93f,ivory,22,24);
-    oval({0,1.392f,0},{.268f,.211f,.185f},white,40,21);
+    if(style==Style::Woman){
+        // Tailored pressure bladder, flared hip yoke and a rigid chest
+        // shell. Preserve the neck lock and both shoulder bearing centres.
+        oval({0,.983f,0},{.261f,.156f,.174f},ivory,36,19);
+        cloth({0,.982f,0},{0,1.362f,0},.228f,.222f,-.046f,.82f,.93f,ivory,22,24);
+        constexpr V hull[]={ // half width, height, front depth
+            {.156f,1.186f,.123f},{.192f,1.221f,.153f},{.211f,1.255f,.176f},
+            {.234f,1.316f,.21f},{.241f,1.366f,.213f},{.245f,1.406f,.192f},
+            {.251f,1.463f,.162f},{.252f,1.49f,.149f},{.23f,1.53f,.134f},
+            {.164f,1.558f,.115f},{.127f,1.564f,.094f}
+        };
+        loft(int(std::size(hull)),24,white,Matte,[&](int i,int,float a){
+            V p=hull[i];
+            float z=std::sin(a);
+            return V(p.x*std::cos(a),p.y,(z>0?p.z:std::min(.165f,p.z))*z);
+        });
+        // A curved load band travels from the front buckle to the back.
+        loft(4,32,red,Fabric,[](int i,int,float a){
+            const float inset=i==0 || i==3?.019f:0;
+            const float z=std::sin(a);
+            return V((.213f-inset)*std::cos(a),1.244f+.021f*(i>=2)-.023f*z,
+                     ((z>0?.169f:.164f)-inset)*z);
+        },false);
+    }else{
+        oval({0,1.01f,0},{.248f,.186f,.17f},ivory,36,19);
+        cloth({0,.982f,0},{0,1.449f,0},.219f,.251f,-.031f,.79f,.93f,ivory,22,24);
+        oval({0,1.392f,0},{.268f,.211f,.185f},white,40,21);
+    }
     // Neck seal with locking rings.
     cylinder({0,1.535f,0},{0,1.572f,0},.158f,graphite,48);
     cylinder({0,1.558f,0},{0,1.587f,0},.162f,rim,48);
@@ -484,6 +520,7 @@ void Suit::torso(){
     box({0,1.013f,.217f},{.055f,.025f,.007f},.003f,red);
 
     // A recessed telemetry display with a separate bank of status lights.
+    const auto panelStart=mesh.vertices.size();
     box({0,1.36f,.159f},{.304f,.202f,.095f},.023f,graphite);
     box({0,1.36f,.183f},{.282f,.182f,.068f},.019f,white);
     box({0,1.391f,.217f},{.234f,.079f,.018f},.007f,seal);
@@ -502,8 +539,18 @@ void Suit::torso(){
         cylinder(dial+.006f*Z,dial+.017f*Z,.014f,k==2?red:grey,12);
         box(dial+V(0,.006f,.017f),{.004f,.011f,.003f},.001f,white);
     }
+    if(style==Style::Woman){
+        const V centre(0,1.36f,.159f),scale(.80f,.78f,1);
+        for(auto i=panelStart;i<mesh.vertices.size();++i){
+            auto& v=mesh.vertices[i];
+            v.position=centre+(v.position-centre)*scale+V(0,.043f,.017f);
+            v.normal=glm::normalize(v.normal/scale);
+        }
+    }
     for(float s:{-1.f,1.f}){
-        box({s*.122f,1.309f,.228f},{.014f,.062f,.038f},.006f,rim,Metal);
+        if(style==Style::Woman)
+            box({s*.099f,1.363f,.245f},{.012f,.049f,.038f},.005f,rim,Metal);
+        else box({s*.122f,1.309f,.228f},{.014f,.062f,.038f},.006f,rim,Metal);
         // Clavicle straps and hose couplers.
         box({s*.173f,1.394f,.132f},{.049f,.223f,.07f},.014f,grey,Fabric);
         box({s*.173f,1.448f,.168f},{.054f,.068f,.019f},.005f,rim,Metal);
@@ -587,6 +634,13 @@ void Suit::arm(float s){
     for(int i=0;i<3;++i){
         const V pad=palm+V((.044f-.003f*i)*s,.026f-.024f*i,0);
         box(pad,{.017f,.026f,.073f+.008f*i},.007f,i?ivory:grey);
+    }
+    if(child()){
+        // Insulated two-part mitten with a soft palm and separate thumb.
+        oval(palm+V(-.005f*s,-.065f,0),{.054f,.071f,.067f},white,14,10);
+        oval(palm+V(-.028f*s,-.09f,0),{.038f,.043f,.061f},red,12,9);
+        oval(palm+V(-.041f*s,-.036f,.051f),{.037f,.056f,.033f},ivory,12,8);
+        return;
     }
     for(int k=0;k<4;++k){
         const float len=k==0?.069f:k==2?.094f:.085f;
@@ -700,23 +754,123 @@ void Suit::leg(float s){
         cylinder(clasp,clasp+X*(.015f*d),.013f,rim,12);
     }
 }
+
+void Suit::fittings(){
+    // Distinct radio radomes and suit colours read at both detail levels.
+    joint=Head;
+    for(float s:{-1.f,1.f}){
+        if(child()){
+            const bool round=style==Style::Boy;
+            V p(s*(round?.133f:.097f),round?1.888f:1.922f,-.019f);
+            V radii=round?V(.054f,.057f,.049f):V(.036f,.084f,.037f);
+            oval(p,radii,red,distantLOD?6:16,distantLOD?5:11,Matte);
+            if(!distantLOD){
+                oval(p+.56f*radii.z*Z,radii*V(.72f,.73f,.56f),ivory,12,9,Matte);
+                oval(p+.85f*radii.z*Z,radii*V(.48f,.49f,.34f),gold,10,7,Metal);
+            }
+        }else{
+            // Swept teal upper rails and a luminous hinge retainer.
+            const V hinge(.196f*s,1.742f,.014f);
+            cylinder(hinge-(distantLOD?.047f:0.f)*s*X,hinge+.011f*s*X,.045f,red,16,Matte);
+            if(!distantLOD){
+                cylinder(hinge+.01f*s*X,hinge+.013f*s*X,.026f,seal,16);
+                cylinder(hinge+.012f*s*X,hinge+.014f*s*X,.016f,cyan,12,Lamp);
+                loft(11,6,red,Matte,[&](int i,int,float a){
+                    const float t=i*.1f,angle=1.11f-.84f*t;
+                    const float arc=.18f+.009f*std::cos(a);
+                    return V(s*arc*std::sin(angle),1.755f+arc*std::cos(angle),
+                             -.033f-.028f*t+s*.014f*std::sin(a));
+                });
+            }
+        }
+    }
 }
 
-Mesh Build(bool detailed){
-    Suit suit;
+// The Blender shell shares the native limb, head and backpack attachment frames.
+#include "AuroraMesh.inl"
+void Suit::aurora(){
+    using namespace Aurora;
+    const auto append=[&](const auto& points,const auto& indices){
+        const auto start=unsigned(mesh.vertices.size());
+        mesh.vertices.reserve(start+std::size(points));
+        for(const auto& p:points){
+            const auto& c=palette[p.tint];
+            joint=p.joint;
+            vertex(.0001f*V(p.x,p.y,p.z),glm::normalize(V(p.nx,p.ny,p.nz)),{c.r,c.g,c.b},c.surface);
+        }
+        mesh.indices.reserve(mesh.indices.size()+std::size(indices));
+        for(auto i:indices)mesh.indices.push_back(start+i);
+    };
+    if(distantLOD)append(farShellVertices,farShellIndices);
+    else append(nearShellVertices,nearShellIndices);
+}
+void Suit::finish(){
+    if(style==Style::Man)return;
+    const bool anime=style==Style::Aurora;
+    if(!anime)fittings();
+    const bool youth=child();
+    const V accent=anime?V(.94f,.038f,.253f):style==Style::Woman?V(.017f,.363f,.429f):
+                   style==Style::Boy?V(.042f,.272f,.77f):V(.708f,.094f,.282f);
+    for(auto& v:mesh.vertices){
+        V centre(0),scale(1);
+        const int j=int(v.joint);
+        const float s=v.position.x<0?-1.f:1.f;
+        if(anime && v.material==float(Visor)){
+            v.color=V(.015f,.011f,.045f);
+            v.material=Matte;
+        }else if(anime && (v.color==ivory || v.color==white)){
+            const bool dark=j==ArmX || j==ArmNegX || j==ThighX || j==ThighNegX || j==Body;
+            v.color=dark?V(.035f,.021f,.078f):V(.93f,.82f,.98f);
+        }else if(v.color==red)v.color=accent;
+        else if(v.color==ivory)v.color=youth?V(.89f,.755f,.525f):V(.625f,.703f,.749f);
+        else if(v.material==float(Visor))v.color=youth?V(.29f,.148f,.032f):V(.19f,.117f,.217f);
+        if(j==Head){
+            // Grow the infant dome up from the same neck seal.
+            centre={0,1.59f,0};
+            scale=youth?V(1.29f,1.27f,1.22f):V(.968f,1.f,.982f);
+        }else if(j==ArmX || j==ArmNegX || j==ForearmX || j==ForearmNegX){
+            // Scale around the sleeve's sloping centreline, keeping both
+            // joint pivots fixed and the palm in its original grip frame.
+            const bool upper=j==ArmX || j==ArmNegX;
+            const V bottom=upper?V(.34f*s,1.16f,0):V(.355f*s,.85f,.016f);
+            const V top=upper?V(.29f*s,1.48f,0):V(.34f*s,1.16f,0);
+            const V slope=(top-bottom)/(top.y-bottom.y);
+            centre=bottom+slope*(v.position.y-bottom.y);
+            const float thickness=youth?1.08f:anime?.795f:upper?.852f:.894f;
+            scale={thickness,1,thickness};
+            v.normal.y-=(1.f/thickness-1.f)*(slope.x*v.normal.x+slope.z*v.normal.z);
+        }else if(j==ThighX || j==ThighNegX || j==ShinX || j==ShinNegX){
+            centre={.145f*s,0,0};
+            const bool thigh=j==ThighX || j==ThighNegX;
+            scale=youth?V(1.035f,1,1.06f):thigh?V(1.024f,1,1.019f):V(.914f,1,.961f);
+        }else if(j==BootX || j==BootNegX){
+            centre={.145f*s,0,0};
+            scale=youth?V(1.08f,1.03f,1.045f):V(.951f,1,.96f);
+        }
+        v.position=centre+scale*(v.position-centre);
+        v.normal=glm::normalize(v.normal/scale);
+    }
+    if(anime)aurora();
+}
+}
+
+Mesh Build(bool detailed,Style style){
+    Suit suit(style);
     suit.mesh.vertices.reserve(detailed?30000:1600);
     suit.mesh.indices.reserve(detailed?126000:5600);
     if(!detailed){
         suit.distant();
+        suit.finish();
         return std::move(suit.mesh);
     }
     suit.helmet();
     suit.backpack();
-    suit.torso();
+    if(style!=Style::Aurora)suit.torso();
     for(float sign:{-1.f,1.f}){
         suit.arm(sign);
         suit.leg(sign);
     }
+    suit.finish();
     return std::move(suit.mesh);
 }
 }

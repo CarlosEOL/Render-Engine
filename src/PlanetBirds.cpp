@@ -368,6 +368,13 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
             const float stroke=std::sin(birdTime*flutter*glm::two_pi<float>()+bird.phase);
             const float span=spans[index]*bird.scale;
             const auto heading=glm::dvec3(FlockSteering::Direction(bird.velocity));
+            // Birds cruise far above the short-range suit collision volume.
+            // Keep a single torso target in the same planet frame as the aim ray.
+            if(!culled && glm::dot(relative,relative)<192.f*192.f){
+                const auto base=flock.origin+flock.frame*local;
+                const auto axis=flock.frame*heading*double(span);
+                targets.Add(base-axis*.13,base+axis*.17,.16*span,index+1);
+            }
             const glm::vec4 pose(stroke*.46f*glide+.08f,stroke*.30f*glide,.86f+.14f*bird.scale,0);
             if(nearby){
                 const auto base=flock.origin+flock.frame*local;

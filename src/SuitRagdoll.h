@@ -242,7 +242,7 @@ public:
     }
     // Both offsets start at the carrier's pelvis, in the carrier's body
     // frame. Leave clearance for the oxygen pack behind the shoulders.
-    static V CarryOffset(bool shoulder){return shoulder?V(.39f,.95f,-.38f):V(0,.22f,-.64f);}
+    static V CarryOffset(bool shoulder){return shoulder?V(.24f,.95f,-.43f):V(0,.22f,-.64f);}
     static Pose Carried(bool shoulder){
         using namespace AstronautMesh;
         Pose result;
@@ -258,9 +258,13 @@ public:
         for(int i=0;i<2;++i){
             const float side=i?-1.f:1.f;
             const int arm=ArmX+2*i,thigh=ThighX+2*i;
-            aim(Body,arm,Shoulder+i,Elbow+i,shoulder?V(-.17f,-.27f,.06f*side):V(.14f*side,.02f,.29f));
-            aim(arm,arm+1,Elbow+i,Glove+i,shoulder?V(-.11f,-.32f,.04f):V(0,-.18f,.29f));
-            aim(Body,thigh,Hip+i,Knee+i,shoulder?V(.16f,-.39f,.04f*side):V(.24f*side,-.11f,.32f));
+            // The near sleeve clears the rescuer's helmet and rests in their
+            // hand. Let the far sleeve hang freely behind the life support pack.
+            const V upper=i?V(-.11f,-.30f,-.038f):V(-.135f,-.29f,.039f);
+            const V lower=i?V(-.142f,-.31f,-.018f):V(-.178f,-.29f,.036f);
+            aim(Body,arm,Shoulder+i,Elbow+i,shoulder?upper:V(.14f*side,.02f,.29f));
+            aim(arm,arm+1,Elbow+i,Glove+i,shoulder?lower:V(0,-.18f,.29f));
+            aim(Body,thigh,Hip+i,Knee+i,shoulder?V(.29f,-.31f,.04f*side):V(.24f*side,-.11f,.32f));
             aim(thigh,thigh+1,Knee+i,Ankle+i,shoulder?V(.29f,-.22f,.02f*side):V(.02f*side,-.31f,-.18f));
             aim(thigh+1,BootX+i,Ankle+i,Toe+i,shoulder?V(-.03f,-.14f,0):V(0,-.10f,.10f));
         }

@@ -233,6 +233,10 @@
     <ClInclude Include="src\ExplorerDrop.h" />
     <ClInclude Include="src\KeplerCoast.h" />
     <ClInclude Include="src\SpawnCatalog.h" />
+    <ClInclude Include="src\SpawnPanel.h" />
+    <ClInclude Include="src\ChatPanel.h" />
+    <ClInclude Include="src\SpawnThumbnail.h" />
+    <ClInclude Include="src\SpawnMenu.inl" />
     <ClInclude Include="src\SurfaceObjects.inl" />
     <ClInclude Include="src\VehicleSlots.h" />
     <ClInclude Include="src\BayPhysics.h" />
@@ -276,6 +280,8 @@
     <ClCompile Include="src\glad.c" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\ObjectLoader.cpp" />
+    <ClCompile Include="src\PropArchive.cpp" />
+    <ClCompile Include="src\PropLoader.cpp" />
     <ClCompile Include="src\TinyObjectLoaderImpl.cpp" />
     <ClCompile Include="src\WindowManager.cpp" />
     <ClCompile Include="src\PlanetAudio.cpp" />
@@ -359,6 +365,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(RuntimeAsset)" DestinationFiles="@(RuntimeAsset->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)assets\screenshots\gargantua-cinematic-hdr.png" DestinationFolder="$(OutDir)assets\ui" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)LICENSES\f1-circuits.md" DestinationFiles="$(OutDir)LICENSE-f1-circuits.md" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(AssimpRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\External_Lib\src\assimp-5.4.3\LICENSE" DestinationFiles="$(OutDir)LICENSE-Assimp.txt"
           Condition="Exists('$(ProjectDir)..\External_Lib\src\assimp-5.4.3\LICENSE')" SkipUnchangedFiles="true" />

@@ -248,6 +248,45 @@ void TajMahal(Builder& mesh) {
 }
 
 constexpr double earthMetres=6371008.4;
+
+// A chord's north/south component cannot exceed its length. Bin the static
+// landmarks by that component, including adjacent bands within draw range.
+// Keep catalogue order for ties and use the same exact distance tests below.
+struct LandmarkIndex {
+    static constexpr unsigned bandCount=256;
+    static constexpr double reach=28000.;
+    static constexpr double minRadius=6300000.; // Below both Earth radius conventions.
+    std::array<glm::dvec3,std::size(landmarks)> directions;
+    std::array<std::vector<unsigned>,bandCount+1> bands;
+    static unsigned Band(double y){
+        return unsigned((std::clamp(y,-1.,1.)+1.)*((bandCount-1)*.5));
+    }
+    LandmarkIndex(){
+        constexpr double margin=(reach+1.)/minRadius;
+        for(unsigned i=0;i<directions.size();++i){
+            directions[i]=landmarks[i].site.Direction();
+            const double y=directions[i].y;
+            for(unsigned j=Band(y-margin);j<=Band(y+margin);++j)bands[j].push_back(i);
+            bands[bandCount].push_back(i);
+        }
+    }
+    const auto& Candidates(double y,double radius) const {
+        return bands[radius>=minRadius && std::isfinite(y)?Band(y):bandCount];
+    }
+};
+const LandmarkIndex& LandmarkLookup(){
+    static const LandmarkIndex index;
+    return index;
+}
+
+template<size_t N>
+auto SiteFrames(const std::array<Site,N>& catalogue){
+    std::array<glm::dmat3,N> frames;
+    for(size_t i=0;i<N;++i)frames[i]=catalogue[i].Frame();
+    return frames;
+}
+const auto circuitFrames=SiteFrames(circuits);
+const auto siteFrames=SiteFrames(sites);
 constexpr double microDegree=.000001;
 constexpr double wallCellMidpoint=.00625;
 enum class WallStyle : std::uint8_t { Masonry, Weathered, Earth, Trench, Trace, Natural, Watchtower, Beacon };
@@ -441,6 +480,7 @@ constexpr unsigned mutianyu=4;
 constexpr Model models[]={Giza,Castillo,Colosseum,TajMahal,nullptr,Atlantis};
 static_assert(std::size(models)==sites.size());
 
+#include "RaceCircuitMesh.inl"
 #include "EarthLandmarkModels.inl"
 
 const char* vertex=R"(#version 330 core
@@ -622,10 +662,26 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
 #endif
         return true;
     };
+    activeCircuit=-1;
+    if(!underwater)for(int i=0;i<int(circuits.size());++i){
+        const Site& site=circuits[i];
+        const auto& frame=circuitFrames[i];
+        if(glm::length(centre+rotation*frame[1]*radius)>14000.)continue;
+        if(circuitIndex!=i){
+            Free(circuitMesh);
+            Builder b{site};
+            BuildCircuit(b,Racing::tracks[i]);
+            Upload(circuitMesh,b.vertices.data(),unsigned(b.vertices.size()),b.elevation,false);
+            circuitIndex=i;
+            nearby.erase(firstCircuit+i);
+        }
+        if(draw(circuitMesh,frame,0.))activeCircuit=i;
+        break;
+    }
     for(unsigned i=0;i<sites.size();++i){
         const auto& site=sites[i];
         if(!models[i] || site.submerged!=underwater)continue;
-        const auto frame=site.Frame();
+        const auto& frame=siteFrames[i];
         if(glm::length(centre+rotation*frame[1]*radius)>std::max(2500.0,site.extent*38))continue;
         auto& mesh=meshes[i];
         if(!mesh.vao){
@@ -636,17 +692,13 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
         if(draw(mesh,frame,site.extent))visibleSites|=1u<<i;
     }
     if(!underwater){
-        static const auto directions=[]{
-            std::array<glm::dvec3,std::size(landmarks)> result;
-            for(size_t i=0;i<result.size();++i)result[i]=landmarks[i].site.Direction();
-            return result;
-        }();
+        const auto& index=LandmarkLookup();
         int closest=-1;
-        double distance=28000;
-        for(unsigned i=0;i<directions.size();++i){
+        double distance=LandmarkIndex::reach;
+        for(unsigned i:index.Candidates(cameraDirection.y,radius)){
             const auto& site=landmarks[i].site;
             const double maximum=std::min(distance,std::max(1600.0,site.extent*35));
-            const double arc=glm::length(cameraDirection-directions[i])*radius;
+            const double arc=glm::length(cameraDirection-index.directions[i])*radius;
             if(arc>=maximum)continue;
             const double elevation=landmarkIndex==static_cast<int>(i)?landmarkMesh.elevation:site.Elevation();
             const double separation=std::hypot(altitude-elevation,arc);
@@ -668,12 +720,12 @@ void Renderer::Render(const glm::mat4& vp,const glm::dmat3& rotation,
             if(draw(landmarkMesh,landmark.site.Frame(),landmark.site.extent,libertyHeight))++visibleLandmarks;
         }
 
-        const double latitude=glm::degrees(std::asin(std::clamp(cameraDirection.y,-1.0,1.0)));
-        const double longitude=glm::degrees(std::atan2(-cameraDirection.z,cameraDirection.x));
-        const double longitudeScale=std::cos(glm::radians(latitude));
         const double groundRange=std::max(0.0,12000.0-std::abs(altitude)*.55);
         auto selected=NearbyWallTiles(cameraDirection,radius,groundRange);
         if(!selected.empty() || !wallMeshes.empty()){
+            const double latitude=glm::degrees(std::asin(std::clamp(cameraDirection.y,-1.0,1.0)));
+            const double longitude=glm::degrees(std::atan2(-cameraDirection.z,cameraDirection.x));
+            const double longitudeScale=std::cos(glm::radians(latitude));
             const auto& survey=GreatWallSurvey();
             const double latitudeWindow=glm::degrees(groundRange/radius)+.0125;
             const double longitudeWindow=latitudeWindow/longitudeScale;
@@ -735,8 +787,8 @@ void Renderer::PrepareContacts(glm::dvec3 direction,double radius){
     std::erase_if(nearby,[&](const auto& pair){
         return glm::distance(direction,pair.second.frame[1])*radius>1800.;
     });
-    const auto cache=[&](unsigned key,const Site& site,const auto& build){
-        if(nearby.contains(key) || glm::distance(direction,site.Direction())*radius>1500.)return;
+    const auto cache=[&](unsigned key,const Site& site,const glm::dvec3& up,const auto& build){
+        if(glm::distance(direction,up)*radius>1500. || nearby.contains(key))return;
         Builder builder{site};
         build(builder);
         auto& mesh=nearby[key];
@@ -745,11 +797,14 @@ void Renderer::PrepareContacts(glm::dvec3 direction,double radius){
         mesh.submerged=site.submerged;
         mesh.walls.Build(builder.vertices.data(),builder.vertices.size());
     };
+    for(int i=0;i<int(circuits.size());++i)if(i!=circuitIndex)
+        cache(firstCircuit+i,circuits[i],circuitFrames[i][1],[&](Builder& b){BuildCircuit(b,Racing::tracks[i]);});
     for(unsigned i=0;i<sites.size();++i)
-        if(models[i])cache(i,sites[i],models[i]);
-    for(unsigned i=0;i<std::size(landmarks);++i){
+        if(models[i])cache(i,sites[i],siteFrames[i][1],models[i]);
+    const auto& index=LandmarkLookup();
+    for(unsigned i:index.Candidates(direction.y,radius)){
         const auto& landmark=landmarks[i];
-        cache(static_cast<unsigned>(sites.size())+i,landmark.site,[&](Builder& builder){
+        cache(static_cast<unsigned>(sites.size())+i,landmark.site,index.directions[i],[&](Builder& builder){
             BuildLandmark(builder,landmark.form,landmark.width,landmark.height,landmark.depth);
         });
     }
@@ -758,7 +813,7 @@ void Renderer::PrepareContacts(glm::dvec3 direction,double radius){
         const auto& tile=survey.tiles[id];
         const Site site{nullptr,nullptr,nullptr,nullptr,tile.latitude*microDegree+wallCellMidpoint,
                         tile.longitude*microDegree+wallCellMidpoint,{}, {},0};
-        cache(destinationCount+id,site,[&](Builder& builder){BuildWallTile(builder,survey,tile,true);});
+        cache(destinationCount+id,site,site.Direction(),[&](Builder& builder){BuildWallTile(builder,survey,tile,true);});
     }
 }
 
@@ -767,9 +822,10 @@ void Renderer::WallContacts(SurfaceCollision& contacts,double radius,bool underw
         const auto origin=frame[1]*(radius+mesh.elevation);
         if(glm::length(contacts.centre-origin)<3000)mesh.walls.Collect(contacts,frame,origin);
     };
+    if(circuitIndex>=0 && !underwater)collect(circuitMesh,circuitFrames[circuitIndex]);
     for(const auto& [key,mesh]:nearby)if(mesh.submerged==underwater)collect(mesh,mesh.frame);
     for(unsigned i=0;i<sites.size();++i)
-        if(!nearby.contains(i) && meshes[i].vertices && sites[i].submerged==underwater)collect(meshes[i],sites[i].Frame());
+        if(!nearby.contains(i) && meshes[i].vertices && sites[i].submerged==underwater)collect(meshes[i],siteFrames[i]);
     if(underwater)return;
     if(landmarkIndex>=0 && !nearby.contains(static_cast<unsigned>(sites.size())+landmarkIndex))
         collect(landmarkMesh,landmarks[landmarkIndex].site.Frame());
@@ -824,6 +880,8 @@ void Renderer::Free(Mesh& mesh) {
 }
 
 void Renderer::Release() {
+    Free(circuitMesh);
+    circuitIndex=-1;
     lastContactPoint=glm::dvec3(0);
     nearby.clear();
     for(auto& mesh:meshes)Free(mesh);

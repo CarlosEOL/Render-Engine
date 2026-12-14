@@ -91,10 +91,14 @@ private:
   mutable float streamMagnitude=-100;
   mutable bool streamQueryValid=false,nearestQueryValid=false;
   mutable glm::dvec3 streamQueryCamera{},nearestQueryCamera{};
+  // Both bounds are measured from the last full search, never from a cache hit.
+  mutable double streamSafeSquared=0,nearestSafeSquared=0;
+  struct StreamSlab {glm::dvec3 axis;double low,high;};
+  mutable std::vector<StreamSlab> streamSlabs;
   mutable unsigned nearestQueryRevision=0;
   mutable int nearestQueryResult=-2;
   mutable size_t nearestTreeVisits=0;
   int BuildTree(std::vector<int>& indices,int begin,int end,int depth,Bounds& bounds);
-  void SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared) const;
+  void SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared,double& competitor) const;
 };
 } // namespace Universe

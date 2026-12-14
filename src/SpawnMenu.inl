@@ -1,0 +1,332 @@
+// Both backends use the same window-space grid for input and the HUD texture.
+namespace {
+SpawnPanel::Layout SpawnLayout(GLFWwindow* window,int sidebar){
+    int w,h;
+    glfwGetWindowSize(window,&w,&h);
+    return {std::max(1,w-sidebar),std::max(1,h),int(GetDpiForWindow(glfwGetWin32Window(window)))};
+}
+}
+
+void WindowManager::OpenSpawnMenu(bool held){
+    if(spawnMenu.open || zoomDragging)return;
+    namespace C=SpawnPanel;
+    using S=SpawnCatalog;
+    auto& menu=spawnMenu;
+    auto& hud=spawnHud;
+    const bool training=pilot.Active() && fighterHull && !session.Active();
+    // Index the registered models and bake all thumbnails once, including
+    // off-screen rows. Switching pilot or network state only changes visibility.
+    if(menu.entries.empty()){
+        menu.AddShips(true);
+        for(int i=0;i<int(Fleet::models.size());++i){
+            const auto& model=Fleet::models[i];
+            const bool cargo=model.kind==Fleet::Kind::Prop;
+            const bool gear=PickupMesh::IsItem(i);
+            const auto kind=PickupMesh::Kind(i-PickupMesh::first);
+            const bool pod=model.kind==Fleet::Kind::Station;
+            const char* role=Formula::Car(i)?"F1 race car":pod?"Changing station":!gear?(cargo?"Cargo prop":"Surface vehicle"):
+                kind<=PickupMesh::Kind::Command?"Keycard":kind<=PickupMesh::Kind::Amethyst?"Mineral":"Equipment";
+            menu.Add(i,model.label,std::string(model.tags)+(cargo?" equipment prop":""),{},role,
+                Formula::Car(i)?"Single seat. Find Earth circuits by searching F1 in navigation.":
+                pod?"Step inside and press E to preview and change your astronaut.":
+                i==GearMods::butterfly?"Left click to animate. Press N to select a skin.":
+                PickupMesh::Melee(i)?"Left click to animate while held.":
+                PickupView::Supported(i)?"Cosmetic prop. Hold RMB to aim. Press N for attachments.":
+                gear?"Spawns within reach on dry ground. Uses the cargo slot.":
+                cargo?"Replaces your current cargo on dry ground.":
+                "Spawns on clear, dry ground ahead of you.",
+                gear?S::Gear:(cargo || pod)?S::Props:S::Vehicles);
+        }
+        for(int i=0;i<GearMods::skinFirst;++i){
+            const auto& part=GearMods::parts[i];
+            menu.Add(GearMods::CatalogId(i),part.name,"attachment gear",{},"Attachment",part.description,S::Gear);
+        }
+        menu.AddCompanions();
+        RefreshSpawnProps();
+        const auto path=PlayerSettingsPath(false);
+        for(auto& item:menu.entries){
+            if(!path.empty())item.favorite=GetPrivateProfileIntW(L"SpawnFavorites",C::Wide(item.name).c_str(),0,path.c_str())!=0;
+            C::Preview(item.id);
+        }
+        menu.practiceEnabled=training;
+        menu.Filter();
+    }else if(menu.practiceEnabled!=training){
+        menu.practiceEnabled=training;
+        menu.ResetFilters();
+        hud.dirty=true;
+    }
+    menu.open=true;
+    if(hud.held!=held || hud.hover!=C::Nothing || hud.pressed!=C::Nothing)hud.dirty=true;
+    hud.held=held;
+    hud.restoreMouse=mouseCaptured;
+    hud.wheel=0;
+    hud.hover=hud.pressed=C::Nothing;
+    speedToastUntil=0;
+    if(mouseCaptured)SetMouseCaptured(false);
+}
+
+void WindowManager::CloseSpawnMenu(){
+    if(!spawnMenu.open)return;
+    spawnMenu.open=false;
+    if(!spawnMenu.query.empty()){
+        spawnMenu.ResetFilters();
+        spawnHud.dirty=true;
+    }
+    if(spawnHud.restoreMouse && isFocused)SetMouseCaptured(true);
+    spawnHud.restoreMouse=false;
+}
+
+void WindowManager::SpawnSelected(bool close){
+    const int id=spawnMenu.Selected();
+    if(id==SpawnCatalog::None)return;
+    // Keep the browser open only for repeated clicks on surface models.
+    if(close || id<0)CloseSpawnMenu();
+    if(const int part=GearMods::FromCatalog(id);part>=0)AcquireMod(part);
+    else if(SpawnCatalog::IsBaby(id))AdoptBaby(id==SpawnCatalog::BabyBoy?Hybrid::babyBoy:Hybrid::babyGirl);
+    else if(id==SpawnCatalog::Practice)PracticeShip();
+    else if(id<0)DeployShip(id==SpawnCatalog::Fighter,id==SpawnCatalog::Carrier,SpawnCatalog::Variant(id));
+    else CycleVehicle(false,id);
+}
+
+void WindowManager::BeginPlacement(int id){
+    if(SpawnCatalog::IsBaby(id))return;
+    const bool restore=spawnHud.restoreMouse;
+    CloseSpawnMenu();
+    if(const int part=GearMods::FromCatalog(id);part>=0){AcquireMod(part);return;}
+    if(!RescueSurface() || RescueBusy() || LandingWater()>.08 || astronaut.SwimmingFully()){
+        ShowStatusToast("V   Stand on dry ground in astronaut mode to place a model");
+        return;
+    }
+    const bool prop=id>=0 && Fleet::Get(id).kind==Fleet::Kind::Prop;
+    if(prop && surfaceVehicles[cargoSlot].held){ShowStatusToast("E   Drop the held item first");return;}
+    if(!prop && fleetSlots.Next()>=cargoSlot){ShowStatusToast("20 vehicles deployed   Z removes the oldest");return;}
+    placement.id=id;
+    placement.body=inStarSystem?starSystem.LandingBody():landedPlanet;
+    placement.system=inStarSystem?activeSystemTarget:0;
+    placement.restoreMouse=restore;
+    if(!mouseCaptured)SetMouseCaptured(true);
+    sceneCacheValid=false;
+    ShowStatusToast("Aim at dry ground   Left click to place   Right click or Esc to cancel");
+}
+
+void WindowManager::CancelPlacement(){
+    if(!placement.Active())return;
+    if(mouseCaptured!=placement.restoreMouse)SetMouseCaptured(placement.restoreMouse && isFocused);
+    placement={};
+    speedToastUntil=0;
+    sceneCacheValid=false;
+}
+
+bool WindowManager::PlacementContext()const{
+    return RescueSurface() && !RescueBusy() && !EditingText() && !shipFocus && !mainMenu.Visible() &&
+        placement.body==(inStarSystem?starSystem.LandingBody():landedPlanet) &&
+        placement.system==(inStarSystem?activeSystemTarget:0) && LandingWater()<=.08 && !astronaut.SwimmingFully();
+}
+
+void WindowManager::UpdatePlacement(glm::dvec3 eye){
+    if(!PlacementContext()){CancelPlacement();return;}
+    auto& p=placement;
+    const auto frame=ShipFrame(p.body,simulationTime);
+    const auto inverse=glm::transpose(frame);
+    const auto offset=(eye-ShipCenter(p.body,simulationTime))*Astronomy::metresPerAu;
+    p.origin=inverse*offset;
+    const auto up=(inStarSystem?starSystem.LandingAnchor():planetLanding).direction;
+    const auto ray=glm::normalize(inverse*glm::dvec3(cameraFront));
+    p.gaze=ray-up*glm::dot(ray,up);
+    if(glm::length(p.gaze)<1e-5)p.gaze=glm::cross(up,std::abs(up.y)<.9?glm::dvec3(0,1,0):glm::dvec3(1,0,0));
+    p.gaze=glm::normalize(p.gaze);
+    if(inStarSystem)starSystem.PrepareFooting();
+    const double datum=inStarSystem?starSystem.Planets()[p.body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu:0.;
+    const double boom=astronaut.firstPerson?0.:std::max(0.,glm::dot(SuitInteractionPoint()-p.origin,ray));
+    const double reach=boom+(p.id==SpawnCatalog::Carrier?130.:p.id<0?65.:Fleet::Portable(p.id)?5.:32.);
+    // Find the first crossing in the same rotating frame as the physics.
+    // The quadratic spacing keeps close placements precise in chase view.
+    auto above=[&](double distance){
+        const auto point=p.origin+ray*distance;
+        const auto radial=glm::normalize(point);
+        const auto ground=inStarSystem?datum+starSystem.LandingFloor(radial):FlightSurface(p.body,frame*radial);
+        return glm::length(point)>ground;
+    };
+    double low=0,high=0;
+    bool hit=false;
+    for(int i=1;i<=24;++i){
+        high=reach*i*i/(24.*24.);
+        if(!above(high)){
+            for(int j=0;j<10;++j){
+                const auto mid=(low+high)*.5;
+                if(above(mid))low=mid;else high=mid;
+            }
+            hit=true;
+            break;
+        }
+        low=high;
+    }
+    p.radial=glm::normalize(p.origin+ray*high);
+    // Always calculate the transform so an invalid footprint still draws red.
+    const bool clear=FitSpawn(p,true);
+    p.valid=clear && (hit || glm::dot(ray,up)<=.01);
+    astronaut.AddSpawnPreview(p.id,glm::vec3(frame*p.position-offset),glm::mat3(frame*p.axes),p.valid);
+    sceneCacheValid=false;
+}
+
+void WindowManager::ConfirmPlacement(){
+    if(!PlacementContext()){CancelPlacement();return;}
+    // Recheck for intruders without replacing the displayed transform with
+    // a different terrain sample from the end of the rendered frame.
+    auto check=placement;
+    if(!placement.valid || !FitSpawn(check,true) || glm::distance(check.position,placement.position)>.24){
+        ShowStatusToast("Blocked   Aim at clear, level ground");
+        placement.valid=false;
+        return;
+    }
+    const auto target=placement;
+    CancelPlacement();
+    if(target.id>=0){
+        const bool prop=Fleet::Get(target.id).kind==Fleet::Kind::Prop;
+        SpawnSurfaceAt(target,prop?cargoSlot:fleetSlots.Next(),false,true);
+        return;
+    }
+    // Park an unoccupied ship. Placement never transfers control or teleports the suit.
+    const unsigned slot=fleetSlots.Next();
+    auto& ship=unattended[slot];
+    ship={};
+    ship.owner=LocalShipId(slot);
+    ship.system=target.system;
+    ship.body=target.body;
+    ship.position=target.position;
+    ship.axes=glm::mat3(target.axes);
+    ship.grounded=1;
+    ship.fighter=target.id==SpawnCatalog::Fighter;
+    ship.carrier=target.id==SpawnCatalog::Carrier;
+    ship.cargoOpen=ship.carrier;
+    ship.variant=SpawnCatalog::Variant(target.id);
+    ship.rampFoot=target.rampFoot;
+    fleetSlots.Add(slot,true);
+    session.PublishShip(ship);
+    ShowStatusToast(std::string("Parked ")+SpawnCatalog::ShipName(target.id));
+}
+
+void WindowManager::SpawnKey(int key,int action,int mods){
+    if(action==GLFW_RELEASE){
+        if(key==GLFW_KEY_TAB && spawnHud.held)CloseSpawnMenu();
+        return;
+    }
+    auto& menu=spawnMenu;
+    if(key==GLFW_KEY_TAB || key==GLFW_KEY_ESCAPE || key==1460){
+        if(action==GLFW_PRESS)CloseSpawnMenu();
+        return;
+    }
+    if(key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER){
+        if(action==GLFW_PRESS)SpawnSelected(true);
+        return;
+    }
+    const auto layout=SpawnLayout(window,scenePanel.Width());
+    if(key==GLFW_KEY_LEFT || key==GLFW_KEY_RIGHT){
+        const int direction=key==GLFW_KEY_LEFT?-1:1;
+        if(mods&GLFW_MOD_SHIFT)menu.Cycle(true,direction);
+        else menu.Move(direction);
+    }else if(key==GLFW_KEY_UP || key==GLFW_KEY_DOWN){
+        const int n=int(menu.hits.size());
+        if(!n)return;
+        const int column=menu.cursor%layout.columns;
+        const int rows=(n+layout.columns-1)/layout.columns;
+        const int row=(menu.cursor/layout.columns+rows+(key==GLFW_KEY_UP?-1:1))%rows;
+        menu.cursor=std::min(n-1,row*layout.columns+column);
+    }else if(key==GLFW_KEY_PAGE_UP || key==GLFW_KEY_PAGE_DOWN)menu.Cycle(false,key==GLFW_KEY_PAGE_UP?-1:1);
+    else if(key==GLFW_KEY_DELETE)menu.ResetFilters();
+    else if(key==GLFW_KEY_BACKSPACE){spawnHud.held=false;menu.Type(8);}
+    else return;
+    menu.Reveal(layout.columns,layout.rows);
+    spawnHud.hover=spawnHud.pressed=SpawnPanel::Nothing;
+    spawnHud.dirty=true;
+}
+
+void WindowManager::ScrollSpawn(double delta){
+    auto& hud=spawnHud;
+    hud.wheel+=std::clamp(delta,-10.,10.);
+    const int lines=int(hud.wheel);
+    if(!lines)return;
+    hud.wheel-=lines;
+    const auto layout=SpawnLayout(window,scenePanel.Width());
+    spawnMenu.Scroll(-lines,layout.columns,layout.rows);
+    hud.hover=hud.pressed=SpawnPanel::Nothing;
+    hud.dirty=true;
+}
+
+void WindowManager::SpawnMouse(int button,int action,double x,double y){
+    namespace P=SpawnPanel;
+    auto& hud=spawnHud;
+    auto& menu=spawnMenu;
+    const auto layout=SpawnLayout(window,scenePanel.Width());
+    const int hit=layout.Hit(x,y,menu);
+    if(hit!=hud.hover){
+        hud.hover=hit;
+        if(hit>=0)menu.cursor=hit;
+        hud.dirty=true;
+    }
+    if(button<0)return;
+    if(button==GLFW_MOUSE_BUTTON_RIGHT && action==GLFW_PRESS){
+        hud.pressed=P::Nothing;
+        if(hit>=0)BeginPlacement(menu.entries[menu.hits[hit]].id);
+        else if(hit==P::Maker || hit==P::Role)menu.Cycle(hit==P::Maker,-1);
+        hud.dirty=true;
+        return;
+    }
+    if(button!=GLFW_MOUSE_BUTTON_LEFT)return;
+    hud.dirty=true;
+    if(action==GLFW_PRESS){
+        hud.pressed=hit;
+        if(hit==P::Search)hud.held=false;
+        return;
+    }
+    const int pressed=hud.pressed;
+    hud.pressed=P::Nothing;
+    if(pressed!=hit || hit==P::Nothing)return;
+    if(hit==P::Close)CloseSpawnMenu();
+    else if(hit>=0)SpawnSelected(false);
+    else if(hit==P::Reset)menu.ResetFilters();
+    else if(hit==P::Clear){menu.query.clear();menu.Filter();}
+    else if(hit==P::Maker || hit==P::Role)menu.Cycle(hit==P::Maker,1);
+    else if(hit==P::Previous || hit==P::Next)
+        menu.Scroll(hit==P::Previous?-layout.rows:layout.rows,layout.columns,layout.rows);
+    else if(hit<=P::StarBase){
+        const int index=P::StarBase-hit;
+        auto& entry=menu.entries[menu.hits[index]];
+        menu.ToggleFavorite(index);
+        const auto path=PlayerSettingsPath(true);
+        if(path.empty() || !WritePrivateProfileStringW(L"SpawnFavorites",P::Wide(entry.name).c_str(),
+                                                       entry.favorite?L"1":nullptr,path.c_str()))
+            ShowStatusToast("Could not save favorites to disk");
+        hud.hover=P::Nothing;
+    }else if(hit<=P::GroupBase)menu.Choose(SpawnCatalog::Group(P::GroupBase-hit));
+}
+
+void WindowManager::DrawSpawnMenu(){
+    const auto l=SpawnLayout(window,scenePanel.Width());
+    if(l.w<1 || l.h<1)return;
+    auto& hud=spawnHud;
+    const int slots=int(fleetSlots.Count());
+    if(hud.width!=l.w || hud.height!=l.h || hud.columns!=l.columns || hud.rows!=l.rows){
+        hud.hover=hud.pressed=SpawnPanel::Nothing;
+        hud.dirty=true;
+    }
+    if(hud.dirty || slots!=hud.slots || !hud.texture){
+        spawnMenu.Reveal(l.columns,l.rows);
+        std::vector<unsigned char> pixels;
+        if(!SuitPanel::Render(l.w,l.h,pixels,[&](auto& g){
+            SpawnPanel::Paint(g,l,spawnMenu,hud.hover,hud.pressed,slots,cargoSlot,hud.held);
+        }))return;
+        UploadPanel(hud.texture,l.w,l.h,pixels);
+        hud.width=l.w;hud.height=l.h;hud.columns=l.columns;hud.rows=l.rows;
+        hud.slots=slots;hud.dirty=false;
+    }
+    int w,h;
+    glfwGetWindowSize(window,&w,&h);
+    w-=scenePanel.Width();
+    if(w<1 || h<1)return;
+    glUniform4f(glGetUniformLocation(overlayProgram,"bounds"),(2.f*l.x+l.w)/w-1,
+                1-(2.f*l.y+l.h)/h,float(l.w)/w,float(l.h)/h);
+    glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),1);
+    glBindTexture(GL_TEXTURE_2D,hud.texture);
+    glDrawArrays(GL_TRIANGLES,0,6);
+}

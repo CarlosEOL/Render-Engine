@@ -115,10 +115,11 @@ inline void Flatbed(Builder& b)
 // rotated as a single piece without a thick block sticking out at ground level.
 inline void LoadingRamp(Builder& b)
 {
-    constexpr float w=CargoDeck::rampWidth*.5f, length=CargoDeck::rampLength;
+    constexpr float w=CargoDeck::rampWidth*.5f;
+    const float length=CargoDeck::GateLength();
     const V a(-w,0,0), c(w,0,0), d(w,0,-length), e(-w,0,-length);
     b.quad(a,c,d,e,steel,Metal);
-    const V bottom(0,-.31f,0), heel(0,-.31f,1.47f);
+    const V bottom(0,-.31f,0), heel(0,-.059f,1.47f);
     b.quad(a+bottom,e+heel,d+heel,c+bottom,graphite,Thermal);
     b.quad(e+heel,e,d,d+heel,ash,Metal);
     b.quad(a+bottom,c+bottom,c,a,graphite,Metal);
@@ -144,8 +145,8 @@ inline void LoadingRamp(Builder& b)
                 Paint(b,p+.116f*Z,w/8-.16f,.034f,ash,Metal);
             }
             // Underside stiffeners read as armour when the gate is raised.
-            b.box({x,-.346f,-5.31f},{.131f,.087f,5.16f},ash,Metal,.044f);
-            b.box({x,-.331f,-5.28f},{w/8-.185f,.049f,4.98f},graphite,Thermal,.033f);
+            b.beam({x,-.346f,-.15f},{x,-.15f,-7.1f},.131f,.087f,ash,Metal,.044f);
+            b.beam({x,-.331f,-.30f},{x,-.133f,-7.8f},w/8-.185f,.049f,graphite,Thermal,.033f);
         }
     }
 }

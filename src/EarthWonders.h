@@ -1,6 +1,7 @@
 #pragma once
 #include "SurfaceCollision.h"
 #include "CoastalRelief.h"
+#include "RaceCircuits.h"
 
 #include <algorithm>
 #include <array>
@@ -93,7 +94,19 @@ inline const auto coastViews=[]{
 inline constexpr unsigned firstCoast=static_cast<unsigned>(sites.size()+wallViews.size()+std::size(landmarks));
 inline bool IsLandmark(unsigned index){return index>=sites.size()+wallViews.size() && index<firstCoast;}
 
+inline constexpr unsigned firstCircuit=firstCoast+static_cast<unsigned>(coastViews.size());
+inline const auto circuits=[]{
+    std::array<Site,Racing::count> result{};
+    for(unsigned i=0;i<result.size();++i){
+        const auto& c=Racing::tracks[i];
+        const auto d=glm::normalize(glm::dvec2(c.points[1]));
+        result[i]={c.key,c.name,c.location,"F1 race circuit",
+                   c.latitude,c.longitude,{-29*d.x,15,-29*d.y},{50*d.x,0,50*d.y},2100};
+    }
+    return result;
+}();
 inline const Site& Destination(unsigned index) {
+    if(index>=firstCircuit)return circuits.at(index-firstCircuit);
     if(index>=firstCoast)return coastViews.at(index-firstCoast);
     if(index<sites.size())return sites.at(index);
     index-=static_cast<unsigned>(sites.size());
@@ -101,20 +114,21 @@ inline const Site& Destination(unsigned index) {
     return landmarks[index-wallViews.size()].site;
 }
 
-inline constexpr unsigned destinationCount=firstCoast+static_cast<unsigned>(coastViews.size());
+inline constexpr unsigned destinationCount=firstCircuit+Racing::count;
 
 class Renderer {
 public:
     void Render(const glm::mat4& viewProjection, const glm::dmat3& rotation,
                 const glm::dvec3& centreRelativeAu, double radiusAu,
                 const glm::vec3& light, bool underwater,const glm::vec4& lightning);
+    int VisibleCircuit() const {return activeCircuit;}
     unsigned VisibleSites() const { return visibleSites; }
     unsigned VisibleLandmarks() const { return visibleLandmarks; }
     unsigned VisibleWallTiles() const { return visibleWallTiles; }
     bool NeedsFrame() const { return pendingWallTiles; }
     void PrepareContacts(glm::dvec3 direction,double radius);
     void WallContacts(SurfaceCollision& contacts,double radius,bool underwater) const;
-    void ResetVisibility() { visibleSites = visibleLandmarks = visibleWallTiles = 0; pendingWallTiles=false; }
+    void ResetVisibility() { activeCircuit=-1;visibleSites = visibleLandmarks = visibleWallTiles = 0; pendingWallTiles=false; }
     void Release();
 
 private:
@@ -147,6 +161,8 @@ private:
     static void Free(Mesh& mesh);
     std::array<Mesh,sites.size()> meshes{};
     std::vector<WallTileMesh> wallMeshes;
+    Mesh circuitMesh;
+    int circuitIndex=-1,activeCircuit=-1;
     Mesh landmarkMesh;
     int landmarkIndex=-1;
     bool pendingWallTiles=false;

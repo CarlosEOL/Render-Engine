@@ -1,19 +1,22 @@
 #pragma once
 #include "PassengerSeats.h"
+#include "PilotSeat.h"
 #include "VehicleBuilder.h"
 
 // An inward-facing passenger module. All stations use the same local frame as
 // the seated avatar. Depth is positive toward the aisle, height above deck.
 namespace ExplorerSeats {
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool passengerSeats){
     using V=glm::vec3;
     enum : int { cabin=6, lamp=AstronautMesh::Lamp };
     const V porcelain(.69,.74,.76),aluminium(.32,.41,.49),onyx(.031,.046,.064);
     const V graphite(.072,.096,.126),slate(.12,.185,.238),marine(.043,.174,.242);
     const V webbing(.64,.156,.041),copper(.91,.285,.056),ice(.12,.66,.89);
     Fleet::Builder b{batch,detailed};
-    for(int i=0;i<PassengerSeats::count;++i){
-        const V origin=PassengerSeats::Origin(i),forward=PassengerSeats::Facing(i),up(0,1,0);
+    for(int i=-1;i<(passengerSeats?PassengerSeats::count:0);++i){
+        const bool helm=i<0;
+        const V origin=helm?PilotSeat::origin:PassengerSeats::Origin(i);
+        const V forward=helm?V(0,0,1):PassengerSeats::Facing(i),up(0,1,0);
         const glm::mat3 frame(glm::cross(up,forward),up,forward);
         auto point=[&](float x,float y,float z){return origin+frame*V(x,y,z);};
         auto box=[&](V center,V half,V tint,float bevel=0,int material=cabin){
@@ -21,11 +24,28 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
         };
         // The pressure pack goes into the open central well. Keep the front
         // edge of its liner more than 43 cm behind the pelvis.
-        box({0,.94f,-.469f},{.37f,.67f,.019f},graphite,.018f);
+        if(helm){
+            // Raised plinth and two ribbed footplates. Leave the middle of
+            // the back open for the pressure pack and the seat transfer.
+            box({0,-.248f,0},{.337f,.027f,.316f},graphite,.016f);
+            box({0,-.12f,0},{.23f,.115f,.193f},aluminium,.026f);
+            box({0,-.012f,0},{.344f,.026f,.31f},slate,.017f);
+            box({0,-.117f,-.202f},{.185f,.038f,.012f},onyx,.009f);
+            box({0,-.117f,-.216f},{.144f,.007f,.004f},ice,0,lamp);
+            box({0,.601f,-.469f},{.37f,.33f,.019f},graphite,.018f);
+            for(float s:{-1.f,1.f}){
+                box({s*.163f,-.15f,.537f},{.062f,.124f,.14f},slate,.015f);
+                box({s*.163f,-.02f,.537f},{.123f,.017f,.218f},graphite,.01f);
+                if(detailed)for(int k=-4;k<=4;++k)
+                    box({s*.163f,0,.537f+.046f*k},{.105f,.004f,.007f},aluminium);
+            }
+        }else box({0,.94f,-.469f},{.37f,.67f,.019f},graphite,.018f);
         box({0,.41f,-.354f},{.313f,.078f,.106f},marine,.028f);
         box({0,.333f,-.043f},{.341f,.044f,.281f},porcelain,.028f);
-        box({0,1.534f,-.366f},{.248f,.188f,.089f},porcelain,.057f);
-        box({0,1.546f,-.266f},{.222f,.146f,.047f},slate,.042f);
+        if(!helm){
+            box({0,1.534f,-.366f},{.248f,.188f,.089f},porcelain,.057f);
+            box({0,1.546f,-.266f},{.222f,.146f,.047f},slate,.042f);
+        }
         if(!detailed){
             box({0,.423f,-.024f},{.316f,.051f,.262f},marine);
             box({0,.159f,-.048f},{.232f,.155f,.176f},aluminium);
@@ -109,8 +129,10 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
             box({side*.267f,.68f,-.136f},{.023f,.029f,.006f},onyx,.005f);
             box({side*.267f,.691f,-.128f},{.018f,.006f,.004f},copper);
             box({side*.25f,.546f,-.193f},{.046f,.022f,.058f},graphite,.014f);
-            box({side*.196f,1.532f,-.225f},{.039f,.134f,.068f},graphite,.026f);
-            box({side*.178f,1.54f,-.174f},{.024f,.105f,.028f},marine,.014f);
+            if(!helm){
+                box({side*.196f,1.532f,-.225f},{.039f,.134f,.068f},graphite,.026f);
+                box({side*.178f,1.54f,-.174f},{.024f,.105f,.028f},marine,.014f);
+            }
             // Recessed pivot, ribbed bearing cap and folding forearm pad.
             auto pivot=[&](float end){return point(side*end,.695f,-.258f);};
             b.tube(pivot(.348f),pivot(.445f),.084f,aluminium,cabin,16);
@@ -122,6 +144,19 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
             box({side*.399f,.777f,.09f},{.034f,.004f,.055f},onyx,.003f);
             box({side*.399f,.782f,.113f},{.021f,.002f,.006f},ice,0,lamp);
             box({side*.399f,.782f,.08f},{.021f,.002f,.015f},copper,.001f);
+        }
+        if(helm){
+            box({0,.624f,-.493f},{.318f,.235f,.013f},slate,.01f);
+            box({0,.78f,-.509f},{.26f,.043f,.009f},onyx,.007f);
+            for(int k=-4;k<=4;++k)
+                box({k*.049f,.78f,-.52f},{.018f,.009f,.003f},k==0?copper:ice,0,lamp);
+            for(int k=0;k<5;++k)
+                box({0,.46f+.046f*k,-.509f},{.257f,.01f,.006f},graphite,.004f);
+            for(float s:{-1.f,1.f}){
+                box({s*.308f,1.19f,-.47f},{.048f,.236f,.008f},onyx,.005f);
+                box({s*.308f,1.19f,-.479f},{.009f,.185f,.003f},ice,0,lamp);
+            }
+            continue;
         }
         box({0,1.554f,-.218f},{.154f,.079f,.012f},graphite,.011f);
         for(int k=-2;k<=2;++k)

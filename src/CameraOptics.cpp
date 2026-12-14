@@ -79,7 +79,7 @@ uniform mat4 projection, inverseViewProjection;
 uniform bool logarithmicDepth;
 uniform bool screenOcclusion;
 uniform int lampCount;
-uniform vec4 lampMounts[8],lampAxes[8];
+uniform vec4 lampMounts[24],lampAxes[24];
 uniform vec4 water;
 out vec4 result;
 
@@ -243,6 +243,23 @@ void main(){
             lampPosition=adaptiveBeam?flashlightMount(extent):fixedMount;
         }
         vec3 fromLamp=position-lampPosition;
+        if(lampAxes[lamp].w<-.5){
+            // Screen-space cosmetic decal. Only shade an actual scene surface.
+            float along=dot(fromLamp,lampAxis);
+            float radius=max(.018,.0035*distanceToHit);
+            float offset=length(fromLamp-lampAxis*along);
+            if(hit && along>0. && along<65. && distanceToHit<waterExit && offset<radius*2.){
+                vec3 n=surfaceNormal(pixel,extent,position,ray);
+                // Stop short of the emitter so its casing cannot shadow its own decal.
+                vec3 endPoint=lampPosition+lampAxis*min(.20,along*.3);
+                float visibility=flashlightVisibility(position,n,endPoint,length(position-endPoint),extent);
+                float r=offset/radius;
+                float spot=(1.-smoothstep(.34,1.,r))+.22*(1.-smoothstep(.5,2.,r));
+                float intensity=spot*visibility*(1.-smoothstep(48.,65.,along));
+                source.rgb=mix(source.rgb,vec3(3.8,.007,.003),min(1.,intensity));
+            }
+            continue;
+        }
         float lampDistance=length(fromLamp);
         vec3 lightDirection=fromLamp/max(.001,lampDistance);
         float illuminance=beamIntensity(lightDirection,lampAxis,candela,adaptiveBeam)/max(.09,lampDistance*lampDistance);
@@ -906,7 +923,7 @@ void CameraOptics::SetFlashlights(std::span<const Flashlight> lights,const glm::
     lampCount=static_cast<int>(std::min(lights.size(),lampMounts.size()));
     for(int i=0;i<lampCount;++i){
         lampMounts[i]={lights[i].mount,lights[i].candela};
-        lampAxes[i]={lights[i].axis,lights[i].adaptive?1.f:0.f};
+        lampAxes[i]={lights[i].axis,lights[i].redSpot?-1.f:lights[i].adaptive?1.f:0.f};
     }
     flashlightProjection=projection;
     flashlightLogarithmic=logarithmic;

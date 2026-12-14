@@ -1,5 +1,6 @@
 #pragma once
 #include "Multiplayer.h"
+#include "PropTransfers.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <algorithm>
@@ -12,10 +13,10 @@
 namespace Multiplayer {
 // One nonblocking TCP stream per participant. After the UDP handshake the
 // client proves which player owns the stream with its private session ticket.
-// Subsequent frames carry a two-byte length, a tag and UTF-8 text. Only
-// the host assigns sender slots. Name changes share the chat ordering.
+// Frames carry a two-byte length, a tag and either UTF-8 chat or one
+// binary prop chunk. Only the host assigns sender slots and model IDs.
 class TcpChat {
-    static constexpr unsigned NameTag=128,NoticeTag=254,Unknown=255;
+    static constexpr unsigned NameTag=128,PropTag=160,PropReply=161,NoticeTag=254,Unknown=255;
     static constexpr size_t MaxBytes=256,MaxPending=8192,MaxConnections=16;
     struct Link {
         SOCKET socket=INVALID_SOCKET;
@@ -25,6 +26,9 @@ class TcpChat {
         std::uint64_t ticket=0;
         double opened=0,allowance=5,refill=0;
         std::string in,out;
+        PropTransfers::Pipe transfer;
+        bool supportsProps=false;
+        size_t chunkBytes=0;
         void Close(){
             if(socket!=INVALID_SOCKET)closesocket(socket);
             *this=Link{};
@@ -40,7 +44,7 @@ class TcpChat {
         bool Flush(){
             if(out.empty())return true;
             const int n=send(socket,out.data(),static_cast<int>(out.size()),0);
-            if(n>0)out.erase(0,n);
+            if(n>0){out.erase(0,n);chunkBytes-=std::min(chunkBytes,size_t(n));}
             return n>0 || (n<0 && WSAGetLastError()==WSAEWOULDBLOCK);
         }
         bool Pump(bool flushFirst){
@@ -52,14 +56,17 @@ class TcpChat {
                 connecting=false;
             }
             if(flushFirst && !Flush())return false;
-            char bytes[2048];
+            char bytes[PropTransfers::MaxFrame+3];
             const int n=recv(socket,bytes,sizeof(bytes),0);
             if(n>0)in.append(bytes,n);
             else if(n==0 || WSAGetLastError()!=WSAEWOULDBLOCK)return false;
-            return in.size()<=MaxPending;
+            return in.size()<=2*sizeof(bytes);
         }
         bool Queue(unsigned slotId,const std::string& text){
-            if(out.size()+text.size()+3>MaxPending)return false;
+            if(slotId==PropTag){
+                if(!out.empty() || text.size()>PropTransfers::MaxFrame)return false;
+                chunkBytes=text.size()+3;
+            }else if(out.size()-chunkBytes+text.size()+3>MaxPending)return false;
             out+=char(text.size()>>8);out+=char(text.size()&255);out+=char(slotId);
             out+=text;return true;
         }
@@ -68,6 +75,8 @@ class TcpChat {
     std::array<Link,MaxConnections> connections{};
     std::array<std::string,MaxPlayers> names{};
     std::array<std::uint64_t,MaxPlayers> owners{};
+    std::array<PropTransfers::Allowance,MaxPlayers> budgets{};
+    PropTransfers props;
     double retryAt=0;
     bool hosting=false;
     static bool Valid(const std::string& text){
@@ -126,15 +135,38 @@ class TcpChat {
         for(auto& c:connections)
             if(c.slot!=Unknown && !c.Queue(slot,text))c.Close();
     }
+    // Chat and acknowledgements go first. At most one binary frame is
+    // ever committed to a link, even if it is waiting on a slow reader.
+    bool SendNext(Link& c,double now){
+        if(c.out.empty() && c.supportsProps && c.slot!=Unknown){
+            std::string frame;
+            if(props.Next(c.transfer,hosting,now,frame) && !c.Queue(PropTag,frame))return false;
+        }
+        return c.Flush();
+    }
     bool ReadFrames(Link& c,double now){
+        if(c.transfer.Expired(now))return false;
         while(c.in.size()>=3){
             const size_t len=(std::uint8_t(c.in[0])<<8)|std::uint8_t(c.in[1]);
-            if(!len || len>MaxBytes)return false;
-            if(c.in.size()<3+len)break;
             const unsigned tag=std::uint8_t(c.in[2]);
+            if(!len || len>(tag==PropTag?PropTransfers::MaxFrame:MaxBytes))return false;
+            if(c.in.size()<3+len)break;
             const auto text=c.in.substr(3,len);
-            if(!Valid(text))return false;
             c.in.erase(0,len+3);
+            if(tag==PropTag){
+                if(c.slot>=MaxPlayers || (hosting && !c.supportsProps))return false;
+                using Result=PropTransfers::Result;
+                const auto result=props.Receive(c.transfer,hosting?&budgets[c.slot]:nullptr,text,now);
+                if(result==Result::Invalid)return false;
+                if(result!=Result::Continue && !c.Queue(PropReply,result==Result::Accepted?"1":"0"))return false;
+                continue;
+            }
+            if(tag==PropReply){
+                if(hosting || (text!="1" && text!="0") || !props.Acknowledge(c.transfer))return false;
+                if(text=="0")AppendLocal("The server declined this prop or its catalog is full.");
+                continue;
+            }
+            if(!Valid(text))return false;
             if(hosting){
                 if(tag!=c.slot && tag!=NameTag+c.slot)return false;
                 c.allowance=std::min(5.,c.allowance+(now-c.refill)*2.);
@@ -152,6 +184,11 @@ class TcpChat {
         return true;
     }
 public:
+    const SharedProp::Catalog& Props()const{return props.Models();}
+    bool SubmitProp(const SharedProp::Asset& model){
+        return (hosting || (Ready() && client.supportsProps)) && props.Submit(model,hosting);
+    }
+    void SwapProps(TcpChat& other){std::swap(props,other.props);}
     static bool SameName(const std::string& a,const std::string& b){
         const auto x=Wide(a),y=Wide(b);
         return !x.empty() && CompareStringOrdinal(x.data(),int(x.size()),y.data(),int(y.size()),TRUE)==CSTR_EQUAL;
@@ -175,15 +212,21 @@ public:
     void Close(){
         listener.Close();client.Close();
         for(auto& c:connections)c.Close();
+        props={};budgets={};
         hosting=false;retryAt=0;
     }
-    bool Listen(unsigned short port,bool local){
+    bool Listen(unsigned short& port,bool local){
         if(!listener.Open(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP),0))return false;
         sockaddr_in addr{};
         addr.sin_family=AF_INET;addr.sin_port=htons(port);
         addr.sin_addr.s_addr=htonl(local?INADDR_LOOPBACK:INADDR_ANY);
         if(bind(listener.socket,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr)) || listen(listener.socket,8)){
             Close();return false;
+        }
+        if(!port){
+            int size=sizeof(addr);
+            if(getsockname(listener.socket,reinterpret_cast<sockaddr*>(&addr),&size)){Close();return false;}
+            port=ntohs(addr.sin_port);
         }
         hosting=true;
         return true;
@@ -198,6 +241,8 @@ public:
         bool available=false;
         for(auto& c:connections){
             if(c.socket==INVALID_SOCKET){available=true;continue;}
+            if(c.supportsProps && c.out.empty() && props.Pending(c.transfer,true))
+                timeoutMs=std::min(timeoutMs,16);
             watched[n]=&c;
             fds[n++]={c.socket,short(POLLRDNORM|(c.out.empty()?0:POLLWRNORM)),0};
         }
@@ -213,6 +258,7 @@ public:
         // Keep a name across TCP reconnects, never across slot reuse.
         for(unsigned i=1;i<MaxPlayers;++i)if(owners[i]!=peers[i].ticket){
             owners[i]=peers[i].ticket;
+            budgets[i]={};
             if(!names[i].empty())PublishName(i,{});
         }
         bool accepting=listener.readable;
@@ -243,13 +289,14 @@ public:
                 c.out+=char(c.slot);
                 for(unsigned i=0;i<MaxPlayers;++i)c.Queue(NameTag+i,Label(i));
             }
+            c.supportsProps=peers[c.slot].acceptsProps;
             if(peers[c.slot].ticket!=c.ticket || !ReadFrames(c,now))c.Close();
         }
         // Deliver even to links visited earlier in this tick. Slow clients
         // retain their bounded queue and wake the host when writable again.
-        for(auto& c:connections)if(!c.out.empty() && !c.Flush())c.Close();
+        for(auto& c:connections)if(c.socket!=INVALID_SOCKET && !SendNext(c,now))c.Close();
     }
-    void ClientTick(double now,const sockaddr_in& server,std::uint64_t ticket,unsigned slot){
+    void ClientTick(double now,const sockaddr_in& server,std::uint64_t ticket,unsigned slot,bool supportsProps){
         if(!ticket || client.ticket!=ticket)client.Close();
         if(!ticket)return;
         if(client.socket==INVALID_SOCKET){
@@ -268,7 +315,8 @@ public:
             if(std::uint8_t(client.in[0])!=slot){client.Close();return;}
             client.in.erase(0,1);client.slot=slot;
         }
-        if(!ReadFrames(client,now))client.Close();
+        client.supportsProps=supportsProps;
+        if(!ReadFrames(client,now) || (client.slot!=Unknown && !SendNext(client,now)))client.Close();
     }
     bool Ready()const{return hosting || client.slot!=Unknown;}
     bool Send(const std::string& text){

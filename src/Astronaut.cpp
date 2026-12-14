@@ -1,14 +1,24 @@
 #include "Astronaut.h"
+#include "MeleeMotion.h"
+#include "CardScannerMesh.h"
+#include "HatchDisplay.h"
+#include "ShipReaders.h"
 #include "AstronautMesh.h"
 #include "ExplorerMesh.h"
 #include "FighterMesh.h"
 #include "CargoMesh.h"
 #include "FlightSticks.h"
+#include "SeatedSuit.h"
 #include "LuxuryMesh.h"
 #include "SolenneFinish.h"
 #include "MiningMesh.h"
 #include "MineField.h"
 #include "SurfaceFleet.h"
+#include "GearArt.h"
+#include "VehicleRider.h"
+#include "SpawnCatalog.h"
+#include "HybridCompanion.h"
+#include "HybridMesh.h"
 #include "SurfaceMaterial.h"
 #include "ShipLighting.h"
 #include "Astronomy.h"
@@ -37,28 +47,102 @@ glm::vec3 Tangent(glm::vec3 v,glm::vec3 up){
 float Swimming(double water){return glm::smoothstep(.82f,1.48f,float(water));}
 
 // Solve in torso space so carried objects follow breathing and gait.
-void Reach(SuitPhysics::Pose& pose,int i,glm::vec3 grip){
+void Reach(SuitPhysics::Pose& pose,int i,glm::vec3 grip,bool support=false,bool piloting=false,float flare=0,
+           glm::vec3 clavicle={}){
     using namespace AstronautMesh;
     const float side=i?-1.f:1.f;
-    const glm::vec3 shoulder(.29f*side,1.48f,0),elbow(.34f*side,1.16f,0),palm(.355f*side,.85f,.016f);
-    const float upper=glm::distance(shoulder,elbow),lower=glm::distance(elbow,palm);
+    const glm::vec3 bindShoulder(.29f*side,1.48f,0),elbow(.34f*side,1.16f,0),palm(.355f*side,.85f,.016f);
+    const auto shoulder=bindShoulder+clavicle;
+    const float upper=glm::distance(bindShoulder,elbow),lower=glm::distance(elbow,palm);
     const float distance=glm::distance(shoulder,grip);
     const auto axis=(grip-shoulder)/distance;
-    const glm::vec3 pole(side,-1,.6f);
+    const glm::vec3 pole=piloting?glm::vec3((.22f+flare)*side,-1,-.45f):
+        support?glm::vec3(.68f*side,-1,-.67f):glm::vec3(side,-1,.6f);
     const float along=(upper*upper+distance*distance-lower*lower)/(2*distance);
-    const auto bend=shoulder+axis*along+glm::normalize(pole-axis*glm::dot(axis,pole))*
+    auto outward=pole-axis*glm::dot(axis,pole);
+    if(glm::dot(outward,outward)<1e-8f)outward=glm::cross(axis,glm::vec3(0,0,1));
+    const auto bend=shoulder+axis*along+glm::normalize(outward)*
         std::sqrt(std::max(0.f,upper*upper-along*along));
-    const auto align=[&](glm::vec3 start,glm::vec3 end,glm::vec3 bind,glm::vec3 tip){
-        const glm::quat rotation(glm::normalize(tip-bind),glm::normalize(end-start));
+    const auto align=[&](glm::vec3 start,glm::vec3 end,glm::vec3 bind,glm::vec3 tip,bool cup=false){
+        const auto direction=glm::normalize(end-start);
+        glm::quat rotation(glm::normalize(tip-bind),direction);
+        if(cup){
+            // Roll about the forearm, keeping both joints fixed and the
+            // curved fingers cupped under the load.
+            const auto pad=rotation*glm::vec3(-side,0,0);
+            const auto up=glm::vec3(0,1,-.25f);
+            const auto twist=std::atan2(glm::dot(direction,glm::cross(pad,up)),
+                glm::dot(pad,up)-glm::dot(pad,direction)*glm::dot(up,direction));
+            rotation=glm::angleAxis(twist,direction)*rotation;
+        }
         return glm::translate(glm::translate(pose[Body],start)*glm::mat4_cast(rotation),-bind);
     };
-    pose[ArmX+2*i]=align(shoulder,bend,shoulder,elbow);
-    pose[ForearmX+2*i]=align(bend,grip,elbow,palm);
+    pose[ArmX+2*i]=align(shoulder,bend,bindShoulder,elbow);
+    pose[ForearmX+2*i]=align(bend,grip,elbow,palm,support);
 }
 void SupportPassenger(SuitPhysics::Pose& pose,bool shoulderCarry){
+    if(shoulderCarry){
+        // Separate contact points under the near shin and glove, expressed
+        // in the same torso frame as the passenger's carry offset.
+        Reach(pose,0,{.625f,1.339f,-.175f},true);
+        Reach(pose,1,{-.635f,1.204f,-.065f},true);
+        return;
+    }
     for(int i=0;i<2;++i){
         const float side=i?-1.f:1.f;
-        Reach(pose,i,shoulderCarry?glm::vec3(.53f*side,1.36f,-.22f):glm::vec3(.42f*side,.94f,-.24f));
+        Reach(pose,i,glm::vec3(.42f*side,.94f,-.24f));
+    }
+}
+
+glm::vec3 SignPalm(int i){return {i?-.16f:.16f,1.36f,.407f};}
+
+// The replicated skeleton ends at the forearms. Both palms at these fixed
+// chest-relative sockets identify the sign without another packet field.
+bool Signing(const SuitPhysics::Pose& bones){
+    using namespace AstronautMesh;
+    for(int i=0;i<2;++i){
+        const auto palm=bones[ForearmX+2*i]*glm::vec4(i?-.355f:.355f,.85f,.016f,1);
+        if(glm::distance(palm,bones[Body]*glm::vec4(SignPalm(i),1))>.006f)return false;
+    }
+    return true;
+}
+
+// Replace the two fixed grips below the wrist seals. Both gestures face
+// forward and remain separated, with the index and thumb forming one loop.
+void SignGlove(Fleet::Builder& b,int i){
+    using namespace Fleet;
+    const V white(.83f,.85f,.84f),pad(.062f,.078f,.09f);
+    const V palm=SignPalm(i);
+    SuitPhysics::Pose reference{};
+    reference[AstronautMesh::Body]=glm::mat4(1);
+    Reach(reference,i,palm,false,true);
+    const auto& arm=reference[AstronautMesh::ForearmX+2*i];
+    const V wrist(arm*glm::vec4(i?-.355f:.355f,.932f,.016f,1));
+    const auto begin=b.vertices.size();
+    b.tube(wrist,palm,.049f,white,Fabric);
+    b.oval(palm,{.062f,.073f,.043f},white,Fabric);
+    const auto finger=[&](V base,V tip){
+        b.tube(palm+base,palm+tip,.015f,white,Fabric);
+        b.oval(palm+tip,V(.0155f),pad,Matte);
+    };
+    if(!i){
+        finger({-.036f,.042f,0},{-.036f,.157f,0});
+        for(int k=0;k<3;++k){
+            const float x=-.011f+.027f*k;
+            finger({x,.045f,0},{x,.027f,.045f});
+        }
+        finger({-.048f,.002f,0},{-.009f,.002f,.054f});
+    }else{
+        b.ring(palm+V(.039f,.086f,0),{0,0,1},.039f,.016f,white,Fabric);
+        finger({.047f,0,0},{.077f,.08f,0});
+        for(int k=0;k<3;++k)
+            finger({-.008f-.022f*k,.032f,0},{-.025f-.036f*k,.146f-.014f*k,0});
+    }
+    const auto bind=glm::inverse(arm);
+    for(auto n=begin;n<b.vertices.size();++n){
+        auto& v=b.vertices[n];
+        v.position=V(bind*glm::vec4(v.position,1));
+        v.normal=glm::mat3(bind)*v.normal;
     }
 }
 
@@ -106,6 +190,73 @@ unsigned CreateWeaveMap(){
 }
 }
 
+void Astronaut::PoseSocial(const Multiplayer::SocialState& state,unsigned self,glm::vec3 offset,
+                           AstronautMesh::Style partnerStyle,SuitPhysics::Pose* deckBones){
+    using namespace AstronautMesh;
+    using Multiplayer::SocialAction;
+    using Multiplayer::SocialStatus;
+    using V=glm::vec3;
+    const bool request=state.status==SocialStatus::Pending;
+    if(state.initiator>=Multiplayer::MaxPlayers || state.partner>=Multiplayer::MaxPlayers ||
+       state.initiator==state.partner || (self!=state.initiator && (request || self!=state.partner)) ||
+       (!request && state.status!=SocialStatus::Active) || !std::isfinite(state.elapsed))return;
+    if(!deckBones && (!active || limp || recovering || carried || carrying))return;
+    const auto adult=[](Style s){return s==Style::Man || s==Style::Woman;};
+    if(state.action!=SocialAction::HoldHands && (!adult(style) || !adult(partnerStyle)))return;
+    auto& bones=deckBones?*deckBones:pose;
+    if(!deckBones)offset=glm::transpose(basis)*offset;
+    const V up(0,1,0),flat(offset.x,0,offset.z);
+    const float distance=glm::length(flat),seconds=float(state.elapsed);
+    if(!(distance>.001f && glm::length(offset)<=Multiplayer::SocialReachMetres+.25))return;
+    const auto toBody=glm::inverse(bones[Body]);
+    const V toward=glm::normalize(V(toBody*glm::vec4(flat,0)));
+    const int arm=toward.x<0?1:0;
+    const float fade=glm::smoothstep(0.f,.30f,seconds);
+    if(fade<=0)return;
+    // Use the new gait each frame. Only replace the interacting limbs, keeping
+    // the other hand free and both feet planted as the suits walk together.
+    auto hand=[&](int i,V target,bool palmUp=false){
+        const float side=i?-1.f:1.f;
+        const V shoulder(.29f*side,1.48f,0);
+        const V current(toBody*bones[ForearmX+2*i]*glm::vec4(.355f*side,.85f,.016f,1));
+        const V delta=glm::mix(current,target,fade)-shoulder;
+        const float length=glm::length(delta);
+        if(length>.001f)Reach(bones,i,shoulder+delta*(glm::clamp(length,.12f,.627f)/length),palmUp,!palmUp);
+    };
+    if(state.action==SocialAction::HoldHands){
+        if(request){
+            hand(arm,V(arm?-.29f:.29f,1.30f,0)+toward*.56f,true);
+        }else{
+            // Both clients solve towards one midpoint. Allow for the shared
+            // floor anchor on small suits and leave room for the glove pads.
+            const float height=1.11f*std::max(Scale(style),Scale(partnerStyle))-.91f;
+            const V contact=offset*.5f+up*height;
+            hand(arm,V(toBody*glm::vec4(contact,1))-toward*.035f);
+        }
+    }else if(state.action==SocialAction::Procreate){
+        if(request)for(int i=0;i<2;++i)hand(i,SignPalm(i));
+    }else if(state.action==SocialAction::Kiss){
+        if(request){
+            hand(arm,{arm?-.123f:.123f,1.64f,.30f},true);
+            return;
+        }
+        // A mutual visor touch. Turn about the pelvis and ease the upper body
+        // forward only after acceptance. Keep the collision roots stationary.
+        const float ease=glm::smoothstep(0.f,.82f,seconds)*
+            glm::smoothstep(0.f,.75f,float(Multiplayer::KissSeconds)-seconds);
+        if(ease<=0)return;
+        const float yaw=ease*std::atan2(toward.x,toward.z);
+        const float pitch=ease*glm::clamp((distance-.40f)/1.43f,0.f,.24f);
+        const V pivot(0,.91f,0),neck(0,1.59f,0);
+        const auto turn=glm::rotate(glm::translate(bones[Body],pivot),yaw,up);
+        const auto lean=glm::rotate(turn,pitch,V(1,0,0));
+        for(int j=0;j<JointCount;++j)
+            bones[j]=glm::translate(j<ThighX?lean:turn,-pivot)*toBody*bones[j];
+        auto head=glm::rotate(glm::translate(bones[Body],neck),-.78f*pitch,V(1,0,0));
+        bones[Head]=glm::translate(glm::rotate(head,.13f*ease,V(0,0,1)),-neck);
+    }
+}
+
 bool Astronaut::Begin(glm::vec3 front,glm::vec3 up,double water,double initialDepth,double radiusAu){
     if(!Prepare())return false;
     const auto z=Tangent(front,up);
@@ -116,11 +267,34 @@ bool Astronaut::Begin(glm::vec3 front,glm::vec3 up,double water,double initialDe
     carried=carrying=0;
     datumAu=radiusAu;
     phase=effort=sprint=vertical=0;
+    pickupView={};
+    heldMotion={};
     boomFraction=1;
     swim=Swimming(water);
     depth=glm::clamp(initialDepth,0.0,std::max(0.0,water-1.15));
     active=true;
     return true;
+}
+
+SuitPhysics::Pose Astronaut::PilotPose(glm::vec4 sticks,glm::vec3 look,float seated){
+    using namespace AstronautMesh;
+    using glm::vec3;
+    auto bones=SeatedSuit::Pose(0,true,seated);
+    const auto root=glm::translate(glm::mat4(1),PilotSeat::origin-PilotSeat::pelvis);
+    for(auto& joint:bones)joint=root*joint;
+    // Lean about the hip while the boots stay planted on the footplates.
+    const auto lean=glm::rotate(glm::mat4(1),.145f*seated,vec3(1,0,0));
+    bones[Body]=lean*bones[Body];
+    bones[Head]=lean*bones[Head];
+    SuitPhysics::AimHead(bones,look);
+    const auto toTorso=glm::inverse(bones[Body])*glm::translate(glm::mat4(1),-PilotSeat::pelvis);
+    for(int i=0;i<2;++i){
+        const float side=i?-1.f:1.f;
+        const auto handle=PilotSeat::GripFrame(side,sticks);
+        const vec3 grip(toTorso*handle*glm::vec4(.033f*side,.124f,-.035f,1));
+        Reach(bones,i,glm::mix(vec3(.39f*side,1.15f,.30f),grip,seated),false,true);
+    }
+    return bones;
 }
 
 void Astronaut::SetRagdoll(bool enabled){
@@ -145,6 +319,10 @@ void Astronaut::SetRagdoll(bool enabled){
     recovering=!enabled;
 }
 
+void Astronaut::SupportCarry(SuitPhysics::Pose& bones) const{
+    if(carrying)SupportPassenger(bones,carrying==2);
+}
+
 void Astronaut::CarryPose(Multiplayer::Pose& passenger,const Multiplayer::Pose& carrier,unsigned style){
     if(style!=1 && style!=2)return;
     // Network interpolation blends bone matrices. Recover a rigid frame
@@ -161,6 +339,8 @@ void Astronaut::CarryPose(Multiplayer::Pose& passenger,const Multiplayer::Pose& 
     passenger.mode=Multiplayer::Pose::Suit;
     passenger.system=carrier.system;
     passenger.body=carrier.body;
+    passenger.walking=carrier.walking;
+    if(carrier.walking)passenger.crew=carrier.crew+socket*SuitRagdoll::CarryOffset(style==2);
     passenger.axes=carrier.axes*socket;
     const auto offset=passenger.axes*SuitRagdoll::CarryOffset(style==2);
     passenger.position=carrier.position+glm::dvec3(offset)/Astronomy::metresPerAu;
@@ -195,6 +375,7 @@ glm::vec3 Astronaut::Step(glm::vec3 input,bool hurry,float seconds,glm::vec3 fro
                          glm::vec3 up,double water,float gravity,const std::function<float(glm::vec3)>& floor){
     if(Carried())return {};
     const float dt=glm::clamp(seconds,0.f,.1f);
+    localGravity=gravity;
     const bool wasSwimming=swim>=.99f;
     swim=Swimming(water);
     if(water<1.48)input.y=0;
@@ -220,8 +401,9 @@ glm::vec3 Astronaut::Step(glm::vec3 input,bool hurry,float seconds,glm::vec3 fro
             physics.SetAirborneMotion(ragdoll.Height(),ragdoll.Velocity());
         recovering=false;
     }
+    physics.style=style;
     auto delta=physics.Advance(dt,{input.x,input.z},{view.x,view.z},hurry,gravity,swim,
-        surface,firstPerson,std::asin(glm::clamp(glm::dot(front,up),-1.f,1.f)));
+        surface,firstPerson || pickupView.item>=0,std::asin(glm::clamp(glm::dot(front,up),-1.f,1.f)));
     // Filter the chase camera separately from the pelvis and foot contacts.
     if(dt==0 || swim>=.99f || wasSwimming)cameraHeight=physics.Height();
     cameraHeight=glm::mix(cameraHeight,physics.Height(),1-std::exp(-dt*(physics.Airborne()?24.f:10.f)));
@@ -252,7 +434,9 @@ const char* Astronaut::Activity() const {
 }
 
 glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
-                             double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep){
+                             double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
+                             bool placementView){
+    heldMotion.BeginFrame(dt);
     upAxis=up;
     float elevation=float((anchorRadiusAu-datumAu)*Astronomy::metresPerAu+descent-Astronomy::observerLengthMetres*.5);
     const float focus=limp?.38f:.11f;
@@ -266,10 +450,23 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         if(carrying)SupportPassenger(pose,carrying==2);
     }
     const auto axes=glm::mat4(frame*(Carried()?carryAxes:basis));
+    if(pickupView.item>=0 && !limp && !Carried()){
+        // The foot solver catches up over several steps after a quick
+        // camera turn. Keep the shoulders within reach of both hands now,
+        // even when changing from a reverse chase view to the visor.
+        const glm::vec3 localUp(0,1,0);
+        const auto facing=Tangent(glm::vec3(pose[AstronautMesh::Body][2]),localUp);
+        const auto gaze=glm::transpose(glm::mat3(axes))*Tangent(front,up);
+        const float yaw=std::atan2(glm::cross(facing,gaze).y,glm::dot(facing,gaze));
+        const auto align=glm::rotate(glm::mat4(1),yaw-glm::clamp(yaw,-.22f,.22f),localUp);
+        // Keep the anchored legs in the gait solver's frame. The spine
+        // takes the difference until the feet finish their pivot steps.
+        for(int j=0;j<AstronautMesh::ThighX;++j)pose[j]=align*pose[j];
+    }
     const auto pivot=glm::dvec3(up)*(targetHeight+descent-Astronomy::observerLengthMetres*.5);
     glm::vec3 offset{};
-    helmetView=firstPerson;
-    if(firstPerson)boomFraction=1;
+    helmetView=firstPerson || pickupView.Raised();
+    if(helmetView)boomFraction=1;
     else{
         // Ease the boom back during a sprint. Keep it clear of the surface
         // and seabed without changing where the player is standing.
@@ -283,17 +480,21 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         }
         rise=std::max(rise,.32f-float(water)-targetHeight);
         offset=up*rise-horizontal*std::sqrt(std::max(.02f,boom*boom-rise*rise));
+        // Clear the centre ray for placement without rotating the player's aim.
+        const auto look=-glm::normalize(offset);
+        if(placementView)offset+=glm::cross(horizontal,up)*std::clamp(.34f*boom,.8f,1.65f);
         // Retract immediately. Only smooth the return to the user's zoom.
         const float limit=float(sweep(pivot,offset));
         boomFraction=std::min(limit,glm::mix(boomFraction,limit,1.f-std::exp(-10.f*std::max(0.f,dt))));
         offset*=boomFraction;
         helmetView=!limp && glm::length(offset)<.85f;
-        if(!helmetView && glm::length(offset)>.001f)front=-glm::normalize(offset);
+        if(!helmetView && glm::length(offset)>.001f)front=look;
     }
+    if(helmetView || pickupView.item>=0)SuitPhysics::AimHead(pose,glm::transpose(glm::mat3(axes))*front);
+    SuitPhysics::SizePose(pose,style,{0,Carried() || limp?0.f:-.91f*(1-swim),0});
     if(helmetView){
         // When backed against a wall use the visor instead of filming
         // through the backpack. Preserve the selected view and aim.
-        SuitPhysics::AimHead(pose,glm::transpose(glm::mat3(axes))*front);
         offset=up*bob+glm::vec3(axes*pose[AstronautMesh::Head]*glm::vec4(0,1.75f,.1f,1));
         offset*=float(sweep(pivot,offset));
     }
@@ -339,9 +540,159 @@ void Astronaut::StrikePose(float phase,bool heavy){
     Reach(pose,0,glm::mix(glm::vec3(wrist),target,weight));
 }
 
-glm::mat4 Astronaut::HoldPickup(int model){
+glm::mat4 Astronaut::HoldShared(int model){
+    if(!active || !SharedProp::IsId(model))return glm::mat4(1);
+    const auto& slot=sharedProps[model-SharedProp::first];
+    if(!slot.asset || !SharedProp::Portable(slot.asset->handling))return glm::mat4(1);
+    using V=glm::vec3;
+    const auto torso=root*pose[AstronautMesh::Body];
+    const float scale=glm::length(V(torso[0]));
+    if(!(scale>0) || !std::isfinite(scale))return glm::mat4(1);
+    const V half=slot.half/scale;
+    const bool both=slot.asset->handling==SharedProp::Handling::Carry;
+    const bool cradle=half.y<.25f;
+    // The import pivot is on the floor. Rest shallow objects on the palms
+    // and brace taller loads at the near face, leaving clearance for the torso.
+    const V bottom(both?0.f:-.255f,glm::clamp(1.62f-2*half.y,.36f,1.34f)+
+        .012f*effort*std::sin(2*phase),std::max(.46f,.31f+half.z));
+    for(int i=both?0:1;i<2;++i){
+        const float side=i?-1.f:1.f;
+        const V shoulder(.29f*side,1.48f,0);
+        const float spread=glm::clamp(half.x-.035f,.061f,.235f);
+        const V hand(bottom.x+(both?side*spread:0),
+            cradle?bottom.y-.045f:glm::clamp(bottom.y+half.y,1.12f,1.26f),
+            cradle?std::min(bottom.z,.44f):bottom.z-half.z-.03f);
+        const auto delta=hand-shoulder;
+        Reach(pose,i,shoulder+delta*std::min(1.f,.627f/glm::length(delta)),cradle,!cradle);
+    }
+    // Carry the same rigid scale on the local suit and remote replicas.
+    return glm::scale(glm::translate(torso,bottom),V(1.f/scale));
+}
+
+glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action){
+    model=PickupMesh::ForSize(model,AstronautMesh::Scale(style)<1.f);
     const auto kind=PickupMesh::Kind(model-PickupMesh::first);
     const auto binding=PickupMesh::mount(kind);
+    using V=glm::vec3;
+    auto& motion=heldMotion;
+    const auto driveTorso=[&](V target){
+        using namespace AstronautMesh;
+        // Counter the load around the waist. The gait solver already owns
+        // the pelvis, ground contacts, acceleration and landing response.
+        const float load=motion.weight*(Airborne()?0.f:1.f-swim);
+        target+=V(.065f*load,-.09f*load,-.035f*load);
+        const V angle=motion.body.Drive(target,.6f*motion.frequency,motion.dt);
+        auto lean=glm::rotate(glm::mat4(1),angle.y,V(0,1,0));
+        lean=glm::rotate(lean,angle.x,V(1,0,0));
+        lean=glm::rotate(lean,angle.z,V(0,0,1));
+        const V waist(0,1.01f,0),neck(0,1.59f,0);
+        const auto chest=pose[Body];
+        pose[Body]=glm::translate(glm::translate(chest,waist)*lean,-waist);
+        // Move the collar with the chest, preserving the world-space gaze.
+        const auto change=pose[Body]*glm::inverse(chest);
+        pose[Head][3]+=pose[Body]*glm::vec4(neck,1)-chest*glm::vec4(neck,1);
+        for(int j=ArmX;j<ThighX;++j)pose[j]=change*pose[j];
+    };
+    // Resolve the two hand targets together. A common correction moves
+    // the prop as well, so one arm cannot slip off at its reach limit.
+    const auto solve=[&](V primary,V other,bool both,bool linked,bool cup,V axis=V(0)){
+        const bool directed=glm::dot(axis,axis)>.5f;
+        const float focus=directed?pickupView.Focus():0.f;
+        const float tuck=directed?1.f-focus:0.f;
+        // Keep a small bend before the straight-arm singularity.
+        const float radius=glm::mix(.632f,.6342f,focus);
+        V sockets[2]{};
+        if(directed){
+            const V offset=glm::mix(V(-.008f,-.029f,.009f),V(-.009f,.034f,.019f),focus);
+            sockets[0]=offset;
+            sockets[1]=V(-offset.x,offset.y,offset.z);
+        }
+        const V a=other-V(.29f,1.48f,0)-sockets[0],b=primary-V(-.29f,1.48f,0)-sockets[1];
+        V extension(0);
+        if(focus>0){
+            // Intersect each arm's reach sphere with the view axis. Let
+            // the shoulders share the difference without scaling the bones.
+            const float left=PickupView::Extension(a,axis,radius);
+            const float right=PickupView::Extension(b,axis,radius);
+            const float balance=glm::clamp(.5f*(right-left),-.048f,.048f)*focus;
+            sockets[0]+=axis*balance;
+            sockets[1]-=axis*balance;
+            const float limit=glm::min(left+balance,right-balance);
+            extension=axis*(focus*glm::max(0.f,limit-.028f*motion.response.value.x));
+        }
+        const V l=other+extension-V(.29f,1.48f,0)-sockets[0];
+        const V r=primary+extension-V(-.29f,1.48f,0)-sockets[1];
+        const V shift=extension+PickupView::ReachShift(linked?l:r,r,radius);
+        const float flare=.14f*motion.weight+.12f*sprint-.065f*tuck+
+            .065f*glm::min(2.f,glm::length(motion.body.velocity));
+        Reach(pose,1,primary+shift,false,true,flare,sockets[1]);
+        if(both){
+            const V correction=linked?shift:PickupView::ReachShift(l,l,radius);
+            Reach(pose,0,other+correction,cup,true,flare,sockets[0]);
+        }
+        return shift;
+    };
+    if(PickupMesh::Melee(model)){
+        motion.Bind(model,localGravity);
+        auto frame=PickupMesh::Handling::Sample(kind,action);
+        motion.DriveClip(frame);
+        // Transfer part of the moving load to the chest, including on
+        // one-handed clips that don't have authored spine keyframes.
+        const auto speed=glm::clamp(motion.primary.velocity,V(-2),V(2));
+        driveTorso(frame.torso+V(.038f*speed.z,.068f*speed.x,-.035f*speed.x));
+        const V shift=solve(frame.hand,frame.other,frame.both,frame.socket!=0,false);
+        const float scale=AstronautMesh::Scale(style);
+        auto grip=glm::translate(root*pose[AstronautMesh::Body],frame.hand+shift)*frame.turn;
+        grip=glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
+        // The network carries a rigid transform. Restore model scale at draw time.
+        for(int i=0;i<3;++i)grip[i]/=scale;
+        return grip;
+    }
+    if(pickupView.item==model && PickupView::Supported(model)){
+        motion.Bind(model,localGravity);
+        const bool compact=kind==PickupMesh::Kind::Heritage || kind==PickupMesh::Kind::Night;
+        const bool extended=model==PickupView::arc || PickupMesh::Wardrobe::Long(kind);
+        const float focus=pickupView.Focus();
+        const auto kick=PickupMesh::Handling::Reaction(action);
+        // Drive the authored action through a damped motor in prop space.
+        // Only the pose changes carry momentum, never the camera direction.
+        const V response=motion.response.Drive({kick.x,kick.y,0},motion.frequency*2.f,motion.dt);
+        // Step already integrates the sprint transition at simulation rate.
+        // Filtering this again here makes the posture depend on draw count.
+        const float run=sprint*(1.f-focus);
+        const float lift=response.y*(compact?.19f:extended?.075f:.12f)*(1.f-.32f*focus);
+        const float elevation=glm::clamp(glm::dot(front,up),-1.f,1.f);
+        driveTorso({.038f+.065f*focus-.11f*elevation-.45f*lift,
+                    -.115f+.07f*focus+.038f*response.x,.027f-.045f*run});
+        const auto torso=root*pose[AstronautMesh::Body];
+        const auto forward=glm::normalize(front);
+        const auto left=glm::normalize(glm::cross(up,Tangent(forward,up)));
+        const auto vertical=glm::cross(forward,left);
+        const V eye=helmetView?V(0):V(root*pose[AstronautMesh::Head]*glm::vec4(0,1.75f,.10f,1));
+        const float scale=AstronautMesh::Scale(style);
+        const auto mark=PickupMesh::Wardrobe::Supports(model)?
+            PickupMesh::Wardrobe::ViewMark(kind,GearMods::Kit(model,mask)):PickupMesh::ViewMark(kind);
+        const V ready=compact?V(.032f,-.154f,.361f):V(-.13f,-.266f,.306f);
+        const V raised(0,-mark.y,scale*.36f);
+        V offset=glm::mix(scale*ready,raised,focus);
+        offset+=scale*run*(compact?V(.029f,-.10f,-.03f):V(.056f,-.04f,-.03f));
+        offset+=scale*(1.f-.32f*focus)*V(-.005f*response.y,.019f*response.y,-.052f*response.x);
+        auto grip=glm::mat4(glm::mat3(left,vertical,forward));
+        grip[3]=glm::vec4(eye+glm::mat3(grip)*offset,1);
+        const float yaw=compact?-.065f*(1.f-focus):0.f;
+        const float pitch=(compact?-.065f:.052f)*(1.f-focus);
+        grip=glm::rotate(grip,yaw+.14f*run,V(0,1,0));
+        grip=glm::rotate(grip,pitch+.59f*run-lift,V(1,0,0));
+        grip=glm::rotate(grip,-.11f*(1.f-focus)-.32f*run-.16f*lift,V(0,0,1));
+        const auto inverse=glm::inverse(torso);
+        const auto hands=inverse*grip;
+        const V primary=compact?V(-.041f,-.074f,-.027f):V(-.038f,0,-.012f);
+        const V other=compact?V(.042f,-.089f,-.012f):V(.044f,.007f,extended?.17f:.112f);
+        const auto shift=solve(V(hands*glm::vec4(primary,1)),V(hands*glm::vec4(other,1)),true,true,!compact,
+                               glm::normalize(glm::mat3(inverse)*forward));
+        grip[3]+=torso*glm::vec4(shift,0);
+        return glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
+    }
     const bool card=kind<=PickupMesh::Kind::Command;
     const glm::vec3 palm(-.22f,binding.onSide?1.35f:1.45f,.52f);
     Reach(pose,1,palm);
@@ -352,18 +703,33 @@ glm::mat4 Astronaut::HoldPickup(int model){
     return glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
 }
 
-void Astronaut::AddWorn(const SuitInventory& items,const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet){
+void Astronaut::AddPair(int model,const glm::mat4& transform,const SuitPhysics::Pose& bones){
+    const auto binding=PickupMesh::mount(PickupMesh::Kind(model-PickupMesh::first));
+    for(int i=0;i<2;++i){
+        auto grip=glm::translate(transform*bones[AstronautMesh::ForearmX+2*i],
+                                 glm::vec3(i?-.355f:.355f,.85f,.016f));
+        grip=glm::rotate(grip,1.5707963f,glm::vec3(1,0,0));
+        if(i)grip=glm::rotate(grip,3.14159265f,glm::vec3(0,0,1));
+        AddGear(model,glm::translate(grip,-binding.origin),0,0,1,glm::vec3(transform[1]));
+    }
+}
+
+void Astronaut::AddWorn(const SuitInventory& items,const std::array<GearMods::Set,2>& mods,
+                        const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet){
     using V=glm::vec3;
     using namespace AstronautMesh;
     const V x(1,0,0),y(0,1,0),z(0,0,1);
     for(int slot=helmet?2:0;slot<SuitInventory::count;++slot){
-        const int model=items.Item(slot);
+        const int model=PickupMesh::ForSize(items.Item(slot),glm::length(V(bones[Body][0]))<.8f);
         if(model<0)continue;
         const float side=(slot&1)?-1.f:1.f;
         const V half=Fleet::models[model].halfSize;
         const int joint=slot<4?Body:slot==4?ThighX:ThighNegX;
         auto mount=transform*bones[joint];
-        if(slot<2){
+        if(slot<2 && PickupMesh::Melee(model)){
+            mount=glm::translate(mount,V(0,1.16f,slot?-.48f:.28f+2.f*half.y));
+            mount=glm::rotate(mount,-1.5707963f,x);
+        }else if(slot<2){
             // Lie flat against the telemetry panel or life-support pack.
             mount=glm::translate(mount,V(0,slot?1.29f:1.26f,slot?-.432f:.237f));
             mount=glm::rotate(mount,slot?-.96f:.32f,z);
@@ -380,24 +746,257 @@ void Astronaut::AddWorn(const SuitInventory& items,const glm::mat4& transform,co
                 mount=glm::translate(mount,V(0,-half.y,half.z));
             }else mount*=glm::mat4(glm::mat3(-side*z,side*x,-y));
         }
-        AddVehicle(model,mount);
+        AddGear(model,mount,slot<2?mods[slot]:0,0,1,V(transform[1]));
     }
 }
 
-void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear,float health){
-    if(index<0 || index>=int(Fleet::models.size()) || parkedCount>=MaxParked || !Prepare())return;
+// The two junior bike configurations are render variants of the same vehicle.
+static constexpr unsigned riddenBikes=unsigned(Fleet::models.size())+Hybrid::formCount;
+static constexpr unsigned juniorBikes=riddenBikes+2,bikeStands=juniorBikes+2,bootSupport=bikeStands+2;
+// Session IDs are sparse. Keep a compact slot per imported prop before the
+// open-ended set of gear combinations, with no reindexing on catalog changes.
+static constexpr unsigned firstReader=bootSupport+1;
+static constexpr unsigned firstDisplay=firstReader+2;
+static constexpr unsigned firstShared=firstDisplay+unsigned(HatchDisplay::State::Count),firstLook=firstShared+SharedProp::limit;
+
+int Astronaut::MeshIndex(int model)const{
+    if(model>=0 && model<int(Fleet::models.size()))return model;
+    if(!SharedProp::IsId(model))return -1;
+    const int slot=model-SharedProp::first;
+    return sharedProps[slot].asset?int(firstShared)+slot:-1;
+}
+
+void Astronaut::SetSharedProps(const SharedProp::Catalog& catalog){
+    for(size_t i=0;i<sharedProps.size();++i){
+        auto asset=i<catalog.size()?catalog[i]:nullptr;
+        auto& slot=sharedProps[i];
+        if(slot.asset==asset)continue;
+        if(asset && !asset->vertices.empty() && asset->vertices.size()%3==0)
+            slot={asset,SharedProp::Half(*asset)};
+        else slot={};
+        if(firstShared+i>=vehicleMeshes.size())continue;
+        auto& mesh=vehicleMeshes[firstShared+i];
+        if(mesh.vao && preview.vao==mesh.vao)preview={};
+        parkedCount-=mesh.count;
+        mesh.Release();
+    }
+}
+
+void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear,float health,
+                           AstronautMesh::Style rider,const VehicleRider::Frame* riding,const WheelRig::Poses* wheels){
+    const int mesh=MeshIndex(index);
+    if(mesh<0)return;
+    if(!riding || !VehicleSeats::Bike(index)){
+        QueueMesh(unsigned(mesh),cameraRelativeMetres,wear,health,wheels);
+        return;
+    }
+    const auto chassis=cameraRelativeMetres*riding->chassis;
+    const unsigned body=AstronautMesh::Scale(rider)<1.f?juniorBikes:riddenBikes;
+    QueueMesh(body+index-2,chassis,wear,health,wheels);
+    QueueMesh(bikeStands+index-2,chassis*VehicleSeats::StandPose(index,riding->folded),wear,health);
+    if(riding->extension>.002f)
+        QueueMesh(bootSupport,glm::scale(glm::translate(cameraRelativeMetres,riding->shoe),
+                  glm::vec3(1,riding->extension,1)),0,1);
+}
+
+static SuitPhysics::Pose InfantStride(float gait){
+    using namespace AstronautMesh;
+    using V=glm::vec3;
+    const V x(1,0,0),z(0,0,1);
+    const float wave=gait>0?std::sin(gait):0,weight=gait>0?std::cos(gait):0;
+    const auto pivot=[](glm::mat4 frame,V joint,float angle,V axis){
+        return glm::translate(glm::rotate(glm::translate(frame,joint),angle,axis),-joint);
+    };
+    SuitPhysics::Pose bones;
+    bones[Body]=pivot(glm::mat4(1),{0,.91f,0},.085f*weight,z);
+    bones[Head]=pivot(bones[Body],{0,1.59f,0},-.06f-.04f*wave,x);
+    float lowest=1;
+    for(int i=0;i<2;++i){
+        const float s=i?-1.f:1.f,lift=std::max(0.f,s*weight);
+        const V shoulder(s*.29f,1.48f,0),hip(s*.145f,.91f,0),ankle(s*.145f,.13f,0);
+        const auto arm=pivot(pivot(bones[Body],shoulder,s*.29f,z),shoulder,.4f*s*wave,x);
+        bones[ArmX+2*i]=arm;
+        bones[ForearmX+2*i]=pivot(arm,{s*.34f,1.16f,0},-.65f,x);
+        const float pitch=-.12f-.32f*s*wave-.38f*lift,knee=.24f+.8f*lift;
+        const auto thigh=pivot(glm::mat4(1),hip,pitch,x);
+        const auto shin=pivot(thigh,{s*.145f,.49f,0},knee,x);
+        bones[ThighX+2*i]=thigh;
+        bones[ShinX+2*i]=shin;
+        bones[BootX+i]=pivot(shin,ankle,-pitch-knee,x);
+        lowest=std::min(lowest,(shin*glm::vec4(ankle,1)).y);
+    }
+    // Keep the supporting boot on the surface while its partner swings forward.
+    for(auto& bone:bones)bone[3]+=glm::vec4(-.048f*weight,.13f-lowest,0,0);
+    return bones;
+}
+
+void Astronaut::AddInfant(unsigned form,const glm::mat4& transform,bool seated,float gait){
+    if(!Prepare())return;
+    auto bones=seated?SeatedSuit::Pose(0,true):InfantStride(gait);
+    const auto size=glm::scale(glm::mat4(1),glm::vec3(.245f));
+    const auto fit=seated?glm::translate(size,glm::vec3(0,-.86f,-.18f)):size;
+    for(auto& bone:bones)bone=fit*bone;
+    const auto suit=form==Hybrid::babyBoy?AstronautMesh::Style::Boy:AstronautMesh::Style::Girl;
+    visitors.push_back({transform,bones,false,{},false,unsigned(suit)});
+}
+
+void Astronaut::AddHybrid(unsigned form,const glm::mat4& feet){
+    // Keep human IDs out of the mesh slots reserved for bike variants.
+    if(!form || form>Hybrid::formCount)return;
+    const float size=form>Hybrid::speciesCount?1.f:.72f;
+    QueueMesh(unsigned(Fleet::models.size())+form-1,glm::scale(feet,glm::vec3(size)),0,1);
+}
+
+void Astronaut::AddCompanion(unsigned companion,const glm::mat4& mount){
+    if(Hybrid::Human(companion))AddInfant(companion,mount,true,0);
+    else AddHybrid(companion,glm::translate(mount,glm::vec3(0,-.175f,0)));
+}
+
+void Astronaut::ShowGroundCompanion(unsigned form,glm::vec3 feetRelative,glm::mat3 axes,float gait){
+    if(!form || form>Hybrid::lastForm)return;
+    auto feet=glm::translate(glm::mat4(1),feetRelative)*glm::mat4(axes);
+    if(Hybrid::Human(form)){
+        AddInfant(form,feet,false,gait);
+        return;
+    }
+    // The hybrid meshes have fixed limbs. Rock from paw to paw with a short hop.
+    if(gait>0){
+        const float shift=std::sin(gait);
+        feet=glm::translate(feet,glm::vec3(-.011f*shift,.022f*shift*shift,0));
+        feet=glm::rotate(feet,.13f*shift,glm::vec3(0,1,0));
+        feet=glm::rotate(feet,.09f*shift,glm::vec3(0,0,1));
+    }
+    AddHybrid(form,feet);
+}
+
+void Astronaut::WearCompanion(unsigned companion,const glm::mat4& torso){
+    const auto mount=glm::translate(torso,glm::vec3(.25f,1.56f,-.381f));
+    AddCompanion(companion,glm::rotate(mount,2.76f,glm::vec3(0,1,0)));
+}
+
+void Astronaut::ShowCompanion(unsigned companion){
+    if(companion && active && !helmetView)WearCompanion(companion,root*pose[AstronautMesh::Body]);
+}
+
+void Astronaut::QueueMesh(unsigned index,const glm::mat4& cameraRelativeMetres,float wear,float health,
+                          const WheelRig::Poses* wheels,glm::vec3 up,float propMotion){
+    if(parkedCount>=MaxParked || !Prepare())return;
+    auto& mesh=EnsureMesh(index);
+    if(mesh.count==mesh.instances.size())mesh.instances.emplace_back();
+    auto& instance=mesh.instances[mesh.count++];
+    instance={cameraRelativeMetres,glm::clamp(wear,0.f,1.f),glm::clamp(1.f-health,0.f,1.f)};
+    instance.propMotion=propMotion*mesh.shellTravel;
+    if(glm::dot(up,up)<1e-8f)up=glm::vec3(cameraRelativeMetres[1]);
+    instance.up=glm::dot(up,up)>1e-8f?glm::normalize(up):glm::vec3(0,1,0);
+    if(wheels && !mesh.sections[0].empty() && std::any_of(wheels->begin(),wheels->end(),[](auto p){
+        return p.travel!=0 || p.angle!=0 || p.steer!=0;
+    })){
+        instance.wheels=int(wheelPoses.size());
+        wheelPoses.push_back(*wheels);
+    }
+    ++parkedCount;
+}
+
+// An immutable pair of LODs per visible combination. Two players can
+// hold the same model in the same frame with completely different looks.
+void Astronaut::AddGear(int model,const glm::mat4& transform,GearMods::Set mask,float wear,float health,glm::vec3 up,float propMotion){
+    mask=GearMods::Normalize(model,mask);
+    if(mask==GearMods::Default(model)){
+        QueueMesh(unsigned(model),transform,wear,health,nullptr,up,propMotion);
+        return;
+    }
+    auto it=std::find_if(propLooks.begin(),propLooks.end(),[&](const auto& look){
+        return look.model==model && look.mask==mask;
+    });
+    const unsigned index=unsigned(it-propLooks.begin());
+    if(it==propLooks.end())propLooks.push_back({model,mask});
+    QueueMesh(firstLook+index,transform,wear,health,nullptr,up,propMotion);
+}
+
+Astronaut::VehicleMesh& Astronaut::EnsureMesh(unsigned index){
     // All players deploying the same model share one immutable pair of LODs.
-    if(vehicleMeshes.empty())vehicleMeshes.resize(Fleet::models.size());
+    const auto* look=index>=firstLook?&propLooks[index-firstLook]:nullptr;
+    const auto* shared=index>=firstShared && index<firstLook?&sharedProps[index-firstShared]:nullptr;
+    const bool display=index>=firstDisplay && index<firstShared;
+    const bool reader=index>=firstReader && index<firstDisplay;
+    const bool bike=index>=riddenBikes && index<firstReader;
+    const bool animal=index>=Fleet::models.size() && index<riddenBikes;
+    const unsigned model=look?unsigned(look->model):bike?2+(index-riddenBikes)%2:index;
+    if(index>=vehicleMeshes.size())vehicleMeshes.resize(std::max(Fleet::models.size(),size_t(index)+1));
     auto& mesh=vehicleMeshes[index];
     if(!mesh.vao){
+        mesh.halfSize=display?glm::vec3(.155f,.215f,.055f):reader?glm::vec3(.11f,.15f,.045f):shared?shared->half:animal?glm::vec3(.16f,.2f,.15f):Fleet::models[model].halfSize;
         std::vector<AstronautMesh::Vertex> batch;
-        Fleet::Builder builder{batch,true};
-        Fleet::models[index].generate(builder);
+        auto generate=[&](bool detailed){
+            const size_t lodStart=batch.size();
+            Fleet::Builder builder{batch,detailed,&mesh.sections[detailed?0:1]};
+            builder.section();
+            if(display)HatchDisplay::Append(builder,HatchDisplay::State(index-firstDisplay));
+            else if(reader)CardScanner::Append(builder,index!=firstReader);
+            else if(shared)SharedProp::Append(builder,*shared->asset);
+            else if(look){
+                const auto kind=PickupMesh::Kind(model-PickupMesh::first);
+                const auto bind=PickupMesh::mount(kind);
+                const auto start=batch.size();
+                if(kind==PickupMesh::Kind::Butterfly)
+                    PickupMesh::MeleeArt::Append(builder,kind,GearMods::SkinIndex(look->mask));
+                else if(PickupMesh::Wardrobe::Supports(model))
+                    PickupMesh::Wardrobe::Append(builder,kind,GearMods::Kit(model,look->mask));
+                else{
+                    PickupMesh::AppendEquipment(batch,kind,detailed);
+                    for(int i=0;i<GearMods::rail;++i)if(GearMods::Installed(look->mask,i)){
+                        const auto begin=batch.size();
+                        GearArt::Append(builder,i,GearMods::Enabled(model,look->mask,i));
+                        const auto mount=GearArt::Mount(model,i);
+                        for(size_t j=begin;j<batch.size();++j){
+                            batch[j].position=glm::vec3(mount*glm::vec4(batch[j].position,1));
+                            batch[j].normal=glm::mat3(mount)*batch[j].normal;
+                        }
+                    }
+                }
+                for(size_t i=start;i<batch.size();++i){
+                    batch[i].position=bind.rest()*batch[i].position+bind.origin;
+                    batch[i].normal=bind.rest()*batch[i].normal;
+                }
+            }
+            else if(animal){
+                const auto form=unsigned(index-Fleet::models.size());
+                HybridMesh::Build(builder,form%Hybrid::speciesCount,form>=Hybrid::speciesCount);
+            }
+            else if(index==bootSupport){
+                using namespace Fleet::Bike;
+                builder.tube({0,0,0},{0,-.94f,0},.022f,alloy);
+                builder.tube({0,0,0},{0,-.52f,0},.031f,graphite);
+                builder.tube({0,-.48f,0},{0,-.54f,0},.033f,gold);
+                builder.box({0,-.965f,0},{.055f,.035f,.069f},carbon,Fleet::Rubber,.009f);
+            }
+            else if(index>=bikeStands)Fleet::BikeStand(builder,model);
+            else if(bike){
+                if(model==2)Fleet::KestrelBody(builder);
+                else Fleet::FluxBody(builder);
+                Fleet::CompanionRack(builder,model);
+                const bool junior=index>=juniorBikes;
+                if(junior)Fleet::Bike::juniorKit(builder,model);
+            }
+            else Fleet::models[model].generate(builder);
+            builder.finishSections();
+            if(PickupMesh::Wardrobe::Supports(int(model))){
+                // All three vertices carry the same joint tag. Stable grouping
+                // preserves triangle winding and leaves idle items one draw.
+                const auto split=std::stable_partition(batch.begin()+lodStart,batch.end(),
+                    [](const auto& v){return v.joint==0;});
+                mesh.shellStart[detailed?0:1]=int(split-batch.begin());
+                mesh.shellTravel=PickupMesh::Wardrobe::Long(PickupMesh::Kind(model-PickupMesh::first))?.016f:.027f;
+            }
+        };
+        generate(true);
         mesh.nearCount=int(batch.size());
-        builder.detail=false;
-        Fleet::models[index].generate(builder);
+        // Imported triangle lists have no alternate LOD. Reuse their VBO at every distance.
+        if(!shared)generate(false);
         mesh.farCount=int(batch.size())-mesh.nearCount;
         mesh.bounds=Bounds::Fit(batch);
+        mesh.bounds.extent.z+=mesh.shellTravel;
+        if(!mesh.sections[0].empty())mesh.bounds.extent+=glm::vec3(.24f); // steering and strut clearance
         glGenVertexArrays(1,&mesh.vao);
         glGenBuffers(1,&mesh.vbo);
         glBindVertexArray(mesh.vao);
@@ -406,8 +1005,7 @@ void Astronaut::AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float
         BindMeshAttributes();
         glBindVertexArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
     }
-    mesh.instances[mesh.count++]={cameraRelativeMetres,glm::clamp(wear,0.f,1.f),glm::clamp(1.f-health,0.f,1.f)};
-    ++parkedCount;
+    return mesh;
 }
 
 void Astronaut::UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain){
@@ -433,9 +1031,7 @@ void Astronaut::UpdateSuitResidue(float elapsedRealSeconds,bool full,float immer
     }
 }
 
-bool Astronaut::Prepare(){
-    if(program)return true;
-    const char* vertex=R"(#version 330 core
+static constexpr char modelVertex[]=R"(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec3 albedo;
@@ -452,6 +1048,76 @@ void main(){
     finish=surface;
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 })";
+
+void Astronaut::AddSpawnPreview(int id,glm::vec3 relativeMetres,glm::mat3 axes,bool valid){
+    preview.count=0;
+    const int index=MeshIndex(id);
+    if(id==SpawnCatalog::None || id<SpawnCatalog::Borealis || (id>=0 && index<0) || !Prepare())return;
+    if(!previewProgram){
+        const char* hologram=R"(#version 330 core
+in vec3 relativeMetres,N,tint,restPosition;
+flat in float finish;
+uniform mat4 bone;
+uniform vec3 projectionColor;
+uniform float sweep;
+out vec4 color;
+void main(){
+    vec3 n=normalize(mat3(bone)*N);
+    float facing=dot(n,normalize(-relativeMetres));
+    // Retain two-sided panels, but keep the far side faint through the shell.
+    float rim=pow(clamp(1.-abs(facing),0.,1.),2.);
+    float band=sin(restPosition.y*1.6-sweep);
+    float scan=smoothstep(.91,1.,band);
+    float lines=step(4.,mod(gl_FragCoord.y,5.));
+    float intensity=.52+.22*dot(n,bone[1].xyz)+.74*rim+.29*lines+.35*scan;
+    float opacity=(.16+.34*rim+.18*lines+.09*scan)*(facing<0. ? .27 : 1.);
+    color=vec4(projectionColor*intensity,opacity);
+    gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
+})";
+        previewProgram=compileShaderProgram(modelVertex,hologram);
+        int linked=0;
+        if(previewProgram)glGetProgramiv(previewProgram,GL_LINK_STATUS,&linked);
+        if(!linked){
+            if(previewProgram)glDeleteProgram(previewProgram);
+            previewProgram=0;
+            return;
+        }
+    }
+    const auto transform=glm::translate(glm::mat4(1),relativeMetres)*glm::mat4(axes);
+    if(id>=0){
+        const auto& mesh=EnsureMesh(unsigned(index));
+        preview={transform,mesh.vao,0,mesh.nearCount,valid};
+    }else{
+        // Closed hull and doors only. The exterior LOD avoids projecting the cabin through the walls.
+        const auto variant=SpawnCatalog::Variant(id);
+        const auto& hull=id==SpawnCatalog::Carrier?farModel.carrier:id==SpawnCatalog::Fighter?farModel.fighter:
+                         variant?farModel.variants[variant-1]:farModel.explorer;
+        preview={transform,vao,hull.shipStart,hull.ramp-hull.shipStart,valid};
+    }
+}
+
+void Astronaut::DrawPreview(const glm::mat4& vp) const {
+    int src,dst,srcA,dstA;
+    GLboolean write;
+    glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
+    glGetBooleanv(GL_DEPTH_WRITEMASK,&write);
+    glDepthMask(GL_FALSE);glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);
+    glUseProgram(previewProgram);glBindVertexArray(preview.vao);
+    const auto uniform=[&](const char* name){return glGetUniformLocation(previewProgram,name);};
+    glUniformMatrix4fv(uniform("viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+    glUniformMatrix4fv(uniform("bone"),1,GL_FALSE,glm::value_ptr(preview.transform));
+    const auto tint=preview.valid?glm::vec3(.035f,1.2f,1.75f):glm::vec3(1.9f,.10f,.045f);
+    glUniform3fv(uniform("projectionColor"),1,glm::value_ptr(tint));
+    glUniform1f(uniform("sweep"),float(std::fmod(glfwGetTime()*2.,6.28318530718)));
+    glDrawArrays(GL_TRIANGLES,preview.first,preview.count);
+    glDepthMask(write);glBlendFuncSeparate(src,dst,srcA,dstA);glDisable(GL_BLEND);
+    glUseProgram(program);
+}
+
+bool Astronaut::Prepare(){
+    if(program)return true;
     const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+
         ShipLighting::lamp+ShipLighting::fleet+LuxuryMesh::finishes+R"(
 in vec3 relativeMetres,N,tint,restPosition;
@@ -649,7 +1315,7 @@ void main(){
     vec3 ambient=vec3(.024,.034,.049)*(.6+sky)+sun*mix(vec3(.095,.074,.059),vec3(.3,.38,.5),sky);
     vec3 direct=vec3(1.02,.94,.83)*sun;
     vec3 c;
-    if((finish>.5 && finish<1.5) || abs(finish-11.)<.5 || (finish>13.5 && (finish<14.5 || solenne<.5))){
+    if((finish>.5 && finish<1.5) || abs(finish-11.)<.5 || (finish>13.5 && finish<14.5)){
         // The anti-reflective inside of the sloped windscreen leaves an
         // unobstructed pilot view. Its exterior carries the sky reflection.
         if(abs(finish-11.)<.5 && dot(mat3(bone)*N,v)<=0.)discard;
@@ -698,12 +1364,24 @@ void main(){
             vec3 cabinEye=normalize(transpose(mat3(bone))*v);
             base=salonSurface(tint,restPosition+vec3(0,1.05,0),localNormal,cabinEye,finish,sun,
                               roughness,metallic,ao,direct,ambient);
+        }else if(finish>22.5){
+            metallic=1.;roughness=.205;
+        }else if(finish>21.5){
+            roughness=.395;f0=.043;
+            float pebble=sin(restPosition.x*634.+sin(restPosition.z*914.))*sin(restPosition.y*752.);
+            roughness+=.075*pebble*(1.-smoothstep(.0008,.004,length(fwidth(restPosition))));
+        }else if(finish>20.5){
+            float rings=length(restPosition.xy+vec2(.009,.027)*sin(restPosition.z*8.));
+            float grain=sin(rings*1360.+1.4*sin(170.*rings+restPosition.z*11.));
+            grain*=1.-smoothstep(.0005,.0025,fwidth(rings));
+            base*=1.+.143*grain;
+            roughness=.55+.055*grain;f0=.034;
         }else if(finish>12.5){
             roughness=.91;f0=.028;
         }else if(finish>11.5){
-            roughness=.33;f0=.047;
+            roughness=.245;metallic=.235;f0=.045;
             // Top-lit clear coat and dust accumulation along the sills.
-            float dust=1.-smoothstep(.06,.38,restPosition.y/vehicleSize.y);
+            float dust=smoothstep(.18,.42,vehicleSize.y)*(1.-smoothstep(.06,.38,restPosition.y/vehicleSize.y));
             float facingSky=smoothstep(-.16,.55,dot(reflect(-v,n),radial));
             roughness+=.18*dust;
             base=mix(base,vec3(.25,.19,.13),.09*dust);
@@ -728,9 +1406,31 @@ void main(){
         }else if(finish>2.5){
             base*=.04;roughness=.28;emission=2.*tint;
         }else if(finish>1.5){
-            roughness=.41;metallic=1.;
+            roughness=vehicleSize.y>0.?.285:.36;metallic=1.;
             float reflectedSky=.5+.5*dot(reflect(-v,n),radial);
             ambient=vec3(.024,.034,.049)+sun*mix(vec3(.14,.097,.068),vec3(.57,.74,.96),reflectedSky);
+        }
+        if(vehicleSize.y>0. && metallic>0.){
+            // A rough horizon reflection for the indirect specular lobe.
+            // Directions are world-space, independent of the animated mount.
+            vec3 r=reflect(-v,n);
+            float h=dot(r,radial);
+            float width=.035+.53*roughness*roughness;
+            vec3 indirect=mix(vec3(.088,.068,.054),vec3(.255,.425,.73),
+                              smoothstep(-width,width,h));
+            float band=exp(-abs(h-.14)/width);
+            float lightSide=.35+.65*max(0.,dot(r,light));
+            indirect+=vec3(1.46,1.44,1.38)*band*lightSide;
+            indirect+=vec3(.94,.89,.82)*pow(max(0.,dot(r,light)),16.)*(1.-roughness);
+            // Brushed surfaces retain a subtle longitudinal grain up close.
+            if(metallic>.9){
+                float line=restPosition.y+.31*restPosition.x+.012*restPosition.z;
+                float brushed=sin(3880.*line+sin(831.*line));
+                float fade=1.-smoothstep(.00028,.00125,fwidth(line));
+                roughness+=.028*brushed*fade;
+                indirect*=1.+.07*brushed*fade;
+            }
+            ambient=mix(ambient,vec3(.021,.028,.039)+sun*indirect,metallic);
         }
         if(wayfarer && restPosition.y>8.17 && restPosition.y<11.7 && abs(restPosition.x)<8.05 &&
            restPosition.z>=-18. && restPosition.z<=6.){
@@ -777,7 +1477,7 @@ void main(){
     color=vec4(c,0);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 })";
-    program=compileShaderProgram(vertex,fragment.c_str());
+    program=compileShaderProgram(modelVertex,fragment.c_str());
     int linked=0;
     if(program)glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if(!linked || !exhaust.Prepare() || !pulses.Prepare()){Release();return false;}
@@ -791,30 +1491,53 @@ void main(){
     // once so a change of detail only selects different draw ranges.
     for(auto* model:{&closeModel,&farModel}){
         const bool detailed=model==&closeModel;
-        auto mesh=AstronautMesh::Build(detailed);
-        auto& starts=model->joints;
-        starts.fill(0);
-        starts.front()=int(indices.size());
-        if(mesh.indices.empty()){Release();return false;}
-        std::array<glm::vec3,AstronautMesh::JointCount> low{},high{};
-        for(unsigned i:mesh.indices){
-            const auto& vertex=mesh.vertices[i];
-            const int joint=int(vertex.joint);
-            if(joint<0 || joint>=AstronautMesh::JointCount){Release();return false;}
-            if(!starts[joint+1])low[joint]=high[joint]=vertex.position;
-            low[joint]=glm::min(low[joint],vertex.position);
-            high[joint]=glm::max(high[joint],vertex.position);
-            ++starts[joint+1];
+        for(unsigned type=0;type<model->suits.size();++type){
+            auto mesh=AstronautMesh::Build(detailed,AstronautMesh::Style(type));
+            auto& starts=model->suits[type].joints;
+            starts.fill(0);
+            starts.front()=int(indices.size());
+            if(mesh.indices.empty()){Release();return false;}
+            std::array<glm::vec3,AstronautMesh::JointCount> low{},high{};
+            for(unsigned i:mesh.indices){
+                const auto& vertex=mesh.vertices[i];
+                const int joint=int(vertex.joint);
+                if(joint<0 || joint>=AstronautMesh::JointCount){Release();return false;}
+                if(!starts[joint+1])low[joint]=high[joint]=vertex.position;
+                low[joint]=glm::min(low[joint],vertex.position);
+                high[joint]=glm::max(high[joint],vertex.position);
+                ++starts[joint+1];
+            }
+            for(int j=0;j<AstronautMesh::JointCount;++j){
+                model->suits[type].bounds[j]={(high[j]+low[j])*.5f,(high[j]-low[j])*.5f+glm::vec3(.001f)};
+                starts[j+1]+=starts[j];
+            }
+            auto cursor=starts;
+            indices.resize(starts.back());
+            const unsigned base=static_cast<unsigned>(batch.size());
+            for(unsigned i:mesh.indices)indices[cursor[int(mesh.vertices[i].joint)]++]=base+i;
+            batch.insert(batch.end(),mesh.vertices.begin(),mesh.vertices.end());
+            if(type==unsigned(AstronautMesh::Style::Man) || type==unsigned(AstronautMesh::Style::Woman)){
+                auto& sign=model->suits[type].signGloves;
+                for(int side=0;side<2;++side){
+                    sign[side]=int(indices.size());
+                    const int arm=AstronautMesh::ForearmX+2*side;
+                    for(int n=starts[arm];n<starts[arm+1];n+=3){
+                        const unsigned a=indices[n],b=indices[n+1],c=indices[n+2];
+                        if(std::min({batch[a].position.y,batch[b].position.y,batch[c].position.y})>.895f)
+                            indices.insert(indices.end(),{a,b,c});
+                    }
+                    Fleet::Builder glove{batch,detailed};
+                    const unsigned first=unsigned(batch.size());
+                    SignGlove(glove,side);
+                    auto& bounds=model->suits[type].bounds[arm];
+                    for(unsigned n=first;n<batch.size();++n){
+                        indices.push_back(n);
+                        bounds.extent=glm::max(bounds.extent,glm::abs(batch[n].position-bounds.center));
+                    }
+                }
+                sign[2]=int(indices.size());
+            }
         }
-        for(int j=0;j<AstronautMesh::JointCount;++j){
-            model->bounds[j]={(high[j]+low[j])*.5f,(high[j]-low[j])*.5f+glm::vec3(.001f)};
-            starts[j+1]+=starts[j];
-        }
-        auto cursor=starts;
-        indices.resize(starts.back());
-        const unsigned base=static_cast<unsigned>(batch.size());
-        for(unsigned i:mesh.indices)indices[cursor[int(mesh.vertices[i].joint)]++]=base+i;
-        batch.insert(batch.end(),mesh.vertices.begin(),mesh.vertices.end());
         const auto fitHull=[&](ModelRanges::Hull& hull){
             // Include closed doors. Moving parts get their own transforms.
             hull.fixedBounds=Bounds::Fit({batch.data()+hull.shipStart,size_t(hull.ramp-hull.shipStart)});
@@ -886,28 +1609,65 @@ void Astronaut::Export(Multiplayer::Pose& target)const {
     target.axes=glm::mat3(root);
     target.position+=glm::dvec3(root[3])/Astronomy::metresPerAu;
     target.bones=pose;
+    target.style=unsigned(style);
     target.inventory=inventory;
+    target.prop.wornMods=wornMods;
     target.mode=Multiplayer::Pose::Suit;
 }
 
 void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self,
                            glm::vec3 thrust,float density,float groundDistance,float cargoRamp,
-                           glm::vec4 sticks,bool holographic,float platformOffset){
+                           glm::vec4 sticks,bool holographic,float platformOffset,bool access){
     if(visitor.mode!=Multiplayer::Pose::Suit && visitor.mode!=Multiplayer::Pose::Ship)return;
     if(!Prepare())return;
     auto transform=glm::translate(glm::mat4(1),relative)*glm::mat4(visitor.axes);
     if(visitor.mode==Multiplayer::Pose::Ship){
+        // Reader meshes share two immutable LOD pairs across the entire fleet.
+        // Keep the shrouds on the stationary jambs, independent of door travel.
+        if(glm::dot(relative,relative)<130.f*130.f){
+            auto addReader=[&](ShipReaders::Panel panel){
+                const auto mounted=transform*panel.Transform();
+                const glm::vec3 delta(mounted[3]);
+                if(glm::dot(delta,delta)<65.f*65.f)
+                    QueueMesh(firstReader+unsigned(access),mounted,0,1,nullptr,visitor.radial);
+            };
+            addReader(ShipReaders::Hull(false));
+            addReader(ShipReaders::Hull(true));
+            auto display=[&](const ShipReaders::Panel& panel,HatchDisplay::State state,float width){
+                const auto mount=transform*panel.Transform();
+                const glm::vec3 delta(mount[3]);
+                if(glm::dot(delta,delta)<36.f*36.f && glm::dot(delta,glm::vec3(mount[2]))<0)
+                    QueueMesh(firstDisplay+unsigned(state),glm::scale(mount,{width,1,1}),0,1,nullptr,visitor.radial);
+            };
+            for(bool inside:{false,true})for(float side:{-1.f,1.f}){
+                const auto center=ExplorerCabin::HatchPad(side,inside);
+                auto panel=ShipReaders::Aft(center);
+                if(inside){panel.normal=-panel.normal;panel.right=-panel.right;}
+                display(panel,HatchDisplay::Action(visitor.hatch,access,inside),inside?.76f:1.f);
+            }
+            if(visitor.carrier){
+                addReader(ShipReaders::Cargo());
+                auto panel=ShipReaders::Cargo();
+                panel.center.x=-panel.center.x;
+                panel.center+=panel.normal*.055f;
+                display(panel,HatchDisplay::State::Cargo,1);
+            }
+        }
         ships.push_back({transform,visitor.radial,visitor.throttle,visitor.hatch,visitor.rampFoot,
                          thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,platformOffset});
         if(!self && visitor.walking){
             const auto occupant=glm::translate(transform,visitor.crew);
-            visitors.push_back({occupant,visitor.bones});
-            AddWorn(visitor.inventory,occupant,visitor.bones);
+            visitors.push_back({occupant,visitor.bones,false,{},false,visitor.style});
+            AddWorn(visitor.inventory,visitor.prop.wornMods,occupant,visitor.bones);
+            if(visitor.companion)WearCompanion(visitor.companion,occupant*visitor.bones[AstronautMesh::Body]);
         }
     }
     else{
-        visitors.push_back({transform,visitor.bones,visitor.candela>0});
-        AddWorn(visitor.inventory,transform,visitor.bones);
+        visitors.push_back({transform,visitor.bones,visitor.candela>0,{},self,visitor.style});
+        AddWorn(visitor.inventory,visitor.prop.wornMods,transform,visitor.bones,self);
+        if(visitor.prop.driver<Multiplayer::MaxPlayers && PickupMesh::Pair(visitor.prop.model))
+            AddPair(visitor.prop.model,transform,visitor.bones);
+        if(!self && visitor.companion)WearCompanion(visitor.companion,transform*visitor.bones[AstronautMesh::Body]);
     }
 }
 
@@ -943,6 +1703,7 @@ void Astronaut::LightVisors(const glm::mat3& view,std::span<const CameraOptics::
         float total=0,strongest=0;
         glm::vec3 direction(0);
         for(const auto& beam:lights){
+            if(beam.redSpot)continue;
             const bool camera=glm::dot(beam.axis,beam.axis)<.5f;
             const auto axis=camera?glm::vec3(-.0613f,-.1736f,-.9829f):beam.axis;
             const auto delta=(camera?glm::vec3(.48f,.22f,-.10f):beam.mount)-lens;
@@ -1014,9 +1775,15 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         }
         return false;
     };
-    const auto draw=[&](const ModelRanges& model,int j,const glm::mat4& pose){
+    const auto draw=[&](const SuitRanges& model,int j,const glm::mat4& pose,bool sign){
         const auto& starts=model.joints;
         if(outsideView(model.bounds[j],pose))return;
+        int start=starts[j],end=starts[j+1];
+        if(sign && (j==AstronautMesh::ForearmX || j==AstronautMesh::ForearmNegX) && model.signGloves[2]){
+            const int side=j==AstronautMesh::ForearmNegX;
+            start=model.signGloves[side];
+            end=model.signGloves[side+1];
+        }
 #ifdef RENDER_ENGINE_DX12
         if(j==AstronautMesh::Head && captureRays){
             auto helmet=suit;
@@ -1031,8 +1798,8 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         }
 #endif
         glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(pose));
-        glDrawElements(GL_TRIANGLES,starts[j+1]-starts[j],GL_UNSIGNED_INT,
-            reinterpret_cast<void*>(size_t(starts[j])*sizeof(unsigned)));
+        glDrawElements(GL_TRIANGLES,end-start,GL_UNSIGNED_INT,
+            reinterpret_cast<void*>(size_t(start)*sizeof(unsigned)));
 #ifdef RENDER_ENGINE_DX12
         if(j==AstronautMesh::Head)NativeDX12::SetRayMaterial(suit);
 #endif
@@ -1075,9 +1842,10 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         const auto water=glGetUniformLocation(program,"suitWater");
         glUniform4fv(blood,1,glm::value_ptr(suitBlood));
         glUniform4fv(water,1,glm::value_ptr(suitWater));
+        const bool sign=Signing(pose);
         for(int j=0;j<AstronautMesh::JointCount;++j){
             if(helmetView && j==AstronautMesh::Head)continue;
-            draw(local,j,root*pose[j]);
+            draw(local.suits[unsigned(style)],j,root*pose[j],sign);
         }
         // Subsequent draws share this program with the local suit.
         glUniform4f(blood,0,0,0,0);
@@ -1089,7 +1857,11 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glUniform4fv(visor,1,glm::value_ptr(guest.visorLight));
         glUniform3fv(glGetUniformLocation(program,"radial"),1,glm::value_ptr(guest.transform[1]));
         const auto& model=detail(guest.transform,1.94f,150.f);
-        for(int j=0;j<AstronautMesh::JointCount;++j)draw(model,j,guest.transform*guest.joints[j]);
+        const bool sign=Signing(guest.joints);
+        for(int j=0;j<AstronautMesh::JointCount;++j){
+            if(guest.hideHelmet && j==AstronautMesh::Head)continue;
+            draw(model.suits[guest.style],j,guest.transform*guest.joints[j],sign);
+        }
     }
 #ifdef RENDER_ENGINE_DX12
     NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,
@@ -1102,7 +1874,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         for(size_t index=0;index<vehicleMeshes.size();++index){
             const auto& mesh=vehicleMeshes[index];
             if(!mesh.count)continue;
-            const auto size=Fleet::models[index].halfSize;
+            const auto size=mesh.halfSize;
             glUniform3fv(vehicleSize,1,glm::value_ptr(size));
             glBindVertexArray(mesh.vao);
             for(unsigned i=0;i<mesh.count;++i){
@@ -1110,11 +1882,24 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
                 const auto& pose=instance.transform;
                 if(outsideView(mesh.bounds,pose))continue;
                 lightOccupant(pose);
-                const bool nearView=&detail(pose,2.f*std::max(size.x,size.z),165.f)==&closeModel;
+                const bool nearView=!mesh.farCount || &detail(pose,2.f*std::max(size.x,size.z),165.f)==&closeModel;
                 glUniform2f(condition,instance.wear,instance.damage);
-                glUniform3fv(radial,1,glm::value_ptr(pose[1]));
-                glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(pose));
-                glDrawArrays(GL_TRIANGLES,nearView?0:mesh.nearCount,nearView?mesh.nearCount:mesh.farCount);
+                glUniform3fv(radial,1,glm::value_ptr(instance.up));
+                if(instance.wheels<0){
+                    const int start=nearView?0:mesh.nearCount,end=mesh.nearCount+(nearView?0:mesh.farCount);
+                    const int split=instance.propMotion>0?mesh.shellStart[nearView?0:1]:end;
+                    glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(pose));
+                    glDrawArrays(GL_TRIANGLES,start,split-start);
+                    if(split<end){
+                        const auto moved=glm::translate(pose,glm::vec3(0,0,-instance.propMotion));
+                        glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(moved));
+                        glDrawArrays(GL_TRIANGLES,split,end-split);
+                    }
+                }else for(const auto& part:mesh.sections[nearView?0:1]){
+                    const auto moved=part.Transform(pose,wheelPoses[instance.wheels]);
+                    glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(moved));
+                    glDrawArrays(GL_TRIANGLES,part.first,part.count);
+                }
             }
         }
         glBindVertexArray(vao);
@@ -1160,10 +1945,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             part(ship.transform,closeModel.console,closeModel.leftGrip);
             for(float side:{1.f,-1.f}){
                 const auto pivot=FlightSticks::Pivot(side);
-                const auto axis=glm::clamp(side>0?glm::vec2(ship.sticks):glm::vec2(ship.sticks.z,ship.sticks.w),-1.f,1.f);
-                auto grip=glm::translate(ship.transform,pivot);
-                grip=glm::rotate(grip,.257f*axis.y,glm::vec3(1,0,0));
-                grip=glm::rotate(grip,-.257f*axis.x,glm::vec3(0,0,1));
+                const auto grip=ship.transform*PilotSeat::GripFrame(side,ship.sticks);
                 glUniform1f(projectionSide,ship.holographic?side:0);
                 part(glm::translate(grip,-pivot),side>0?closeModel.leftGrip:closeModel.rightGrip,
                      side>0?closeModel.rightGrip:closeModel.gripEnd);
@@ -1173,7 +1955,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         if(ship.carrier){
             part(glm::translate(ship.transform,{0,ship.platformOffset,0}),lod.platform,lod.console);
             auto hinge=glm::translate(ship.transform,{0,CargoDeck::floor,CargoDeck::rear});
-            float angle=glm::mix(1.57079633f,-.0499584f,ship.cargoRamp);
+            const float angle=CargoDeck::GateAngle(ship.cargoRamp);
             part(glm::rotate(hinge,angle,glm::vec3(1,0,0)),model.shipEnd,model.cargoEnd);
         }
         const int leafSize=(ramp-doors)/ExplorerCabin::leafCount;
@@ -1182,10 +1964,11 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             const float x=ExplorerCabin::LeafOffset(leaf,ship.hatch);
             part(glm::translate(ship.transform,{x,0,0}),start,start+leafSize);
         }
-        if(ship.hatch>.001f){
+        const float extension=ExplorerCabin::RampExtension(ship.hatch);
+        if(extension>0.f){
             auto slope=glm::mat4(1);
-            slope[2][1]=(ExplorerCabin::deck-ship.rampFoot)*ship.hatch/6.f;
-            slope[2][2]=ship.hatch;
+            slope[2][1]=(ExplorerCabin::deck-ship.rampFoot)*extension/(ExplorerCabin::sill-ExplorerCabin::edge);
+            slope[2][2]=extension;
             part(glm::translate(ship.transform,{0,ExplorerCabin::deck,ExplorerCabin::sill})*slope,ramp,model.shipEnd);
         }
     }
@@ -1198,6 +1981,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
         glUseProgram(program);
     }
     if(!pulses.Empty())pulses.Draw(vp,focalPixels);
+    if(preview.count)DrawPreview(vp);
     glBindTexture(GL_TEXTURE_2D,previous);
     glActiveTexture(unit);
     glBindVertexArray(0);
@@ -1206,12 +1990,21 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     if(!test)glDisable(GL_DEPTH_TEST);
 }
 
+void Astronaut::VehicleMesh::Release(){
+    if(vao)glDeleteVertexArrays(1,&vao);
+    if(vbo)glDeleteBuffers(1,&vbo);
+    vao=vbo=count=0;
+}
+
 void Astronaut::Release(){
-    for(auto& mesh:vehicleMeshes){
-        if(mesh.vao)glDeleteVertexArrays(1,&mesh.vao);
-        if(mesh.vbo)glDeleteBuffers(1,&mesh.vbo);
-    }
+    for(auto& mesh:vehicleMeshes)mesh.Release();
     vehicleMeshes.clear();
+    sharedProps={};
+    propLooks.clear();
+    wheelPoses.clear();
+    preview={};
+    if(previewProgram)glDeleteProgram(previewProgram);
+    previewProgram=0;
     suitBlood=suitWater=glm::vec4(0);
     parkedCount=0;
     exhaust.Release();

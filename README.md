@@ -6,11 +6,11 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.20.28 Beta
+### In 1.25.33 Beta
 
-Listen for waves breaking and washing back at the shore, individual raindrops moving with the wind, and the sound above you fading as you dive. The weather mix changes gradually as you move between environments.
+Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or **Monza** with **F3**. In Astronaut mode, hold **Tab** to browse vehicles. Left-click to spawn immediately or right-click to position a holographic preview.
 
-Planet surfaces now share vertices across triangles. Both renderers reuse cloud noise samples, and DX12 reuses texture bindings between compatible draws. The terrain geometry, cloud ray-march steps and render resolution stay the same.
+The [model gallery](docs/MODELS.md) shows the new vehicles and crew animations. On a direct multiplayer server you can [share custom props](docs/SERVER_SETUP.md#share-custom-props) with other players. The chat overlay is translucent so you can keep an eye on the scene while typing.
 
 ## Render gallery
 
@@ -117,6 +117,20 @@ Underwater, moving sunlight casts rippled patterns across the seabed. Look towar
 
 The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbit and synchronous rotation approximate how the near side faces Earth. [Lunar data and credits](assets/moon/CREDITS.md)
 
+### Companions
+
+Each player can have one companion. In Astronaut mode, hold **Tab**, search for `baby` and select **Human baby boy** or **Human baby girl**. Click or press **Enter** to adopt the NPC. **Ctrl+V** changes your own astronaut's appearance.
+
+For a wildlife companion, aim at an animal with empty hands and press **N**. The scanner reaches adult land mammals within 3 metres, marine animals within 12 metres and birds within 180 metres. A [young hybrid](docs/models/HybridCompanions.png) hatches in your carrier after **60 real seconds** and grows up over **30 in-game minutes**. Press **N** on foot to check status or **Shift+N** on dry ground to cancel incubation or release your companion.
+
+Hold **F** while carrying your companion or facing them nearby. Scroll to a command and left-click to confirm. Release **F** or right-click to cancel. **Pick up**, **Set down**, **Follow** and **Stay** work on the surface and aboard ships. When carrying a companion aboard, look down and hold **F**, or hold **Shift+F** to prioritize companion controls.
+
+On the surface, **Find food** looks for fallen mammals and **Hunt** targets live adult wild mammals. A carried companion rides in a mount on any surface vehicle you drive, including another player's, and returns to your suit when you exit.
+
+### Player interactions
+
+On dry ground or the same ship deck, face a standing player within **2.5 metres** and hold **F**. Scroll and left-click **Hold hands**, **Kiss** or **Procreate**. The other player has **12 seconds** to hold **F** and choose **Accept** or **Decline**. The requester leads while holding hands. Either player can hold **F** to **Let go** or **Stop**. **Kiss** and **Procreate** require two adult avatars. Completing **Procreate** gives the requester a human baby if their companion slot is free.
+
 ## Playable astronaut
 
 See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. In Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. **F** boards the station and takes the helm at the console. [Full Endurance controls](docs/ENDURANCE_MODEL.md).
@@ -129,13 +143,16 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
 | Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. The camera pulls in around obstacles, switches to helmet view in tight spaces and returns to your chosen distance when clear. |
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
-| Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **F** to dive, **R** to rise and **Shift** to swim faster. |
-| Interact with gear | On dry ground, open **Tab**, search for **#pickup** and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |
+| Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. |
+| Find interactions | Hold **F** as you approach a player, prop or vehicle. Aim to prioritize a target. Click an action, or release after holding to cancel. |
+| Interact with gear | On dry ground, hold **Tab**, type `#pickup` and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |
+| Aim with equipped gear | Hold **right mouse** for the sight view on Pulse, Arc, Heritage, Nightfall, Ridge or Vector. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
+| Customize gear | Search **Tab** for `#attachment` and choose an item to add it to your pouch. With compatible gear in hand, press **N**. Click a row or scroll and press **Enter** to install or remove a part. Click **On/Off** or press **Space** on a selected effect to change its power without removing it. **N** or **Esc** closes the panel. |
 | Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
 | Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
 | Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
 
-Large equipment rides on the chest and backpack (**1–2**), mineral samples on the hips (**3–4**), and keycards or a sheathed utility knife on the thighs (**5–6**). Gear stays on your suit for the current session. The handheld models are decorative.
+Large equipment rides on the chest and backpack (**1–2**), mineral samples on the hips (**3–4**), and keycards or a sheathed utility knife on the thighs (**5–6**). Gear stays on your suit for the current session. In multiplayer, press **E** with a keycard held or worn at a ship reader to [request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the ramp. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
 
 While holding gear, hold **F** and choose **Place on ground** to set it down on a clear, level patch ahead of you. **Drop** releases it from your hand. Let go of **F** without clicking to dismiss the menu after a long press.
 
@@ -143,11 +160,21 @@ Try jumping on Earth and the Moon to compare airtime. Local gravity also affects
 
 ![An astronaut running on Mars](assets/screenshots/astronaut-run.png)
 
+### Import a prop
+
+Drop an OBJ, FBX or ZIP onto the game window. Click **Handling**, **Animation** and **Size** to cycle the options. Press **Enter** to confirm or **Esc** to cancel. **Model viewer** opens the standalone preview without publishing.
+
+On a direct server, confirming shares the processed prop with everyone in the session. Offline imports stay in the current game. On dry ground, hold **Tab**, search for `#custom` and press **Enter** to spawn. See [sharing custom props](docs/SERVER_SETUP.md#share-custom-props) for file limits and handling options.
+
 ## Explorer ships
 
-Press **Tab** to search the [vehicle catalogue](docs/MODELS.md) by model, manufacturer or role. Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
+Hold **Tab** to browse the [spawn menu](docs/MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close it. Left-click a thumbnail to spawn immediately. Click its star to add or remove a favourite.
 
-1. On level ground, press **P** to spawn the ship ahead of you. If the ground is too steep, face a flatter patch and try again. In deep water or in space near a solid planet or moon, **P** puts you directly at the controls.
+While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
+
+Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
+
+1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. In deep water or in space near a solid planet or moon, **P** puts you directly at the controls.
 2. Face the rear hatch and tap **F**, or hold **F** and click either illuminated keypad. Wait for the ramp to extend, then walk up the centre with **WASD**. Stand clear of the ramp before closing it.
 3. Approach the forward console and tap **F** to sit down. Press **Alt+R** or **U**, or hold **F** and click **Flight ready** on the left display. Wait for the hatch to seal, then hold **Space** to lift off. Release it to hover in assisted flight.
 4. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the right one controls automatic landing. Release **F** without clicking to cancel.
@@ -180,8 +207,10 @@ Press **C** while piloting to switch between assisted and inertial flight. Assis
 The **Explorer**, **Wayfarer**, **Aurelia** and **Nocturne** have a fictional faster-than-light drive. You stay in the pilot seat while the destination loads in the background.
 
 1. Power up your own ship, seal the doors and lift off. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
-2. Select a star or solid planet in another system with **F3**. Choose **Go to** or press **G** to set the course. The ship holds position and turns towards the destination.
-3. Press **G** again to engage FTL. **Ctrl+G** starts immediately with a destination selected. **V** switches between cockpit and chase view. **Esc** or **WASD** drops you back into manual control at your current position.
+2. Hold **F** in the pilot seat. Use the arrows on **FTL Navigation** to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
+3. A burn costs **200 kg** within a system or **800 kg** between systems. The ship spends the fuel once at ignition. Press **Esc** or **WASD** to drop out without a refund. **V** switches between cockpit and chase view.
+
+You can also select a destination in **F3**. Choose **Go to** or press **G** to align for free, then press **G** again to engage FTL. **Ctrl+G** engages immediately.
 
 For the wormhole route, select **Saturn** or **Saturn Kerr Wormhole** in **F3**, even from Earth. FTL brings you to rest 20 km from the entrance. Follow the **Saturn wormhole** marker and fly forward with **W**. It shows the distance to the entrance and moves to the edge of the screen when you look away. **Ctrl+M** toggles markers in cockpit and chase views.
 
@@ -246,7 +275,7 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | `/help` | Show the command list. |
 | `//tp 2` | Send the literal message `/tp 2`. Start any message with `//` to send a leading slash. |
 
-If the next player is in another system, **Ctrl+J** starts a flight there. Press **Ctrl+J** again on arrival to meet them. Use `/tp` for an immediate transfer. Both methods dismiss your ship and leave the other player in place. If they are flying, you arrive outside their ship.
+If the next player is in another system, **Ctrl+J** starts a flight there. Press **Ctrl+J** again on arrival to meet them. Use `/tp` for an immediate transfer. If the player is piloting or riding in a ship, you arrive in the cabin and move with the ship. The pilot keeps control. You can also board any player's landed ship at the rear ramp with **E** or **F**.
 
 ![Two explorers using multiplayer chat on Mars](assets/screenshots/astronaut-multiplayer-chat.png)
 
@@ -296,7 +325,7 @@ Move the free cursor to the top edge of the viewport to reveal the menu in windo
 **F5 / View > Object editor** opens a compact, modeless editor for the selected object. Select Gargantua to adjust signed spin with a live slider, a numeric value, ±0.01 buttons or Reset. Numeric edits apply with Enter/Apply; slider arrows change spin by 0.0001. The supported range is -0.98…+0.98. Horizon and disk-inner-orbit distances update alongside it. Other object types are read-only. Editing does not move the camera or restart the simulation.
 
 - **Mouse wheel** changes flight speed gradually by 15% per notch; fractional wheel input is preserved. Scroll down to slow down. Physical flight speeds display in m/s, km/s, c, AU/s and ly/s. **Ctrl+wheel** adjusts the stellar magnitude limit by 0.20; larger values admit fainter stars.
-- **Space** or **Play / Pause** starts and pauses playback. Entering Astronaut mode or connecting with another player starts the world clock and disables pause. **Space** jumps in Astronaut mode. **Shift + V** returns to the surface camera. You can pause again when you are both out of Astronaut mode and playing alone. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
+- Tap **Space** or use **Play / Pause** to start and pause playback. Entering Astronaut mode or connecting with another player starts the world clock and disables pause. **Space** jumps on solid ground. In zero gravity, hold **Space** to rise or **Ctrl** to descend. **Shift + V** returns to the surface camera. You can pause again when you are both out of Astronaut mode and playing alone. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
 - **< / >** (comma / period) changes the world speed. Astronaut mode and player-hosted multiplayer allow 1×, 60× and 1,000×. Only the host changes shared speed. Solo camera mode also offers hours, days, 30-day months or Julian years per real second. Use day/month rates to watch the physically scaled Mann transfer. The title distinguishes camera-local elapsed time from distant/world coordinate time.
 - **Black hole / Model** switches the legacy scenes and resets the view.
 - **Miller flyby** moves close to the ocean planet and follows its orbital translation. You can fly around it while following.
@@ -304,7 +333,7 @@ Move the free cursor to the top edge of the viewport to reveal the menu in windo
 - **F8** cycles Endurance interior, Ranger 1 interior, Ranger 2 interior and free flight. These views also have entries under **Navigation**. Mouse-look stays upright within the cabin. **Shift+L** can face a planet from the seat. Object-follow, rotation-follow, free-flight translation and roll are disabled while seated. **Home** leaves the cockpit for the overview. Interiors are original simplified geometry with open windows and instrument panels, not film-accurate scanned models.
 - **Home view** or **Home** returns to a scene overview and exits planet-follow mode.
 - **Right mouse button** toggles mouse-look capture. Hold **Shift + right mouse button** and move the mouse forward or backward to zoom up to **20x**; **middle mouse button** resets zoom. Zoom increases the effective magnitude limit (base 7.00 becomes 13.51 at 20x), revealing fainter stars; reset restores the manual base. A compact readout near the top shows zoom, field of view and magnitude for one second. **Esc** releases the cursor for the on-screen controls. Changing window focus also releases it.
-- **WASD** moves forward, backward, and sideways. **Q / E** rolls the free-flight camera left/right; **R / F** moves up/down along its local up axis. **Left Shift** gives a temporary 5× speed boost. Grounded cameras retain their gravity-aligned upright orientation; use **L** to lift off before rolling.
+- **WASD** moves forward, backward, and sideways. **Q / E** rolls the free-flight camera left or right. Hold **Space / Ctrl** to ascend or descend. **R / F** also works in free camera. **Left Shift** gives a temporary 5× speed boost. Grounded cameras retain their gravity-aligned upright orientation; use **L** to lift off before rolling.
 - **[ / ]** or **Slower / Faster** halves or doubles flight speed. The title shows the selected speed. Camera speed operates independently of playback time.
 - **F1** opens the hierarchy overview. Click to select, **Open satellites** or double-click to browse moons, and **Back** to ascend to the parent system. **Shift+F1** retains the wireframe toggle. **F9** opens the separate controls panel.
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.

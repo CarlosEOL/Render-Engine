@@ -59,6 +59,7 @@ bool WindowManager::UseChair(){
     }
     const int seat=NearbyChair();
     if(seat<0)return false;
+    if(!ShipAllowed(ShipOwner())){ShowStatusToast("Seat access required   Scan at the hatch");return true;}
     if(session.Self()>=Multiplayer::MaxPlayers){
         MoveToChair(seat);
     }else{
@@ -95,8 +96,8 @@ void WindowManager::UpdatePassenger(){
 void WindowManager::ToggleCargoRamp(){
     if(!pilot.Active() || !carrierHull)return;
     nextFlightStatus=glfwGetTime()+1.6;
-    if(replica || cabin.walking || riding<Multiplayer::MaxShips){
-        ShowStatusToast("Only the Wayfarer owner can operate the ramp from the helm");
+    if(replica || cabin.walking){
+        ShowStatusToast("Operate the Wayfarer ramp from the pilot seat");
         return;
     }
     if(!pilot.grounded){ShowStatusToast("Land before lowering the loading ramp");return;}

@@ -17,7 +17,7 @@ During a session, the CMD window lists each player's round-trip time to the host
 
 The first guest joining starts a paused clock and caps faster speeds at 1,000×. The world keeps running even when the host opens the main menu. Guests follow the host's speed. A dedicated server runs at 1×.
 
-Astronaut mode applies the same limit when playing alone. **Space** jumps. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
+Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. In zero gravity hold **Space** to rise or **Ctrl** to descend. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
 
 ## Graphics on each computer
 
@@ -74,16 +74,34 @@ On dry ground, press **X** in Astronaut mode to go limp. Press **X** again to ge
 
 The carrier can hold **F** again to switch positions or choose **Set down**. Either player can press **X** to end the carry. The passenger stays down until they press **X** to stand. The host prevents competing pickups and releases the passenger if the carrier disconnects.
 
+To carry someone onto a landed ship, approach the rear ramp and press **E** to open it. Walk up the extended ramp together. Inside the cabin, use **X** or hold **F** and click **Set down** before taking a seat. The passenger lands on the deck and travels with the ship.
+
+Each player can have one [companion](../README.md#companions). Hold **Tab**, search for `baby` and select a human baby boy or girl to adopt an NPC. **N** scans wildlife or checks companion status. **Shift+N** cancels incubation or releases your companion.
+
+Carry your companion or face them nearby, then hold **F**, scroll and left-click a command. Release **F** or right-click to cancel. **Pick up**, **Set down**, **Follow** and **Stay** also work aboard a shared ship. While carrying aboard, look down and hold **F** or hold **Shift+F** to prioritize companion controls. **Find food** (fallen mammals) and **Hunt** (live adult wild mammals) work only on the surface.
+
+Other players can see your companion on your suit or the vehicle you drive. Vehicle ownership and seat permissions stay the same.
+
+**Player interactions** work on dry ground or the same ship deck. Face a standing player within **2.5 metres**, hold **F**, scroll and left-click **Hold hands**, **Kiss** or **Procreate**. The recipient has **12 seconds** to hold **F** and choose **Accept** or **Decline**. The requester leads when holding hands. Either player can hold **F** to **Let go** or **Stop**. Both avatars must be adults for **Kiss** or **Procreate**. Completing **Procreate** gives the requester a human baby if their companion slot is free.
+
 ## Share ships, vehicles and cargo
 
-Press **Tab** to open the spawn menu. Search by name or combine tags such as `#vehicle #rover` or `#prop #storage`. Choose with **Up / Down**, press **Enter** to deploy, or **Esc** to close. Each player has 20 slots shared between spacecraft and surface vehicles. A crate or barrel uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+Hold **Tab** to browse the [spawn menu](MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to pin the menu. Press **Tab** or **Esc** to close it. Search by name or combine tags such as `#vehicle #rover` or `#prop #storage`. Left-click a thumbnail to deploy immediately, or use the **arrow keys** and **Enter**. While standing on dry ground, right-click a thumbnail to aim a hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
-### Board and fly an Explorer
+Each player has 20 slots shared between spacecraft and surface vehicles. A crate or barrel uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
 
-1. Press **P** near a solid planet or moon to spawn the ship. To board another player's landed ship, enter Astronaut mode with **V** on the surface. Approach the rear hatch, press **E** or **F** to open it and walk up the fully extended ramp.
+### Board and fly a shared ship
+
+All seven spawnable spacecraft are private in multiplayer. Use matching builds on the host and clients. The card-reader update uses network protocol RPL8.
+
+- **Guest** — Hold or wear a Crew, Science or Command card, stand next to the [small reader](models/HatchControl.png) and press **E**. The owner has 30 seconds to respond.
+- **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Guests already inside can still leave.
+- **Approved crew** — Use doors, seats, the helm and onboard controls. To join someone in flight, enter `/tp 1` in chat with their player number or use their name. You arrive on the cabin floor. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
+
+1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. Approach the rear hatch, press **E** or tap **F** to board and walk up the fully extended ramp. To operate the ramp from outside, stand beside the large screen, hold **F** and click **OPEN** or **CLOSE** with the power off and ramp clear.
 2. Walk to the forward console and press **E** or aim at **Pilot seat** and tap **F**. The host grants one pilot at a time. Hold **Y** to stand up and let another player take over, even in flight.
 3. Press **U** on the ground to toggle power. Keep everyone clear of the ramp so it can close before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. Hold **Left Alt** to look around without steering. Release it to recenter. **V** switches between cockpit and chase views. You cannot switch off power in flight.
-4. Hold **F** and click a cockpit control to toggle cabin gravity or open the ramp in flight. Anyone at the forward console can switch gravity for the crew. With gravity off, use **Space** to rise and **Ctrl** to descend.
+4. Hold **F** and click a cockpit control to toggle cabin gravity or open the ramp in flight. Approved crew at the forward console can switch gravity for everyone aboard. With gravity off, use **Space** to rise and **Ctrl** to descend.
 
 Passengers can use **E** or **F** at the rear hatch during flight. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Press **Shift+V** to return to the free camera.
 
@@ -107,9 +125,31 @@ The separate Endurance mission uses the same **F** menu at the helm, on foot or 
 
 Press **P** outside either mouth, more than 1,000 km and up to 100,000 km from its centre. The ship starts at rest relative to the moving mouth. Fly manually and use **C** to switch between drift and assist. Ships and drifting suits can cross between Saturn and Gargantua. The simulation approximates local tides and treats the throat as an instantaneous crossing that preserves speed relative to the mouths.
 
+### Share custom props
+
+1. Join a direct TCP/IP game or host one. Use the same game build on each machine. Either renderer works.
+2. Drop an OBJ, FBX or ZIP onto the game window. Include the OBJ's MTL and any image files in the same folder structure. Keep paths relative. A ZIP imports one model, preferring a matching filename, then a shallow path and FBX.
+3. Review the preview. Choose **Fixed scenery**, **Pushable cargo**, **One hand** or **Two hands**. Pick **Still**, **Spin**, **Hover** or **Rock**. The animation plays while the prop is set down. Size sets the longest dimension, up to 0.75 m for one hand, 1.5 m for two hands or 10 m for scenery and cargo.
+4. Click **Publish to server** or press **Enter**. After the host validates the mesh, the open **Tab** catalog updates on each computer. Search for `#custom` or the filename. Late joiners receive the current catalog too.
+5. Spawn on clear, dry ground. The new object uses your cargo slot. Use **E** to pick up or drop your portable copy, or hold **F** to place it. Portable imports stay in your hands or in the world. Each player can spawn their own copy.
+
+The importer reads the first UV set and available vertex and material colours. Diffuse textures are sampled into vertex colours, so fine details can soften. Only processed geometry, colours, UVs and settings are shared. Embedded animation tracks are ignored.
+
+Use standard stored or deflated ZIP files without encryption. Keep the input within 64 MiB, with at most 256 ZIP entries, 128 MiB unpacked and 60,000 final triangles per model. A session holds up to 32 models or 32 MiB encoded. The server clears its catalog when it shuts down. Steam relay sessions do not transfer props.
+
 ### Drive and move cargo
 
-On dry, level ground in Astronaut mode, choose a vehicle or cargo item with **Tab**. **M** deploys the next vehicle model. **Shift+M** packs unoccupied surface vehicles and cargo. Press **E** beside anyone's vehicle to drive it, or beside a crate or barrel to push it. Use **WASD** to drive, **Space** to brake and **E** to get out.
+On dry, level ground in Astronaut mode, choose a vehicle or cargo item with **Tab**. **M** deploys the next vehicle model. **Shift+M** packs your unoccupied surface vehicles and cargo.
+
+Hold **F** as you approach a player, item or vehicle to keep searching for a reachable interaction. Aim to prioritize a target. Face a vehicle, crate or barrel within 2.75 m. Press **E** or tap **F** to drive or push it. Hold **F** to see the object's name and click the action, or release without clicking to cancel. Hosts and guests can use their own spawns and each other's vehicles and cargo. Only one player can drive each vehicle at a time. Use **WASD** to drive, **Space** to brake and **E** to get out.
+
+For a personal pickup, approach within 2.25 m and press **E** to pick it up or drop it. Hold **F** for more actions, use **Q** to stow it or press **I** to manage your suit inventory.
+
+Search **Tab** for `#attachment` to add cosmetic parts to your pouch. Press **N** with compatible gear equipped to see which parts fit. Click the part row or scroll and press **Enter** to install or remove a part. For installed effects, click **On/Off** or select the row and press **Space**. The red spot and flashlight start off and are independent. Both are visible to other players while the item is held. Stowing or dropping the item keeps its settings and stops the projected effects until it is picked up again. Replaced parts go back into the pouch. Each copy keeps its own appearance when held, stowed or dropped. Use matching game builds to see one another's gear.
+
+Each wheel samples the ground under it. Drive torque spins the wheels, and a tire can only push against the surface while its suspension carries weight. Expect less grip on low-gravity worlds. The Kestrel drives its rear wheel, the rovers drive all wheels, and the Atlas turns by varying torque between its tracks. The Flux still hovers.
+
+The vehicle owner simulates the suspension even when another player drives. Drivers, passengers and observers receive wheel rotation, steering and suspension travel.
 
 Hard landings and collisions cause damage. Travel and powered operation add wear. Ships and vehicles lose power at **25% health** and still block movement. At **0%**, the object disappears. If a ship is lost in flight, its occupants enter free fall.
 

@@ -20,6 +20,8 @@ unsigned int compileShaderProgram(const char*,const char*);
 namespace {
 using namespace Mammal;
 constexpr double pitch=38.,range=139.;
+constexpr float remainsLifetime=180.f;
+constexpr double feedingReach=1.5;
 float Health(Species s){return 20+9*std::sqrt(Info(s).mass);}
 V Heading(float a){return V(std::cos(a),0,std::sin(a));}
 glm::mat3 Axes(float a){const V x=Heading(a);return glm::mat3(x,V(0,1,0),V(-x.z,0,x.x));}
@@ -41,7 +43,7 @@ bool Social(Species s){
 }
 
 void PlanetMammals::Reset(){
-    animals.clear();drops.clear();contacts.Clear();batch.clear();
+    animals.clear();drops.clear();ClearContacts();batch.clear();
     lastTime=-1;streamed=false;hasObserver=false;splatter=0;
 }
 float PlanetMammals::Height(D up)const{
@@ -113,7 +115,7 @@ void PlanetMammals::Move(Animal& a,float dt){
     a.cooldown=std::max(0.f,a.cooldown-dt);
     if(a.health<=0){
         if(!a.held)a.deadTime+=dt;
-        if(a.deadTime>180)return;
+        if(a.deadTime>remainsLifetime)return;
         if(a.body.sleeping && !a.held)return;
         // A local plane per island avoids resampling planetary terrain at
         // every solver iteration. Detached limbs may be far from the torso.
@@ -140,6 +142,8 @@ void PlanetMammals::Move(Animal& a,float dt){
         if(a.held && glm::distance(hand,a.body.pose[Chest])>5)a.held=false;
         a.body.Step(dt,habitat.gravity,floor,a.held?&hand:nullptr);
         a.centre=a.body.pose[Chest];
+        // Keep a ground target under the moving body using its contact plane.
+        a.centre.y=floor(a.centre.x,a.centre.z);
         return;
     }
     const auto previous=Growth(a.species,a.maturity);
@@ -213,15 +217,18 @@ void PlanetMammals::SetGore(int value){
     }
 }
 
+void PlanetMammals::Animal::Hurt(float amount,float scale){
+    if(health<=0)return;
+    health=std::max(0.f,health-amount);
+    alert=1;flee=3.6f;
+    if(health<=0)body.Begin(species,live,motion,scale);
+}
+
 void PlanetMammals::Apply(Animal& a,unsigned joint,float damage,V direction,bool close){
     const auto& b=Info(a.species);
     const float size=Growth(a.species,a.maturity).body;
     const float severity=damage/(Health(a.species)*size);
-    if(a.health>0){
-        a.health=std::max(0.f,a.health-damage);
-        a.alert=1;a.flee=3.6f;
-        if(a.health<=0)a.body.Begin(a.species,a.live,a.motion,size);
-    }
+    a.Hurt(damage,size);
     if(a.health<=0){
         const float speed=std::min(11.f,damage/(6.f+std::sqrt(b.mass)));
         a.body.Hit(int(joint),direction*speed+V(0,.81f,0),gore==2?severity:0);
@@ -238,14 +245,15 @@ void PlanetMammals::Apply(Animal& a,unsigned joint,float damage,V direction,bool
     }
 }
 
-std::string PlanetMammals::Action(D origin,D direction,float damage,float reach){
-    if(!damage && Holding()){Drop();return "Released animal";}
-    if(!(reach>0 && glm::length(direction)>.01))return {};
-    direction=glm::normalize(direction);
-    Animal* picked=nullptr;
-    unsigned joint=Chest;
-    for(auto& a:animals){
-        if(a.held || a.deadTime>180 || (!damage && a.health>0))continue;
+PlanetMammals::Hit PlanetMammals::Pick(D origin,D direction,float reach,bool carry)const{
+    Hit picked{animals.size(),Chest,{}};
+    const double length=glm::length(direction);
+    if(!(reach>0 && std::isfinite(reach) && length>.01 && std::isfinite(length) &&
+         std::isfinite(glm::dot(origin,origin))))return picked;
+    direction/=length;
+    for(std::size_t i=0;i<animals.size();++i){
+        const auto& a=animals[i];
+        if(a.held || a.deadTime>remainsLifetime || (carry && a.health>0))continue;
         const V eye=a.Local(origin),ray=V(glm::transpose(a.frame)*direction);
         const auto& pose=a.Joints();
         const float scale=Growth(a.species,a.maturity).body;
@@ -254,28 +262,78 @@ std::string PlanetMammals::Action(D origin,D direction,float damage,float reach)
             // never creates a long invisible hit region leading to its socket.
             const bool socket=j>=Leg0 && j<Withers && (j-Leg0)%4==0;
             const unsigned parent=socket?j:Parent(j);
-            if(!damage && j>=Leg0 && j<Withers && (a.body.detached&(1u<<((j-Leg0)/4))))continue;
+            if(carry && j>=Leg0 && j<Withers && (a.body.detached&(1u<<((j-Leg0)/4))))continue;
             for(int k=0;k<(parent==j?1:4);++k){
                 const float t=.25f*k;
                 const V d=glm::mix(pose[j],pose[parent],t)-eye;
                 const float r=scale*glm::mix(Radius(a.species,j),Radius(a.species,parent),t)+.046f;
                 const float along=glm::dot(d,ray);
                 const float disc=r*r-glm::dot(d,d)+along*along;
-                if(disc<0 || along<0)continue;
+                if(!(disc>=0 && along>=0))continue;
                 const float hit=std::max(0.f,along-std::sqrt(disc));
-                if(hit<reach){picked=&a;joint=j;reach=hit;}
+                if(hit<reach){picked={i,j,ray};reach=hit;}
             }
         }
     }
-    if(!picked)return {};
-    auto& a=*picked;
+    return picked;
+}
+
+unsigned PlanetMammals::Sample(D origin,D direction,float reach)const{
+    if(!visible)return 0;
+    const auto hit=Pick(origin,direction,reach,false);
+    if(hit.index==animals.size())return 0;
+    // Check the nearest animal first so a youngster or carcass blocks the ray.
+    const auto& a=animals[hit.index];
+    return a.health>0 && a.maturity>=1.f?1u+unsigned(a.species):0u;
+}
+
+std::size_t PlanetMammals::NearestMeal(D from,bool hunt,double reach)const{
+    std::size_t best=animals.size();
+    if(!visible || !(reach>0 && std::isfinite(reach)))return best;
+    double nearest=reach*reach;
+    for(std::size_t i=0;i<animals.size();++i){
+        const auto& a=animals[i];
+        if(a.held || a.deadTime>remainsLifetime || a.maturity<1.f || (a.health>0)!=hunt)continue;
+        const D delta=a.World(a.centre)-from;
+        const double distance2=glm::dot(delta,delta);
+        if(distance2<=nearest){best=i;nearest=distance2;}
+    }
+    return best;
+}
+
+std::optional<glm::dvec3> PlanetMammals::CompanionTarget(D from,bool hunt,double reach)const{
+    const auto i=NearestMeal(from,hunt,reach);
+    if(i==animals.size())return std::nullopt;
+    return animals[i].World(animals[i].centre);
+}
+
+bool PlanetMammals::CompanionFeed(D from,bool hunt){
+    // Recheck proximity at contact. A pursued animal may have moved or been picked up.
+    const auto i=NearestMeal(from,hunt,feedingReach);
+    if(i==animals.size())return false;
+    auto& a=animals[i];
+    if(hunt){
+        a.Hurt(a.health,1.f);
+    }else{
+        if(glm::distance(from,a.World(a.body.pose[Chest]))>feedingReach)return false;
+        // Expire in place so streaming the next cell cannot respawn the same animal.
+        a.deadTime=remainsLifetime+1.f;
+    }
+    return true;
+}
+
+std::string PlanetMammals::Action(D origin,D direction,float damage,float reach){
+    if(!damage && Holding()){Drop();return "Released animal";}
+    const auto hit=Pick(origin,direction,reach,!damage);
+    if(hit.index==animals.size())return {};
+    auto& a=animals[hit.index];
     std::string name=(a.maturity<.65f?"Young ":"")+std::string(Info(a.species).name);
     if(!damage){
         a.held=true;grip=a.World(a.body.pose[Chest]);
         if(gore==2)splatter=std::min(1.f,splatter+.2f);
         return "Carrying "+name;
     }
-    Apply(a,joint,damage,V(glm::transpose(a.frame)*direction),true);
+    Apply(a,hit.joint,damage,hit.ray,true);
     return name+(a.health<=0?"   Down":"   "+std::to_string(int(std::ceil(a.health)))+" HP");
 }
 
@@ -283,7 +341,7 @@ void PlanetMammals::Impact(D centre,D velocity,float radius){
     const float speed=float(glm::length(velocity));
     if(!(speed>=3))return;
     for(auto& a:animals){
-        if(a.held || a.deadTime>180 || a.cooldown>0)continue;
+        if(a.held || a.deadTime>remainsLifetime || a.cooldown>0)continue;
         const V p=a.Local(centre);
         const auto& pose=a.Joints();
         float nearest=radius;
@@ -398,6 +456,7 @@ void PlanetMammals::Render(unsigned seed,double radius,double temperature,float 
         std::abs(distance-radius-Height(camera/distance))>range+35){
         Drop();hasObserver=false;return;
     }
+    visible=true;
     if(lastTime<0)epoch=seconds;
     // Do not integrate years of movement per frame under time warp. Growth
     // alone reads the uncapped simulation date. Pause freezes both systems.
@@ -412,7 +471,7 @@ void PlanetMammals::Render(unsigned seed,double radius,double temperature,float 
     constexpr bool ray=false;
 #endif
     for(auto& a:animals){
-        if(a.deadTime>180 && !a.held)continue;
+        if(a.deadTime>remainsLifetime && !a.held)continue;
         Move(a,dt);
         const auto& pose=a.Joints();
         const V relative=V(rotation*(a.origin-camera));

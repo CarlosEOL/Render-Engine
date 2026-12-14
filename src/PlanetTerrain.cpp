@@ -5,6 +5,7 @@
 #include <windows.h>
 #endif
 #include "PlanetTerrain.h"
+#include "RaceCircuits.h"
 #include "CoastalRelief.h"
 #include "Astronomy.h"
 #include "PlanetWeather.h"
@@ -371,6 +372,9 @@ unsigned PlanetTerrain::LoadMoonReliefTexture(){return UploadRelief(MoonMap());}
 bool PlanetTerrain::HasEarthMap(){return bool(Geography().pixels);}
 
 glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed){
+    const auto* pad=Racing::Nearby(direction);
+    const double edge=pad?pad->Edge(direction):1000.;
+    if(edge<=0)return {float(pad->elevation),0,0};
     auto geography=Geography().Sample(direction);
     if(detailed && geography.z<.5f){
         const float native=DetailedEarthElevation(direction).value_or(geography.x);
@@ -393,6 +397,8 @@ glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed
         if(!coast->northFacing || !NewYorkCity::HasCity(NewYorkCity::City::SanFrancisco))
             geography=CoastalRelief::Sample(*coast,coast->Project((glm::dvec3(direction)-coast->up)*6371008.4),geography);
     }
+    if(edge<420.)geography=glm::mix(glm::vec3(float(pad->elevation),0,0),geography,
+                                     glm::smoothstep(0.f,420.f,float(edge)));
     return geography;
 }
 
@@ -639,6 +645,15 @@ void PlanetTerrain::ConfigureSurfacePatch(unsigned int program,const SurfaceGrid
     glUniformMatrix3fv(glGetUniformLocation(program,"patchWorldFrame"),1,GL_FALSE,glm::value_ptr(frame));
     glUniform1f(glGetUniformLocation(program,"patchRadiusMetres"),static_cast<float>(radiusMetres));
     glUniform1f(glGetUniformLocation(program,"patchAnchorElevation"),elevation);
+    glm::vec4 paddock(0);
+    if(mappedEarth)if(const auto* pad=Racing::Nearby(anchor,32000)){
+        const auto offset=pad->Project((anchor-pad->up)*radiusMetres);
+        paddock={offset,pad->half};
+        const glm::vec4 basis(pad->Project(right),pad->Project(up));
+        glUniform4fv(glGetUniformLocation(program,"circuitBasis"),1,glm::value_ptr(basis));
+        glUniform1f(glGetUniformLocation(program,"circuitHeight"),float(pad->elevation));
+    }
+    glUniform4fv(glGetUniformLocation(program,"circuitPad"),1,glm::value_ptr(paddock));
     glm::vec4 shape(0);
     if(mappedEarth){
         if(const auto* cliff=CoastalRelief::Nearby(anchor,32000)){

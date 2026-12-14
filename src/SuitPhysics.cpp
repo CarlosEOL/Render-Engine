@@ -348,8 +348,11 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
     }
 
     float speed=glm::length(velocity);
-    const float stepLength=glm::mix(.55f,.70f,run);
-    const float period=glm::clamp(.39f*std::sqrt(9.81f/gravity),.26f,.65f);
+    const bool small=AstronautMesh::Scale(style)<1;
+    const float strideScale=small?.64f:style==AstronautMesh::Style::Aurora?.84f:
+                            style==AstronautMesh::Style::Woman?.91f:1.f;
+    const float stepLength=glm::mix(.55f,.70f,run)*strideScale;
+    const float period=glm::clamp(.39f*std::sqrt(9.81f/gravity),.26f,.65f)*strideScale;
     // Short pivot steps let the hips catch up to a direction change before
     // the stance leg is stretched across the path of the swinging foot.
     const float alignment=glm::dot(heading,velocity)/std::max(.01f,speed);
@@ -385,7 +388,7 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         // Only a trailing support boot can run out of reach. A newly
         // planted boot is just as far ahead at the start of the stride.
         float trailing=glm::dot(home(next)-feet[next].offset,velocity)/std::max(.01f,speed);
-        float travel=glm::smoothstep(.20f,.5f*stepLength+.05f,trailing);
+        float travel=glm::smoothstep(.20f*strideScale,.5f*stepLength+.05f,trailing);
         // A reversal can make the new support boot trail immediately.
         // Bound the rate of transfer instead of skipping the entire swing.
         float rate=1.f/duration;
@@ -481,19 +484,31 @@ void SuitPhysics::Balance(float dt,float gravity,vec2 acceleration,float run,flo
     breath=std::fmod(breath+dt*1.55f,6.2831853f);
     float idle=std::sin(breath)*(1-glm::smoothstep(0.f,.55f,glm::length(velocity)));
     pitch.Drive(weight*(.14f*forward+.21f*slope+.16f*run+.34f*impact+.009f*idle),g*std::sin(pitch.angle),15,dt);
-    roll.Drive(weight*(.38f*bank-.06f*support-.12f*lateral),g*std::sin(roll.angle),15,dt);
+    const bool small=AstronautMesh::Scale(style)<1;
+    const bool woman=style==AstronautMesh::Style::Woman;
+    const bool aurora=style==AstronautMesh::Style::Aurora;
+    const float flourish=aurora?1.f-run:0.f;
+    const float transfer=small?.10f:aurora?.076f+.049f*flourish:woman?.076f:.06f;
+    roll.Drive(weight*(.38f*bank-transfer*support-.12f*lateral),g*std::sin(roll.angle),15,dt);
     // Counter-rotate the chest against the leading leg. Follow the faster
     // footfalls at a run without losing the damped response on stops.
     float cadence=30.f+18.f*run;
-    twist.Drive(.105f*strideAngle*weight,0,cadence,dt);
+    twist.Drive(((woman || aurora?.138f:.105f)+.066f*flourish)*strideAngle*weight,0,cadence,dt);
     neck.Drive(-.78f*pitch.angle,-forward*4,18,dt);
-    spread.Drive(.10f+.32f*std::abs(bank)+.25f*std::abs(lateral)+(airborne?.55f:0.f)+.25f*impact,0,14,dt);
+    spread.Drive((small?.34f:.10f)+.32f*std::abs(bank)+.25f*std::abs(lateral)+(airborne?.55f:0.f)+.25f*impact,0,14,dt);
     for(int i=0;i<2;++i){
         auto& arm=shoulders[i];
-        arm.Drive(((i?-1.f:1.f)*strideAngle*(.58f+.16f*run)-.025f*idle)*weight,
+        arm.Drive(((i?-1.f:1.f)*strideAngle*(.58f+.16f*run+.114f*flourish)-.025f*idle)*weight,
                   (forward-std::sin(arm.angle))*g/.34f,cadence,dt);
-        elbows[i].Drive(-.21f-.79f*run-.35f*impact,-arm.rate*3.f,18,dt);
+        elbows[i].Drive((small?-.58f:aurora?-.30f-.14f*flourish:woman?-.295f:-.21f)-.79f*run-.35f*impact,-arm.rate*3.f,18,dt);
     }
+}
+
+void SuitPhysics::SizePose(Pose& pose,AstronautMesh::Style style,vec3 anchor){
+    const float scale=AstronautMesh::Scale(style);
+    if(scale==1.f)return;
+    const auto transform=glm::scale(Shift(anchor*(1.f-scale)),vec3(scale));
+    for(auto& joint:pose)joint=transform*joint;
 }
 
 void SuitPhysics::AimHead(Pose& pose,vec3 look){

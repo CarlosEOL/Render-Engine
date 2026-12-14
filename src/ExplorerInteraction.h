@@ -7,7 +7,7 @@
 struct ExplorerInteraction {
     enum class Action { None, Hatch, Sit, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
-                        GrabItem, StowItem, PlaceItem, DropItem, ItemInventory };
+                        GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard };
     struct Target {
         Action action;
         glm::vec2 pixel;
@@ -18,9 +18,37 @@ struct ExplorerInteraction {
     std::array<Target,maxTargets> targets{};
     int count=0;
     static const char* MarkerLabel(bool visible){return visible?"Hide markers":"Show markers";}
-    static glm::vec3 CockpitEye(){return {0,.65f,1.58f};}
+    static glm::vec3 CockpitEye(){return PilotSeat::eye;}
     static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
     static glm::vec3 GravitySwitch(){return {.625f,.34f,2.615f};}
+    // Surface cameras may be following the suit from several metres back.
+    // Aim with the rendered eye, but only offer a panel the suit can reach.
+    struct ExteriorPad {
+        glm::vec3 eye{},pelvis{};
+        glm::mat3 cameraToHull{1};
+        float fov=60.f;
+        bool Test(glm::vec2 size,const glm::vec2* cursor=nullptr)const{
+            if(size.x<=0 || size.y<=0 || std::abs(pelvis.x)>=3.f)return false;
+            const float focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
+            for(float side:{1.f,-1.f}){
+                const auto pad=ExplorerCabin::HatchPad(side,false)-glm::vec3(0,0,.018f);
+                if(pelvis.z>=pad.z || eye.z>=pad.z || glm::distance(pelvis,pad)>2.15f)continue;
+                const auto point=glm::transpose(cameraToHull)*(pad-eye);
+                if(point.z>=-.06f)continue;
+                const auto mid=.5f*size;
+                const auto offset=glm::abs(glm::vec2(point)*(focal/point.z));
+                if(offset.x>mid.x || offset.y>mid.y)continue;
+                if(!cursor)return true;
+                // Intersect the actual face, so a grazing view does not leave
+                // an oversized rectangular click target beside the jamb.
+                const auto ray=cameraToHull*glm::vec3(cursor->x-mid.x,mid.y-cursor->y,-focal);
+                if(ray.z<=0.f)continue;
+                const auto d=glm::abs(eye+ray*((pad.z-eye.z)/ray.z)-pad);
+                if(d.x<=.155f && d.y<=.215f)return true;
+            }
+            return false;
+        }
+    };
     static float PanelFov(float aspect){
         return glm::max(73.f,glm::degrees(2.f*std::atan(.95f/glm::max(.1f,aspect))));
     }
@@ -46,7 +74,7 @@ struct ExplorerInteraction {
         const char* gravity=cabin.gravity?"Disable gravity":"Enable gravity";
         if(cabin.walking){
             if(cabin.AtControls()){
-                add(Action::Sit,{0,.43f,2.48f},"Pilot seat");
+                add(Action::Sit,{0,.63f,1.04f},"Pilot seat");
                 add(Action::Gravity,GravitySwitch(),gravity);
             }else if(cabin.AtDoor()){
                 const bool inside=cabin.Inside();
@@ -70,8 +98,8 @@ struct ExplorerInteraction {
         if(!grounded)add(Action::Hatch,{0,.60f,2.566f},cabin.open?"Close ramp":"Open ramp");
         add(Action::Gravity,{.625f,.60f,2.566f},gravity);
         add(Action::Sticks,{0,.056f,2.45f},holographic?"Analogue sticks":"Holographic sticks");
-        add(Action::TranslateGrip,{.62f,.243f,2.25f},"Drag to move",powered);
-        add(Action::SteerGrip,{-.62f,.243f,2.25f},"Drag to steer",powered);
+        add(Action::TranslateGrip,PilotSeat::Pivot(1)+glm::vec3(0,.147f,0),"Drag to move",powered);
+        add(Action::SteerGrip,PilotSeat::Pivot(-1)+glm::vec3(0,.147f,0),"Drag to steer",powered);
         add(Action::Markers,{-.625f,.60f,2.566f},MarkerLabel(markers));
     }
 

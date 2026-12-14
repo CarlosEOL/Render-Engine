@@ -76,7 +76,9 @@ struct Yacht {
                 box(at(s*2.71f,1.766f,z),{.033f,1.156f,.068f},panel,.01f);
             }
             box(at(s*1.495f,1.88f,2.904f),{.26f,1.818f,.168f},shell);
-            box(at(s*1.506f,2.421f,-4.742f),{.288f,.566f,.14f},wallTone);
+            // The upper jamb covers the pocket without descending into
+            // the leading and follower panels at full retraction.
+            box(at(s*1.506f,2.441f,-4.742f),{.288f,.526f,.14f},wallTone);
             // A central sunroof runs down the lounge. Raised glazing and
             // separate thin reveals avoid any opaque ceiling behind it.
             box(at(s*2.551f,2.729f,-.918f),{2.56f,.16f,7.747f},wallTone);

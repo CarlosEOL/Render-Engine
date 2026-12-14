@@ -72,6 +72,19 @@ void CheckSuitRagdoll(){
         Require(shoulder?pose[Body][1].x<-.9f:pose[Body][1].y>.9f,"Unexpected carry orientation");
         const V helmet=offset+At(pose,Head,{0,1.755f,0});
         Require(glm::distance(helmet,V(0,.845f,0))>.4f,"Passenger helmet intersects carrier");
+        if(shoulder){
+            for(int i=0;i<2;++i){
+                const float side=i?-1.f:1.f;
+                const int arm=ArmX+2*i;
+                const V shoulderPos=offset+At(pose,arm,{.29f*side,1.48f,0});
+                const V elbow=offset+At(pose,arm,{.34f*side,1.16f,0});
+                const V hand=offset+At(pose,arm+1,{.355f*side,.85f,.016f});
+                Require(glm::dot(glm::normalize(elbow-shoulderPos),glm::normalize(hand-elbow))>.97f &&
+                        hand.y<shoulderPos.y-.5f,"Passenger sleeve folded back at the elbow");
+                Require(glm::distance(shoulderPos,V(0,.845f,0))>.34f &&
+                        glm::distance(elbow,V(-.29f,.57f,0))>.21f,"Sleeve intersects carrier");
+            }
+        }
         SuitRagdoll drop;
         auto flat=[](glm::vec2){return 0.f;};
         drop.Begin(pose,.88f+offset.y,{2,0,0},false);

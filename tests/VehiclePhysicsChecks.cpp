@@ -1,4 +1,5 @@
 #include "VehiclePhysics.h"
+#include "WheelRig.h"
 #include "BayPhysics.h"
 #include "CargoVehicles.h"
 #include "CargoFlight.h"
@@ -135,7 +136,7 @@ void CheckVehiclePhysics(){
     picker.Add(SpawnCatalog::Ship,"Explorer spacecraft","vehicle ship flight");
     picker.Add(3,"Flux speeder","Vehicle Bike hover");
     picker.Add(4,"Atlas crawler","vehicle cargo hauler");
-    picker.Add(6,"Cargo crate","prop box storage");
+    picker.Add(6,"Cargo crate","prop box storage",{},{},{},SpawnCatalog::Props);
     auto search=[&](const std::string& text){
         picker.query.clear();
         picker.Filter();
@@ -150,7 +151,7 @@ void CheckVehiclePhysics(){
     search("#veHIcle");
     check(picker.hits.size()==3 && picker.Selected()==SpawnCatalog::Ship,"Mixed-case tag search");
     search("#BIKE #vehicle, flUx");
-    check(picker.hits.size()==1 && picker.Selected()==3 && picker.Panel().find("Flux speeder")!=std::string::npos,
+    check(picker.hits.size()==1 && picker.Selected()==3 && picker.entries[picker.hits[0]].name=="Flux speeder",
           "Combined case-insensitive tags and name");
     search("#cargo");
     check(picker.hits.size()==2 && picker.Selected()==4,"Tag and name matches were not combined");
@@ -158,13 +159,32 @@ void CheckVehiclePhysics(){
     check(picker.hits.size()==1 && picker.Selected()==6,"Multiple words and repeated separators");
     search("#crate#VEHICLE");
     picker.Move(1);
-    check(picker.hits.empty() && picker.Selected()==SpawnCatalog::None &&
-          picker.Panel().find("No matching objects")!=std::string::npos,"Inconsistent tags selected a spawn");
+    check(picker.hits.empty() && picker.Selected()==SpawnCatalog::None,"Inconsistent tags selected a spawn");
     search("flightx");
     picker.Type(8);
     check(picker.Selected()==SpawnCatalog::Ship,"Backspace did not refresh results");
     search(std::string(60,'a'));
     check(picker.query.size()==48,"Spawn query length limit");
+    picker.ResetFilters();
+    picker.Choose(SpawnCatalog::Vehicles);
+    check(picker.hits.size()==2 && picker.Selected()==3,"Vehicles included a ship or prop");
+    picker.ToggleFavorite(1);
+    picker.Choose(SpawnCatalog::Props);
+    check(picker.Selected()==6,"Missing prop category");
+    picker.ToggleFavorite(0);
+    picker.Choose(SpawnCatalog::Favorites);
+    search("crate");
+    check(picker.hits.size()==1 && picker.Selected()==6,"Favorite search used unfiltered indices");
+    picker.ToggleFavorite(0);
+    check(picker.Selected()==SpawnCatalog::None,"Removed favorite still selectable");
+    search("");
+    check(picker.Selected()==4 && picker.hits.size()==1,"Favorite lost after filtering");
+    picker.ResetFilters();
+    picker.Scroll(9,3,1);
+    check(picker.topRow==1 && picker.Selected()==6,"Scroll missed incomplete final row");
+    picker.Move(1);
+    picker.Reveal(3,1);
+    check(picker.topRow==0 && picker.Selected()==SpawnCatalog::Ship,"Wrapped selection not visible");
 
     constexpr double radius=6371000.;
     auto surface=[](V){return radius;};
@@ -173,6 +193,149 @@ void CheckVehiclePhysics(){
     auto drive=[&](State& car,int hz,double seconds,glm::dvec2 input,bool brake=false){
         for(int i=0;i<int(hz*seconds);++i)car.Advance(1./hz,9.81,input,brake,surface);
     };
+    for(int model=Formula::first;model<Formula::end;++model){
+        State car;
+        car.Spawn(model,base,flat,{1.05,.55,2.66});
+        const auto rig=WheelRig::For(model);
+        check(rig.count==4 && car.HasWheels(),"Formula chassis must have four wheels");
+        for(int j=0;j<rig.count;++j)
+            check(rig.hubs[j].steers==(rig.hubs[j].z>0) && rig.hubs[j].driven==(rig.hubs[j].z<0),
+                  "Incorrect Formula axle assignment");
+        drive(car,60,10.,{0,1});
+        const double speed=glm::dot(car.velocity,car.axes[2]);
+        check(car.grounded && speed>60 && speed<Formula::Get(model).speed && car.axes[1].y>.98,
+              "Formula launch unstable or outside rated speed");
+        double load=0;
+        for(int j=0;j<4;++j)load+=car.wheelLoad[j];
+        check(load>car.mass*12.,"Missing aerodynamic tyre load");
+        drive(car,60,6.,{},true);
+        check(car.grounded && glm::length(car.velocity)<.1,"Formula brake failed to stop");
+    }
+    {
+        // Actual fleet bounds. +Z is the nose and the suspension samples the
+        // radius at each hub, so these tests also exercise the mesh layout.
+        const V bounds[]={{1.60,1.875,2.79},{1.16,1.23,1.82},{.52,.765,1.37},
+                          {.9,.67,1.8},{1.69,1.52,3.15},{.85,.975,1.475}};
+        const auto spawn=[&](int model,double height=0.){
+            State s;
+            s.Spawn(model,base+V(0,height,0),flat,bounds[model]);
+            return s;
+        };
+        constexpr double tick=1./120.;
+        constexpr auto pioneer=WheelRig::For(1),bike=WheelRig::For(2);
+        static_assert(WheelRig::For(0).count==6 && pioneer.count==4 && bike.count==2 &&
+                      WheelRig::For(3).count==0 && WheelRig::For(4).count==8 && WheelRig::For(5).count==6);
+        static_assert(bike.hubs[0].z<0 && bike.hubs[0].driven && bike.hubs[1].z>0 && !bike.hubs[1].driven);
+        // One front tyre climbs a small isolated rock. A single support
+        // plane under the chassis cannot produce these distinct reactions.
+        const auto ledge=[](V up){
+            return radius+(radius*up.x<-.6 && radius*up.z>.75?.08:0.);
+        };
+        auto raised=spawn(1);
+        raised.Advance(tick,9.81,{},false,ledge);
+        check(raised.wheels[1].travel>raised.wheels[3].travel+.02f &&
+              raised.wheels[1].travel>raised.wheels[0].travel+.02f &&
+              raised.wheelLoad[1]>raised.wheelLoad[3],"Front suspension did not react to an isolated bump");
+
+        // Keep only the unpowered Kestrel wheel on the ground. Measure the
+        // first step, before the bike can pitch into the hole.
+        auto lifted=spawn(2),passive=lifted;
+        const auto hole=[](V up){return radius-(radius*up.z<-.45?1.:0.);};
+        lifted.Advance(tick,9.81,{0,1},false,hole);
+        passive.Advance(tick,9.81,{},false,hole);
+        check(lifted.wheelLoad[0]==0 && lifted.wheelLoad[1]>0 && lifted.wheelSpeed[0]>0 &&
+              lifted.wheelTorque[0]>0 && lifted.wheelTorque[1]==0 && glm::distance(lifted.velocity,passive.velocity)<1.e-8,
+              "Kestrel drove through a suspended rear tyre or powered the front wheel");
+        auto trail=spawn(2);
+        drive(trail,120,1.,{0,1});
+        check(trail.velocity.z>1 && trail.wheelSpeed[0]>0 && trail.wheelSpeed[1]>0 &&
+              trail.wheelTorque[1]==0,"Kestrel front wheel did not roll freely");
+        trail.Advance(.1,9.81,{.4,0},false,surface);
+        check(trail.wheels[0].steer==0 && trail.wheels[1].steer<0,"Kestrel steering moved the wrong axle");
+        auto crawler=spawn(4);
+        crawler.Advance(tick,9.81,{.5,0},false,surface);
+        check(crawler.wheelTorque[0]<0 && crawler.wheelTorque[4]>0,
+              "Atlas steering did not counter-rotate the two tracks");
+
+        auto rover=spawn(1),moon=rover;
+        double lunarNormalImpulse=0;
+        for(int i=0;i<120;++i){
+            rover.Advance(tick,9.81,{0,1},false,surface);
+            moon.Advance(tick,1.62,{0,1},false,surface);
+            for(double load:moon.wheelLoad)lunarNormalImpulse+=load*tick;
+        }
+        // Integrate actual contact load. During load transfer the vertical
+        // impulse can differ from the weight integrated over the same period.
+        check(moon.velocity.z>.3 && moon.mass*moon.velocity.z<=.951*lunarNormalImpulse &&
+              rover.velocity.z>2.*moon.velocity.z,
+              "Normal load did not limit wheel traction under reduced gravity");
+        // Begin in pure rolling motion. Spinning wheels after a full-throttle
+        // launch can transfer stored rotational energy into forward speed.
+        rover=spawn(1);
+        constexpr double speed=5.;
+        rover.velocity.z=speed;
+        for(int i=0;i<pioneer.count;++i)rover.wheelSpeed[i]=speed/pioneer.hubs[i].radius;
+        drive(rover,120,1.,{});
+        check(rover.velocity.z>.5*speed && rover.velocity.z<speed && rover.position.z>.5*speed,
+              "Coasting lost momentum or accelerated without power");
+        for(int i=0;i<pioneer.count;++i)
+            check(rover.wheelTorque[i]==0 && std::abs(rover.wheelSpeed[i]*pioneer.hubs[i].radius-
+                  rover.velocity.z)<.25*speed,"Coasting tyre did not match ground speed");
+        drive(rover,120,2.,{},true);
+        check(glm::length(rover.velocity)<.03,"Wheel brakes did not stop the rover");
+        for(int i=0;i<pioneer.count;++i)
+            check(std::abs(rover.wheelSpeed[i])<.1,"Braking left a tyre spinning");
+        drive(rover,120,1.,{0,-1});
+        check(rover.velocity.z< -1 && rover.wheelSpeed[0]<0 && rover.wheelTorque[0]<0,
+              "Reverse drive did not reverse both the shaft and chassis");
+
+        const auto ripples=[](V up){
+            const double x=radius*up.x,z=radius*up.z;
+            return radius+.045*std::sin(.8*z)*std::cos(1.1*x)+.018*std::sin(.7*x+.4*z);
+        };
+        for(int model:{0,1,2,4,5}){
+            const auto rig=WheelRig::For(model);
+            auto parked=spawn(model);
+            drive(parked,60,2.,{},true);
+            double support=0;
+            for(int i=0;i<rig.count;++i){
+                check(parked.wheelLoad[i]>0,"Unloaded wheel on level ground");
+                support+=parked.wheelLoad[i];
+            }
+            check(std::abs(support/(parked.mass*9.81)-1.)<.05,"Resting suspension did not support the vehicle weight");
+            auto airborne=spawn(model,8.);
+            airborne.Advance(tick,9.81,{0,1},false,surface);
+            for(int i=0;i<rig.count;++i)
+                check(!airborne.wheelLoad[i] && (rig.hubs[i].driven?
+                      airborne.wheelTorque[i]>0 && airborne.wheelSpeed[i]>0:
+                      !airborne.wheelTorque[i] && !airborne.wheelSpeed[i]),
+                      "Airborne wheel acquired traction or lost shaft drive");
+            drive(airborne,120,.25,{0,1});
+            check(!airborne.grounded && std::abs(airborne.velocity.z)<1.e-6 &&
+                  std::abs(airborne.velocity.x)<1.e-6 && airborne.velocity.y< -2.,
+                  "Spinning wheels accelerated an airborne vehicle");
+            check(std::abs(airborne.wheels[0].angle)>.001f,"Drive torque did not rotate the visible wheel");
+            State low;
+            for(int hz:{15,240}){
+                auto s=spawn(model);
+                for(int frame=0;frame<hz*4;++frame){
+                    s.Advance(1./hz,9.81,{0,.65},false,ripples);
+                    check(std::abs(glm::length(s.position)-radius)<.45 && s.axes[1].y>.9 &&
+                          glm::length(s.angularVelocity)<4 && !s.condition.Broken(),
+                          "Suspension became unstable on uneven terrain");
+                }
+                check(s.position.z>3 && s.grounded,"Wheels failed to traverse uneven ground");
+                if(hz==15){low=s;continue;}
+                check(glm::distance(low.position,s.position)<1.e-6 && glm::distance(low.velocity,s.velocity)<1.e-6,
+                      "Uneven-ground dynamics depend on render rate");
+                for(int i=0;i<rig.count;++i)
+                    check(std::abs(low.wheelSpeed[i]-s.wheelSpeed[i])<1.e-6 &&
+                          std::abs(low.wheels[i].travel-s.wheels[i].travel)<1.e-6 &&
+                          std::abs(low.wheels[i].angle-s.wheels[i].angle)<1.e-6,
+                          "Tyre spin or suspension depends on render rate");
+            }
+        }
+    }
     State car,reference;
     for(int hz:{30,120}){
         car.Spawn(0,base,flat,{1.57,1.875,2.79});

@@ -5,6 +5,13 @@
 namespace CargoDeck {
 inline constexpr float halfWidth=20,front=-11,rear=-59,floor=-1.65f,rampLength=12,rampWidth=38;
 inline constexpr double ground=-2.25;
+// rampLength is the horizontal footprint used by collision. The rigid
+// gate needs the sloping length to meet the ground at exactly that point.
+inline float GateLength(){return std::hypot(rampLength,float(ground)-floor);}
+inline float GateAngle(float opening){
+    const float lowered=std::atan2(float(ground)-floor,rampLength);
+    return glm::mix(1.57079633f,lowered,glm::smoothstep(0.f,1.f,opening));
+}
 inline bool Inside(glm::dvec3 p,double margin=0){
     return std::abs(p.x)<=halfWidth-margin && p.z>=rear+margin && p.z<=front-margin;
 }

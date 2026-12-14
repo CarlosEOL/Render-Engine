@@ -1,6 +1,8 @@
 #pragma once
 #include "MammalRagdoll.h"
 #include "WildlifeContacts.h"
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@ class PlanetMammals {
         const Mammal::Pose& Joints()const{return health>0?live:body.pose;}
         V Local(D world)const{return V(glm::transpose(frame)*(world-origin));}
         D World(V point)const{return origin+frame*D(point);}
+        void Hurt(float amount,float scale);
     };
     struct Particle { D p; V velocity; float radius,life; };
     struct DrawVertex { V position,normal,color; float shade; };
@@ -39,7 +42,7 @@ class PlanetMammals {
     WildlifeContacts contacts;
     unsigned program=0,vao=0,vbo=0;
     int gore=1;
-    bool streamed=false,hasObserver=false;
+    bool streamed=false,hasObserver=false,visible=false;
     D observer{},grip{};
     glm::ivec3 cameraCell{};
     float splatter=0;
@@ -50,13 +53,16 @@ class PlanetMammals {
     float Ground(const Animal&,float x,float z)const;
     void Populate(D camera);
     void Move(Animal&,float dt);
+    struct Hit {std::size_t index;unsigned joint;V ray;};
+    Hit Pick(D origin,D direction,float reach,bool carry)const;
+    std::size_t NearestMeal(D from,bool hunt,double reach)const;
     void Apply(Animal&,unsigned joint,float damage,V direction,bool close);
     void Draw(const Animal&,V relative,const glm::mat3&,bool nearby);
 public:
     bool Initialize();
     void Release();
     void Reset();
-    void ClearContacts(){contacts.Clear();}
+    void ClearContacts(){contacts.Clear();visible=false;}
     void SuitContacts(SurfaceCollision& target)const{contacts.Collect(target);}
     void SetGore(int value);
     float ConsumeSplatter(){const float amount=splatter;splatter=0;return amount;}
@@ -64,6 +70,9 @@ public:
     void Grip(D p){grip=p;}
     void Drop();
     bool Holding()const;
+    unsigned Sample(D origin,D direction,float reach)const;
+    std::optional<D> CompanionTarget(D from,bool hunt,double reach)const;
+    bool CompanionFeed(D from,bool hunt);
     std::string Action(D origin,D direction,float damage,float reach);
     void Impact(D centre,D velocity,float radius);
     void Render(unsigned seed,double radius,double temperature,float sea,float gravity,bool earth,bool layered,

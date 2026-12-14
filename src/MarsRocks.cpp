@@ -9,6 +9,7 @@
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/intersect.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #ifdef RENDER_ENGINE_DX12
@@ -160,24 +161,32 @@ void main(){
 
 void MarsRocks::Populate(glm::dvec3 surface,double radius){
     anchor=surface;
-    field.clear();
+    Generate(field,surface,radius,0.);
+}
+
+void MarsRocks::Generate(std::vector<Rock>& output,glm::dvec3 surface,double radius,double reach){
+    output.clear();
     // Jitter a planet-fixed lattice, retaining only a one-cell-thick shell.
     // It is continuous across the longitude seam and both poles.
     for(double spacing:{3.8,.88}){
         auto center=glm::ivec3(glm::floor(surface/spacing));
         double range=spacing>1?68:20;
-        int limit=int(range/spacing)+1;
+        // A wheel patch needs only the swept footprint plus protruding rocks.
+        // Include radial jitter before projecting accepted cells onto the shell.
+        const double extent=reach>0?reach+1.3*(spacing>1?1.09:.183)+.5*spacing:range;
+        const int limit=int(extent/spacing)+1;
         for(int z=-limit;z<=limit;++z)for(int y=-limit;y<=limit;++y)for(int x=-limit;x<=limit;++x){
             auto cell=center+glm::ivec3(x,y,z);
             glm::dvec3 p=(glm::dvec3(cell)+.5)*spacing;
             if(std::abs(glm::length(p)-radius)>spacing*1.4)continue;
             uint32_t seed=cell.x*73856093u^cell.y*19349663u^cell.z*83492791u;
             for(int i=0;i<3;++i)p[i]+=(randomUnit(seed)-.5)*spacing;
-            if(std::abs(glm::length(p)-radius)>.5*spacing || glm::length(p-surface)>range)continue;
+            if(std::abs(glm::length(p)-radius)>.5*spacing || glm::length(p-surface)>extent)continue;
             auto up=glm::normalize(p);
             float u=randomUnit(seed),size=spacing>1?.11f+.98f*u*u*u:.023f+.16f*u*u;
+            if(reach>0 && glm::length(up*radius-surface)>reach+1.3*size)continue;
             float turn=randomUnit(seed)*6.2831853f;
-            field.push_back({up*(radius+PlanetTerrain::MarsElevationMetres(up)),size,float(range-4),
+            output.push_back({up*(radius+PlanetTerrain::MarsElevationMetres(up)),size,float(range-4),
                 {std::cos(turn),std::sin(turn),.39f+.84f*randomUnit(seed),.71f+.56f*randomUnit(seed)},
                 int(randomUnit(seed)*3)});
         }
@@ -198,12 +207,26 @@ void MarsRocks::PrepareContacts(glm::dvec3 direction,double radius){
     contactOrigin=p;
 }
 
-void MarsRocks::SuitContacts(SurfaceCollision& contacts)const{
+void MarsRocks::PreparePatch(Patch& patch,glm::dvec3 start,glm::dvec3 motion,double radius)const{
+    // Cover the frame's sweep and all wheel normal probes with a little room
+    // to travel before refilling. Bound the work even after a large impulse.
+    const auto up=glm::normalize(start);
+    motion-=up*glm::dot(motion,up);
+    const double distance=glm::length(motion);
+    const auto centre=glm::normalize(start+motion*(distance>12.?6./distance:.5))*radius;
+    const double required=3.+std::min(6.,.5*distance);
+    if(glm::distance(centre,patch.centre)+required<=patch.reach)return;
+    patch.centre=centre;
+    patch.reach=std::max(6.,required+2.);
+    Generate(patch.rocks,centre,radius,patch.reach);
+}
+
+void MarsRocks::SuitContacts(SurfaceCollision& contacts,const Patch* patch)const{
     const auto up=contacts.up;
     const auto east=glm::normalize(glm::cross(std::abs(up.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),up));
     const glm::dmat3 frame(east,up,glm::cross(east,up));
     const int count=int(mesh.size()/3);
-    for(const auto& rock:nearby){
+    for(const auto& rock:patch?patch->rocks:nearby){
         const auto offset=rock.center-contacts.centre;
         // The sole probes already cover gravel. Sweep the sides of boulders
         // with the same per-instance scale and rotation as the vertex shader.
@@ -213,17 +236,29 @@ void MarsRocks::SuitContacts(SurfaceCollision& contacts)const{
             const auto p=mesh[i].position;
             return offset+frame*glm::dvec3(v.x*p.x-v.y*p.z,v.z*p.y,v.y*p.x+v.x*p.z)*double(rock.size);
         };
-        for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3)
-            contacts.Triangle(point(i),point(i+1),point(i+2));
+        for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3){
+            const auto a=point(i),b=point(i+1),c=point(i+2);
+            if(contacts.IsSuit()){contacts.Triangle(a,b,c);continue;}
+            // Horizontal chassis sweeps use edges. Intersect the rendered
+            // triangle with this plane so low stones remain wheel contacts.
+            glm::dvec3 edge[2];
+            int n=0;
+            const auto slice=[&](glm::dvec3 p,glm::dvec3 q){
+                const double h=glm::dot(p,up),k=glm::dot(q,up);
+                if((h<0)!=(k<0))edge[n++]=p+(q-p)*(h/(h-k));
+            };
+            slice(a,b);slice(b,c);slice(c,a);
+            if(n==2)contacts.Edge(edge[0],edge[1]);
+        }
     }
 }
 
-float MarsRocks::ContactHeight(glm::dvec3 direction,double radius) const {
+float MarsRocks::ContactHeight(glm::dvec3 direction,double radius,const Patch* patch) const {
     float height=PlanetTerrain::MarsElevationMetres(direction);
     const auto east=glm::normalize(glm::cross(std::abs(direction.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),direction));
     const auto north=glm::cross(east,direction);
     const int count=int(mesh.size()/3);
-    for(const auto& rock:nearby){
+    for(const auto& rock:patch?patch->rocks:nearby){
         const auto v=rock.variation;
         const auto delta=direction*radius-rock.center;
         float x=float(glm::dot(delta,east))/rock.size,z=float(glm::dot(delta,north))/rock.size;

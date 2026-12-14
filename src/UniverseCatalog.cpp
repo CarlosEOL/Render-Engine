@@ -11,9 +11,26 @@
 #include <numeric>
 #include <queue>
 #include <functional>
+#include <limits>
 
 namespace {
 constexpr int legacyLocalStarCount=1024;
+
+// Keep the original anchor on cache hits. Leave ample headroom for rounding
+// in world coordinates and in the galaxy-local rotation and cell tests.
+double RoundingGuard(const glm::dvec3& camera){
+  const double scale=std::max({1.e13,std::abs(camera.x),std::abs(camera.y),std::abs(camera.z)});
+  return 64*std::numeric_limits<double>::epsilon()*scale;
+}
+double SafeSquared(const glm::dvec3& camera,double margin){
+  if(!std::isfinite(margin))return 0;
+  const double safe=std::max(0.,margin*.99-RoundingGuard(camera));
+  return safe*safe;
+}
+bool Within(const glm::dvec3& camera,const glm::dvec3& anchor,double safeSquared){
+  const auto d=camera-anchor;
+  return glm::dot(d,d)<safeSquared || camera==anchor;
+}
 
 std::uint64_t Mix(std::uint64_t x) {
   x += 0x9e3779b97f4a7c15ULL;
@@ -233,38 +250,52 @@ int Universe::Catalog::BuildTree(std::vector<int>& indices,int begin,int end,int
   if(end-begin>=64){tree[node].bounds=static_cast<int>(treeBounds.size());treeBounds.push_back(bounds);}
   return node;
 }
-void Universe::Catalog::SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared) const{
+void Universe::Catalog::SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared,double& competitor) const{
   if(node<0)return;
   ++nearestTreeVisits;
   const auto& entry=tree[node];
-  if(entry.bounds>=0){const auto& box=treeBounds[entry.bounds];const auto d=camera-glm::clamp(camera,box.low,box.high);if(glm::dot(d,d)>squared)return;}
+  if(entry.bounds>=0){
+    const auto& box=treeBounds[entry.bounds];const auto d=camera-glm::clamp(camera,box.low,box.high);
+    const double lower=glm::dot(d,d);
+    if(lower>squared){competitor=std::min(competitor,lower);return;}
+  }
   const auto delta=camera-positions[entry.star];
   const double distance=glm::dot(delta,delta);
-  if(distance<squared){squared=distance;nearest=StarId(entry.star);}
+  if(distance<squared){competitor=squared;squared=distance;nearest=StarId(entry.star);}
+  else competitor=std::min(competitor,distance);
   const double axis=delta[entry.axis];
-  SearchTree(axis<0?entry.left:entry.right,camera,nearest,squared);
-  if(axis*axis<squared)SearchTree(axis<0?entry.right:entry.left,camera,nearest,squared);
+  SearchTree(axis<0?entry.left:entry.right,camera,nearest,squared,competitor);
+  const int farNode=axis<0?entry.right:entry.left;
+  if(axis*axis<squared)SearchTree(farNode,camera,nearest,squared,competitor);
+  else if(farNode>=0)competitor=std::min(competitor,axis*axis);
 }
 int Universe::Catalog::Nearest(const glm::dvec3& camera) const{
   nearestTreeVisits=0;
   if(generatedHidden)return -2; // Only the Sun remains in the spatial lookup.
-  if(nearestQueryValid && nearestQueryRevision==streamRevision && nearestQueryCamera==camera)return nearestQueryResult;
+  if(nearestQueryValid && nearestQueryRevision==streamRevision && Within(camera,nearestQueryCamera,nearestSafeSquared))return nearestQueryResult;
   // The Sun is a separate authored entry at the world origin.
   int nearest=-2;double squared=glm::dot(camera,camera);
+  double competitor=std::numeric_limits<double>::infinity();
   // A local resident supplies a tight initial radius before searching the
   // far catalogue. Starting at the Sun made remote-galaxy queries enormous.
   // Visit cells in catalogue order so equal distances keep the same winner.
   for(const auto& range:streamRanges){
     const auto delta=glm::clamp(camera,range.bounds.low,range.bounds.high)-camera;
-    if(glm::dot(delta,delta)>=squared)continue;
+    const double lower=glm::dot(delta,delta);
+    if(lower>=squared){competitor=std::min(competitor,lower);continue;}
     for(size_t i=range.begin;i<range.end;++i){
       const auto& star=streamStars[i];
       const auto d=star.position-camera;
       const double r=glm::dot(d,d);
-      if(r<squared){squared=r;nearest=StarId(star.index);}
+      if(r<squared){competitor=squared;squared=r;nearest=StarId(star.index);}
+      else competitor=std::min(competitor,r);
     }
   }
-  if(!tree.empty())SearchTree(0,camera,nearest,squared);
+  if(!tree.empty())SearchTree(0,camera,nearest,squared,competitor);
+  // Each distance can change by at most the camera displacement. The bound
+  // includes every skipped cell, subtree and split, so no runner-up search
+  // is required. A tie leaves the original traversal in charge.
+  nearestSafeSquared=SafeSquared(camera,(std::sqrt(competitor)-std::sqrt(squared))*.5);
   nearestQueryValid=true;nearestQueryCamera=camera;nearestQueryRevision=streamRevision;nearestQueryResult=nearest;
   return nearest;
 }
@@ -343,8 +374,19 @@ bool Universe::StreamExists(int index,std::uint64_t seed){
 }
 bool Universe::Catalog::UpdateStream(const glm::dvec3& camera,float magnitude) const{
   if(generatedHidden)return false;
-  if(streamQueryValid && streamMagnitude==magnitude && streamQueryCamera==camera)return false;
-  streamQueryCamera=camera;streamQueryValid=true;
+  if(streamQueryValid && streamMagnitude==magnitude){
+    if(camera==streamQueryCamera)return false;
+    const auto movement=camera-streamQueryCamera;
+    if(glm::dot(movement,movement)<streamSafeSquared &&
+       std::all_of(streamSlabs.begin(),streamSlabs.end(),[&](const StreamSlab& slab){
+         const double d=glm::dot(slab.axis,movement);
+         return d>slab.low && d<slab.high;
+       }))return false;
+  }
+  streamSlabs.clear();
+  // Bound travel to the first possible change in any of the three tests
+  // defining the stream: galaxy coverage, cell loop bounds, cell coverage.
+  double margin=std::numeric_limits<double>::infinity();
   std::vector<int> wanted;
   wanted.reserve(streamCells.size());
   std::array<float,StreamGalaxyCount> radii{};
@@ -356,18 +398,47 @@ bool Universe::Catalog::UpdateStream(const glm::dvec3& camera,float magnitude) c
     const double radius=std::min(viewRadius,3*std::max({width.x,width.y,width.z}));
     radii[galaxy]=static_cast<float>(radius);
     const auto outside=glm::max(glm::abs(local)-half,glm::dvec3(0));
-    if(glm::dot(outside,outside)>radius*radius)continue;
-    const auto a=glm::clamp(glm::floor((local-glm::dvec3(radius)+half)/width)-1.0,glm::dvec3(0),glm::dvec3(grid-1));
-    const auto b=glm::clamp(glm::floor((local+glm::dvec3(radius)+half)/width)+1.0,glm::dvec3(0),glm::dvec3(grid-1));
-    const double padded=radius+glm::length(width)*.15;
+    const double outsideSquared=glm::dot(outside,outside);
+    margin=std::min(margin,std::abs(std::sqrt(outsideSquared)-radius));
+    if(outsideSquared>radius*radius)continue;
+    const auto start=(local-glm::dvec3(radius)+half)/width,end=(local+glm::dvec3(radius)+half)/width;
+    const auto a=glm::clamp(glm::floor(start)-1.0,glm::dvec3(0),glm::dvec3(grid-1));
+    const auto b=glm::clamp(glm::floor(end)+1.0,glm::dvec3(0),glm::dvec3(grid-1));
+    const double padding=glm::length(width)*.15;
+    for(int axis=0;axis<3;++axis){
+      // The loop includes one extra cell on each side. If it spans the
+      // padding, no change in floor() can affect membership until at least
+      // this much travel. For thin axes respect the clamped loop edges.
+      if(width[axis]>padding){
+        margin=std::min(margin,width[axis]-padding);
+      }else{
+        // Preserve each thin-axis floor independently, so flying along
+        // the disk needn't rebuild its cells close to a layer boundary.
+        // a=floor(start)-1 and b=floor(end)+1, both clamped to the grid.
+        const double lo=start[axis],hi=end[axis],last=grid-1;
+        const double inf=std::numeric_limits<double>::infinity();
+        const double lower=std::max(a[axis]==0?-inf:a[axis]+1-lo,b[axis]==0?-inf:b[axis]-1-hi);
+        const double upper=std::min(a[axis]==last?inf:a[axis]+2-lo,b[axis]==last?inf:b[axis]-hi);
+        const double guard=RoundingGuard(camera);
+        streamSlabs.push_back({group.rotation[axis],lower*width[axis]+guard,upper*width[axis]-guard});
+      }
+    }
+    const double padded=radius+padding;
     const double paddedSquared=padded*padded;
+    double cellGap=std::numeric_limits<double>::infinity();
     for(int z=int(a.z);z<=int(b.z);++z)for(int y=int(a.y);y<=int(b.y);++y)for(int x=int(a.x);x<=int(b.x);++x){
       const auto low=glm::dvec3(x,y,z)*width-half;
       const auto delta=local-glm::clamp(local,low,low+width);
-      if(glm::dot(delta,delta)>paddedSquared)continue;
+      const double distanceSquared=glm::dot(delta,delta);
+      cellGap=std::min(cellGap,std::abs(distanceSquared-paddedSquared));
+      if(distanceSquared>paddedSquared)continue;
       wanted.push_back(FirstCell(galaxy)+x+grid*(y+grid*z));
     }
+    // For equal squared gaps, the cell outside the padding is closer to
+    // crossing it. One square root suffices for all cells in this galaxy.
+    margin=std::min(margin,std::sqrt(paddedSquared+cellGap)-padded);
   }
+  streamQueryCamera=camera;streamQueryValid=true;streamSafeSquared=SafeSquared(camera,margin);
   // FirstCell and the z/y/x traversal already emit increasing cell keys.
   bool changed=magnitude!=streamMagnitude || wanted.size()!=streamCells.size();
   for(const int key:wanted){

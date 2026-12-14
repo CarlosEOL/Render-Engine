@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleBuilder.h"
+#include "VehicleCockpit.h"
 
 namespace Fleet {
 
@@ -9,6 +10,10 @@ inline void AtlasCrawler(Builder& b, float side, float z, V amber, V steel, V da
 {
     const V rubber(.029f,.035f,.042f);
     const V base(side * 1.255f, 0, z);
+    // Two suspension contacts support one rigid belt assembly.
+    const int slot=b.nextWheel;
+    b.nextWheel+=2;
+    b.section(slot,Motion::Track);
     const V half(.317f,0,0);
     const float bottom = b.detail ? .045f : 0;
     const V path[] = {
@@ -43,6 +48,7 @@ inline void AtlasCrawler(Builder& b, float side, float z, V amber, V steel, V da
     for (int i = 0; i < 4; ++i) {
         const bool drive = i == 0 || i == 3;
         V hub = base + V(.311f*side,drive ? .499f : .405f,(i-1.5f)*.618f);
+        b.section(slot,Motion::Roller,hub);
         b.tube(hub,hub + .034f*axle,.302f,dark,Metal,b.detail ? 20 : 10);
         b.tube(hub + .033f*axle,hub + .055f*axle,.243f,drive ? amber : steel,Paint,b.detail ? 20 : 8);
         b.tube(hub + .054f*axle,hub + .084f*axle,.112f,dark,Metal,10);
@@ -54,10 +60,13 @@ inline void AtlasCrawler(Builder& b, float side, float z, V amber, V steel, V da
             b.tube(hole,hole+.005f*axle,.032f,dark,Matte,6);
         }
         V joint = base + V(side*.381f,.803f,(i-1.5f)*.463f);
+        b.section(slot,Motion::Track);
         b.beam(hub + .068f*axle,joint,.027f,.048f,dark,Metal,.012f);
         b.tube(joint-.033f*axle,joint+.026f*axle,.061f,steel,Metal,10);
     }
+    b.section(slot,Motion::Track);
     b.box(base + V(side*.35f,.838f,0), {.022f,.057f,.97f}, dark, Metal,.012f);
+    b.section();
     b.box(base + V(0,1.106f,0), {.372f,.066f,1.442f}, amber, Paint,.035f);
     if (b.detail) {
         for (int i=-4; i<=4; ++i)
@@ -73,7 +82,8 @@ inline void Atlas(Builder& b)
     const V white(.795f,.806f,.748f), blue(.061f,.198f,.284f), black(.016f,.023f,.029f);
     const V glazing(.032f,.115f,.157f), signal(1,.159f,.028f);
     b.box({0,.904f,0},{.89f,.312f,2.81f},dark,Metal,.094f);
-    b.box({0,1.208f,0},{1.47f,.097f,2.947f},steel,Metal,.045f);
+    b.box({0,1.208f,-1.074f},{1.47f,.097f,1.873f},steel,Metal,.045f);
+    b.box({0,1.165f,1.87f},{1.47f,.052f,1.077f},steel,Metal,.036f);
     b.box({0,1.309f,-1.082f},{1.425f,.023f,1.822f},dark,Rubber);
     for (float s : {-1.f,1.f}) {
         for (float end : {-1.f,1.f}) AtlasCrawler(b,s,end*1.493f,amber,steel,dark);
@@ -89,40 +99,38 @@ inline void Atlas(Builder& b)
 
     // The cab windshield rakes back from the sill. Exposed side edges of
     // the window section are closed with matching trapezoids.
-    b.box({0,1.586f,1.835f},{1.374f,.302f,1.054f},amber,Paint,.082f);
-    b.box({0,2.244f,1.094f},{1.293f,.428f,.274f},amber,Paint,.071f);
-    b.box({0,2.71f,1.689f},{1.392f,.104f,.903f},amber,Paint,.065f);
-    b.box({0,1.868f,1.837f},{1.355f,.045f,1.023f},dark,Rubber,.026f);
+    b.box({0,1.545f,2.777f},{1.374f,.341f,.112f},amber,Paint,.058f);
+    b.box({0,2.041f,.983f},{1.293f,.826f,.18f},amber,Paint,.071f);
+    b.box({0,2.89f,1.689f},{1.392f,.057f,.903f},amber,Paint,.039f);
+    b.box({0,1.868f,2.725f},{1.355f,.045f,.135f},dark,Rubber,.026f);
+    Cockpit::ChildSeat(b,4,amber);
+    Cockpit::Driver(b,4,amber);
     b.box({0,1.163f,2.956f},{1.413f,.158f,.114f},dark,Metal,.052f);
     b.box({0,1.56f,2.884f},{.664f,.154f,.025f},black,Rubber);
-    b.beam({0,1.877f,2.777f},{0,2.656f,2.443f},.032f,.045f,amber,Paint);
+    b.beam({0,1.877f,2.777f},{0,2.861f,2.443f},.032f,.045f,amber,Paint);
     if (b.detail) {
         for (int i=-2;i<=2;++i)
             b.box({0,1.56f+i*.058f,2.915f},{.63f,.01f,.012f},steel,Metal);
-        b.box({0,2.845f,1.49f},{.65f,.074f,.463f},white,Paint,.055f);
+        b.box({0,2.966f,1.49f},{.65f,.042f,.463f},white,Paint,.03f);
         for (int i=0;i<9;++i)
-            b.box({0,2.918f,1.19f+.075f*i},{.51f,.006f,.018f},dark,Matte);
+            b.box({0,3.008f,1.19f+.075f*i},{.51f,.006f,.018f},dark,Matte);
     }
     for (float s : {-1.f,1.f}) {
-        const V A(1.282f*s,1.886f,2.776f), B(1.282f*s,2.657f,2.445f);
-        const V C(A.x,A.y,1.333f), D(B.x,B.y,1.333f);
+        const V A(1.282f*s,1.886f,2.776f), B(1.282f*s,2.854f,2.445f);
+        const V C(A.x,A.y,1.151f), D(B.x,B.y,1.151f);
         const V E(0,A.y,A.z), F(0,B.y,B.z);
-        if (s>0) {
-            b.quad(E,A,B,F,glazing,Glass);
-            b.quad(A,C,D,B,glazing,Glass);
-        } else {
-            b.quad(A,E,F,B,glazing,Glass);
-            b.quad(C,A,B,D,glazing,Glass);
-        }
+        b.box({1.3f*s,1.556f,1.92f},{.071f,.342f,.842f},amber,Paint,.034f);
+        Cockpit::Window(b,E,F,B,A,dark,glazing);
+        Cockpit::Window(b,A,B,D,C,dark,glazing);
         b.beam(A,B,.063f,.063f,amber,Paint,.026f);
         b.beam(C,D,.058f,.058f,dark,Rubber);
         b.box({s*1.023f,1.567f,2.88f},{.254f,.139f,.05f},dark,Metal,.043f);
         b.box({s*1.023f,1.594f,2.933f},{.204f,.047f,.015f},{.91f,.97f,1},Light,.01f);
         b.box({s*1.01f,1.18f,-2.96f},{.248f,.079f,.022f},signal,Light);
-        b.box({s*.976f,2.838f,1.13f},{.132f,.035f,.13f},dark,Metal,.021f);
-        b.tube({s*.976f,2.868f,1.13f},{s*.976f,3.015f,1.13f},.089f,signal,Light,12);
+        b.box({s*.976f,2.955f,1.13f},{.132f,.02f,.13f},dark,Metal,.014f);
+        b.tube({s*.976f,2.971f,1.13f},{s*.976f,3.03f,1.13f},.089f,signal,Light,12);
         if (!b.detail) continue;
-        b.beam({s*1.295f,1.875f,2.23f},{s*1.295f,2.646f,2.23f},.035f,.033f,dark,Metal);
+        b.beam({s*1.295f,1.875f,2.23f},{s*1.295f,2.85f,2.23f},.035f,.033f,dark,Metal);
         b.box({s*1.377f,1.585f,1.797f},{.012f,.208f,.461f},dark,Rubber,.01f);
         b.box({s*1.393f,1.585f,1.797f},{.014f,.186f,.438f},amber,Paint,.01f);
         b.box({s*1.42f,1.69f,1.529f},{.019f,.029f,.092f},dark,Metal,.013f);
@@ -230,14 +238,18 @@ inline void Scout(Builder& b)
     const int n=b.detail ? 18 : 8;
 
     // Sealed electronics tray and removable white upper shell.
-    b.box({0,.606f,-.249f},{.422f,.138f,.756f},dark,Metal,.076f);
-    b.box({0,.77f,-.249f},{.501f,.118f,.824f},teal,Paint,.075f);
-    b.box({0,.869f,-.249f},{.516f,.029f,.828f},black,Rubber,.021f);
-    b.box({0,.959f,-.249f},{.522f,.073f,.83f},pearl,Paint,.046f);
-    b.box({0,.787f,.57f},{.37f,.052f,.018f},black,Matte,.017f);
+    b.box({0,.561f,-.044f},{.422f,.092f,.961f},dark,Metal,.056f);
+    b.box({0,.77f,-.337f},{.501f,.118f,.736f},teal,Paint,.075f);
+    b.box({0,.869f,-.337f},{.516f,.029f,.74f},black,Rubber,.021f);
+    b.box({0,.948f,-.337f},{.522f,.061f,.742f},pearl,Paint,.038f);
+    b.box({0,.617f,.908f},{.37f,.052f,.018f},black,Matte,.017f);
+    // Keep the sampling tools operational around a central, ride-on perch.
+    b.box({0,.707f,.97f},{.362f,.136f,.055f},teal,Paint,.029f);
+    b.box({0,.922f,.981f},{.089f,.142f,.053f},steel,Metal,.029f);
+    Cockpit::Driver(b,5,mint);
     b.box({0,.757f,-1.076f},{.237f,.055f,.014f},dark,Metal,.013f);
     for (float s : {-1.f,1.f}) {
-        b.box({s*.301f,.783f,.593f},{.046f,.025f,.012f},light,Light,.007f);
+        b.box({s*.301f,.783f,1.035f},{.046f,.025f,.012f},light,Light,.007f);
         b.box({s*.359f,.777f,-1.073f},{.056f,.017f,.009f},{.937f,.176f,.056f},Light);
         // Split suspension, with a two-wheel equalizer at the rear.
         const V pivot(s*.518f,.651f,-.149f);
@@ -248,15 +260,19 @@ inline void Scout(Builder& b)
         b.tube(bogie-.07f*X,bogie+.07f*X,.072f,teal,Paint,n);
         for (int i=0; i<3; ++i) {
             V axis(.524f*s,.307f,-.991f+i*.73f), hub(.699f*s,.307f,axis.z);
-            b.wheel(hub,.307f,.233f,mint);
+            const int slot=b.wheel(hub,.307f,.233f,mint);
+            b.section(slot,Motion::Axle);
             b.tube(axis-.053f*s*X,hub,.073f,dark,Metal,n);
             V link = i==2 ? pivot : bogie;
+            b.section(slot,Motion::Link,axis,link);
             b.beam(link,axis,.038f,.042f,pearl,Paint,.014f);
             if (b.detail) {
                 const V offset = s*.041f*X;
                 b.beam(link+offset,axis+offset,.008f,.017f,teal,Paint);
+                b.section(slot,Motion::Axle);
                 b.tube(axis-.068f*s*X,axis-.05f*s*X,.045f,steel,Metal,10);
             }
+            b.section();
         }
 
         // Tilted solar tables with individual cell rows and hinge barrels.
@@ -278,19 +294,19 @@ inline void Scout(Builder& b)
         for (int i=0; i<12; ++i)
             b.box({s*.503f,.765f,-.812f+i*.073f},{.006f,.044f,.019f},dark,Matte);
         b.box({s*.527f,.96f,.319f},{.008f,.036f,.182f},mint,Paint);
-        b.tube({s*.318f,.826f,.616f},{s*.318f,.627f,.554f},.017f,steel,Metal,8);
-        b.tube({s*.318f,.627f,.554f},{s*.318f,.617f,.457f},.017f,steel,Metal,8);
+        b.tube({s*.318f,.826f,1.016f},{s*.318f,.627f,.954f},.017f,steel,Metal,8);
+        b.tube({s*.318f,.627f,.954f},{s*.318f,.617f,.857f},.017f,steel,Metal,8);
     }
     if (b.detail) {
-        b.tube({-.318f,.826f,.616f},{.318f,.826f,.616f},.017f,steel,Metal,8);
-        b.tube({-.318f,.627f,.554f},{.318f,.627f,.554f},.017f,steel,Metal,8);
+        b.tube({-.318f,.826f,1.016f},{.318f,.826f,1.016f},.017f,steel,Metal,8);
+        b.tube({-.318f,.627f,.954f},{.318f,.627f,.954f},.017f,steel,Metal,8);
         for (int i=0;i<9;++i)
             b.box({-.19f+i*.047f,.756f,-1.092f},{.012f,.039f,.008f},steel,Metal);
     }
 
     // Stereo navigation head. The narrow baseline camera between the
     // shrouded main lenses doubles as a close-range inspection imager.
-    const V foot(-.093f,1.024f,.046f), head(foot.x,1.761f,foot.z);
+    const V foot(.221f,1.002f,-.779f), head(foot.x,1.761f,foot.z);
     b.tube(foot,foot+.106f*Y,.149f,teal,Paint,n);
     b.tube(foot+.105f*Y,head,.061f,steel,Metal,n);
     b.tube(foot+.128f*Y,foot+.426f*Y,.081f,pearl,Paint,n);
@@ -316,7 +332,7 @@ inline void Scout(Builder& b)
     b.tube(head+.153f*Z,head+.157f*Z,.032f,optic,Glass,n);
 
     // High gain antenna: double-sided shallow paraboloid and feed tripod.
-    const V dish(.035f,1.278f,-.769f);
+    const V dish(-.377f,1.278f,-.769f);
     const V axis=glm::normalize(V(.43f,.81f,-.445f));
     const glm::mat3 frame=Builder::axes(axis);
     b.tube(dish-.27f*Y,dish,.055f,steel,Metal,n);
@@ -344,8 +360,8 @@ inline void Scout(Builder& b)
     if (b.detail) b.ring(dish+.088f*axis,axis,.316f,.009f,steel,Metal);
 
     // Twin fork arm, driven elbow and a suspended split sampling scoop.
-    const V shoulder(.183f,1.17f,.429f), elbow(.183f,1.375f,.931f), wrist(.183f,.535f,1.309f);
-    b.tube(shoulder-.154f*Y,shoulder,.116f,dark,Metal,n);
+    const V shoulder(-.56f,1.17f,.328f), elbow(-.56f,1.375f,.931f), wrist(-.56f,.535f,1.309f);
+    b.tube(shoulder-.25f*Y,shoulder,.116f,dark,Metal,n);
     b.tube(shoulder-.123f*Y,shoulder-.083f*Y,.123f,mint,Paint,n);
     for (float s : {-1.f,1.f}) {
         V off = s*.065f*X;

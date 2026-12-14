@@ -21,7 +21,10 @@ public:
     bool Initialize();
     void Release();
     void Reset();
-    void ClearCounts() { visibleCount = 0; visibleSpecies = 0; bodies.Clear(); }
+    void ClearCounts() { visibleCount = 0; visibleSpecies = 0; bodies.Clear(); targets.Clear(); }
+    unsigned Scan(glm::dvec3 origin,glm::dvec3 direction,double& reach)const{
+        return targets.Sample(origin,direction,reach);
+    }
     void SuitContacts(SurfaceCollision& contacts) const { bodies.Collect(contacts); }
     std::size_t VisibleCount() const { return visibleCount; }
     unsigned VisibleSpecies() const { return visibleSpecies; }
@@ -58,7 +61,7 @@ private:
     unsigned program = 0, vao = 0, vertices = 0, instances = 0;
     std::array<int, batchCount> vertexStart{}, vertexCount{};
     std::array<std::vector<Instance>, batchCount> visible;
-    WildlifeContacts bodies;
+    WildlifeContacts bodies,targets;
     std::vector<Flock> flocks;
     glm::ivec3 cameraCell{};
     bool haveCell = false, haveTime = false, shared = false;

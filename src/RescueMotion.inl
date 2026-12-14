@@ -7,7 +7,39 @@ void WindowManager::MoveRescueAnchor(glm::dvec3 delta){
     else MoveOnPlanetSurface(motion,0);
 }
 
+// The carrier's bones and crew offset are relative to the deck. Never turn
+// the orbital motion of the ship into a drop velocity inside the cabin.
+void WindowManager::FollowRescuer(const Multiplayer::Pose& carrier){
+    auto local=carrier;
+    local.axes=glm::mat3(1);
+    Multiplayer::Pose carried;
+    Astronaut::CarryPose(carried,local,unsigned(rescue.style));
+    for(auto& bone:carried.bones)bone=glm::mat4(carried.axes)*bone;
+    rescue.deckPose=carried.bones;
+    cabin.downed=cabin.thirdPerson=true;
+    cabin.upper=carrierHull && carrier.crew.y>6.f;
+    cabin.rescuerFeet={carrier.crew.x,carrier.crew.z};
+    cabin.feet={carried.crew.x,carried.crew.z};
+    cabin.suit.ConstrainHeight(carried.crew.y);
+}
+
+void WindowManager::StepDeckRagdoll(float seconds){
+    const auto floor=[&](glm::vec2 delta){return cabin.Floor(cabin.feet+delta,cabin.rampFoot);};
+    const auto motion=deckRagdoll.Advance(seconds,cabin.gravity?9.81f:0.f,floor);
+    auto step=motion;
+    if(!cabin.HatchStep(cabin.feet+glm::vec2(step.x,0)))step.x=0;
+    if(!cabin.HatchStep(cabin.feet+step))step.y=0;
+    deckRagdoll.ConstrainMotion(motion,step);
+    cabin.feet+=step;
+    cabin.suit.ConstrainHeight(deckRagdoll.Height());
+}
+
 void WindowManager::PlacePassenger(){
+    if(RescueDeck() && cabin.downed && rescue.carrier<Multiplayer::MaxPlayers){
+        cabin.SetDownPassenger();
+        deckRagdoll.Begin(rescue.deckPose,cabin.suit.Height(),{},false);
+        return;
+    }
     if(!astronaut.Carried())return;
     if(RescueSurface()){
         const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
@@ -41,32 +73,44 @@ void WindowManager::SyncRescue(float seconds){
         PlacePassenger();
         ResetRescue();
         sceneCacheValid=false;
-        ShowStatusToast(astronaut.Ragdoll()?"Set down   X to get up":"Passenger released");
+        ShowStatusToast(astronaut.Ragdoll() || (RescueDeck() && cabin.downed)?
+                        "Set down   X to get up":"Passenger released");
     };
-    if(other>=MaxPlayers || !RescueSurface() || aboard!=astronaut.Ragdoll()){
+    const bool deck=RescueDeck();
+    if(other>=MaxPlayers || (!deck && !RescueSurface()) || aboard!=(deck?cabin.downed:astronaut.Ragdoll())){
         release();
         return;
     }
     const auto visitors=session.Visitors();
     const auto peer=std::find_if(visitors.begin(),visitors.end(),[&](const auto& v){return v.id==other;});
-    const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
-    const double radiusAu=(inStarSystem?starSystem.Planets()[body].radiusEarth:
-        InterstellarWorlds::Get(body).radiusEarth)*Astronomy::earthRadiusAu;
-    const double datum=(inStarSystem?radiusAu:double(float(radiusAu)))*Astronomy::metresPerAu;
-    const auto up=(inStarSystem?starSystem.LandingAnchor():planetLanding).direction;
-    const auto position=up*(datum+astronaut.Height());
+    const int body=deck?pilot.body:inStarSystem?starSystem.LandingBody():landedPlanet;
     // The link and its remote pose can arrive in different packets. Wait
     // for the first matching snapshot, then detach on disconnect or travel.
     if(peer==visitors.end() || peer->pose.mode!=Pose::Suit || !peer->pose.rescuable ||
-       peer->pose.walking || bool(peer->pose.ragdoll)==aboard || peer->pose.body!=body ||
+       bool(peer->pose.ragdoll)==aboard || peer->pose.body!=body ||
        peer->pose.system!=(inStarSystem?activeSystemTarget:0)){
         if(linked)release();
         return;
     }
-    if(glm::distance(position,peer->pose.position*Astronomy::metresPerAu)>10.){
-        release();
-        return;
+    // Only the carried client follows the other suit across the hatch.
+    // The carrier can still see a surface snapshot for one round trip.
+    if(aboard && peer->pose.walking && !deck){
+        const auto ships=WorldShips();
+        const auto ship=std::find_if(ships.begin(),ships.end(),[&](const auto& s){
+            return s.owner+1==peer->pose.walking && s.body==body && s.system==peer->pose.system && s.health>0;
+        });
+        if(ship==ships.end())return;
+        if(!ship->grounded || glm::distance(SuitInteractionPoint(),ship->position+
+           glm::dmat3(ship->axes)*glm::dvec3(peer->pose.crew))>10.){release();return;}
+        LeaveAstronaut(true);
+        EnterCabin(*ship,{peer->pose.crew.x,peer->pose.crew.z},true);
+    }else if(aboard && !peer->pose.walking && deck){
+        if(!pilot.grounded){release();return;}
+        LeaveHull();
+        if(!RescueSurface()){release();return;}
+        astronaut.SetRagdoll(true);
     }
+    if(RescueDeck() && peer->pose.walking && peer->pose.walking!=ShipOwner()+1){release();return;}
     const auto style=session.CarryStyle(aboard?self:passenger);
     const bool changed=rescue.carrier!=carrier || rescue.passenger!=passenger || rescue.style!=style;
     rescue.carrier=carrier;
@@ -82,6 +126,13 @@ void WindowManager::SyncRescue(float seconds){
         astronaut.SetCarrying(unsigned(style));
         return;
     }
+    if(RescueDeck()){
+        FollowRescuer(peer->pose);
+        return;
+    }
+    const auto position=SuitInteractionPoint();
+    if(glm::distance(position,peer->pose.position*Astronomy::metresPerAu)>10.){release();return;}
+    const double datum=glm::length(position)-astronaut.Height();
     Pose sample;
     Astronaut::CarryPose(sample,peer->pose,unsigned(style));
     const auto target=sample.position*Astronomy::metresPerAu;

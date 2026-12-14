@@ -5,8 +5,13 @@ bool WindowManager::RescueSurface() const {
         (inStarSystem?starSystem.IsLanded():landed) && LandingWater()<.82;
 }
 
+bool WindowManager::RescueDeck() const {
+    return pilot.Active() && cabin.walking && cabin.passenger<0 && cabin.pendingSeat<0 && cabin.liftTime<=0;
+}
+
 bool WindowManager::RescueBusy() const {
-    return astronaut.Ragdoll() || astronaut.Carried() || rescue.passenger<Multiplayer::MaxPlayers;
+    return astronaut.Ragdoll() || astronaut.Carried() || (RescueDeck() && cabin.downed) ||
+           rescue.passenger<Multiplayer::MaxPlayers;
 }
 
 bool WindowManager::RescuePartner(unsigned id) const {
@@ -20,14 +25,16 @@ void WindowManager::ResetRescue(){
     rescue={};
 }
 
-unsigned WindowManager::RescueTarget(){
+unsigned WindowManager::RescueTarget(bool nearby){
     using namespace Multiplayer;
-    if(!session.Connected() || !RescueSurface() || astronaut.Ragdoll())return MaxPlayers;
+    const bool deck=RescueDeck();
+    if(!session.Connected() || (!deck && !RescueSurface()) ||
+       (deck?cabin.downed:astronaut.Ragdoll()))return MaxPlayers;
     const auto aboard=session.PassengerOf(session.Self());
     if(aboard<MaxPlayers)return aboard;
-    if(astronaut.Airborne() || !localPlayer.rescuable || localPlayer.ragdoll)return MaxPlayers;
-    const auto up=glm::normalize(localPlayer.position);
-    auto gaze=glm::dvec3(glm::transpose(LandingFrame())*cameraFront);
+    if((!deck && astronaut.Airborne()) || !localPlayer.rescuable || localPlayer.ragdoll)return MaxPlayers;
+    const auto up=deck?glm::dvec3(0,1,0):glm::normalize(localPlayer.position);
+    auto gaze=glm::dvec3(glm::transpose(deck?shipAxes:LandingFrame())*cameraFront);
     gaze-=up*glm::dot(gaze,up);
     const double length=glm::length(gaze);
     if(length>1e-4)gaze/=length;
@@ -35,16 +42,21 @@ unsigned WindowManager::RescueTarget(){
     unsigned selected=MaxPlayers;
     for(const auto& v:session.Visitors()){
         const auto& p=v.pose;
-        if(p.mode!=Pose::Suit || !p.ragdoll || !p.rescuable || p.walking ||
+        if(p.mode!=Pose::Suit || !p.ragdoll || !p.rescuable || p.walking!=localPlayer.walking ||
            p.body!=localPlayer.body || p.system!=localPlayer.system ||
            session.CarrierOf(v.id)!=MaxPlayers)continue;
-        const auto delta=(p.position-localPlayer.position)*Astronomy::metresPerAu;
+        const auto delta=deck?glm::dvec3(p.crew-cabin.Pelvis()):(p.position-localPlayer.position)*Astronomy::metresPerAu;
         const double distance=glm::length(delta);
         if(distance>CarryReachMetres)continue;
         const auto flat=delta-up*glm::dot(up,delta);
         const double facing=length<1e-4 || glm::length(flat)<.4?1.:glm::dot(gaze,glm::normalize(flat));
         const double score=distance+2.*(1.-facing);
-        if(facing<.36 || score>=best)continue;
+        if((!nearby && facing<.36) || score>=best)continue;
+        if(deck){
+            if(cabin.door<.999f && (cabin.feet.y>ExplorerCabin::sill)!=(p.crew.z>ExplorerCabin::sill))continue;
+            selected=v.id;best=score;
+            continue;
+        }
         // Do not offer a pickup through a wall or a parked vehicle.
         const auto origin=localPlayer.position*Astronomy::metresPerAu+up*.28;
         SurfaceCollision line(origin,delta,SurfaceCollision::Shape::Camera);
@@ -59,11 +71,18 @@ unsigned WindowManager::RescueTarget(){
 
 bool WindowManager::RescueInput(int key,int mods){
     using namespace Multiplayer;
-    if(!astronaut.active || eva.active)return false;
+    const bool deck=RescueDeck();
+    if((!astronaut.active && !deck) || eva.active)return false;
     if(key==GLFW_KEY_X){
-        if(astronaut.Carried() || rescue.passenger<MaxPlayers){
+        if(astronaut.Carried() || rescue.carrier<MaxPlayers || rescue.passenger<MaxPlayers){
             session.ReleaseCarry();
             ShowStatusToast("Setting down");
+        }else if(deck){
+            if(!cabin.downed)return false;
+            cabin.downed=false;
+            cabin.suit={};
+            WalkShip(0,{},false);
+            ShowStatusToast("Getting up");
         }else if(astronaut.Ragdoll()){
             astronaut.SetRagdoll(false);
             fieldOfView=astronaut.firstPerson?73.f:54.f;
@@ -86,11 +105,18 @@ bool WindowManager::RescueInput(int key,int mods){
         }
     }
     if(!RescueBusy())return false;
-    if(key==GLFW_KEY_V && !(mods&GLFW_MOD_SHIFT) && astronaut.Ragdoll())return true;
+    if(key==GLFW_KEY_E && rescue.passenger<MaxPlayers){
+        if(!deck){
+            if(!BoardNearby(true))ShowStatusToast("Approach the rear ramp to board");
+        }else if(cabin.CanToggleDoor(pilot.grounded))SetRamp(!cabin.open);
+        else ShowStatusToast("Hold F to set down your passenger");
+        return true;
+    }
+    if(key==GLFW_KEY_V && !(mods&GLFW_MOD_SHIFT) && (astronaut.Ragdoll() || (deck && cabin.downed)))return true;
     if(key==GLFW_KEY_SPACE || key==GLFW_KEY_J || key==GLFW_KEY_F || key==GLFW_KEY_E ||
        key==GLFW_KEY_P || key==1447 || key==GLFW_KEY_M || key==1459 || key==GLFW_KEY_TAB || key==1460){
-        ShowStatusToast(astronaut.Carried()?"X   Ask to be set down":
-            astronaut.Ragdoll()?"X   Get up first":"Hold F to set down your passenger");
+        ShowStatusToast(rescue.carrier<MaxPlayers?"X   Ask to be set down":
+            rescue.passenger<MaxPlayers?"Hold F to set down your passenger":"X   Get up first");
         return true;
     }
     return false;
@@ -109,7 +135,7 @@ void WindowManager::RescueMenu(ExplorerInteraction& view,glm::vec2 size) const {
 void WindowManager::UseRescueControl(ShipAction action){
     using namespace Multiplayer;
     if(action==ShipAction::None)return;
-    if(rescue.target!=RescueTarget()){
+    if(rescue.target!=RescueTarget() && rescue.target!=RescueTarget(true)){
         ShowStatusToast("Player is no longer in reach");
         return;
     }

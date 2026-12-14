@@ -20,13 +20,75 @@ In astronaut mode, use **left click** for a light hit, **Shift + left click** fo
 
 ![Astronaut from the side, overhead and in studio lighting with a life-support pack, helmet and seated pose](models/Eva.png)
 
+The [shoulder carry](models/ShoulderCarry.png) shows how the rescuer supports the passenger's glove and shin while the far arm hangs clear of the backpack.
+
 The suit uses 12 rigid joints. Its pressure folds taper into ribbed elbow and knee seals. The helmet, harness, backpack, glove fingers and boot tread have their own geometry. A tiled normal map supplies the finer fabric weave. The near mesh uses 67.8% fewer triangles than the previous suit, and the distant mesh uses 64.0% fewer.
+
+## Formula cars and real circuits
+
+Use **F3** to search for **F1**. Choose an Earth circuit, go to its grid and use **L** to land. Enter astronaut mode with **V**. Hold **Tab**, search **F1** in Vehicles and spawn a car on the straight. Walk up to it and press **E**. Drive with **WASD**, brake with **Space** and press **E** to exit.
+
+![Formula car in side, top and studio views](models/Veloce.png)
+
+The [Veloce F1-01](models/Veloce.png), [Kestrel F1-R](models/KestrelF1.png) and [Aster F1-X](models/Aster.png) are original single-seaters. Each has front steering, independent tyre contacts, rear drive and aerodynamic loading. There is no passenger or companion rack.
+
+![Circuit Gilles Villeneuve grid in Render Engine](models/MontrealGrid.png)
+
+| Search in F3 | Location | Reference lap |
+| --- | --- | ---: |
+| Circuit Gilles Villeneuve | Montréal, Canada | 4.361 km |
+| Silverstone | England, United Kingdom | 5.891 km |
+| Monza | Italy | 5.793 km |
+| Circuit of the Americas | Austin, United States | 5.514 km |
+| Red Bull Ring | Spielberg, Austria | 4.318 km |
+| Interlagos | São Paulo, Brazil | 4.309 km |
+| Hungaroring | Mogyoród, Hungary | 4.381 km |
+| Bahrain International Circuit | Sakhir, Bahrain | 5.412 km |
+| Imola | Italy | 4.909 km |
+
+The [geographic centerlines](https://github.com/bacinger/f1-circuits) are by Tomislav Bacinger under the [MIT license](../LICENSES/f1-circuits.md). Latitude and longitude set each start line. Local grade, road width, runoff, spectator stands and garages are approximations. Each course has a level driving surface with a transition to the surrounding Earth terrain.
+
+Regenerate the offline track data with `python tools/BakeCircuits.py f1-circuits.geojson src/RaceCircuitData.inl`. Run `Render-Engine.exe --circuit-check build/circuits` to verify search, lap distance, terrain height, wheel contact and barriers.
+
+## Crew and equipment
+
+Choose **Changing pod** under **Tab → Props**. Walk inside and press **E**. Browse with **Left** and **Right**, then press **E** or **Enter** to confirm. **Esc** or stepping outside cancels the preview. **Ctrl+V** cycles models directly when out of a vehicle.
+
+[Changing pod](models/ChangingPod.png) · [Crew sizes](models/CrewScale.png) · [Walking animations](models/CrewWalk.gif) · [Aurora in the engine](models/Aurora.png) · [Blender portrait](models/AuroraStudio.png) · [Editable Blender model](models/Aurora.blend)
+
+The [bike mounting sequence](models/BikeMount.gif) shows the stand folding and the rider planting a boot before lifting it onto the peg. The [driver gallery](models/DriverSeats.png) and [passenger gallery](models/PassengerSeats.png) show the seating positions. Use **Shift+E** as a baby astronaut to ride beside a driver in Meridian, Pioneer or Atlas. The six exploration vehicles have a separate rear carrier for [companions](models/HybridCompanions.png).
+
+Under **Tab → Gear**, search for the [Heritage and Nightfall pistols](models/HeritageNightfall.png) or [Ridge and Vector rifles](models/RidgeVector.png). These are cosmetic game props. Search **#attachment** for accessory art. Press **N** with a supported item in hand to open the customization panel.
+
+Heritage and Nightfall use the same pose in the visor and in third person. Hold **right mouse** to bring the view into focus. The hands lower during a sprint. Left-click plays a short cosmetic animation that other players can see.
+
+[Third-person animation](models/ThirdPersonIK.gif) | [Relaxed and focused poses](models/NightfallStance.png)
+
+All held weapon animations combine authored motion with physics and two-bone inverse kinematics. Damped joints respond to the mass of the item. Gravity affects how much the torso compensates for that weight. The hands follow contact points on the moving model, with an independent arm for one-handed gestures. Turning leaves planted feet under the gait solver. The visor has no added camera lag or artificial sway.
+
+[Visor animation](models/VisorMotion.gif) | [Both suits](models/PistolScale.png) | [Slow motion](models/NightfallMotion.gif) | [Nightfall detail](models/NightfallDetail.png) | [Studio render](models/PistolStudio.png) | [Blender scene](models/PistolStudio.blend)
+
+Search **melee** under **Tab / Gear**. Press **E** to pick up or drop an item and **Q** to stow it. Left-click plays the held item's animation. The stun rod and stun gun are visual props and do not apply a status effect. The boxing gloves and wraps appear on both hands. Baby astronauts use a foam toy in place of the adult novelty prop.
+
+![Melee equipment and stun gun, shown at individual scales](models/Melee.png)
+
+With the butterfly knife in hand, press **N** to choose Carbon, Lagoon, Orchid, Acid or Solar. Scroll and press **Enter** or click a finish. **N** closes the panel. Skins travel with the item and do not consume inventory.
+
+[Five knife finishes](models/KnifeSkins.png) | [Handling animation](models/Handling.gif) | [Crew motion study](models/CrewMotion.gif)
+
+[Moving light comparison](models/MaterialLight.gif) | [Still frame](models/Handling.png)
+
+The shared GL and DX12 shader uses GGX highlights, roughness and metalness. Metal, painted bodywork, wood, leather, rubber and fabric have separate finishes. The environment reflection approximates the sky and ground. Add new handheld kinds at the end of the equipment list before `Kind::Count` to inherit the default handling motion in `MeleeMotion.h`.
 
 ## Fleet catalog
 
 ![Side, top and studio renders of the seven spacecraft by manufacturer](models/Fleet.png)
 
-Press **Tab** and type a model, maker, role or tag. **Left / Right** changes manufacturer, **Page Up / Page Down** narrows the class, and **Delete** resets the filters. Use **Up / Down** to choose and **Enter** to deploy.
+Hold **Tab** to open the spawn menu and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close the pinned menu. Scroll with the wheel and left-click a thumbnail to spawn immediately. The menu stays open for more surface vehicles or items and closes when you spawn a ship. Click the star on a tile to add or remove a favorite.
+
+To choose the exact spot, stand on dry ground and right-click a thumbnail. Look around to aim the hologram. Left-click to place it. Right-click or press **Esc** to cancel.
+
+Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufacturers, **Page Up / Page Down** cycles classes, and **Delete** clears the filters. Use the **arrow keys** to browse the grid and **Enter** to spawn and close.
 
 | Manufacturer | Class | Models |
 | --- | --- | --- |
@@ -34,6 +96,20 @@ Press **Tab** and type a model, maker, role or tag. **Left / Right** changes man
 | Keelworks | Cargo | [Wayfarer](models/Wayfarer.png) |
 | Solenne | Luxury | [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png) |
 | Strata Works | Mining | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png) |
+
+### Airlocks and card readers
+
+![Closed airlock with separate controls and a reader](models/Airlock.png)
+
+The large holographic panel on the fixed door frame shows the available action. Hold **F** and click **OPEN** or **CLOSE** while standing beside a parked ship with power off. Keep the ramp clear. The panel shows when the door is moving or locked. The smaller reader shows **PASS** or **LOCK** for your own access.
+
+[Open airlock](models/AirlockOpen.png) | [Outside](models/HatchControl.png) | [Inside](models/HatchInside.png) | [Locked](models/HatchLocked.png) | [In motion](models/HatchMoving.png)
+
+All seven spawnable ships have card readers. Crew, Science and Command cards can request [multiplayer access](SERVER_SETUP.md#board-and-fly-a-shared-ship). Wayfarer has a separate cargo reader and a status panel for the pilot-controlled cargo ramp. Ranger and Endurance keep public access.
+
+[Reader details](models/ShipScanners.png) | [Fleet installations](models/HullReaders.png) | [Public craft](models/PublicReaders.png)
+
+Keep future controls on the stationary frame, clear of the door leaves and the boarding path. Reserve the small reader for access and use the larger screen for door actions.
 
 ### Flight sticks
 
@@ -75,7 +151,7 @@ Each player surveys a local asteroid cluster. Resurveying the same nearby cluste
 
 ![Vesper fighter in profile, overhead, studio and dual laser views](models/Vesper.png)
 
-Near a solid planet or moon, press **Tab**, search for **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take the pilot seat and press **U** if the ship is powered down.
+Near a solid planet or moon, hold **Tab**, type **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take the pilot seat and press **U** if the ship is powered down.
 
 Hold **J** or the **left mouse button** with the cursor captured to fire paired pulses. The sight follows the ship's forward direction in cockpit and chase views. Cyan means clear, yellow means a ship is lined up and orange confirms a hit. In solo flight, choose **Practice ship** from the Tab catalog to place a stationary Explorer ahead. Select it again to reset the exercise.
 
@@ -83,7 +159,7 @@ Each paired pulse counts as one hit and removes 12.5 percentage points of hull h
 
 ## Surface vehicles
 
-On foot, face a clear, fairly level patch of dry ground and press **M** to deploy a vehicle about seven metres ahead. Press **M** again to cycle through models or **Shift+M** to pack up. **Tab** opens the searchable catalog. Approach the deployed vehicle and press **E** to drive. Use **WASD** to steer and move, **Space** to brake and **E** to leave the vehicle.
+On foot, face a clear, fairly level patch of dry ground and press **M** to deploy a vehicle about seven metres ahead. Press **M** again to cycle through models or **Shift+M** to pack up. Hold **Tab** to browse the catalog. Approach the deployed vehicle and press **E** to drive. Use **WASD** to steer and move, **Space** to brake and **E** to leave the vehicle.
 
 ![Meridian expedition rover and Pioneer survey rover](models/Rovers.png)
 ![Kestrel trail bike and Flux speeder](models/Bikes.png)
@@ -96,6 +172,10 @@ Each vehicle has two meshes. The close view shows individual tyre treads, fittin
 ![Explorer side, top, forward quarter and passenger seating](models/Explorer.png)
 
 ![Explorer cabin from the ramp, airlock from the helm and instrument panel](models/Cabin.png)
+
+![Empty helm, seated pilot, passenger view and first-person controls](models/PilotSeat.png)
+
+Walk up behind the pilot seat, face the helm and tap **F** to sit. Hold **Y** to stand up in the aisle. Passengers see the pilot turn their helmet and move both sticks. Hold **Left Alt** and look down in cockpit view to see your own gloves on the controls.
 
 The cabin has 2.65 m from deck to ceiling. The side seats leave a central aisle leading to the flight consoles. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the helm.
 

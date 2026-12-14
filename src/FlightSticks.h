@@ -1,11 +1,12 @@
 #pragma once
 #include "VehicleBuilder.h"
+#include "PilotSeat.h"
 
 // The helm looks down +Z. Positive hull X is the pilot's left hand.
 namespace FlightSticks {
 using Fleet::Builder;
 using Fleet::V;
-inline V Pivot(float side){return {side*.62f,.096f,2.251f};}
+using PilotSeat::Pivot;
 
 namespace Detail {
 constexpr int cabin=6,light=Fleet::Light;
@@ -19,7 +20,7 @@ inline V Color(float side){return side>0?amber:ice;}
 // Use thin strips in a plane facing the seated eye. The empty centre
 // leaves the head, switches and moving index readable at full travel.
 inline void Scale(Builder& b,float side){
-    const V center(.737f*side,.226f,2.375f);
+    const V center(.685f*side,.226f,2.31f);
     const auto lens=Builder::axes(center-V(0,.65f,1.58f));
     const V accent=Color(side),dim=accent*.357f;
     const auto at=[&](float angle,float radius){
@@ -55,7 +56,8 @@ inline void Base(Builder& b){
         const V p=Pivot(s),accent=Color(s);
         // Rear flange mates to the vertical edge of the existing shelf at
         // z=2.38. The carriage is narrower than the side keyboard rails.
-        b.box(p+V(0,-.075f,.105f),{.104f,.048f,.024f},graphite,cabin,.011f);
+        b.box(p+V(0,-.075f,.207f),{.092f,.048f,.125f},graphite,cabin,.011f);
+        b.box(p+V(0,-.024f,.207f),{.078f,.006f,.113f},steel,cabin,.004f);
         b.box(p+V(0,-.069f,.006f),{.10f,.031f,.097f},black,cabin,.018f);
         b.box(p+V(0,-.037f,.006f),{.097f,.007f,.093f},steel,cabin,.006f);
         b.box(p+V(0,-.027f,.006f),{.092f,.006f,.089f},rubber,cabin,.005f);
