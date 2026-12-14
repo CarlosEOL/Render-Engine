@@ -41,6 +41,8 @@ bool WindowManager::UseAmenity(ShipAction action){
     if(!ExplorerInteraction::Amenity(action))return false;
     auto& service=cabin.amenities;
     if(action==ShipAction::Sleep && service.Sleeping()){
+        if(cabin.seatTime>0)return true;
+        cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,false,true);
         service={};
         nextFlightStatus=0;
         sceneCacheValid=false;
@@ -54,22 +56,24 @@ bool WindowManager::UseAmenity(ShipAction action){
         nextFlightStatus=glfwGetTime()+1.5;
         return true;
     }
-    service={item};
     if(action==ShipAction::Sleep){
         const BedSpots spots(session,ShipOwner(),cabin);
-        service.sleepSlot=spots.Nearest(cabin.feet.y-cabin.BedOffset().z);
-        if(service.sleepSlot<0){
-            service={};
+        const int slot=spots.Nearest(cabin.feet.y-cabin.BedOffset().z);
+        if(slot<0){
             ShowStatusToast("Bed full   All three spots are occupied");
             nextFlightStatus=glfwGetTime()+1.5;
             return true;
         }
+        cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,false,true);
+        service={item};
+        service.sleepSlot=slot;
         // Retain the last valid spot in the aisle for waking up. Stop any
         // residual stride so a full-speed approach cannot fling the suit.
         cabin.suit={};
         cabin.suit.style=astronaut.style;
         cabin.suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[&](glm::vec2){return cabin.LiftFloor();});
-    }
+        cameraFront=shipAxes*cabin.InitialCrewLook();
+    }else service={item};
     sceneCacheValid=false;
     nextFlightStatus=0;
     return true;
@@ -79,7 +83,7 @@ bool WindowManager::UseAmenity(ShipAction action){
 // a menu open, and keep the other sleepers in their original positions.
 void WindowManager::ResolveBedSpot(){
     auto& service=cabin.amenities;
-    if(!service.Sleeping() || !session.Connected())return;
+    if(!service.Sleeping() || cabin.seatTime>0 || !session.Connected())return;
     const BedSpots spots(session,ShipOwner(),cabin);
     if(spots.occupants[service.sleepSlot]>=session.Self())return;
     const int slot=spots.Nearest(cabin.feet.y-cabin.BedOffset().z);
@@ -96,7 +100,7 @@ bool WindowManager::AmenityStatus(){
     if(!cabin.walking || (!cabin.luxury && !cabin.GrandSalon()) || cabin.downed || cabin.passenger>=0)return false;
     auto& service=cabin.amenities;
     if(service.Sleeping()){
-        ShowStatusToast("Sleeping   E, Space or WASD to wake");
+        ShowStatusToast("Resting   Mouse to look   V  Change view   E, Space or WASD to wake");
     }else if(service.Busy()){
         static constexpr const char* messages[]{
             "Sipping champagne","Eating a strawberry","Eating a pistachio macaron","Eating a chocolate square",

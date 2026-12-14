@@ -6,7 +6,7 @@ bool WindowManager::RescueSurface() const {
 }
 
 bool WindowManager::RescueDeck() const {
-    return pilot.Active() && cabin.walking && cabin.passenger<0 && cabin.pendingSeat<0 && cabin.liftTime<=0 &&
+    return pilot.Active() && cabin.walking && !cabin.helmSeated && cabin.passenger<0 && cabin.pendingSeat<0 && cabin.liftTime<=0 &&
            !cabin.amenities.Sleeping();
 }
 

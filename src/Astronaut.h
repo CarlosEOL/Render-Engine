@@ -5,6 +5,7 @@
 #include <span>
 #include <glm/glm.hpp>
 #include "SuitPhysics.h"
+#include "CabinMotion.h"
 #include "ShadowQuality.h"
 #include "SuitRagdoll.h"
 #include "Multiplayer.h"
@@ -83,7 +84,7 @@ public:
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
                      bool placementView=false);
-    void Draw(const glm::mat4& viewProjection,glm::vec3 light) const;
+    void Draw(const glm::mat4& viewProjection,glm::vec3 light,double animationTime=-1.) const;
     void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
     void LightVisors(const glm::mat3& view,std::span<const CameraOptics::Flashlight> lights);
     bool HasModels()const{return active || !visitors.empty() || !ships.empty() || !rocks.empty() || parkedCount!=0 || preview.count || !pulses.Empty();}
@@ -137,6 +138,7 @@ public:
     std::array<glm::vec3,2> Soles() const;
     static void BindShadows(const SuitShadowUniforms& locations,const Astronaut* player,ShadowQuality quality);
     const char* Activity() const;
+    CabinMotion::Gesture panelGesture;
     bool active=false,firstPerson=false,headlamp=false;
     float range=4.1f;
     double depth=0;

@@ -6,6 +6,7 @@
 #include "ExplorerFlight.h"
 #include "ExplorerCabin.h"
 #include "ExplorerInteraction.h"
+#include "LoungeGames.h"
 #include "HatchDisplay.h"
 #include "Astronaut.h"
 #include "HybridCompanion.h"
@@ -266,7 +267,80 @@ void CheckLiveApproach(StarSystem& solar){
     Require(!solar.FollowArrival(2,0),"Cleared selection captured landing camera");
     std::cout<<"Live landing: rotating Earth and Moon, descent, clock corrections and release passed\n";
 }
+void CheckLoungeGames(){
+    using namespace Lounge;
+    Require(Hand{{12,9},2}.Natural() && Hand{{12,25,8},3}.Sum()==12,"Blackjack soft aces");
+    Require(Hand{{12,0,1,2,3},5}.Score()==(8u<<20)+5 &&
+            Hand{{0,13,26,1,14},5}.Score()>Hand{{1,3,5,8,9},5}.Score(),"Draw poker ranking");
+    Economy::Wallet a{},b{100};
+    Accounts accounts{&a,&b};
+    std::mt19937 rng(42);
+    Table t;
+    t.Reset(5,7,poker);
+    auto act=[&](unsigned id,Move move,unsigned discard=0){
+        return t.Act(id,{5,7,t.game.station,1,t.game.round,move,discard},1,accounts,rng);
+    };
+    Require(act(0,Move::Join)==Result::Funds,"Unfunded poker entry");
+    a.credits=100;
+    Require(act(0,Move::Join)==Result::Ok && act(0,Move::Deal)==Result::NeedTwo &&
+            act(1,Move::Join)==Result::Ok && act(0,Move::Deal)==Result::Ok,"Shared poker deal");
+    Require(a.credits==90 && b.credits==90 && t.For(0,1).hands[1].count==0 &&
+            act(0,Move::Draw,15)==Result::Unavailable && act(0,Move::Draw,7)==Result::Ok,
+            "Poker privacy, ante or discard limit");
+    t.Update(47,3,accounts);
+    Require(t.game.Finished() && t.For(0,47).hands[1].count==5 && a.credits+b.credits==200,
+            "Poker timeout did not settle the pot");
+    t.Reset(5,7,2);
+    auto balance=a.credits;
+    Require(act(0,Move::FreeSpin)==Result::Ok && a.credits==balance &&
+            act(0,Move::Spin)==Result::Wait && Table::Multiplier({5,5,5})==36,"Slot practice and spin lock");
+    for(int i=0;i<4;++i){
+        const auto& s=GrandDeck::stations[i];
+        glm::vec3 p(s.x,GrandDeck::floor+.88f,GrandDeck::origin+s.z+s.hz+.58f);
+        Require(GrandDeck::Station(p)==i && GrandDeck::CanStand({p.x,p.z}),"Game station is inaccessible");
+    }
+}
+void CheckCabinMotion(){
+    using namespace AstronautMesh;
+    ExplorerCabin c;
+    c.walking=true;c.feet={0,PilotSeat::stand};c.StandOn(c.deck);
+    glm::vec3 look(0,0,1);
+    auto pose=c.WalkingPose(look);
+    c.gesture.Wrist();c.gesture.Advance(.3f);
+    c.gesture.Apply(pose,{},1.f,{0,-.91f,0});
+    for(int i=0;i<2;++i){
+        glm::vec3 elbow(i?-.34f:.34f,1.16f,0);
+        Require(glm::distance(CabinMotion::Point(pose[ArmX+2*i],elbow),
+                              CabinMotion::Point(pose[ForearmX+2*i],elbow))<.001f,"Detached suit sleeve");
+    }
+    c.SitAtHelm(look);
+    auto previous=c.SeatPelvis();
+    for(int i=0;i<=120;++i){
+        const auto p=c.SeatPelvis();
+        Require(glm::distance(previous,p)<.08f,"Helm transfer skipped a step");
+        if(p.z>.90f && p.z<1.25f)Require(std::abs(p.x)>.80f,"Pilot crossed through seat back");
+        previous=p;
+        c.AnimateCrewTime(c.TransferDuration()/120);
+    }
+    Require(glm::distance(previous,PilotSeat::pelvis)<.001f,"Helm transfer missed cushion");
+    const auto small=Build(true,Style::Boy);
+    for(int seat:{0,1}){
+        ExplorerCabin child;
+        child.passenger=seat;child.suit.style=Style::Boy;
+        auto bones=child.ChairPose();
+        SuitPhysics::SizePose(bones,child.suit.style,child.ChairAnchor());
+        for(const auto& vertex:small.vertices){
+            const int joint=int(vertex.joint);
+            if(joint!=ShinX && joint!=ShinNegX && joint!=BootX && joint!=BootNegX)continue;
+            const auto point=CabinMotion::Point(bones[joint],vertex.position);
+            if(point.y<-.19f)Require(glm::dot(point,PassengerSeats::Facing(seat))>.25f,
+                                     "Small suit's lower leg crossed the passenger seat frame");
+        }
+    }
+}
 void CheckExplorerFlight(){
+    CheckCabinMotion();
+    CheckLoungeGames();
     ExplorerCabin cabin;
     cabin.walking=true;
     using Action=ExplorerInteraction::Action;
@@ -325,16 +399,21 @@ void CheckExplorerFlight(){
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
     Require(cabin.CanStand({0,PilotSeat::stand}) && !cabin.CanStand({0,PilotSeat::pelvis.z}),
             "Pilot seat must block walking but leave space to disembark");
-    Require(target({0,0,1})==Action::None && controls.count==2 &&
-            controls.targets[0].action==Action::FlightControl && controls.targets[1].action==Action::Gravity,
-            "A console needs an explicit control selection while holding F");
+    Require(target({0,0,1})==Action::None && controls.count==1 &&
+            controls.targets[0].action==Action::Sit && !cabin.TakeControl(),
+            "Flight control must be unavailable from behind the chair");
     const auto entry=cabin.Pelvis();
     const auto eye=cabin.Eye();
-    Require(cabin.TakeControl() && !cabin.SeatedPilot() && cabin.PilotEye()==eye && !cabin.TakeControl(),
-            "Flight control moved the camera to the seat");
-    cabin.Animate(.55f);
-    Require(cabin.OccupantPosition()==glm::dvec3(entry) && cabin.PilotEye()==eye && !cabin.pilotTransfer,
-            "Standing pilot moved during flight control");
+    Require(cabin.SitAtHelm({0,0,1}) && cabin.walking && cabin.SeatedPilot() && !cabin.TakeControl(),
+            "Sitting must not engage flight control");
+    cabin.Animate(ExplorerCabin::helmDuration*.5f);
+    Require(std::abs(cabin.SeatWeight()-.5f)<.001f && !cabin.CanTakeControl(),"Smooth helm transfer");
+    cabin.Animate(ExplorerCabin::helmDuration*.5f);
+    Require(target({0,0,1})==Action::None && controls.targets[0].action==Action::FlightControl &&
+            controls.targets[1].action==Action::Leave && cabin.Eye()==PilotSeat::eye &&
+            cabin.SeatPelvis()==PilotSeat::pelvis && cabin.SeatWeight()==1.f,"Pilot ready at helm");
+    Require(cabin.TakeControl() && !cabin.walking && cabin.SeatedPilot() && !cabin.consolePilot &&
+            cabin.PilotEye()==PilotSeat::eye && !cabin.TakeControl(),"Stay in the chair while taking control");
     for(float x:{-1.f,0.f,1.f})for(float y:{-1.f,0.f,1.f}){
         const glm::vec4 sticks(x,y,-y,-x);
         const auto pose=Astronaut::PilotPose(sticks,ExplorerInteraction::CockpitLook());
@@ -362,11 +441,11 @@ void CheckExplorerFlight(){
         controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
         Require(controls.count==10 && controls.targets[8].action==Action::Markers &&
             controls.targets[9].action==Action::Ramp && controls.targets[9].enabled &&
-            controls.targets[8].pixel.x>controls.targets[3].pixel.x &&
+            controls.targets[8].pixel.y>controls.targets[3].pixel.y &&
             controls.targets[5].action==Action::Sticks && controls.targets[0].action==Action::Mode &&
             controls.targets[4].action==Action::Gravity &&
             controls.targets[2].action==Action::Land && controls.targets[3].action==Action::Hatch &&
-            controls.targets[3].enabled && controls.targets[1].pixel.y-controls.targets[3].pixel.y>50.f,
+            controls.targets[3].enabled && controls.targets[1].pixel.y>controls.targets[3].pixel.y,
             "In-flight hatch control is independent of landing and seat exit");
         controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900},
                         false,true,true,true);
@@ -374,6 +453,16 @@ void CheckExplorerFlight(){
             controls.targets[11].action==Action::Rename &&
             controls.targets[11].pixel.x<controls.targets[10].pixel.x &&
             controls.Quick({width,900})!=Action::Rename,"Rename uses a separate owner-only helm target");
+        for(int i=0;i<controls.count;++i){
+            const auto& t=controls.targets[i];
+            Require(t.pixel.x>=0 && t.pixel.x<width && t.pixel.y>=0 && t.pixel.y<900,"Helm target offscreen");
+            if(t.panel<0)continue;
+            const auto& glass=controls.screens[t.panel];
+            const auto rect=glass.Button(t.panel,t.row);
+            Require(glass.Contains(t.pixel) && rect.Contains(t.pixel),"Helm button outside its display");
+            for(int j=0;j<controls.count;++j)if(i!=j)
+                Require(!rect.Contains(controls.targets[j].pixel),"Overlapping helm buttons");
+        }
     }
     cabin.ReleaseControl();
     Require(cabin.walking && cabin.Pelvis()==entry && cabin.Eye()==eye && !cabin.consolePilot,

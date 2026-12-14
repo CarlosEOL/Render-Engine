@@ -226,6 +226,7 @@ struct SeatClaim {
 };
 using CabinSeats=std::array<SeatClaim,MaxPlayers>;
 constexpr unsigned cabinSeatCount=PassengerSeats::count+GrandDeck::seatCount;
+static_assert(cabinSeatCount<=HelmSeat);
 // The guest supplies a hull generation. An owner response must echo a
 // host-issued offer, so a delayed response cannot authorize a reused slot.
 enum class CardAction : std::uint8_t { Scan, Allow, Deny, Revoke };
@@ -492,7 +493,8 @@ struct TvLink {
 enum Kind : unsigned { Hello=1,Challenge,Update,Snapshot,Goodbye,Observe,AnimalSnapshot,
                        ShipUpdate,ShipSnapshot,FleetUpdate,FleetSnapshot,PingProbe,PingEcho,
                        CompanionUpdate,CompanionSnapshot,SocialUpdate,SocialSnapshot,WheelUpdate,WheelSnapshot,
-                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock,ShipNames };
+                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock,ShipNames,
+                       TableAction,TableSnapshot };
 struct Message {
     unsigned magic=0x414c5052,kind=Hello; // RPLA: independent pressure doors and crew ramp
     Token nonce=0,ticket=0;
@@ -513,6 +515,8 @@ struct Message {
     }
     int Size()const{
         switch(kind){
+            case TableAction:return offsetof(Message,payload)+sizeof(Lounge::Request);
+            case TableSnapshot:return offsetof(Message,payload)+sizeof(Lounge::View);
             case Update:return offsetof(Message,payload)+sizeof(PlayerUpdate);
             case Snapshot:return offsetof(Message,payload)+sizeof(PlayerSnapshot);
             case ShipUpdate:return offsetof(Message,payload)+sizeof(ShipFrame);
@@ -580,8 +584,10 @@ bool Valid(const CompanionPose& p){
     if(p.system==-2)return p.body<4 || (p.body>=8 && p.body<20);
     return p.body<40 && ((p.system>=4 && p.system<=8) || Universe::IsStar(p.system));
 }
-bool HasPassengerSeats(const ShipState& ship){
-    return !ship.fighter && (StandardCabin(ship.variant) || GrandYacht(ship.variant));
+bool SupportsSeat(const ShipState& ship,unsigned seat){
+    if(seat==HelmSeat)return ship.pilot==MaxPlayers;
+    if(ship.fighter || seat>=cabinSeatCount)return false;
+    return GrandYacht(ship.variant) || (seat<PassengerSeats::count && StandardCabin(ship.variant));
 }
 bool (*bodyCheck)(int,int,double,bool)=nullptr;
 Session::LocationLookup locationLookup=nullptr;
@@ -626,7 +632,8 @@ bool Valid(const PropPose& v,bool allowDeck=false){
     if(v.childSeat>MaxPlayers ||
        (v.childSeat && (v.childSeat==v.driver+1 || !VehicleSeats::HasChildSeat(v.model))))return false;
     const bool station=v.model==PickupMesh::end && v.driver==MaxPlayers;
-    const bool known=v.model<PickupMesh::end || station || Formula::Car(v.model) || SharedProp::IsId(v.model);
+    const bool game=Fleet::Game(v.model) && (v.driver==MaxPlayers || (allowDeck && v.DeckShip()<MaxShips));
+    const bool known=v.model<PickupMesh::end || station || game || Formula::Car(v.model) || SharedProp::IsId(v.model);
     return v.model==-1 || (v.model>=0 && known && v.body>=0 && v.body<128 &&
         ValidTransform(v.position,v.axes) && glm::length(v.velocity)<1.e9f &&
         v.health>=0 && v.health<=1 && v.wear>=0 && v.wear<=1);
@@ -1244,6 +1251,20 @@ struct Session::State {
     unsigned TvShip(unsigned slot,double now)const;
     void ReceiveTv(unsigned slot,const Message& m,double now);
     void SyncTv(double now);
+    static_assert(MaxPlayers==Lounge::players);
+    std::map<unsigned,Lounge::Table> tables;
+    std::mt19937 tableRandom{std::random_device{}()};
+    Lounge::View tableView;
+    Lounge::Request pendingPlay;
+    unsigned tableSerial=0,tableSequence=0;
+    double nextTableSync=0;
+    struct SurfaceTables{
+        std::array<unsigned char,MaxShips> ids;
+        unsigned count=0;
+        bool indexed=false;
+    };
+    unsigned NearTable(unsigned slot,unsigned& generation,SurfaceTables& surface)const;
+    void Tables(double now,unsigned actor=MaxPlayers,Lounge::Request request={});
     ActionIntent action{};
     double repeatActionUntil=0;
     std::vector<RecentAction> effects;
@@ -1252,6 +1273,9 @@ struct Session::State {
     unsigned fireOwner=MaxShips,fireGeneration=0,fireAuthority=0;
     TcpChat chat;
     struct Account {
+        unsigned playSerial=0;
+        double nextPlay=0,tableVisibleUntil=0;
+        Lounge::Result playResult=Lounge::Result::Ok;
         MineField::Field deposits;
         double minedAt=0;
         Economy::Wallet wallet{};
@@ -1469,6 +1493,11 @@ struct Session::State {
         return recvfrom(socket,reinterpret_cast<char*>(&m),sizeof(m),0,reinterpret_cast<sockaddr*>(&from.ip),&bytes);
     }
     void Forget(unsigned slot){
+        for(auto& [key,table]:tables){
+            auto& v=table.game;
+            v.joined&=~(1u<<slot);
+            if(v.waiting && (v.playing&(1u<<slot)))v.folded|=1u<<slot;
+        }
         accounts[slot]={};
         for(auto& [id,room]:televisions)if(room.state.controller==slot){
             room.state.controller=MaxPlayers;
@@ -1502,6 +1531,7 @@ struct Session::State {
         pendingTrade={};localSale={};tradeSerial=0;
         sandboxMarket=false;miningShip=MaxShips;stockSeq=0;stock={};
         peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;nextNames=0;
+        pendingPlay={};tableView={};tableSequence=tableSerial=0;
         rescue={};
         social={};
         seats={};
@@ -1572,7 +1602,7 @@ struct Session::State {
         }else if(!entry.cards.Allows(id,slot) || ship.owner!=id || prop.seed!=entry.current.generation ||
                  prop.body!=ship.body || prop.system!=ship.system || player.walking!=id+1 ||
                  player.ragdoll || rescue.Busy(slot) || !Rescue::OnFoot(slot,player,ships,seats))return false;
-        if(!custom && (unsigned(prop.model)>=Fleet::models.size() ||
+        if(!custom && !Fleet::Game(prop.model) && (unsigned(prop.model)>=Fleet::models.size() ||
            Fleet::models[prop.model].kind!=Fleet::Kind::Prop))return false;
         const glm::dvec3 half(custom?chat.PropHalfSize(index):Fleet::models[prop.model].halfSize);
         if(ongoing){
@@ -1680,32 +1710,40 @@ struct Session::State {
         else if(cmd.action!=CardAction::Deny)return;
         cards.ClearOffer();
     }
+    bool SeatAvailable(unsigned ship,unsigned seat,unsigned slot)const{
+        for(unsigned i=0;i<MaxPlayers;++i)
+            if(i!=slot && seats[i].ship==ship && seats[i].seat==seat)return false;
+        return true;
+    }
     void ApplySeat(unsigned slot,const Pose& player,const SeatClaim& request){
         auto& current=seats[slot];
         if(player.mode!=Pose::Suit || player.ragdoll || !player.walking ||
            player.walking!=current.ship+1)current={};
         if(request.serial==requests[slot].passenger.serial)return;
         if(request.ship==MaxShips){current={};return;}
-        if(rescue.Busy(slot) || request.ship>=MaxShips || request.seat>=cabinSeatCount ||
+        if(rescue.Busy(slot) || request.ship>=MaxShips ||
            player.mode!=Pose::Suit || player.ragdoll || player.walking!=request.ship+1)return;
         if(!ships[request.ship].cards.Allows(request.ship,slot))return;
         const auto& frame=ships[request.ship].current;
         const auto& ship=frame.ship;
-        if(!frame.generation || request.generation!=frame.generation || !HasPassengerSeats(ship) ||
+        if(!frame.generation || request.generation!=frame.generation || !SupportsSeat(ship,request.seat) ||
            !ship.health || player.body!=ship.body || player.system!=ship.system)return;
         // The crew pose follows the ship even when world-space packets
         // arrive a tick apart. Only require reach when entering the seat.
-        const bool salon=request.seat>=PassengerSeats::count;
-        if(salon && !GrandYacht(ship.variant))return;
-        const auto offset=player.crew-(salon?GrandDeck::Seat(request.seat-PassengerSeats::count):
-            PassengerSeats::Pelvis(request.seat,ship.carrier!=0));
-        if(glm::length(glm::vec2(offset.x,offset.z))>(salon?GrandDeck::chairReach:PassengerSeats::Reach(ship.carrier!=0))+.05f || std::abs(offset.y)>1.15f)return;
+        if(request.seat==HelmSeat){
+            if(!PilotSeat::InReach(player.crew))return;
+        }else{
+            const bool salon=request.seat>=PassengerSeats::count;
+            const auto offset=player.crew-(salon?GrandDeck::Seat(request.seat-PassengerSeats::count):
+                PassengerSeats::Pelvis(request.seat,ship.carrier!=0));
+            const float reach=salon?GrandDeck::chairReach:PassengerSeats::Reach(ship.carrier!=0);
+            if(glm::length(glm::vec2(offset.x,offset.z))>reach+.05f || std::abs(offset.y)>1.15f)return;
+        }
         const auto delta=player.position*Astronomy::metresPerAu-ship.position;
         if(glm::distance(delta,glm::dmat3(ship.axes)*glm::dvec3(player.crew))>
            4.+.75*glm::length(ship.velocity))return;
         for(unsigned id:ActiveShipIds())if(ships[id].current.ship.pilot==slot)return;
-        for(const auto& seat:seats)if(seat.ship==request.ship && seat.seat==request.seat)return;
-        current=request;
+        if(SeatAvailable(request.ship,request.seat,slot))current=request;
     }
     void ApplyInput(unsigned slot,const Pose& player,const ShipInput& next){
         auto& prior=requests[slot];
@@ -1726,7 +1764,8 @@ struct Session::State {
             auto& entry=ships[next.helm];
             const auto& frame=entry.current;
             if(frame.generation && frame.generation==next.helmGeneration &&
-               frame.ship.pilot==MaxPlayers && frame.ship.health>0 && InReach(player,frame.ship,true)){
+               frame.ship.pilot==MaxPlayers && frame.ship.health>0 && !player.ragdoll &&
+               SeatAvailable(next.helm,HelmSeat,slot) && InReach(player,frame.ship,true)){
                 entry.Assign(slot);
                 seats[slot]={};
             }
@@ -2107,6 +2146,19 @@ struct Session::State {
                 auto& p=peers[slot];
                 if(p.ticket!=m.ticket || p.nonce!=m.nonce)continue;
                 if(m.kind==Goodbye){Forget(slot);continue;}
+                if(m.kind==TableAction){
+                    if(m.slot==slot && p.seq && now-p.last<.6){
+                        const auto play=m.Get<Lounge::Request>();
+                        auto& account=accounts[slot];
+                        // Re-ack retries even when the player has walked away.
+                        // Tables applies each serial once, including paid spins.
+                        if(play.serial && play.serial>=account.playSerial && now>=account.nextPlay){
+                            account.nextPlay=now+.06;
+                            Tables(now,slot,play);
+                        }
+                    }
+                    continue;
+                }
                 if(m.kind==ShipNames){
                     if(m.slot==slot && p.seq && now-p.last<.6)ReceiveNames(slot,m.Get<NamePage>());
                     continue;
@@ -2165,6 +2217,13 @@ struct Session::State {
                 if(m.kind==Challenge && !ticket){ticket=m.ticket;self=m.recipient;lastServer=now;lastSend=0;continue;}
                 if(m.ticket!=ticket || m.recipient!=self)continue;
                 if(m.kind==Goodbye){ResetClient();continue;}
+                if(m.kind==TableSnapshot){
+                    if(m.seq>tableSequence){
+                        tableSequence=m.seq;tableView=m.Get<Lounge::View>();
+                        if(tableView.ack>=pendingPlay.serial)pendingPlay={};
+                    }
+                    continue;
+                }
                 if(m.kind==ShipNames){ReceiveNames(m.slot,m.Get<NamePage>());continue;}
                 if(m.kind==MiningStock){
                     if(m.seq>stockSeq){stock=m.Get<MineField::Stock>();stockSeq=m.seq;}
@@ -2422,6 +2481,7 @@ void Session::Leave(){
 }
 Wildlife::View* Session::Animals(){return state?&state->wildlife:nullptr;}
 #include "ServerMarket.inl"
+#include "ServerLounge.inl"
 bool Session::SandboxMarket()const{return !state || state->sandboxMarket;}
 #include "ShipTv.inl"
 bool Session::ChatReady()const{return state && state->chat.Ready();}
@@ -2590,6 +2650,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     }
     s.SyncWildlife(seconds,now);
     s.SyncTv(now);
+    if((s.host || s.pendingPlay.serial) && now>=s.nextTableSync)s.Tables(now);
     if(now-s.lastSend<(!s.host && !s.ticket?.5:PoseInterval))return;
     s.lastSend=now;
     if(now>=s.nextNames)SyncShipNames(now);
@@ -3140,7 +3201,7 @@ void Session::RequestPilot(unsigned owner){
     s.input.helmGeneration=ShipGeneration(owner);
 }
 void Session::RequestSeat(unsigned ship,unsigned seat){
-    if(Self()>=MaxPlayers || ship>MaxShips || seat>=cabinSeatCount)return;
+    if(Self()>=MaxPlayers || ship>MaxShips || (seat>=cabinSeatCount && seat!=HelmSeat))return;
     auto& request=state->input.passenger;
     ++request.serial;
     request.generation=ShipGeneration(ship);
@@ -3150,9 +3211,9 @@ void Session::RequestSeat(unsigned ship,unsigned seat){
 unsigned Session::SeatedShip(unsigned player)const{
     if(Self()>=MaxPlayers || player>=MaxPlayers)return MaxShips;
     const auto& seat=state->seats[player];
-    if(seat.ship>=MaxShips || seat.seat>=cabinSeatCount || !seat.generation)return MaxShips;
+    if(seat.ship>=MaxShips || !seat.generation)return MaxShips;
     const auto& current=state->ships[seat.ship].current;
-    if((seat.seat>=PassengerSeats::count && !GrandYacht(current.ship.variant)) || seat.generation!=current.generation || !current.ship.health || !HasPassengerSeats(current.ship) ||
+    if(seat.generation!=current.generation || !current.ship.health || !SupportsSeat(current.ship,seat.seat) ||
        current.ship.pilot==player)return MaxShips;
     return seat.ship;
 }
@@ -3817,7 +3878,9 @@ int Session::Check(){
         for(unsigned i=0;i<=LastHull;++i){
             miner.variant=pose.variant=i;
             miner.carrier=pose.carrier=GrandYacht(i);
-            if(HasPassengerSeats(miner)!=(StandardCabin(i) || GrandYacht(i)))return 119;
+            if(SupportsSeat(miner,0)!=(StandardCabin(i) || GrandYacht(i)) ||
+               SupportsSeat(miner,PassengerSeats::count)!=GrandYacht(i) ||
+               SupportsSeat(miner,cabinSeatCount) || !SupportsSeat(miner,HelmSeat))return 119;
             miner.minerals={0,0,MineralCapacity(i)};
             if(!Valid(miner) || !Valid(pose))return 119;
             ++miner.minerals[0];
@@ -4571,8 +4634,11 @@ int Session::Check(){
         crew(pb,1.75f);b.PublishShip(hull);b.RequestPilot(MaxShips);settle();
         host.state->ApplyShip(slot,stale,99999,Now());
         if(!helm(MaxPlayers) || host.Ships()[0].position.x!=22)return 62;
+        b.RequestSeat(slot,HelmSeat);settle();
+        if(!helm(MaxPlayers) || a.SeatOf(b.Self())!=HelmSeat)return 485;
         a.RevokeCards(slot);settle();
-        if(host.CanAccess(slot,b.Self()) || b.CanAccess(slot,b.Self()))return 271;
+        if(host.CanAccess(slot,b.Self()) || b.CanAccess(slot,b.Self()) ||
+           a.SeatOf(b.Self())!=-1 || b.SeatOf(b.Self())!=-1)return 271;
         crew(pb,1.75f);b.RequestPilot(slot);settle();
         if(!helm(MaxPlayers))return 272;
         crew(pa,-4);a.SetHatch(slot,false);settle();
@@ -4716,8 +4782,31 @@ int Session::Check(){
             return true;
         };
         b.RequestPilot(MaxShips);
+        const auto approachHelm=[&](Pose& person){
+            crew(person,PilotSeat::stand);
+            person.walking=std::uint8_t(last+1);
+        };
+        approachHelm(pb);b.RequestSeat(last,HelmSeat);settle();
+        if(!chairs(-1,-1))return 486; // No access to this replacement.
         approach(pb,0);b.RequestSeat(last,0);settle();
         if(!chairs(-1,-1) || !authorize(b,settle))return 277;
+        approachHelm(pa);a.RequestSeat(last,HelmSeat);
+        b.RequestSeat(last,HelmSeat);settle(); // Too far from the helm.
+        if(!chairs(HelmSeat,-1) || host.Ships().back().pilot!=MaxPlayers)return 487;
+        approachHelm(pb);b.RequestSeat(last,HelmSeat);settle();
+        if(!chairs(HelmSeat,-1))return 488;
+        b.RequestPilot(last);settle();
+        if(!chairs(HelmSeat,-1) || host.Ships().back().pilot!=MaxPlayers)return 489;
+        b.RequestPilot(MaxShips);settle();
+        a.RequestSeat(MaxShips,0);settle();
+        if(!chairs(-1,-1) || host.Ships().back().pilot!=MaxPlayers)return 490;
+        b.RequestSeat(last,HelmSeat);settle();
+        if(!chairs(-1,HelmSeat) || host.Ships().back().pilot!=MaxPlayers)return 491;
+        b.RequestPilot(last);settle();
+        a.RequestSeat(last,HelmSeat);settle();
+        if(!chairs(-1,-1) || a.Ships().back().pilot!=b.Self())return 492;
+        b.RequestPilot(MaxShips);settle();
+        std::cout<<"Helm reservation, exclusive control, cancellation and guest handoff passed\n";
         approach(pa,0);approach(pb,3);
         a.RequestSeat(last,0);b.RequestSeat(last,0);settle();
         if(!chairs(0,-1))return 110;

@@ -376,30 +376,18 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         box({1.546f*s,.09f,-4.744f},{.068f,1.29f,.065f},dark,Cabin);
         if(!detailed)continue;
         box({s*1.075f,.29f,-4.645f},{.112f,.205f,.013f},carbon,Cabin);
-        // Recessed side banks with paired tactile keys and lit indicators.
-        box({s*1.17f,-.49f,1.86f},{.24f,.55f,.95f},slate,Cabin);
-        box({s*1.15f,.08f,1.88f},{.255f,.022f,.69f},carbon,Cabin);
-        box({s*1.17f,-.45f,.902f},{.197f,.415f,.01f},lining,Cabin);
-        box({s*1.17f,-.732f,.886f},{.151f,.014f,.01f},warm,Lamp);
-        // Forearm pads rest on the console rails, clear of the centre aisle.
-        for(float z:{1.24f,1.59f})
-            box({s*1.055f,.125f,z},{.098f,.026f,.044f},titanium,Cabin);
-        box({s*1.055f,.155f,1.415f},{.126f,.012f,.285f},dark,Cabin);
-        box({s*1.055f,.17f,1.415f},{.119f,.005f,.277f},orange,Cabin);
-        for(float z:{1.285f,1.545f}){
-            const V base(s*1.055f,.175f,z),top=base+V(0,.058f,0);
-            const V u(.118f,0,0),v(0,0,.128f),x(.094f,0,0),y(0,0,.104f);
-            face(top-x-y,top-x+y,top+x+y,top+x-y,dark,Cabin);
-            for(float k:{-1.f,1.f}){
-                face(base+k*u-v,base+k*u+v,top+k*x+y,top+k*x-y,carbon,Cabin);
-                face(base+k*v-u,base+k*v+u,top+k*y+x,top+k*y-x,carbon,Cabin);
-            }
-        }
+        // Keep the switch banks forward of the side aisles. The armrests
+        // are on the chair itself, leaving room to step around its back.
+        const float bank=PilotSeat::bankEdge;
+        box({s*1.17f,-.49f,bank+.275f},{.24f,.55f,.275f},slate,Cabin);
+        box({s*1.15f,.08f,bank+.207f},{.255f,.022f,.207f},carbon,Cabin);
+        box({s*1.17f,-.45f,bank-.01f},{.197f,.415f,.01f},lining,Cabin);
+        box({s*1.17f,-.732f,bank-.025f},{.151f,.014f,.006f},warm,Lamp);
         for(int j=0;j<5;++j){
-            float z=1.80f+j*.13f;
+            float z=bank+.049f+j*.078f;
             for(float x:{.991f,1.111f,1.231f})
-                box({s*x,.115f,z},{.047f,.014f,.051f},j==1?orange:titanium,Cabin);
-            box({s*1.339f,.107f,z},{.018f,.006f,.044f},j==1?amber:cyan,Lamp);
+                box({s*x,.115f,z},{.047f,.014f,.030f},j==1?orange:titanium,Cabin);
+            box({s*1.339f,.107f,z},{.018f,.006f,.028f},j==1?amber:cyan,Lamp);
         }
         box({s*1.2f,.72f,2.83f},{.11f,.89f,.12f},titanium,Cabin);
         box({s*.544f,.73f,2.89f},{.025f,.88f,.045f},carbon,Cabin);
@@ -458,7 +446,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     using P=glm::vec2;
     if(detailed)for(int panel=-1;panel<=1;++panel){
         auto point=[&](P p,float depth){
-            return V(panel*.625f+p.x,.216f+p.y,2.566f+.44f*p.y-panel*.16f*p.x-depth);
+            return PilotSeat::Screen(panel,p,depth);
         };
         auto plate=[&](P center,P half,float depth,V color,int material=Lamp){
             P x(half.x,0),y(0,half.y);

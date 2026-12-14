@@ -5,9 +5,9 @@
 // All targets live in the hull frame, in metres. Project before adding the
 // astronomical world position so a keypad stays pickable at interstellar scales.
 struct ExplorerInteraction {
-    enum class Action { None, Hatch, Ramp, FlightControl, Power, Leave, Land, Mode, Gravity,
+    enum class Action { None, Hatch, Ramp, Sit, FlightControl, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
-                        GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard,
+                        GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard, Table,
                         Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename };
     static bool Amenity(Action action){return action>=Action::Champagne && action<=Action::Sleep;}
     static int ServingIndex(Action action){return int(action)-int(Action::Champagne);}
@@ -17,6 +17,7 @@ struct ExplorerInteraction {
         glm::vec2 pixel;
         const char* label;
         bool enabled;
+        int panel=-1,row=0;
     };
     static constexpr int maxTargets=12;
     std::array<Target,maxTargets> targets{};
@@ -66,7 +67,7 @@ struct ExplorerInteraction {
     }
     static glm::vec3 CockpitEye(){return PilotSeat::eye;}
     static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
-    static glm::vec3 FlightNavScreen(){return {0,.92f,2.566f};}
+    static glm::vec3 PanelLook(){return glm::normalize(glm::vec3(0,-.48f,1));}
     // Surface cameras may be following the suit from several metres back.
     // Aim with the rendered eye, but only offer a panel the suit can reach.
     struct ExteriorPad {
@@ -106,20 +107,85 @@ struct ExplorerInteraction {
         }
     };
     static float PanelFov(float aspect){
-        return glm::max(73.f,glm::degrees(2.f*std::atan(.95f/glm::max(.1f,aspect))));
+        return glm::max(55.f,glm::degrees(2.f*std::atan(1.03f/glm::max(.1f,aspect))));
+    }
+    struct Glass {
+        glm::vec2 origin{},size{};
+        glm::vec2 Center()const{return origin+size*.5f;}
+        bool Contains(glm::vec2 p)const{
+            const auto d=p-origin;
+            return d.x>=0 && d.y>=0 && d.x<size.x && d.y<size.y;
+        }
+        Glass Button(int panel,int row)const{
+            const float pitch=size.y*.80f/(panel==0?4.f:3.f);
+            return {origin+glm::vec2(size.x*.025f,size.y*.18f+row*pitch),
+                    {size.x*.95f,pitch*.94f}};
+        }
+    };
+    std::array<Glass,3> screens{};
+    void Helm(const ExplorerCabin& cabin,bool grounded,bool powered,bool landing,bool drift,
+              glm::vec2 size,bool holographic,bool markers,bool showFtl,bool canRename,glm::vec4 sticks){
+        const auto look=PanelLook();
+        const auto up=glm::vec3(0,look.z,-look.y);
+        const float focal=.5f*size.y/std::tan(glm::radians(.5f*PanelFov(size.x/size.y)));
+        const auto project=[&](glm::vec3 p){
+            const auto d=p-CockpitEye();
+            return .5f*size-glm::vec2(d.x,glm::dot(d,up))*(focal/glm::dot(d,look));
+        };
+        for(int i=0;i<3;i++){
+            // Inset the touch area inside all four projected bezel edges.
+            auto a=project(PilotSeat::Screen(1-i,{.242f,.108f},.01f));
+            auto b=project(PilotSeat::Screen(1-i,{-.242f,-.108f},.01f));
+            auto c=project(PilotSeat::Screen(1-i,{-.242f,.108f},.01f));
+            auto d=project(PilotSeat::Screen(1-i,{.242f,-.108f},.01f));
+            const glm::vec2 topLeft(std::max(a.x,d.x),std::max(a.y,c.y));
+            const glm::vec2 bottomRight(std::min(c.x,b.x),std::min(d.y,b.y));
+            screens[i]={glm::floor(topLeft),glm::floor(bottomRight-topLeft)};
+        }
+        const auto key=[&](int panel,int row,Action action,const char* name,bool enabled=true){
+            targets[count++]={action,screens[panel].Button(panel,row).Center(),name,enabled,panel,row};
+        };
+        const auto gravity=cabin.gravity?"Disable gravity":"Enable gravity";
+        if(cabin.helmSeated){
+            if(!cabin.CanTakeControl())return;
+            key(1,1,Action::FlightControl,"Flight control");
+            key(1,2,Action::Leave,"Stand up");
+            key(0,1,Action::Gravity,gravity);
+            if(canRename)key(0,3,Action::Rename,"Rename ship");
+            return;
+        }
+        key(0,0,grounded?Action::Power:Action::Mode,
+            grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
+        key(1,2,Action::Leave,cabin.consolePilot?"Release control":"Exit seat");
+        if(!grounded)key(1,1,Action::Land,landing?"Cancel landing":"Auto land");
+        key(2,0,Action::Hatch,grounded && powered?"Power off first":DoorLabel(cabin.open),!grounded || !powered);
+        key(0,1,Action::Gravity,gravity);
+        key(0,2,Action::Sticks,holographic?"Analogue sticks":"Holographic sticks");
+        for(float side:{1.f,-1.f}){
+            const auto handle=PilotSeat::GripFrame(side,sticks);
+            const auto p=project(glm::vec3(handle*glm::vec4(PilotSeat::GripHeadOffset(side),1)));
+            targets[count++]={side>0?Action::TranslateGrip:Action::SteerGrip,p,side>0?"Move":"Steer",powered};
+        }
+        key(2,2,Action::Markers,MarkerLabel(markers));
+        key(2,1,Action::Ramp,RampLabel(cabin.rampEnabled),!grounded || !powered);
+        if(showFtl)key(1,0,Action::FlightNav,"FTL");
+        if(canRename)key(0,3,Action::Rename,"Rename ship");
     }
 
     void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
                 glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,
-                bool showFtl=false,bool canRename=false){
+                bool showFtl=false,bool canRename=false,glm::vec4 sticks={}){
         count=0;
-        if(size.x<=0 || size.y<=0 || cabin.liftTime>0)return;
+        if(size.x<=0 || size.y<=0 || cabin.liftTime>0 || cabin.seatTime>0)return;
+        if(!cabin.walking || cabin.helmSeated){
+            Helm(cabin,grounded,powered,landing,drift,size,holographic,markers,showFtl,canRename,sticks);
+            return;
+        }
         if(cabin.walking && cabin.amenities.Sleeping()){
             targets[count++]={Action::Sleep,.5f*size,"Wake up",true};
             return;
         }
-        const auto eye=cabin.walking?cabin.Eye():CockpitEye();
-        if(!cabin.walking)look=CockpitLook();
+        const auto eye=cabin.Eye();
         const auto right=glm::cross(look,glm::vec3(0,1,0));
         if(glm::length(right)<.001f)return;
         const auto x=glm::normalize(right),y=glm::cross(x,look);
@@ -178,7 +244,9 @@ struct ExplorerInteraction {
                     return;
                 }
             }
-            if(cabin.CanTakeControl()){
+            if(cabin.CanSitAtHelm()){
+                targets[count++]={Action::Sit,.5f*size,"Sit at helm",true};
+            }else if(cabin.CanTakeControl()){
                 const auto anchor=.5f*size;
                 targets[count++]={Action::FlightControl,anchor,"Flight control",true};
                 targets[count++]={Action::Gravity,anchor,gravity,true};
@@ -205,22 +273,6 @@ struct ExplorerInteraction {
             }
             return;
         }
-        // The three slanted displays on the flight deck.
-        add(grounded?Action::Power:Action::Mode,{.625f,.216f,2.566f},
-            grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
-        add(Action::Leave,{0,.216f,2.566f},cabin.consolePilot?"Release control":"Exit seat");
-        add(grounded?Action::Hatch:Action::Land,{-.625f,.216f,2.566f},
-            grounded?(powered?"Power off first":DoorLabel(cabin.open)):
-            landing?"Cancel landing":"Auto land",!grounded || !powered);
-        if(!grounded)add(Action::Hatch,{0,.60f,2.566f},DoorLabel(cabin.open));
-        add(Action::Gravity,{.625f,.60f,2.566f},gravity);
-        add(Action::Sticks,{0,.056f,2.45f},holographic?"Analogue sticks":"Holographic sticks");
-        add(Action::TranslateGrip,PilotSeat::Pivot(1)+glm::vec3(0,.147f,0),"Drag to move",powered);
-        add(Action::SteerGrip,PilotSeat::Pivot(-1)+glm::vec3(0,.147f,0),"Drag to steer",powered);
-        add(Action::Markers,{-.625f,.60f,2.566f},MarkerLabel(markers));
-        add(Action::Ramp,{0,grounded?.60f:.405f,2.566f},RampLabel(cabin.rampEnabled),!grounded || !powered);
-        if(showFtl)add(Action::FlightNav,FlightNavScreen(),"FTL");
-        if(canRename)add(Action::Rename,{.625f,.92f,2.566f},"Rename ship");
     }
 
     // Screen right is negative hull X. Use a circular dead zone with

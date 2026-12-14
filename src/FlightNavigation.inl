@@ -1,5 +1,4 @@
-// The pilot's combiner sits above the three slanted cockpit displays. Project
-// it in hull space like ExplorerInteraction so even distant systems stay pickable.
+// FTL takes over the instrument bank until the pilot releases F.
 namespace FlightGlass {
 constexpr glm::vec2 units(672,272);
 Gdiplus::RectF Button(int control){
@@ -59,10 +58,12 @@ void WindowManager::ClickFlightNav(){
     auto& nav=flightNav;
     if(!CanUseFlightNav())return;
     if(nav.targets.empty()){
+        cabin.ConsoleSwitch();
         PrepareFlightNav();
         return;
     }
     if(nav.hot<0)return;
+    cabin.ConsoleSwitch(nav.hot==nav.next?1:0);
     if(nav.hot==nav.previous || nav.hot==nav.next){
         const int pages=(int(nav.targets.size())+nav.perPage-1)/nav.perPage;
         nav.page=(nav.page+pages+(nav.hot==nav.next?1:-1))%pages;
@@ -90,13 +91,8 @@ bool WindowManager::FlightNavPanel(glm::vec2 viewport,bool draw){
     using FlightGlass::Button;
     using FlightGlass::units;
     auto& nav=flightNav;
-    const auto look=ExplorerInteraction::CockpitLook();
-    const auto offset=ExplorerInteraction::FlightNavScreen()-ExplorerInteraction::CockpitEye();
-    const float fov=ExplorerInteraction::PanelFov(viewport.x/viewport.y);
-    const float scale=.5f*viewport.y/(std::tan(glm::radians(.5f*fov))*glm::dot(offset,look));
-    const auto up=glm::vec3(0,look.z,-look.y);
-    nav.size=units*(1.15f*scale/units.x);
-    nav.origin=.5f*(viewport-nav.size)-glm::vec2(0,glm::dot(offset,up)*scale);
+    nav.size=units*std::min(viewport.x*.78f/units.x,viewport.y*.44f/units.y);
+    nav.origin=viewport*glm::vec2(.5f,.54f)-nav.size*.5f;
     const auto p=(shipCursor-nav.origin)*units/nav.size;
     const bool inside=p.x>=0 && p.y>=0 && p.x<units.x && p.y<units.y;
     const int first=nav.page*nav.perPage;

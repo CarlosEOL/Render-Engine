@@ -10,6 +10,7 @@
 #include "MeleeProps.h"
 #include "ChangingPod.h"
 #include "FormulaCars.h"
+#include "LoungeModels.h"
 #include "SharedProp.h"
 #include <array>
 
@@ -70,7 +71,7 @@ inline Vehicle Pickup(const char* label,const char* tags){
         }
     },tags,Kind::Prop};
 }
-inline const std::array<Vehicle,Formula::end> models{{
+inline const std::array<Vehicle,firstGame+gameCount> models{{
     {"Meridian expedition rover",{1.60f,1.875f,2.79f},WithRack<0,Meridian>,"vehicle rover expedition exploration transport truck",Kind::Vehicle,VehicleSeats::CompanionMount(0)},
     {"Pioneer survey rover",{1.16f,1.23f,1.82f},WithRack<1,Pioneer>,"vehicle rover scout survey science buggy",Kind::Vehicle,VehicleSeats::CompanionMount(1)},
     {"Kestrel trail bike",{.52f,.765f,1.37f},WithRack<2,Kestrel>,"vehicle bike motorbike motorcycle trail wheels",Kind::Vehicle,VehicleSeats::CompanionMount(2)},
@@ -108,7 +109,10 @@ inline const std::array<Vehicle,Formula::end> models{{
     {"Changing pod",{1.255f,1.393f,1.21f},ChangingPod,"player model change wardrobe suit astronaut station prop",Kind::Station},
     {"Veloce F1-01",{1.05f,.55f,2.61f},FormulaCar<0>,"vehicle car race racing f1 formula 1 one open wheel veloce red"},
     {"Kestrel F1-R",{1.05f,.55f,2.61f},FormulaCar<1>,"vehicle car race racing f1 formula 1 one open wheel kestrel green"},
-    {"Aster F1-X",{1.05f,.55f,2.66f},FormulaCar<2>,"vehicle car race racing f1 formula 1 one open wheel aster blue"}
+    {"Aster F1-X",{1.05f,.55f,2.66f},FormulaCar<2>,"vehicle car race racing f1 formula 1 one open wheel aster blue"},
+    {"Blackjack Table",{1.04f,.519f,.63f},GameModel<0>,"casino black jack blackjack tables 21 card game multiplayer prop",Kind::Station},
+    {"Poker Table",{1.04f,.519f,.63f},GameModel<1>,"casino poker tables five card draw game multiplayer prop",Kind::Station},
+    {"Slot Machine",{.475f,1.027f,.39f},GameModel<2>,"casino slots slot machines reels spin game multiplayer prop",Kind::Station}
 }};
 
 // Render-thread catalog. Built-in indices stay stable across sessions.
@@ -134,6 +138,7 @@ inline bool Portable(int id){
     return prop?SharedProp::Portable(prop->handling):PickupMesh::IsItem(id);
 }
 inline bool Fixed(int id){
+    if(Game(id))return true;
     const auto* prop=Shared(id);
     return prop && prop->handling==SharedProp::Handling::Static;
 }

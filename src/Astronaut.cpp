@@ -531,6 +531,8 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         if(swim<=.5f && !helmetView && glm::length(offset)>.001f)front=look;
     }
     if(helmetView || pickupView.item>=0)SuitPhysics::AimHead(pose,glm::transpose(glm::mat3(axes))*front);
+    if(panelGesture.Active() && !limp && !recovering && !Carried() && !carrying && pickupView.item<0)
+        panelGesture.Apply(pose,{},AstronautMesh::Scale(style),{0,-.91f,0});
     SuitPhysics::SizePose(pose,style,{0,Carried() || limp?0.f:-.91f*(1-swim),0});
     if(helmetView){
         // When backed against a wall use the visor instead of filming
@@ -2009,8 +2011,9 @@ void Astronaut::LightVisors(const glm::mat3& view,std::span<const CameraOptics::
     for(auto& guest:visitors)guest.visorLight=sample(guest.transform*guest.joints[AstronautMesh::Head]);
 }
 
-void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
+void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) const {
     if(!HasModels() || !program)return;
+    if(animationTime<0)animationTime=glfwGetTime();
     const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE),test=glIsEnabled(GL_DEPTH_TEST);
     glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);
     glUseProgram(program);glBindVertexArray(vao);
@@ -2028,7 +2031,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     const auto location=drawUniform.bone;
     const auto solenne=drawUniform.solenne;
     glUniform1f(solenne,0.f);
-    glUniform1f(drawUniform.spaTime,float(std::fmod(glfwGetTime(),3600.)));
+    glUniform1f(drawUniform.spaTime,float(std::fmod(animationTime,3600.)));
     const auto wayfarer=drawUniform.wayfarer;
     glUniform1i(wayfarer,0);
     const auto projectionSide=drawUniform.projectionSide;
@@ -2410,7 +2413,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
     }
     // Transparent, depth-tested emissions never enter the opaque ray scene.
     if(!ships.empty()){
-        exhaust.Draw(ships,vp,focalPixels,glfwGetTime());
+        exhaust.Draw(ships,vp,focalPixels,animationTime);
         glUseProgram(program);
     }
     if(!pulses.Empty())pulses.Draw(vp,focalPixels);

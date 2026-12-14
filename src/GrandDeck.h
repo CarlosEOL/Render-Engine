@@ -31,6 +31,29 @@ inline bool InSpa(glm::vec2 p){
 constexpr float bedX=2.54f,bedZ=origin+.26f;
 constexpr float bedroomDoor=2.94f,doorHalf=.78f;
 constexpr float helmX=1.54f,helmZ=6.96f,deskHalfWidth=1.50f,deskHalfDepth=.60f;
+// Four independent stations on the forward promenade. The same footprint
+// drives the meshes, the suit sweep and the host's reach checks.
+struct GameStation {
+    float x,z,hx,hz;
+    float Distance(glm::vec2 p)const{
+        return glm::length(glm::max(glm::abs(p-glm::vec2(x,origin+z))-glm::vec2(hx,hz),glm::vec2(0)));
+    }
+};
+inline constexpr GameStation stations[]={{-5.33f,5.91f,1.04f,.63f},{5.33f,6.05f,1.04f,.63f},
+                                         {-1.48f,3.69f,.397f,.33f},{-2.48f,3.69f,.397f,.33f}};
+inline int Station(V pelvis){
+    if(std::abs(pelvis.y-floor-.88f)>.67f)return -1;
+    float nearest=1.17f;
+    int result=-1;
+    for(int i=0;i<4;++i){
+        const auto& s=stations[i];
+        if(i>=2 && (pelvis.z<origin+s.z+s.hz || pelvis.z>=origin+5.14f || std::abs(pelvis.x-s.x)>.64f))continue;
+        if(i<2 && std::abs(pelvis.x)<3.47f)continue;
+        const float d=s.Distance({pelvis.x,pelvis.z});
+        if(d>=.36f && d<nearest){result=i;nearest=d;}
+    }
+    return result;
+}
 constexpr V Seat(int i){
     if(i>=officeSeats)return {spaX+.87f*(i-officeSeats-1),floor+.60f,origin+benchZ};
     return {boardX+(i%2?1.64f:-1.64f),floor+.6f,origin+(i<2?-1.16f:1.16f)};
@@ -81,6 +104,7 @@ inline bool CanStand(glm::vec2 p){
        blocked(bedX-.198f,bedZ-origin+1.32f,.954f,.064f) ||
        blocked(1.76f,-1.42f,.48f,.355f) || blocked(5.43f,-1.56f,1.36f,.36f))return false;
     for(float x:{-helmX,helmX})if(blocked(x,helmZ,deskHalfWidth,deskHalfDepth))return false;
+    for(auto& s:stations)if(blocked(s.x,s.z,s.hx,s.hz))return false;
     return true;
 }
 }

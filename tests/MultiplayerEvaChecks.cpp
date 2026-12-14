@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
+#include "SurfaceFleet.h"
 #include "Astronomy.h"
 
 // Exercise two real loopback clients, without a renderer. The owner supplies
@@ -19,7 +20,7 @@ void run(bool dedicated){
     check(a.Join("127.0.0.1",host.BoundPort()) && b.Join("127.0.0.1",host.BoundPort()),"join");
     Pose p{},q{},server{};
     server.mode=dedicated?Pose::Hidden:Pose::Camera;
-    p.mode=Pose::Suit;p.body=2;p.bones.fill(glm::mat4(1));
+    p.mode=Pose::Suit;p.body=2;p.rescuable=1;p.bones.fill(glm::mat4(1));
     ShipState hull;hull.body=2;hull.position={0,6900000,0};
     auto at=[&](Pose& suit,V r,bool aboard=false){
         suit.walking=aboard?hull.owner+1:0;
@@ -36,6 +37,56 @@ void run(bool dedicated){
         }
     };
     settle(90);check(a.Connected() && b.Connected() && a.Self()!=b.Self(),"two clients");
+    {
+        const auto before=p,other=q;
+        SurfaceFleet games{};
+        for(unsigned i=0;i<3;++i){
+            auto& obj=games[i+1];
+            obj.model=Fleet::firstGame+int(i);obj.body=p.body;obj.system=p.system;
+            obj.position=hull.position+V(7.*i,0,0);
+        }
+        a.PublishVehicles(games);
+        auto approach=[&](unsigned i){
+            const auto centre=games[i+1].position;
+            p.position=(centre+V(-.48,.88,-1.21))/Astronomy::metresPerAu;
+            q.position=(centre+V(.48,.88,-1.21))/Astronomy::metresPerAu;
+            settle(65);
+            const unsigned key=surfaceGameBase+ShipId(a.Self(),i+1);
+            for(auto* client:{&a,&b})check(client->TableView().ship==key && client->TableView().station==i,
+                "spawned station proximity or replication");
+            return key;
+        };
+        using Lounge::Move;
+        const auto cards=approach(1);
+        check(a.PlayTable(cards,1,Move::Practice) && b.PlayTable(cards,1,Move::Practice),"join poker");
+        settle();
+        check(std::popcount(a.TableView().joined)==2 && b.PlayTable(cards,1,Move::Deal),"deal poker");
+        settle();
+        auto av=a.TableView(),bv=b.TableView();
+        check(av.hands[a.Self()].count==5 && !av.hands[b.Self()].count &&
+              bv.hands[b.Self()].count==5 && !bv.hands[a.Self()].count,"private poker hands");
+        check(a.PlayTable(cards,1,Move::Draw,3) && b.PlayTable(cards,1,Move::Draw,0),"draw poker");
+        settle();
+        av=a.TableView();bv=b.TableView();
+        check(av.Finished() && av.winners && av.winners==bv.winners && av.hands[b.Self()].count==5 &&
+              av.net[a.Self()]+av.net[b.Self()]==0,"shared poker showdown");
+        const auto blackjack=approach(0);
+        check(a.PlayTable(blackjack,0,Move::Practice) && b.PlayTable(blackjack,0,Move::Practice),"join blackjack");
+        settle();
+        check(a.PlayTable(blackjack,0,Move::Deal),"deal blackjack");settle();
+        for(auto* client:{&a,&b})if(client->TableView().waiting&(1u<<client->Self())){
+            check(client->TableView().dealer.count==1 && !client->TableView().dealer.cards[1],"dealer hole card");
+            check(client->PlayTable(blackjack,0,Move::Stand),"blackjack stand");
+        }
+        settle();
+        check(a.TableView().Finished() && b.TableView().dealer.Sum()==a.TableView().dealer.Sum(),"shared blackjack result");
+        const auto slots=approach(2);
+        check(a.PlayTable(slots,2,Move::FreeSpin),"spin reels");settle();
+        check(b.TableView().round==1 && b.TableView().reels==a.TableView().reels &&
+              b.TableView().spinner==a.Self(),"slot result did not replicate");
+        a.PublishVehicles({});p=before;q=other;settle();
+        std::cout<<"Spawned slots, blackjack and private five-card draw passed"<<std::endl;
+    }
     hull.owner=ShipId(a.Self(),0);a.PublishShip(hull);settle();
     auto ship=[&](Session& peer){
         auto list=peer.Ships();check(list.size()==1 && list[0].owner==hull.owner,"ship replication");return list[0];
@@ -166,6 +217,21 @@ void run(bool dedicated){
     for(auto* view:{&host,&a,&b})check(view->SeatOf(a.Self())==PassengerSeats::count,"boardroom reservation");
     a.RequestSeat(MaxShips,0);settle();
     check(b.SeatOf(a.Self())<0,"boardroom release");
+    const auto& table=GrandDeck::stations[1];
+    p.crew={table.x,GrandDeck::floor+.88f,GrandDeck::origin+table.z-1.2f};
+    p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;
+    settle(66);
+    check(a.TableView().ship==yacht.owner && a.TableView().station==1,"salon poker");
+    p.crew={3,CargoDeck::floor+.88f,-22};
+    p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;
+    p.deckSpawn={3,CargoDeck::floor,-20.6f};
+    p.prop.model=Fleet::firstGame;p.prop.position=V(p.deckSpawn);
+    p.prop.system=yacht.system;p.prop.body=yacht.body;
+    p.prop.SetDeckShip(yacht.owner,a.ShipGeneration(yacht.owner));
+    settle(66);
+    check(a.TableView().ship==deckGameBase+a.Self() && a.TableView().station==0,"deck blackjack");
+    p.prop={};settle(66);
+    check(!a.TableView().generation,"packed table retained focus");
     std::cout<<"Yacht boardroom reservation and release passed"<<std::endl;
     std::cout<<(dedicated?"Dedicated":"Player hosted")<<" two clients: permission, hatch, ramp, cabin, close passed"<<std::endl;
 }

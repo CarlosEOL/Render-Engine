@@ -23,10 +23,11 @@ void WindowManager::OpenSpawnMenu(bool held){
             const bool cargo=model.kind==Fleet::Kind::Prop;
             const bool gear=PickupMesh::IsItem(i);
             const auto kind=PickupMesh::Kind(i-PickupMesh::first);
-            const bool pod=model.kind==Fleet::Kind::Station;
-            const char* role=Formula::Car(i)?"F1 race car":pod?"Changing station":!gear?(cargo?"Cargo prop":"Surface vehicle"):
+            const bool pod=i==Fleet::changingPod,game=Fleet::Game(i);
+            const char* role=game?"Casino":Formula::Car(i)?"F1 race car":pod?"Changing station":!gear?(cargo?"Cargo prop":"Surface vehicle"):
                 kind<=PickupMesh::Kind::Command?"Keycard":kind<=PickupMesh::Kind::Amethyst?"Mineral":"Equipment";
             menu.Add(i,model.label,std::string(model.tags)+(cargo?" equipment prop":""),{},role,
+                game?"Place on dry ground or a clear deck. Hold F nearby to play with friends.":
                 Formula::Car(i)?"Single seat. Find Earth circuits by searching F1 in navigation.":
                 pod?"Step inside and press E to preview and change your astronaut.":
                 i==GearMods::butterfly?"Left click to animate. Press N to select a skin.":
@@ -34,7 +35,7 @@ void WindowManager::OpenSpawnMenu(bool held){
                 PickupView::Supported(i)?"Cosmetic prop. Hold RMB to aim. Press N for attachments.":
                 cargo?"Uses your cargo slot. Place on dry ground or aboard a ship with clearance.":
                 "Spawns on clear, dry ground ahead of you.",
-                gear?S::Gear:(cargo || pod)?S::Props:S::Vehicles);
+                gear?S::Gear:(cargo || pod || game)?S::Props:S::Vehicles);
         }
         for(int i=0;i<GearMods::skinFirst;++i){
             const auto& part=GearMods::parts[i];
@@ -92,7 +93,7 @@ void WindowManager::BeginPlacement(int id){
     const bool restore=spawnHud.restoreMouse;
     CloseSpawnMenu();
     if(const int part=GearMods::FromCatalog(id);part>=0){AcquireMod(part);return;}
-    if(pilot.Active() && Fleet::Known(id) && Fleet::Get(id).kind==Fleet::Kind::Prop){
+    if(pilot.Active() && Fleet::Known(id) && (Fleet::Game(id) || Fleet::Get(id).kind==Fleet::Kind::Prop)){
         if(const auto* reason=CabinPropBlock(id)){ShowStatusToast(reason);return;}
         placement={};
         placement.id=id;

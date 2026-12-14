@@ -2,15 +2,18 @@
 
 A 3D engine for exploring planetary surfaces, star systems, black holes, and interactive quantum simulations.
 
-[Download for Windows](https://github.com/CarlosEOL/Render-Engine/releases/latest) · [Play as an astronaut](#playable-astronaut) · [Fly a ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls)
+[Download for Windows](https://github.com/CarlosEOL/Render-Engine/releases/latest) · [Play as an astronaut](#playable-astronaut) · [Fly a ship](#explorer-ships) · [Host or join a game](#multiplayer) · [Controls](#controls) · [Beta update history](#beta-update-history)
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.29.37 Beta
+### In 1.29.38 Beta
 
-Walk up to your ship’s forward console, hold **F** and choose **Flight control** to fly or **Rename ship** to give your ship a name. In multiplayer, the name appears on ship markers and in the [live CMD player list](docs/SERVER_SETUP.md#read-player-ping-and-location-in-cmd) alongside each crew member’s ping and location.
+Walk up to the pilot chair on the lower flight deck and press **E**. Once seated, hold **F** and click **Flight control** on the centre display. Your gloves follow the analogue sticks. The left display controls power and gravity, and the right display controls the doors and ramp.
 
-This release also fixes overlapping planetary orbits in generated systems. Some planets may be farther from their star when you revisit a system. Update hosts and clients together.
+As a passenger you can turn to watch the flight, look around from bed or face the spa TV. Move the mouse during the animation to take over the view. **V** switches between first and third person.
+
+Play blackjack, five-card draw and slots in the lounge on Meridian and Vespera. To set up your own game, hold **Tab**, search for **Blackjack Table**, **Poker Table** or **Slot Machine**, then place it and hold **F** nearby. Practice uses points. Update the host and all clients together to play online.
+
 
 ### Explore the fleet and worlds
 
@@ -22,7 +25,7 @@ Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or *
 
 The [model gallery](docs/MODELS.md) shows the new vehicles and crew animations. On a direct multiplayer server you can [share custom props](docs/SERVER_SETUP.md#share-custom-props) with other players. The chat overlay is translucent so you can keep an eye on the scene while typing.
 
-Drivers, pilots and passengers can hold **Alt** to look around without steering. On foot, **X** lets you go limp or stand back up. Try it in a cabin with gravity off to drift above the deck.
+Move the mouse to look around while seated or resting in bed. **V** switches between first and third person. Pilots and drivers can hold **Alt** to look around without steering. On foot, **X** lets you go limp or stand back up. Try it in a cabin with gravity off to drift above the deck.
 
 In multiplayer, the host tracks damage to suits, vehicles and ships. If a crewmate goes down, [carry them to safety](#rescue-a-crewmate) before taking off.
 
@@ -58,7 +61,7 @@ The four DX12 cabins use onboard lights and ray-traced indirect lighting with di
 
 ### Inside the Solenne yachts
 
-Hold **Y** to leave the helm and explore on foot. The bridge has two instrument panels. The flight panel groups the attitude indicator, navigation display and sticks together. The propulsion panel pairs engine gauges with twin throttle levers.
+On the upper bridge of Meridian or Vespera, stand at a forward console, hold **F** and click **Flight control**. Hold **Y** to release control and walk away. The flight panel groups the attitude indicator, navigation display and sticks together. The propulsion panel pairs engine gauges with twin throttle levers.
 
 Each yacht has a separate bedroom off the upper passage. Hold **F** at the bed and choose **Sleep** to take one of three places. Press **E** or **Space** to wake.
 
@@ -231,7 +234,7 @@ On dry ground or the same ship deck, face a standing player within **2.5 metres*
 
 ## Playable astronaut
 
-See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. In Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. **F** boards the station and takes the helm at the console. [Full Endurance controls](docs/ENDURANCE_MODEL.md).
+See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. For the separate [Endurance mission](docs/ENDURANCE_MODEL.md) in Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. Press **F** to board. Stand at the forward console, hold **F** and click **Flight control**.
 
 Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose **Go to**. Press **V** to land and follow your astronaut in third person. This also works on other solid or ocean worlds, including the Moon. If you already landed with **L**, press **V** to start walking.
 
@@ -271,6 +274,10 @@ On a direct server, confirming shares the processed prop with everyone in the se
 
 Hold **Tab** to browse the [spawn menu](docs/MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close it. Left-click a thumbnail to spawn immediately. Click its star to add or remove a favourite.
 
+Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack Table**, or **Poker Table**. Each one works on dry ground or a clear ship deck. Meridian and Vespera also have games in their sky lounges. Walk up and hold **F** to play. At a card table, have everyone join before clicking **Deal**.
+
+Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
+
 Search for **Ranger** or **Endurance** to spawn a flyable ship. In free flight, match velocity with the other ship and press **Alt+D** to [dock](docs/MODELS.md#docking). Hold **Y** to release control and walk across the extended ramps. To undock, take flight control and press **Alt+D**.
 
 While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
@@ -281,16 +288,17 @@ Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Ex
 
 1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. During EVA, a new ship appears ahead of you with your current velocity. Fly to the hatch to board. Spawning another ship from the helm leaves you at your current controls.
 2. Approach the rear hatch and press **E** to open the doors and extend the ramp. For separate controls, face the keypad, hold **F** and click **Open doors** or **Enable ramp**. Wait for the ramp to extend before walking up the centre with **WASD**.
-3. At the forward console, hold **F** and click **Flight control**. You stay where you're standing. Keep **F** held to click **Flight ready** or release **F** and press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
-4. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the right one controls automatic landing. Release **F** without clicking to cancel.
-5. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
-6. Once grounded, press **U** to power down. Hold **Y** for just over half a second to release control. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
+3. Walk up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
+4. Hold **F** and click **Flight ready** on the left display, or press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
+5. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the centre one controls automatic landing. Release **F** without clicking to cancel.
+6. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
+7. Once grounded, press **U** to power down. Hold **Y** for just over half a second or hold **F** and click **Exit seat** to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
 
-Press **E** on a marked elevator pad to change decks. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the upper bridge. On Endurance, the amber pad leads through the hub to the rotating ring. Use the marked landing to return.
+Press **E** on a marked elevator pad to change decks. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the [standing controls on the upper bridge](#inside-the-solenne-yachts). On a spawned Endurance, the amber pad leads through the hub to the rotating ring. Use the marked landing to return.
 
-Hold either **Alt** key and move the mouse to look around without steering. Release **Alt** to recenter. Drivers, pilots and passengers can use free look in surface vehicles and spacecraft.
+As a crew member, move the mouse to look around during cabin interactions, including while sitting down, lying in bed, or waiting at the helm. **V** switches views. If the cursor is visible, right-click to resume mouse look. While piloting or riding in a surface vehicle, hold either **Alt** key to look around without steering. Release **Alt** to recenter.
 
-To release control in flight, hold **Y** or press **Shift+V**. The ship continues flying. Use **V** to switch views while walking. Hold **F** and click **Flight control** at a console to take over again.
+To release control in flight, hold **Y** or press **Shift+V**. The ship continues flying. Use **V** to switch views while walking. To fly again from the lower deck, sit in the pilot chair, hold **F** and click **Flight control**.
 
 | Boarding ramp | Cockpit controls |
 | --- | --- |
@@ -298,7 +306,15 @@ To release control in flight, hold **Y** or press **Shift+V**. The ship continue
 
 ### Flight controls
 
-While piloting, switch to cockpit view with **V**. Hold **F** and click below the centre display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
+While piloting, press **V** for cockpit view. Hold **F** to use the three cockpit displays.
+
+| Display | Controls |
+| --- | --- |
+| Left · Systems | Power on the ground, flight mode in the air, gravity, grip style and ship naming for the owner |
+| Centre · Flight | Take control, stand up, land automatically or use [FTL](#assisted-interstellar-flight) on equipped ships |
+| Right · Access | Doors, ramp and ship markers |
+
+Hold **F** and use the left display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
 
 To name your ship, hold **F** at the helm and click **Rename ship**. Type up to 32 UTF-8 bytes, then press **Enter** to save or **Esc** to cancel. Press **Delete** followed by **Enter** to restore the model name. Each ship keeps its name when you park it or let someone else pilot it. Only the owner can rename it.
 
@@ -318,7 +334,7 @@ Press **C** while piloting to switch between assisted and inertial flight. Assis
 The **Explorer**, **Wayfarer**, **Aurelia**, **Nocturne**, **Ranger** and **Endurance** have a fictional faster-than-light drive. You stay at the controls while the destination loads in the background.
 
 1. Power up your own ship, seal the doors and lift off. On worlds with an atmosphere, climb to **240 km** or higher. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
-2. While piloting, hold **F** and click **FTL** above the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
+2. While piloting, hold **F** and click **FTL** on the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
 3. A burn costs **200 kg** within a system or **800 kg** between systems. The ship spends the fuel once at ignition. Press **Esc** or **WASD** to drop out without a refund. **V** switches between cockpit and chase view.
 
 You can also select a destination in **F3**. Choose **Go to** or press **G** to align for free, then press **G** again to engage FTL. **Ctrl+G** engages immediately.
@@ -599,6 +615,98 @@ Endurance and Ranger flight decks with a simulated orbital backdrop
 See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the earlier change log](docs/SIMULATION_CHANGES.md) and [DX12 migration status](docs/DX12_MIGRATION.md).
 
 The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.md) protect Miller's atmospheric rim from foreground lens distortion in orbital views and give the Moon neutral regolith colours while retaining its terrain relief.
+
+## Beta update history
+
+### 1.29.38 · The pilot chair and crew lounge
+
+- Sit at the lower helm with **E**, then hold **F** and choose **Flight control** on the centre display. The pilot’s gloves follow both analogue sticks. Power and gravity are on the left display, with doors and ramp controls on the right.
+- Look around during seat transfers, in passenger chairs, at the spa and in bed. Press **V** to switch views. The crew can take turns at the helm in multiplayer.
+- Play blackjack, five-card draw or slots in the yacht lounge. Hold **Tab** to find **Blackjack Table**, **Poker Table** or **Slot Machine**. Walk up and hold **F** to play. Practice uses points. Multiplayer also offers rounds for 10 in-game credits.
+- The host now searches for nearby tables once per update across players on foot. Idle clients skip table updates when they have no move to send, and the lounge controls reuse their last image until the display changes.
+
+### 1.29.37 · Ship names, crew locations and orbits
+
+- Hold **F** at the forward console to take flight control. Owners can choose **Rename ship**, type a name and press **Enter**. **Esc** cancels the edit. **Delete**, then **Enter**, restores the model name.
+- The name stays with the ship across pilot changes. Flight markers, access requests and the CMD player list use it. The server shows each player’s ping and nearest planet or star system, followed by the ship they’re aboard.
+- Crew lifts, boarding clearance and cabin lighting changed. Endurance gained a rotating passage between the shaft and the ring.
+- Generated planets now check their orbital spacing against the preceding planet. Some orbits will be farther out when you return to a system.
+
+### 1.28.36 · Mining and release verification
+
+The host validates ore and payouts before crediting players. A detached signature now covers the Windows launcher pair. These changes shipped with 1.29.37.
+
+### 1.27.35 · A refit for Meridian and Vespera
+
+- Each yacht gained two flight consoles, a private bedroom and a larger spa with continuous handrails, a rainfall shower and three seats facing a 4.4 m screen.
+- Press **E** at the bench, face the screen and hold **F** to open **Spa TV**. Share a public HTTPS link or choose **Join crew TV** to review one. **Watch on wall** returns you to the cabin. Each viewer opens the media locally in WebView2. Sites can restrict embedding, playback or capture.
+- FTL now requires a sealed ship with an empty passenger cabin and cargo deck, clear of the atmosphere. Above an atmospheric world, climb to at least **240 km**. Hold **F** and select **FTL** to open the flight panel.
+- The engine reuses more work when drawing cities and yachts, sampling orbits, choosing routes and sending crew updates. DX12 now preserves the full shader data for suit shadows and orbit guides.
+
+### 1.26.34 · Graphics presets, yachts and swimming
+
+- **Menu → Performance** gained Low, Medium, High and Ultra presets, a render slider from **0** (Auto) to **100%** (native) and a graph for FPS, frame time and multiplayer ping. The HUD stays at display resolution. Play starts on Medium with a 120 FPS cap. **Unlimited** removes the cap and turns off VSync.
+- Meridian and Vespera brought three decks, a hangar and a sky lounge to the Solenne fleet. Press **V** at the helm to change views. Swimmers can look freely while treading water with their head and shoulders above the waves.
+- Vehicle updates and flock calculations are shared. Medium reduces distant detail and uses 60% resolution per dimension in cities and spacecraft.
+- An uncapped DX12 run reported a device reset after New York while testing all four presets. The cause was unresolved. The OpenGL run completed.
+
+### 1.25.33 · Race circuits and shared props
+
+Search **Monza** or **Silverstone** with **F3** to visit two of nine circuits. This update added vehicles, suspension and crew animations. Hold **Tab** to browse, type to keep the menu open, left-click to spawn or right-click for a holographic preview. Direct servers can share imported props. Chat gained a translucent background.
+
+Star searches and streaming reuse recent results. A spatial index speeds up landmark queries, and city walls and roads share vertices.
+
+### 1.24.32 · The Saturn–Gargantua crossing
+
+- Choose **Saturn Kerr Wormhole** with **F3** and use **Ctrl+G** in an eligible ship. The approach ends 20 km from the entrance. Follow the marker with **W** to cross. **Ctrl+M** toggles markers.
+- Both skies bend during transit. Observers at the entrance can watch the ship recede into the destination. The reverse view shows the other sky without duplicating the ship or crew.
+- Endurance and Ranger received new flight decks and smoother boarding. Cabin lights travel with the ship, with ray-traced bounce lighting on DX12. Twenty land mammal species gained family groups, growth stages and new movement.
+
+### 1.20.28 · One Windows download, richer sound and suit inventory
+
+- OpenGL and DX12 now share an installation. Astronauts can carry pickups on the suit and manage them in the inventory.
+- Surf breaks in uneven sets and washes back in stereo. Wind shapes the sound of rain. Surface sounds fade and become muffled as you dive.
+- Sharing vertices reduced storage by 31% on the standard Earth terrain patch and 25% on the detailed cliff patch. Cloud detail uses precomputed noise. DX12 reuses texture bindings and resolves uniform locations when shaders link.
+
+### 1.18.25 · Cockpit controls and city geometry
+
+Aurelia and Nocturne gained selectable grip styles below the centre display. Closed hatches draw with the hull, and offscreen ships can still appear in ray-traced views. New York and San Francisco reuse building corners and roof geometry. DX12 groups small uploads and frees city buffers without stopping the entire queue.
+
+In CPU tests, detailed tiles took 26.1% less time to build in New York and 37.3% less in San Francisco. Coarse tiles were 5.7% faster and 0.8% slower respectively. These figures measure mesh construction. The published binaries included local changes beyond the source tag.
+
+### 1.18.24 · Assisted interstellar flight
+
+Select a distant world or star with **F3**. In an eligible ship, press **G** to align and **G** again to engage, or **Ctrl+G** to start immediately. **Esc** cancels the flight. You keep control on arrival.
+
+This update expanded passenger and freight handling, ship interiors and surface vehicles. Cities reuse nearby tiles and skip hidden building faces. Weather layers share a local map, and offscreen precipitation keeps moving. An uncapped DX12 benchmark lost the graphics device after New York. The following build added diagnostics.
+
+### 1.17.22–1.17.23 · Movement, server controls and navigation
+
+Boots follow uneven terrain, sprint reversals use shorter steps and the suit skips unnecessary contact checks. Extreme poses can still clip fabric. Hosts gained live controls and address copying. Guests can paste an IPv4 address and port into **Join by IP**.
+
+The top menu stays accessible in fullscreen while the simulation runs. **Shift+F3** searches nearby systems in the background. Travel can begin while a destination loads. Cloud lighting is shared across nearby rays, and TON 618 skips empty stretches of its jet and disk. Both launchers gained the black hole icon.
+
+### 1.16.21 · San Francisco and the shared clock
+
+Visit the waterfront, Golden Gate Bridge, Bay Bridge, Twin Peaks or downtown. The suit checks nearby obstacles on rooftops and bridge decks. Waves break around beaches and cliffs. Distant buildings reuse GPU data, and DX12 can reuse compiled scene shaders. Hosts can run the shared clock at 1×, 60× or 1,000× with guests connected.
+
+### 1.14.19 · Endurance and faster astronaut entry
+
+The loading screen shows each startup stage over Gargantua. Preparing the suit during startup shortens the switch into astronaut mode. First-person views skip hidden suit parts while keeping their reflections and shadows. Endurance gained hatch and helm interactions. Terrain, foliage, helmet lighting and contact shadows also changed.
+
+### 1.12.17 · Astronauts, ships and multiplayer
+
+Players gained walking, running, swimming, first-person and cinematic views, plus ships with a rear hatch and interactive cockpit. Hosted and dedicated sessions introduced player names, text chat and `/tp`. The Solar System selector gained a Sun preview, and clicking empty space clears a selection.
+
+### 1.5.10 · Galaxies and nebulae
+
+The sky gained galaxies and nebulae.
+
+### 1.0 · Solar System surfaces
+
+Players could visit each Solar System planet and see NASA imagery mapped onto its surface.
+
+[Explore the original OpenGL wireframe cube](https://github.com/CarlosEOL/Render-Engine/tree/opengl) that started the project.
 
 ## Change log and reasons
 

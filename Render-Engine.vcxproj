@@ -210,6 +210,10 @@
     <ClInclude Include="src\SuitImpact.h" />
     <ClInclude Include="src\Economy.h" />
     <ClInclude Include="src\ServerMarket.inl" />
+    <ClInclude Include="src\ServerLounge.inl" />
+    <ClInclude Include="src\LoungeGames.h" />
+    <ClInclude Include="src\LoungePanel.inl" />
+    <ClInclude Include="src\LoungeModels.h" />
     <ClInclude Include="src\MarketMenu.inl" />
     <ClInclude Include="src\InteractionList.h" />
     <ClInclude Include="src\MissionMesh.h" />
@@ -218,6 +222,7 @@
     <ClInclude Include="src\ShipDocking.inl" />
     <ClInclude Include="src\FleetCollision.h" />
     <ClInclude Include="src\CabinProps.h" />
+    <ClInclude Include="src\CabinMotion.h" />
     <ClInclude Include="src\LuxuryAmenities.h" />
     <ClInclude Include="src\LuxuryAmenities.inl" />
     <ClInclude Include="src\SolenneService.h" />

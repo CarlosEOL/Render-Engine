@@ -74,6 +74,7 @@ void WindowManager::PressSurfacePad(ShipAction action){
             }
         }
         // Let the server arbitrate even the owner's request.
+        astronaut.panelGesture.Wrist();
         if(session.Active()){
             if(movingRamp)session.SetRamp(id,!enabled);
             else session.SetHatch(id,!enabled);
@@ -136,6 +137,8 @@ void WindowManager::ScanReader(unsigned id){
         ShowStatusToast("Scanner busy   Try again after the current request");return;
     }
     if(pending!=session.Self())session.ScanCard(id);
+    if(pilot.Active())cabin.gesture.Wrist();
+    else astronaut.panelGesture.Wrist();
     reader.request=id;
     reader.generation=session.ShipGeneration(id);
     reader.started=glfwGetTime();

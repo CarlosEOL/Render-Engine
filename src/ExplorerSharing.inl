@@ -263,6 +263,8 @@ void WindowManager::SetAirlock(bool doors,bool ramp){
     }
     // Only transmit the changes requested. Operating the doors must not
     // overwrite a separate ramp request from another crew member.
+    if((cabin.open!=doors || cabin.rampEnabled!=ramp) && !dock.Active() && !RescueBusy())
+        cabin.AirlockSwitch(cabin.open==doors);
     if(cabin.open!=doors){
         cabin.open=doors;
         if(session.Active())session.SetHatch(ShipOwner(),doors);
@@ -279,6 +281,7 @@ void WindowManager::TakeFlightControl(){
         session.RequestPilot(Multiplayer::MaxShips);
         return;
     }
+    cabin.ConsoleSwitch();
     cockpitView=true;
     cameraUp=shipAxes[1];cameraFront=shipAxes[2];
     UpdatePlaybackControls();SyncCameraAngles();nextFlightStatus=0;
@@ -489,6 +492,7 @@ void WindowManager::LeaveHull(bool destroy){
         else StoreShip();
     }
     session.RequestPilot(Multiplayer::MaxShips);
+    if(cabin.helmSeated || cabin.pendingSeat==Multiplayer::HelmSeat)session.RequestSeat(Multiplayer::MaxShips,0);
     pilot={};replica=pilotPending=false;riding=Multiplayer::MaxShips;boardedGeneration=0;
     if(ground)LandSuit(body,point,first);
     else{

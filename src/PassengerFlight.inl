@@ -3,7 +3,7 @@
 #include "SeatedSuit.h"
 
 int WindowManager::NearbyChair()const{
-    if(!pilot.Active() || !cabin.walking || cabin.passenger>=0 || pilotPending)return -1;
+    if(!pilot.Active() || !cabin.walking || cabin.helmSeated || cabin.passenger>=0 || pilotPending)return -1;
     const bool upper=carrierHull && cabin.upper;
     if(!upper && (!cabin.chairs || !cabin.Inside() || cabin.AtControls()))return -1;
     const auto look=glm::transpose(shipAxes)*cameraFront;
@@ -47,6 +47,19 @@ int WindowManager::NearbyChair()const{
 void WindowManager::MoveToChair(int seat){
     cabin.pendingSeat=-1;
     cabin.seatTimeout=0;
+    if(seat==Multiplayer::HelmSeat){
+        if(!cabin.SitAtHelm(glm::transpose(shipAxes)*cameraFront)){
+            session.RequestSeat(Multiplayer::MaxShips,0);
+            return;
+        }
+        EndPilotLook();
+        pilotLook={};
+        flightSticks={};
+        cockpitView=true;
+        cameraUp=shipAxes[1];cameraFront=shipAxes*ExplorerInteraction::CockpitLook();
+        SyncCameraAngles();nextFlightStatus=0;
+        return;
+    }
     if(seat==cabin.passenger)return;
     EndPilotLook();
     pilotLook={};
@@ -56,32 +69,30 @@ void WindowManager::MoveToChair(int seat){
         seat>=0?PassengerSeats::Origin(seat,upper):
         PassengerSeats::Stand(cabin.passenger,upper);
     cabin.passenger=seat;
-    cabin.suit={};
+    cabin.suit={};cabin.suit.style=astronaut.style;
     cabin.feet={place.x,place.z};
     cameraUp=shipAxes[1];
-    cameraFront=seat>=0?shipAxes*PassengerSeats::Facing(seat,upper):shipAxes[2];
-    if(cabin.GrandSalon()){
-        cabin.seatTime=0;
-        if(seat>=0){
-            cabin.swivel=GrandDeck::Facing(seat);
-            cameraFront=shipAxes*(seat>=GrandDeck::officeSeats?glm::normalize(GrandDeck::television-cabin.Eye()):
-                glm::vec3(std::sin(cabin.swivel),0,std::cos(cabin.swivel)));
-        }
-    }
-    if(seat<0)WalkShip(0,{},false);
+    if(seat>=0){
+        if(cabin.GrandSalon())cabin.swivel=GrandDeck::Facing(seat);
+        cameraFront=shipAxes*cabin.InitialCrewLook();
+    }else WalkShip(0,{},false);
     SyncCameraAngles();
     nextFlightStatus=0;
 }
 
 bool WindowManager::UseChair(){
     if(!cabin.walking)return false;
+    if(cabin.seatTime>0 || cabin.liftTime>0 || cabin.amenities.Busy())return true;
+    if(cabin.helmSeated){InteractShip();return true;}
     if(cabin.passenger>=0 || cabin.pendingSeat>=0){
         session.RequestSeat(Multiplayer::MaxShips,0);
         MoveToChair(-1);
         nextFlightStatus=0;
         return true;
     }
-    const int seat=NearbyChair();
+    const bool helm=cabin.CanSitAtHelm();
+    if(helm && RescueBusy())return true;
+    const int seat=helm?int(Multiplayer::HelmSeat):NearbyChair();
     if(seat<0)return false;
     if(!ShipAllowed(ShipOwner())){ShowStatusToast("Seat access required   Scan at the hatch");return true;}
     if(session.Self()>=Multiplayer::MaxPlayers){
@@ -91,12 +102,28 @@ bool WindowManager::UseChair(){
         cabin.pendingSeat=seat;
         cabin.seatTimeout=glfwGetTime()+1.6;
         nextFlightStatus=cabin.seatTimeout;
-        ShowStatusToast("Requesting passenger seat   /   E  Cancel");
+        ShowStatusToast(helm?"Requesting helm seat   /   E  Cancel":"Requesting passenger seat   /   E  Cancel");
     }
     return true;
 }
 
 void WindowManager::UpdatePassenger(){
+    if(cabin.helmSeated || cabin.pendingSeat==Multiplayer::HelmSeat){
+        // Seat and pilot snapshots can arrive a frame apart during handoff.
+        if(pilotPending)return;
+        const auto self=session.Self();
+        const bool granted=self<Multiplayer::MaxPlayers && session.SeatedShip(self)==ShipOwner() &&
+            session.SeatOf(self)==Multiplayer::HelmSeat;
+        if(cabin.helmSeated){
+            if(self<Multiplayer::MaxPlayers && (!granted || !ShipAllowed(ShipOwner())))InteractShip();
+        }else if(!cabin.AtControls() || !ShipAllowed(ShipOwner()) || self>=Multiplayer::MaxPlayers ||
+                 glfwGetTime()>=cabin.seatTimeout){
+            session.RequestSeat(Multiplayer::MaxShips,0);
+            cabin.pendingSeat=-1;
+            ShowStatusToast("Helm seat unavailable");nextFlightStatus=glfwGetTime()+1.4;
+        }else if(granted)MoveToChair(Multiplayer::HelmSeat);
+        return;
+    }
     if(cabin.pendingSeat<0 && cabin.passenger<0)return;
     if(!cabin.walking || (!cabin.chairs && !(carrierHull && cabin.upper))){
         session.RequestSeat(Multiplayer::MaxShips,0);
@@ -167,6 +194,7 @@ void WindowManager::ToggleCargoRamp(){
         }
     }
     cargoOpen=!cargoOpen;
+    cabin.ConsoleSwitch(1);
     PublishShip();
     ShowStatusToast(cargoOpen?"Opening blast door and lowering ramp":"Sealing the hangar blast door");
 }

@@ -127,7 +127,9 @@ Other players can see your companion on your suit or the vehicle you drive. Vehi
 
 Hold **Tab** to browse the [spawn menu](MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to pin the menu. Press **Tab** or **Esc** to close it. Search by name or combine tags such as `#vehicle #rover` or `#prop #storage`. Left-click a thumbnail to deploy immediately, or use the **arrow keys** and **Enter**. While standing on dry ground, right-click a thumbnail to aim a hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
-Each player has 20 slots shared between spacecraft and surface vehicles. A crate, barrel or imported prop uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+Each player has 20 slots shared between spacecraft, surface vehicles and games placed on the ground. A crate, barrel, imported prop or game placed aboard uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+
+Search **casino** under **Tab → Props**. Hold **F** near a game to see its controls. Each machine shares one spin at a time. Each card table supports four players. Choose free practice or a 10-credit stake, then wait for friends to join before dealing. Paid five-card draw needs at least two players. The host deals the cards, keeps poker hands private until showdown and settles the hand after 45 seconds. Walking away forfeits the hand.
 
 Drivers, pilots and passengers can look around without steering in any surface vehicle or spacecraft. Hold either **Alt** key and move the mouse. Release **Alt** to recenter.
 
@@ -141,7 +143,7 @@ On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower
 
 Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to ride the elevator to the upper salon. The ride takes about four seconds. Press **E** at the upper landing to descend.
 
-Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving. At any of the three forward consoles, hold **F** and click **Flight control**. Hold **Y** to release control. You stay at the same console.
+Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving. On either yacht's upper bridge, stand at a forward console, hold **F** and click **Flight control**. Hold **Y** to release control. You stay at the same console.
 
 When a Ranger docks with Endurance, walk through the connecting hallway and press **E** on the amber pad. The elevator ascends the central shaft, turns in the hub and rides along the spoke to the ring. Allow about 20 seconds. Press **E** at the marked bay to return. The elevator works with the ring spinning or stopped. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to stop or restart the centrifuge. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
 
@@ -150,9 +152,11 @@ When a Ranger docks with Endurance, walk through the connecting hallway and pres
 - **Approved crew** — Use doors, seats, the helm and onboard controls. Board through the ramp, airlock or a docked passage. Both players must be off their ships to use `/tp` or **Ctrl+J**. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
 
 1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. With power off, press **E** beside the rear hatch to open the doors and extend the crew ramp together. For independent controls, face the large panel, hold **F**, scroll to **Open doors** or **Enable ramp** and left-click. Wait for both to finish before boarding.
-2. Walk to the forward console, hold **F** and click **Flight control**. The host grants control to one pilot at a time. Hold **Y** to let another player take over, even in flight.
+2. At the pilot chair on the lower flight deck, press **E** or hold **F** and choose **Sit at helm**. The host reserves the chair for one player at a time. Once seated, hold **F** and click **Flight control** on the centre display. Press **E** to cancel the seat request or stand up before taking control.
 3. Press **U** on the ground to toggle power. Keep the threshold and ramp clear. Powering up closes the doors and retracts the crew ramp. Raise any cargo ramp with **I** before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. **V** switches between cockpit and chase views. You cannot switch off power in flight.
-4. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. Approved crew at the forward console can switch gravity for everyone aboard. With gravity off, enable your pack with **C**, then use **Space** to rise and **Ctrl** to descend.
+4. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. The gravity setting applies to everyone aboard. With gravity off, enable your pack with **C** while on foot, then use **Space** to rise and **Ctrl** to descend.
+
+To hand over control, hold **Y** or hold **F** and click **Exit seat**. Another approved player can then sit down and take control, even in flight.
 
 At the rear hatch in flight, press **E** to toggle just the doors. Hold **F** to choose **Open doors**, **Close doors**, **Enable ramp** or **Disable ramp**. Keep the doorway clear when closing and step off the ramp before retracting it. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Press **Shift+V** to return to the free camera.
 
@@ -162,7 +166,9 @@ In chase view (**V**), a diamond marks each other spacecraft in view. Its label 
 
 ### Switch cabin gravity
 
-On an Explorer, stand at the front console or sit in the cockpit. Hold **F** and click **Disable gravity** above the left display. The whole crew shares this setting. **WASD** controls movement, **Space** lifts you and **Ctrl** lowers you. Release the keys to drift. Hold **F** again and click **Enable gravity** to settle back onto the deck.
+From the Explorer's pilot chair, hold **F** and click **Disable gravity** on the left panel. The whole crew shares this setting. On foot, press **C** to enable the flight pack. **WASD** controls movement, **Space** lifts you and **Ctrl** lowers you. Release the keys to drift. Back at the helm, hold **F** and click **Enable gravity** to settle the crew back onto the deck.
+
+In the separate [Endurance mission](ENDURANCE_MODEL.md), hold **F** at the forward console to switch gravity or select **Flight control** while standing. The gravity setting is local to that mission.
 
 ### Load a Wayfarer
 
@@ -171,8 +177,6 @@ Search for `Wayfarer` or `#cargo` in **Tab**. With the carrier landed, the owner
 On foot inside a ship, hold **Tab** and select a prop. Left-click to place it nearby or right-click to aim a preview at the deck. Owners have automatic access. Guests need approval at the hatch keycard reader. The host checks clearance for each new placement. Each prop uses its player's cargo slot and follows cabin gravity. **Shift+M** packs your prop aboard that ship.
 
 The cabin gravity switch also releases the cargo deck's automatic restraints. A parked rover or smaller spacecraft keeps its momentum as the carrier accelerates or turns. Switching gravity off while both are at rest leaves them at rest. Restore gravity to bring loose cargo down and secure it once it settles.
-
-The separate Endurance mission uses the same **F** menu at the helm, on foot or seated. Tap **F** or **E** to take or leave the seat. The Endurance setting is local to that mission.
 
 ### Cross the wormhole
 

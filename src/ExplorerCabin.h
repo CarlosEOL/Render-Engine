@@ -1,5 +1,7 @@
 #pragma once
 #include "SuitPhysics.h"
+#include "CabinMotion.h"
+#include "SeatedSuit.h"
 #include "PassengerSeats.h"
 #include "PilotSeat.h"
 #include "CargoDeck.h"
@@ -48,6 +50,22 @@ struct ExplorerCabin {
     glm::vec2 feet{0,-14};
     glm::vec2 rescuerFeet{}; // Hull-local support while carried, independent of the back/shoulder offset.
     SuitPhysics suit;
+    CabinMotion::Gesture gesture;
+    void ConsoleSwitch(int hand=0){
+        if(SeatedPilot())gesture.Stick(hand);
+        else if(GrandSalon()){
+            // Padded lip of the bridge desk. The displays sit further aft.
+            gesture.Panel({feet.x,GrandDeck::floor+1.07f,GrandDeck::origin+GrandDeck::helmZ-GrandDeck::deskHalfDepth},
+                          {0,0,-1});
+        }else gesture.Wrist();
+    }
+    void AirlockSwitch(bool rampSwitch){
+        if(!walking || helmSeated){ConsoleSwitch(1);return;}
+        const bool inside=Inside();
+        auto pad=HatchPad(feet.x<0?-1.f:1.f,inside);
+        pad.y+=rampSwitch?-.045f:.045f;
+        gesture.Panel(pad,{0,0,inside?1.f:-1.f});
+    }
     RingDeck ring;
     bool enclosedBridge=false;
     bool RingLift()const{
@@ -56,8 +74,9 @@ struct ExplorerCabin {
     }
     float door=0, ramp=0, gait=0, rampFoot=-belly;
     bool walking=false,open=false,rampEnabled=false,thirdPerson=false,gravity=true,downed=false;
-    // A walk-up console changes who steers without attaching the suit to a seat.
-    bool consolePilot=false;
+    // walking denotes crew authority. The lower helm can be occupied before
+    // taking control, while the yacht's upper bridge has standing stations.
+    bool helmSeated=false,consolePilot=false;
     bool priorThirdPerson=false;
     unsigned luxury=0;
     LuxuryAmenities amenities;
@@ -95,7 +114,7 @@ struct ExplorerCabin {
     }
     static constexpr float upperDeck=8.20f,upperCeiling=11.65f;
     static constexpr float boarding=.65f,crewTravel=4.8f,skyTravel=3.15f,ringBoarding=1.6f;
-    float liftTime=0;
+    float liftTime=0,liftDuration=0;
     enum class Route { Vertical, ToFlight, ToParking, Sky, Ring };
     Route route=Route::Vertical;
     glm::vec2 pickup{};
@@ -117,7 +136,8 @@ struct ExplorerCabin {
     }
     void StartLift(Route next,float seconds){
         route=next;pickup=feet;pickupHeight=suit.Height();
-        liftTime=seconds;seatTime=0;thirdPerson=false;
+        liftTime=liftDuration=seconds;seatTime=0;thirdPerson=false;
+        gesture.Wrist();
     }
     bool CallRingLift(){
         if(!RingLift() || amenities.Busy())return false;
@@ -242,47 +262,117 @@ struct ExplorerCabin {
         auto pose=suit.Bones(0,gait,glm::min(1.f,glm::length(suit.Velocity())),0);
         if(!thirdPerson)SuitPhysics::AimHead(pose,look);
         if(amenities.Busy())amenities.RaiseHand(pose);
+        if(liftTime>0){
+            const float elapsed=liftDuration-liftTime;
+            const float weight=glm::smoothstep(.32f,.82f,elapsed)*glm::smoothstep(0.f,.48f,liftTime);
+            CabinMotion::Brace(pose,weight,elapsed*2.4f);
+        }
         return pose;
     }
     void SetDowned(bool value){
         if(value==downed)return;
-        if(value)amenities={};
+        if(value){amenities={};gesture={};seatTime=0;}
         if(value)priorThirdPerson=thirdPerson;
         thirdPerson=value || priorThirdPerson;
         downed=value;
     }
-    // Eye positions stay relative to the moving hull during seat transfers.
+    // All transfer endpoints stay in hull metres. The camera and replicated
+    // crew follow the same path, even when the ship turns under the wearer.
+    static constexpr float helmDuration=1.85f,chairDuration=1.12f,bedDuration=1.85f;
     float seatTime=0;
-    bool pilotTransfer=false;
-    glm::vec3 seatStart{},seatLook{};
-    void Transfer(glm::vec3 eye,glm::vec3 look,bool helm=false){
-        seatTime=.55f;
-        pilotTransfer=helm;
-        seatStart=eye;
-        seatLook=look;
+    bool pilotTransfer=false,bedTransfer=false,leavingSeat=false;
+    bool manualSeatLook=false;
+    glm::vec3 seatStart{},seatLook{},startPelvis{},startAnchor{};
+    SuitPhysics::Pose startBones{};
+    glm::vec3 ChairAnchor()const{
+        // Scale smaller suits about the front of the cushion so their
+        // lower legs hang over the lip, clear of the seat frame.
+        if(!upper)return .29f*PassengerSeats::Facing(passenger)+glm::vec3(0,-.17f,0);
+        return {0,-.12f,0};
+    }
+    SuitPhysics::Pose ChairPose()const{
+        auto bones=SeatedSuit::Pose(PassengerSeats::Side(passenger),upper);
+        auto root=glm::translate(glm::mat4(1),glm::vec3(0,-.60f,0));
+        if(GrandSalon())root=glm::rotate(root,swivel,glm::vec3(0,1,0));
+        for(auto& bone:bones)bone=root*bone;
+        return bones;
+    }
+    float TransferDuration()const{return pilotTransfer?helmDuration:bedTransfer?bedDuration:chairDuration;}
+    float Progress()const{return glm::clamp(1.f-seatTime/TransferDuration(),0.f,1.f);}
+    void Transfer(glm::vec3 eye,glm::vec3 look,bool helm=false,bool bed=false){
+        pilotTransfer=helm;bedTransfer=bed;
+        manualSeatLook=false;
+        leavingSeat=helm?(!walking || helmSeated):bed?amenities.Sleeping():passenger>=0;
+        seatStart=eye;seatLook=look;
+        startPelvis=helm && leavingSeat?PilotSeat::pelvis:Pelvis();
+        startAnchor=!leavingSeat?glm::vec3(0,-.91f,0):helm?glm::vec3(0,.79f,.42f):
+                    bed?glm::vec3(0):ChairAnchor();
+        startBones=passenger>=0?ChairPose():WalkingPose(look);
+        seatTime=TransferDuration();
+        gesture={};
     }
     float SeatWeight()const{
-        const float remaining=glm::smoothstep(0.f,.55f,seatTime);
-        return walking?remaining:1.f-remaining;
+        if(seatTime<=0)return helmSeated || !walking?1.f:0.f;
+        return glm::smoothstep(0.f,1.f,leavingSeat?1.f-Progress():Progress());
+    }
+    float PoseProgress()const{
+        const float t=leavingSeat?1.f-Progress():Progress();
+        const float sit=glm::smoothstep(pilotTransfer?.55f:bedTransfer?.22f:.19f,1.f,t);
+        return leavingSeat?1.f-sit:sit;
     }
     glm::vec3 SeatPelvis()const{
-        const float t=SeatWeight();
-        const auto standing=walking?Pelvis():seatStart-glm::vec3(0,.78f,0);
-        auto p=glm::mix(standing,PilotSeat::pelvis,t);
-        p.y+=.30f*4*t*(1-t);
+        using V=glm::vec3;
+        if(seatTime<=0)return SeatedPilot()?PilotSeat::pelvis:Pelvis();
+        const V destination=pilotTransfer && !leavingSeat?PilotSeat::pelvis:Pelvis();
+        const V stand=leavingSeat?destination:startPelvis,seat=leavingSeat?startPelvis:destination;
+        const float t=leavingSeat?1.f-Progress():Progress();
+        auto ease=[&](float a,float b){return glm::smoothstep(a,b,t);};
+        if(pilotTransfer){
+            // Walk around the seat back, step onto the plinth, then turn
+            // in front of the cushion. Retrace the aisle on the way out.
+            const float side=stand.x<0?-1.f:1.f;
+            V p=glm::mix(stand,V(side*.935f,stand.y,.47f),ease(0,.28f));
+            p=glm::mix(p,V(side*.935f,stand.y,1.87f),ease(.28f,.59f));
+            p=glm::mix(p,V(0,PilotSeat::origin.y+.92f,1.82f),ease(.59f,.83f));
+            p.y+=.126f*ease(.60f,.68f)*(1-ease(.71f,.81f));
+            return glm::mix(p,seat,ease(.83f,1.f));
+        }
+        if(bedTransfer){
+            // Line up with the free mattress lane before crossing its edge.
+            auto p=glm::mix(stand,V(seat.x+1.48f,stand.y,seat.z),ease(0,.27f));
+            p.x=glm::mix(p.x,seat.x,ease(.27f,1.f));
+            p.y=glm::mix(p.y,seat.y,ease(.27f,.64f))+.265f*ease(.30f,.60f)*(1-ease(.76f,1.f));
+            return p;
+        }
+        auto p=glm::mix(stand,seat,ease(.08f,1.f));
+        p.y=glm::mix(stand.y,seat.y,ease(.48f,1.f));
         return p;
+    }
+    void AnimateCrew(SuitPhysics::Pose& pose,glm::vec3& pelvis,glm::vec3& anchor,glm::vec4 sticks)const{
+        if(seatTime>0){
+            const float t=leavingSeat?1.f-Progress():Progress();
+            const float step=std::sin(t*(pilotTransfer?30.f:16.f))*(1.f-glm::smoothstep(.32f,.72f,t))*
+                             (pilotTransfer?glm::smoothstep(.08f,.19f,t):1.f);
+            const float w=PoseProgress();
+            pelvis=SeatPelvis();
+            anchor=glm::mix(startAnchor,anchor,w);
+            CabinMotion::Blend(pose,startBones,w,step);
+        }else if(!amenities.Busy() && !downed){
+            gesture.Apply(pose,pelvis,AstronautMesh::Scale(suit.style),anchor,sticks);
+        }
     }
     void BlendSeat(glm::vec3& eye,glm::vec3& look)const{
         if(seatTime<=0)return;
-        const float t=glm::smoothstep(0.f,.55f,seatTime);
-        if(pilotTransfer)
-            eye=SeatPelvis()+glm::mix(glm::vec3(0,.78f,0),PilotSeat::eye-PilotSeat::pelvis,SeatWeight());
-        else{
-            eye=glm::mix(eye,seatStart,t);
-            eye.y-=.09f*4*t*(1-t);
-        }
-        auto direction=glm::mix(look,seatLook,t);
-        if(glm::dot(direction,direction)>.001f)look=glm::normalize(direction);
+        const auto goal=pilotTransfer && !leavingSeat?PilotSeat::pelvis:Pelvis();
+        eye=SeatPelvis()+glm::mix(seatStart-startPelvis,eye-goal,PoseProgress());
+        if(manualSeatLook)return;
+        // Interpolate yaw across the shortest arc, including a 180 degree turn.
+        const float t=glm::smoothstep(0.f,1.f,Progress());
+        const float yaw=std::atan2(seatLook.x,seatLook.z);
+        const float a=yaw+t*std::remainder(std::atan2(look.x,look.z)-yaw,6.2831853f);
+        const float y=glm::clamp(glm::mix(seatLook.y,look.y,t),-.995f,.995f);
+        const float r=std::sqrt(1-y*y);
+        look={r*std::sin(a),y,r*std::cos(a)};
     }
 
     bool Inside(glm::vec2 p)const{return upper || (p.y>sill && p.y<3 && std::abs(p.x)<(luxury?3.75f:1.65f));}
@@ -292,23 +382,34 @@ struct ExplorerCabin {
         if(GrandSalon())return passenger<0 && GrandDeck::Controls(feet);
         return !upper && Inside() && PilotSeat::InReach(Pelvis());
     }
-    bool CanTakeControl()const{
+    bool HelmReady()const{
         return walking && !downed && passenger<0 && pendingSeat<0 && !amenities.Busy() &&
                seatTime<=0 && AtControls();
     }
+    bool CanSitAtHelm()const{return HelmReady() && !GrandSalon() && !helmSeated;}
+    bool SitAtHelm(glm::vec3 look){
+        if(!CanSitAtHelm())return false;
+        Transfer(Eye(),look,true);
+        helmSeated=true;
+        thirdPerson=false;
+        return true;
+    }
+    bool CanTakeControl()const{return HelmReady() && (helmSeated || GrandSalon());}
     bool TakeControl(){
         if(!CanTakeControl())return false;
-        consolePilot=true;
+        consolePilot=!helmSeated;
+        helmSeated=false;
         pilotTransfer=false;
         walking=false;
         return true;
     }
     void ReleaseControl(){
         consolePilot=false;
+        helmSeated=false;
         walking=true;
     }
     bool SeatedPilot()const{
-        return !consolePilot && (!walking || (pilotTransfer && seatTime>0 && passenger<0 && !downed));
+        return !consolePilot && (!walking || helmSeated || (pilotTransfer && seatTime>0 && passenger<0 && !downed));
     }
     glm::vec3 PilotEye()const{return consolePilot?Eye():PilotSeat::eye;}
     bool AtDoor()const{return !upper && std::abs(feet.x)<2.8f && feet.y>=-15 && feet.y<-2;}
@@ -350,8 +451,12 @@ struct ExplorerCabin {
         rampEnabled=!rampEnabled;
         return true;
     }
-    void Animate(float seconds){
+    void AnimateCrewTime(float seconds){
         seatTime=std::max(0.f,seatTime-seconds);
+        gesture.Advance(seconds);
+    }
+    void Animate(float seconds){
+        AnimateCrewTime(seconds);
         door=glm::clamp(door+(open?seconds:-seconds)*.85f,0.f,1.f);
         ramp=glm::clamp(ramp+(rampEnabled?seconds:-seconds)*.85f,0.f,1.f);
     }
@@ -565,6 +670,7 @@ struct ExplorerCabin {
         return impact;
     }
     glm::vec3 Pelvis()const{
+        if(helmSeated)return PilotSeat::pelvis;
         if(ring.riding || ring.aboard)return ring.Point(suit.Height());
         if(amenities.Sleeping())return BedOffset()+LuxuryAmenities::Berth(deck,AstronautMesh::Scale(suit.style),amenities.sleepSlot);
         if(GrandSalon() && passenger>=0)return GrandDeck::Seat(passenger);
@@ -574,11 +680,46 @@ struct ExplorerCabin {
         return walking || consolePilot?glm::dvec3(Pelvis()):glm::dvec3(0,0,helmsman);
     }
     glm::vec3 Eye()const{
+        if(helmSeated)return PilotSeat::eye;
         if(ring.aboard || ring.riding)return Pelvis()+ring.Frame()[1]*.78f;
         if(amenities.Sleeping())return Pelvis()+glm::vec3(-.78f,.15f,0)*AstronautMesh::Scale(suit.style);
         if(GrandSalon() && passenger>=0)return Pelvis()+glm::vec3(.22f*std::sin(swivel),.81f,.22f*std::cos(swivel));
-        if(passenger>=0)return Pelvis()+.22f*PassengerSeats::Facing(passenger,upper)+glm::vec3(0,.81f,0);
+        if(passenger>=0){
+            const auto eye=.22f*PassengerSeats::Facing(passenger,upper)+glm::vec3(0,.81f,0);
+            return Pelvis()+glm::mix(ChairAnchor(),eye,AstronautMesh::Scale(suit.style));
+        }
         return Pelvis()+glm::vec3(0,.78f,0);
+    }
+    // Initial framing in deck metres. The seat fixes the pivot, not the gaze.
+    struct CrewView {
+        glm::vec3 pivot,boom;
+        bool spa=false;
+    };
+    bool BedView()const{return amenities.Sleeping() || (bedTransfer && seatTime>0);}
+    CrewView CrewFraming()const{
+        if(BedView()){
+            const auto centre=BedOffset()+glm::vec3(LuxuryMesh::berthX,deck+1.06f,LuxuryMesh::berthZ);
+            return {centre,{1.99f,1.34f,.18f}};
+        }
+        const auto focus=Pelvis()+glm::vec3(0,.32f,0);
+        if(GrandSalon()){
+            if(passenger>=GrandDeck::officeSeats)return {Eye(),{0,.98f,-1.28f},true};
+            return {focus,{-1.78f*std::sin(swivel),.87f,-1.78f*std::cos(swivel)}};
+        }
+        const auto side=PassengerSeats::Side(passenger);
+        if(upper)return {focus,{-1.52f*side,.72f,1.24f}};
+        const auto aisle=glm::vec3(-.22f*side,.84f,feet.y+(feet.y<-2?1.28f:-1.28f));
+        return {focus,aisle-focus};
+    }
+    glm::vec3 InitialCrewLook()const{
+        if(thirdPerson){
+            const auto view=CrewFraming();
+            return glm::normalize(view.spa?GrandDeck::television-view.pivot-view.boom:-view.boom);
+        }
+        if(amenities.Sleeping())return glm::normalize(glm::vec3(1,.48f,0));
+        if(!GrandSalon())return PassengerSeats::Facing(passenger,upper);
+        if(passenger>=GrandDeck::officeSeats)return glm::normalize(GrandDeck::television-Eye());
+        return {std::sin(swivel),0,std::cos(swivel)};
     }
     // Clip the short chase boom against the cabin lining and the aperture.
     // A fully obstructed boom falls back to the crew member's eye.

@@ -1,6 +1,8 @@
 // Included by WindowManager.cpp. Project after the seat, chase boom and free look
 // have been applied, using the final output viewport rather than the DLSS input.
 void WindowManager::ToggleShipMarkers(){
+    if(pilot.Active() && !cabin.walking)cabin.ConsoleSwitch(1);
+    else if(AtStationHelm())stationGesture.Wrist();
     showShipMarkers=!showShipMarkers;
     engineMenu.Check(ShipMarkersCommand,showShipMarkers);
     ShowStatusToast(showShipMarkers?"Spacecraft markers on":"Spacecraft markers off");

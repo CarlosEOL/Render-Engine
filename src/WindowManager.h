@@ -38,6 +38,7 @@
 
 #include <vector>
 #include <array>
+#include <cstdint>
 #include <future>
 #include "BlackHole.h"
 #include "CameraOptics.h"
@@ -398,6 +399,19 @@ private:
     void EndPilotLook();
     glm::vec3 PilotView(glm::vec3 front,glm::vec3 up) const;
     using ShipAction=ExplorerInteraction::Action;
+    struct GamePanel {
+        Lounge::Table practice;
+        Lounge::View display;
+        std::array<std::uint64_t,13> painted{};
+        std::mt19937 random{std::random_device{}()};
+        unsigned discard=0,seenRound=0,seenRevision=0;
+        unsigned hinted=Multiplayer::gameLimit;
+        double start=0,nextHint=0;
+        int button=-1;
+    } gamePanel;
+    int NearbyGame(unsigned* source=nullptr)const;
+    void PlayGame();
+    ShipAction GameControls(int index,unsigned ship,glm::vec2 viewport,bool draw);
     bool UseAmenity(ShipAction action);
     void ResolveBedSpot();
     bool AmenityStatus();
@@ -805,6 +819,7 @@ private:
     VehicleInterior vehicleInterior;
     EnduranceEva eva;
     EnduranceCabin stationCabin;
+    CabinMotion::Gesture stationGesture;
     enum class StationMode { Off, Walking, Helm, Chase };
     bool AtStationHelm() const {return stationMode==StationMode::Helm || stationMode==StationMode::Chase;}
     StationMode stationMode=StationMode::Off;

@@ -10,10 +10,18 @@ inline constexpr glm::vec3 pelvis(0,-.174f,1.47f);
 inline constexpr glm::vec3 eye(0,.65f,1.58f);
 inline constexpr float stand=.56f;
 inline constexpr float rearClearance=.64f;
+inline constexpr float bankEdge=2.26f;
+// Shared glass surface of the three canted cockpit displays, in hull metres.
+inline constexpr glm::vec3 Screen(int panel,glm::vec2 p,float depth=0){
+    return {panel*.625f+p.x,.216f+p.y,2.566f+.44f*p.y-panel*.16f*p.x-depth};
+}
 inline bool InReach(glm::vec3 p){
     return std::abs(p.x)<.83f && std::abs(p.y)<2.f && p.z>.29f && p.z<2.2f;
 }
 inline constexpr glm::vec3 Pivot(float side){return {side*.47f,.096f,2.06f};}
+inline glm::vec3 GripHeadOffset(float side){
+    return glm::vec3(0,.195f,0)-.011f*glm::normalize(glm::vec3(.69f*side,0,.724f));
+}
 inline glm::mat4 GripFrame(float side,glm::vec4 sticks){
     const auto axis=glm::clamp(side>0?glm::vec2(sticks):glm::vec2(sticks.z,sticks.w),-1.f,1.f);
     auto frame=glm::translate(glm::mat4(1),Pivot(side));

@@ -23,6 +23,7 @@ void WindowManager::ToggleDock(){
             SetAirlock(false,false);
         }
         dock={};
+        cabin.ConsoleSwitch(1);
         notice("Dock released   Manual flight");
         return;
     }
@@ -56,6 +57,7 @@ void WindowManager::ToggleDock(){
     pilot.stabilizing=pilot.boost=pilot.braking=pilot.landingMode=false;
     pilot.steering={};pilot.requestedVelocity={};pilot.rollRate=0;
     pilot.CutThrust();
+    cabin.ConsoleSwitch(1);
     notice("Aligning aft ports   Alt+D to cancel");
 }
 

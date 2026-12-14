@@ -102,7 +102,7 @@ Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufa
 
 Search for **Ranger** or **Endurance** in the **Tab** menu. These are independently flyable versions of the mission craft with four passenger seats and a shared cabin layout. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
 
-1. At the console, hold **F** and click **Flight control**, then power up. Fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
+1. Press **E** beside the pilot chair. Once seated, hold **F** and click **Flight control** on the centre display. Power up and fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
 2. Approach to within 19–180 m and match velocity within 12 m/s. To dock with another player's ship, get access and ask them to select **Open doors** and **Enable ramp**. A receiving carrier also needs its pilot to press **I** to lower the cargo ramp.
 3. Press **Alt+D** to align with the nearest eligible ship. A clear path is required. Wait for the ramps to finish extending, then hold **Y** to release control and walk across.
 4. Clear the bridge, take flight control and press **Alt+D** to undock. The same shortcut cancels an approach.
@@ -187,7 +187,7 @@ Each vehicle has two meshes. The close view shows individual tyre treads, fittin
 
 ![Empty helm, seated pilot, passenger view and first-person controls](models/PilotSeat.png)
 
-At the forward console, hold **F** and click **Flight control**. Keep **F** held to operate the displays or release it to fly. Hold **Y** to resume walking at the same spot.
+At the front of the aisle, press **E** beside the pilot chair or hold **F** and select **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. Press **E** to stand up before taking control. Once piloting, hold **Y** or hold **F** and click **Exit seat** to resume walking.
 
 The cabin has 2.65 m from deck to ceiling. The side seats leave a central aisle leading to the flight consoles. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the helm.
 

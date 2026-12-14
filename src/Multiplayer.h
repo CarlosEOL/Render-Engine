@@ -3,6 +3,7 @@
 #include "RingDeck.h"
 #include "PickupItems.h"
 #include "Economy.h"
+#include "LoungeGames.h"
 #include "SharedProp.h"
 #include "WheelRig.h"
 #include "Wildlife.h"
@@ -20,7 +21,12 @@ constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
 constexpr unsigned VehiclesPerPlayer=20;
 constexpr unsigned MaxShips=MaxPlayers*VehiclesPerPlayer;
+// Lounge fixtures are keyed by hull. Placed stations use separate ranges
+// for a player's surface fleet and their single deck attachment.
+constexpr unsigned surfaceGameBase=MaxShips,deckGameBase=2*MaxShips,gameLimit=deckGameBase+MaxPlayers;
 constexpr unsigned MaxShipNameBytes=32;
+// Reserved seat byte, separate from numbered cabin and salon chairs.
+constexpr unsigned HelmSeat=255;
 struct ModeratorCandidate {
     unsigned slot,ticket; // Host-local occupant generation, never the network credential.
     std::string name;
@@ -299,8 +305,9 @@ public:
     unsigned PendingCard(unsigned ship) const;
     void DecideCard(unsigned ship,unsigned player,bool allow);
     void RevokeCards(unsigned ship);
-    void RequestPilot(unsigned owner); // MaxShips releases the seat.
-    // Passenger seats are distinct from the helm and granted only by the host.
+    void RequestPilot(unsigned owner); // MaxShips releases flight control.
+    // A HelmSeat claim reserves the chair without assigning flight control.
+    // The host consumes the reservation when it grants the pilot request.
     void RequestSeat(unsigned ship,unsigned seat); // MaxShips stands up.
     int SeatOf(unsigned player) const;
     unsigned SeatedShip(unsigned player) const;
@@ -315,6 +322,8 @@ public:
     std::vector<ModeratorCandidate> Moderators() const;
     bool SetModerator(unsigned slot,unsigned ticket,bool enabled);
     Economy::Wallet Balance() const;
+    Lounge::View TableView() const;
+    bool PlayTable(unsigned ship,unsigned station,Lounge::Move move,unsigned discard=0);
     bool SandboxMarket() const;
     bool Sell(Economy::Order order);
     bool TakeSale(Economy::Receipt& receipt);

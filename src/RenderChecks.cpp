@@ -1049,7 +1049,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 optics.BeginFrame();
                 glClearColor(.004f,.007f,.013f,0);
                 glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-                astronaut.Draw(vp,light);
+                // Compare successive exhaust frames at 60 Hz, independent of capture I/O.
+                astronaut.Draw(vp,light,double(captures)/60.);
                 optics.Render(0,fov,0,true,0,false,.016f);
 #ifdef RENDER_ENGINE_DX12
                 NativeDX12::PresentScene();
@@ -1207,6 +1208,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         const auto earth=starSystem.Position(2,simulationTime);
         starSystem.camera=earth+glm::normalize(-earth)*(1.2*Astronomy::earthRadiusAu);
         {
+            // Drain pending focus changes before injecting the Tab and mouse sequence.
+            glfwPollEvents();
+            const auto menuFrame=[&]{RenderFrame(.016f);};
             const auto press=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
             const auto releaseTab=[&](){KeyCallback(window,GLFW_KEY_TAB,0,GLFW_RELEASE,0);};
             press(GLFW_KEY_TAB);
@@ -1221,7 +1225,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             press(GLFW_KEY_ESCAPE);
             press(GLFW_KEY_TAB);
             if(spawnMenu.entries.data()!=entries || !spawnMenu.query.empty())fail();
-            capture("spawn-menu");
+            capture("spawn-menu",false,menuFrame);
             if(!spawnHud.texture || spawnHud.dirty)fail();
             const auto speed=starSystem.speedAu;
             ScrollCallback(window,0,-1);
@@ -1241,7 +1245,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(!spawnMenu.open || spawnHud.held)fail();
             click(grid.Category(SpawnCatalog::Gear));
             if(spawnMenu.group!=SpawnCatalog::Gear || !PickupMesh::IsItem(spawnMenu.Selected()))fail();
-            capture("spawn-equipment");
+            capture("spawn-equipment",false,menuFrame);
             press(GLFW_KEY_DELETE);
             for(char c:std::string("#ship xyz"))AppendChat(c);
             press(GLFW_KEY_ENTER);
@@ -1592,11 +1596,24 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 cabin.feet={place.x,place.z};WalkShip(0,{},false);
                 use();
                 if(cabin.passenger!=i)return false;
+                cabin.AnimateCrewTime(cabin.TransferDuration());
                 const auto facing=cabin.swivel;
                 for(int k=0;k<60;++k)WalkShip(1.f/60,{1,0},false);
                 if(std::abs(cabin.swivel-facing)<1.f)return false;
                 use();
                 if(cabin.passenger!=-1 || !cabin.CanStand(cabin.feet))return false;
+                cabin.AnimateCrewTime(cabin.TransferDuration());
+            }
+            cabin.feet={GrandDeck::bedX+LuxuryMesh::berthHalfLength+.65f,GrandDeck::bedZ};
+            WalkShip(0,{},false);
+            if(!cabin.CanStand(cabin.feet))return false;
+            for(bool sleeping:{true,false}){
+                if(!UseAmenity(ShipAction::Sleep) || cabin.amenities.Sleeping()!=sleeping ||
+                   !cabin.bedTransfer || cabin.seatTime!=ExplorerCabin::bedDuration)return false;
+                cabin.AnimateCrewTime(ExplorerCabin::bedDuration*.5f);
+                if(!cabin.BedView())return false;
+                cabin.AnimateCrewTime(cabin.seatTime);
+                if(cabin.BedView()!=sleeping)return false;
             }
             for(float panel:{-2.86f,0.f,2.86f}){
                 cabin.feet={panel,GrandDeck::origin+5.57f};
@@ -1632,7 +1649,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             cabin.feet={0,-2.5f};use();
             for(int i=0;i<360 && cabin.liftTime>0;++i)WalkShip(1.f/60,{},false);
             if(cabin.upper || cabin.sky)return false;
-            std::cout<<"Three decks and all four swivelling chairs passed for hull "<<variant<<"\n";
+            std::cout<<"Three decks, berth transfers and all four swivelling chairs passed for hull "<<variant<<"\n";
         }
         std::cout<<"Explorer checks "<<(success?"PASSED":"FAILED")<<"\n";
         return success;
@@ -2521,12 +2538,28 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                         toggleFall();
                         if(cabin.downed || !cabin.thirdPerson || !cabin.walking)fail();
                         MoveToChair(0);
-                        const auto forward=cameraFront;
+                        // Ordinary mouse look must take over mid-sit without skipping the animation.
                         const auto captured=mouseCaptured;
-                        SetMouseCaptured(false);
-                        KeyCallback(window,GLFW_KEY_RIGHT_ALT,0,GLFW_PRESS,0);
                         const auto focused=isFocused;
                         isFocused=true;
+                        SetMouseCaptured(true);
+                        cabin.AnimateCrewTime(cabin.TransferDuration()*.5f);
+                        const auto remaining=cabin.seatTime;
+                        auto eye=cabin.Eye();
+                        auto gaze=glm::transpose(shipAxes)*cameraFront;
+                        cabin.BlendSeat(eye,gaze);
+                        MouseCallback(window,100,100);
+                        MouseCallback(window,320,160);
+                        if(!cabin.manualSeatLook || remaining<=0 || cabin.seatTime!=remaining ||
+                           glm::distance(cameraFront,shipAxes*gaze)<.001f)fail();
+                        const auto manual=glm::transpose(shipAxes)*cameraFront;
+                        gaze=manual;
+                        cabin.BlendSeat(eye,gaze);
+                        if(gaze!=manual)fail();
+                        cabin.AnimateCrewTime(remaining);
+                        const auto forward=cameraFront;
+                        SetMouseCaptured(false);
+                        KeyCallback(window,GLFW_KEY_RIGHT_ALT,0,GLFW_PRESS,0);
                         MouseCallback(window,100,100);
                         MouseCallback(window,320,160);
                         isFocused=focused;
@@ -3274,13 +3307,14 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                activeShipSlot!=parkedSlot || ShipOwner()!=LocalShipId(parkedSlot) || pilot.position!=parkedPosition ||
                unattended[parkedSlot].body>=0 || fleetSlots.Count()!=1){fail();return false;}
             switchView();
-            auto walkTo=[&](float z){
-                for(int i=0;i<1800 && cabin.feet.y<z;++i){
+            auto walkTo=[&](float z,bool aft=false){
+                const auto approaching=[&]{return aft?cabin.feet.y>z:cabin.feet.y<z;};
+                for(int i=0;i<1800 && approaching();++i){
                     const auto before=cabin.Eye();
                     WalkShip(1.f/60,{0,1},false);
                     if(glm::length(cabin.Eye()-before)>.16f){fail();break;}
                 }
-                if(cabin.feet.y<z)fail();
+                if(approaching())fail();
                 nextFlightStatus=0;
             };
             walkTo(-3.65f);
@@ -3292,12 +3326,29 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             walkTo(PilotSeat::stand);
             capture("player-ship-helm",true);
             const auto consoleEye=cabin.Eye();
+            const auto finishSeatTransfer=[&](){
+                const int frames=int(std::ceil(cabin.TransferDuration()*60.f))+1;
+                for(int i=0;i<frames && cabin.seatTime>0;++i)FlyShip(1.f/60);
+                if(cabin.seatTime>0)fail();
+            };
             const auto takeControl=[&](){
+                if(!cabin.helmSeated){
+                    shipKey(GLFW_KEY_F);
+                    if(!shipFocus || ShipControls(false)!=ShipAction::Sit)fail();
+                    clickShip();
+                }
+                if(!cabin.walking || !cabin.helmSeated || cabin.CanTakeControl())fail();
+                finishSeatTransfer();
+                if(!cabin.CanTakeControl() || cabin.SeatWeight()!=1.f)fail();
                 shipKey(GLFW_KEY_F);
-                shipCursor={0,0};
+                int w,h;glfwGetWindowSize(window,&w,&h);
+                ExplorerInteraction seats;
+                seats.Layout(cabin,true,shipPowered,false,false,{},68,{w-scenePanel.Width(),h});
+                shipCursor=seats.targets[0].pixel;
                 if(!shipFocus || ShipControls(false)!=ShipAction::FlightControl)fail();
+                if(!shipPowered)capture("player-ship-seated-ready",true);
                 MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
-                if(!shipFocus || !cabin.consolePilot || cabin.PilotEye()!=consoleEye)fail();
+                if(!shipFocus || !cabin.SeatedPilot() || cabin.PilotEye()!=PilotSeat::eye)fail();
                 releaseF();
             };
             shipKey(GLFW_KEY_F);
@@ -3348,6 +3399,29 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(!shipPowered || cabin.open || cabin.rampEnabled)fail();
             for(int i=0;i<80;++i)FlyShip(1.f/60);
             shipKey(GLFW_KEY_F);
+            // Pick the actual grip heads with both sticks deflected. Holding
+            // either grip must leave the panel faces and pilot hands visible.
+            const auto neutral=flightSticks;
+            flightSticks={-.82f,.92f,.88f,-.76f};
+            sceneCacheValid=false;
+            ExplorerInteraction tilted;
+            tilted.Layout(cabin,true,true,false,false,{},68,bounds,holographicSticks,showShipMarkers,false,false,flightSticks);
+            int picked=0;
+            for(int i=0;i<tilted.count;++i){
+                const auto& t=tilted.targets[i];
+                if(t.action!=ShipAction::TranslateGrip && t.action!=ShipAction::SteerGrip)continue;
+                if(glm::distance(t.pixel,panels.targets[i].pixel)<.03f*bounds.y)fail();
+                shipCursor=t.pixel;
+                MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+                if(heldGrip!=t.action)fail();
+                if(t.action==ShipAction::SteerGrip)capture("player-ship-pilot-grips",true);
+                MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,0);
+                if(heldGrip!=ShipAction::None)fail();
+                ++picked;
+            }
+            if(picked!=2)fail();
+            flightSticks=neutral;
+            sceneCacheValid=false;
             shipCursor=panels.targets[2].pixel;
             clickShip();
             if(cabin.open || !shipPowered)fail();
@@ -3366,9 +3440,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             isFocused=true;
             FlyShip(0);
             isFocused=false;
-            if(!cabin.walking || !cabin.Inside() || cabin.Eye()!=consoleEye)fail();
+            if(!cabin.walking || cabin.helmSeated || !cabin.Inside() || cabin.CanTakeControl())fail();
+            finishSeatTransfer();
             shipKey(GLFW_KEY_E);
-            if(!cabin.walking || cabin.Eye()!=consoleEye)fail();
+            if(!cabin.walking || !cabin.helmSeated || cabin.Eye()!=PilotSeat::eye)fail();
             takeControl();
             for(int i=0;i<36;++i)FlyShip(1.f/60);
             capture("player-ship-cockpit",true);
@@ -3432,11 +3507,14 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             UpdateWindListener(.016f,orbitalStep);
             if(cabin.thirdPerson || windSource!=WindSource::Cabin || audioVelocity!=glm::vec3(0) ||
                audioSampleElapsed<.08f)fail();
+            // Shift+V releases control immediately, but E is reserved until the suit stands.
+            if(!cabin.leavingSeat || !cabin.pilotTransfer || cabin.seatTime<=0)fail();
+            finishSeatTransfer();
             // Open from the rear keypad. Ship and suit must keep their
             // separate ballistic trajectories once the astronaut clears it.
-            cabin.feet={0,ExplorerCabin::sill+1};
             cameraFront=-shipAxes[2];
-            WalkShip(0,{},false);
+            walkTo(ExplorerCabin::sill+1,true);
+            if(!cabin.Inside() || !cabin.CanToggleDoor(pilot.grounded))fail();
             shipKey(GLFW_KEY_E);
             const auto opening=pilot.position;
             for(int i=0;i<80;++i)FlyShip(1.f/60);

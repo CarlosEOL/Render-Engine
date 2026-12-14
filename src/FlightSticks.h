@@ -97,7 +97,7 @@ inline void Handle(Builder& b,float side){
     b.tube(p+.026f*up,p+.082f*up,.019f,steel,cabin);
     b.tube(p+.049f*up,p+.063f*up,.024f,black,cabin);
     b.tube(p+.06f*up,p+.065f*up,.0245f,accent,light);
-    const V head=p+.195f*up-.011f*out;
+    const V head=p+PilotSeat::GripHeadOffset(side);
     const auto face=Builder::axes(head-V(0,.65f,1.58f));
     const auto button=[&](float x,float y,float z){return head+face*V(x,y,z);};
     if(!b.detail){

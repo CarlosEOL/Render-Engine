@@ -1,6 +1,7 @@
 #pragma once
 #include "GrandDeck.h"
 #include "LuxuryMesh.h"
+#include "LoungeModels.h"
 
 namespace GrandDeck {
 using Mesh=std::vector<AstronautMesh::Vertex>;
@@ -416,6 +417,12 @@ struct Salon {
         if(b.detail)for(int i=0;i<12;++i)
             LuxuryMesh::Serve(b,at(-4.5f+i*.23f,1.057f,-7.34f),i%8);
     }
+    void games(){
+        for(int i=0;i<4;++i){
+            const auto& s=stations[i];
+            Fleet::GameFurniture(b,i,at(s.x,0,s.z),night);
+        }
+    }
     void bridge(){
         using P=glm::vec2;
         const V bright=night?V(.59f,.41f,1.05f):ice,amber(1.08f,.53f,.115f),dim(.032f,.19f,.26f);
@@ -538,7 +545,7 @@ struct Salon {
 
 inline void Append(Mesh& mesh,bool night,bool detailed,int* chairStart){
     Salon salon{{mesh,detailed},night};
-    salon.hull();salon.spa();salon.conference();salon.bedroom();salon.lounge();salon.bridge();
+    salon.hull();salon.spa();salon.conference();salon.bedroom();salon.lounge();salon.bridge();salon.games();
     if(chairStart)*chairStart=int(mesh.size());
     for(int i=0;i<4;++i)salon.chair(i);
 }

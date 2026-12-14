@@ -125,7 +125,8 @@ inline bool Fits(const ExplorerCabin& cabin,V position,Axes axes,V half){
     const auto local=glm::transpose(axes)*glm::dvec3(start.x-target.x,0,start.y-target.y);
     if(std::hypot(std::max(0.,std::abs(local.x)-half.x),
                   std::max(0.,std::abs(local.z)-half.z))<.50)return false;
-    const double ceiling=cabin.upper?ExplorerCabin::upperCeiling:Cargo(cabin)?CargoGravity::ceiling:ExplorerCabin::ceiling;
+    const double ceiling=cabin.GrandSalon()?GrandDeck::ceiling:cabin.upper?ExplorerCabin::upperCeiling:
+                         Cargo(cabin)?CargoGravity::ceiling:ExplorerCabin::ceiling;
     if(position.y+2*half.y>ceiling-.05)return false;
     // Reject a reachable point behind a bulkhead, even if both ends fit.
     for(double d=.2;d<reach;d+=.2)

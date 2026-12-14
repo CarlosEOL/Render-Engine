@@ -32,7 +32,7 @@ struct LuxuryAmenities {
     static glm::vec3 Berth(float deck,float scale=1.f,int slot=1){
         // Scale about the pillow, keeping each helmet above its own cushion.
         // The back of the pressure pack sits 42 cm behind the pelvis plane.
-        return {LuxuryMesh::berthX-.76f+.845f*scale,deck+.70f+.416f*scale,LuxuryMesh::BerthLane(slot)};
+        return {LuxuryMesh::berthX-.76f+.845f*scale,deck+.70f+.43f*scale,LuxuryMesh::BerthLane(slot)};
     }
     bool Advance(float dt,bool canUse,glm::vec2 input){
         if(!Busy())return false;

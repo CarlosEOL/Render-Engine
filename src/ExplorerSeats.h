@@ -35,23 +35,23 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
             box({0,.601f,-.469f},{.37f,.33f,.019f},graphite,.018f);
             for(float s:{-1.f,1.f}){
                 box({s*.163f,-.15f,.537f},{.062f,.124f,.14f},slate,.015f);
-                box({s*.163f,-.02f,.537f},{.123f,.017f,.218f},graphite,.01f);
+                box({s*.163f,-.023f,.537f},{.123f,.017f,.218f},graphite,.01f);
                 if(detailed)for(int k=-4;k<=4;++k)
-                    box({s*.163f,0,.537f+.046f*k},{.105f,.004f,.007f},aluminium);
+                    box({s*.163f,-.005f,.537f+.046f*k},{.105f,.004f,.007f},aluminium);
             }
         }else box({0,.94f,-.469f},{.37f,.67f,.019f},graphite,.018f);
         box({0,.41f,-.354f},{.313f,.078f,.106f},marine,.028f);
         box({0,.333f,-.043f},{.341f,.044f,.281f},porcelain,.028f);
         if(!helm){
-            box({0,1.534f,-.366f},{.248f,.188f,.089f},porcelain,.057f);
-            box({0,1.546f,-.266f},{.222f,.146f,.047f},slate,.042f);
+            box({0,1.534f,-.412f},{.248f,.188f,.048f},porcelain,.034f);
+            box({0,1.546f,-.347f},{.222f,.146f,.021f},slate,.019f);
         }
         if(!detailed){
-            box({0,.423f,-.024f},{.316f,.051f,.262f},marine);
+            box({0,.393f,-.024f},{.316f,.021f,.262f},marine);
             box({0,.159f,-.048f},{.232f,.155f,.176f},aluminium);
             for(float side:{-1.f,1.f}){
-                box({side*.302f,.953f,-.343f},{.064f,.575f,.107f},porcelain);
-                box({side*.396f,.713f,-.064f},{.049f,.062f,.263f},graphite);
+                box({side*.322f,.953f,-.397f},{.055f,.575f,.077f},porcelain);
+                box({side*.396f,.682f,-.064f},{.049f,.062f,.263f},graphite);
             }
             continue;
         }
@@ -81,9 +81,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
         // front edge. The forward slope follows the seated thigh pose.
         struct Section {float z,y,raise;};
         constexpr Section pan[]={
-            {-.299f,.415f,.033f},{-.253f,.457f,.054f},{-.127f,.466f,.074f},
-            {-.035f,.48f,.071f},{.064f,.47f,.054f},{.188f,.444f,.044f},
-            {.227f,.432f,.029f},{.243f,.404f,.017f},{.24f,.372f,0}
+            {-.299f,.406f,.033f},{-.253f,.424f,.054f},{-.127f,.427f,.074f},
+            {-.035f,.428f,.071f},{.064f,.42f,.054f},{.188f,.401f,.044f},
+            {.227f,.393f,.029f},{.243f,.383f,.017f},{.24f,.372f,0}
         };
         for(float side:{-1.f,1.f}){
             auto pad=[&](int k,float x,float lift){
@@ -112,38 +112,35 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
         // The side shells cradle the pressure pack. The shoulder straps
         // are stowed against the bolster with the buckles in their clips.
         for(float side:{-1.f,1.f}){
-            const float x=side*.308f;
-            box({x,.941f,-.362f},{.076f,.558f,.104f},porcelain,.047f);
-            box({x,.925f,-.245f},{.067f,.461f,.049f},graphite,.032f);
-            box({side*.342f,1.266f,-.206f},{.026f,.155f,.039f},slate,.019f);
-            box({x,1.335f,-.192f},{.053f,.043f,.012f},onyx,.009f);
+            const float x=side*.325f;
+            box({x,.941f,-.393f},{.059f,.558f,.077f},porcelain,.043f);
+            box({x,.925f,-.289f},{.049f,.461f,.045f},graphite,.032f);
+            box({side*.342f,1.266f,-.232f},{.026f,.155f,.039f},slate,.019f);
+            box({x,1.335f,-.218f},{.053f,.043f,.012f},onyx,.009f);
             auto belt=[&](float u,float y,float depth){
-                return point(side*(.259f+u+.036f*(y-.51f)),y,depth);
+                return point(side*(.310f+u+.021f*(y-.51f)),y,depth-.073f);
             };
             auto ribbon=[&](float a,float c,V color){
                 b.quad(belt(a,.563f,-.157f),belt(c,.563f,-.157f),
                        belt(c,1.339f,-.174f),belt(a,1.339f,-.174f),color,cabin);
             };
             ribbon(-.028f,-.02f,copper);ribbon(-.02f,.02f,webbing);ribbon(.02f,.028f,copper);
-            box({side*.267f,.68f,-.153f},{.039f,.043f,.014f},aluminium,.008f);
-            box({side*.267f,.68f,-.136f},{.023f,.029f,.006f},onyx,.005f);
-            box({side*.267f,.691f,-.128f},{.018f,.006f,.004f},copper);
-            box({side*.25f,.546f,-.193f},{.046f,.022f,.058f},graphite,.014f);
-            if(!helm){
-                box({side*.196f,1.532f,-.225f},{.039f,.134f,.068f},graphite,.026f);
-                box({side*.178f,1.54f,-.174f},{.024f,.105f,.028f},marine,.014f);
-            }
+            box({side*.316f,.68f,-.226f},{.039f,.043f,.014f},aluminium,.008f);
+            box({side*.316f,.68f,-.209f},{.023f,.029f,.006f},onyx,.005f);
+            box({side*.316f,.691f,-.201f},{.018f,.006f,.004f},copper);
+            box({side*.314f,.546f,-.264f},{.046f,.022f,.058f},graphite,.014f);
             // Recessed pivot, ribbed bearing cap and folding forearm pad.
             auto pivot=[&](float end){return point(side*end,.695f,-.258f);};
             b.tube(pivot(.348f),pivot(.445f),.084f,aluminium,cabin,16);
             b.tube(pivot(.444f),pivot(.452f),.065f,graphite,cabin,16);
             b.tube(pivot(.451f),pivot(.456f),.034f,porcelain,cabin,12);
             b.tube(pivot(.455f),pivot(.458f),.019f,onyx,cabin,6);
-            box({side*.399f,.694f,-.056f},{.047f,.032f,.23f},aluminium,.021f);
-            box({side*.399f,.739f,-.041f},{.054f,.037f,.224f},graphite,.029f);
-            box({side*.399f,.777f,.09f},{.034f,.004f,.055f},onyx,.003f);
-            box({side*.399f,.782f,.113f},{.021f,.002f,.006f},ice,0,lamp);
-            box({side*.399f,.782f,.08f},{.021f,.002f,.015f},copper,.001f);
+            const float pad=helm?.739f:.710f;
+            box({side*.399f,pad-.045f,-.056f},{.047f,.032f,.23f},aluminium,.021f);
+            box({side*.399f,pad,-.041f},{.054f,.037f,.224f},graphite,.029f);
+            box({side*.399f,pad+.038f,.09f},{.034f,.004f,.055f},onyx,.003f);
+            box({side*.399f,pad+.043f,.113f},{.021f,.002f,.006f},ice,0,lamp);
+            box({side*.399f,pad+.043f,.08f},{.021f,.002f,.015f},copper,.001f);
         }
         if(helm){
             box({0,.624f,-.493f},{.318f,.235f,.013f},slate,.01f);
@@ -158,9 +155,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
             }
             continue;
         }
-        box({0,1.554f,-.218f},{.154f,.079f,.012f},graphite,.011f);
+        box({0,1.554f,-.316f},{.154f,.079f,.012f},graphite,.011f);
         for(int k=-2;k<=2;++k)
-            box({k*.049f,1.556f,-.205f},{.002f,.059f,.003f},slate);
+            box({k*.049f,1.556f,-.303f},{.002f,.059f,.003f},slate);
         // Unique bay number, lit even with the main circuit off.
         box({0,1.737f,-.379f},{.126f,.064f,.055f},graphite,.021f);
         constexpr int digits[]={0x06,0x5b,0x4f,0x66};

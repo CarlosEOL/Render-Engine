@@ -425,7 +425,8 @@ void CheckPickups(){
         view.Advance(PickupMesh::first+int(PickupMesh::Kind::Miner),true,.01f);
         Check(!view.Raised() && view.item<0,"Suit","Focus carried into a different tool");
     }
-    static_assert(PickupMesh::first==8 && Formula::end==Fleet::models.size());
+    static_assert(PickupMesh::first==8 && Formula::end==Fleet::firstGame &&
+                  Fleet::firstGame+Fleet::gameCount==Fleet::models.size());
     Check(Fleet::models[Fleet::changingPod].kind==Fleet::Kind::Station &&
           Fleet::InsidePod({0,.94,0}) && !Fleet::InsidePod({0,.94,-1.3}),"Changing pod","Invalid entrance");
     static_assert(!PickupMesh::IsItem(-1) && !PickupMesh::IsItem(7) && !PickupMesh::IsItem(PickupMesh::end));
@@ -442,6 +443,25 @@ void CheckPickups(){
     for(int id=0;id<int(Fleet::models.size());++id){
         const auto& model=Fleet::models[id];
         catalog.Add(id,model.label,model.tags);
+    }
+    auto games=catalog;
+    for(unsigned char ch:std::string_view("casino"))games.Type(ch);
+    Check(games.hits.size()==3,"casino","Missing or extra game stations");
+    for(int hit:games.hits){
+        const int id=games.entries[hit].id;
+        Check(Fleet::Game(id) && Fleet::Fixed(id),"casino","Not a fixed game station");
+        const auto& model=Fleet::models[id];
+        for(bool detailed:{false,true}){
+            std::vector<AstronautMesh::Vertex> mesh;
+            Fleet::Builder builder{mesh,detailed};
+            model.generate(builder);
+            Check(!mesh.empty(),model.label,"Missing game geometry");
+            for(const auto& vertex:mesh){
+                const auto p=vertex.position,h=model.halfSize;
+                Check(std::abs(p.x)<=h.x+.001f && std::abs(p.z)<=h.z+.001f &&
+                      p.y>=-.001f && p.y<=2*h.y+.001f,model.label,"Game exceeds placement bounds");
+            }
+        }
     }
     for(unsigned char ch:std::string_view("#PICKUP"))catalog.Type(ch);
     Check(catalog.hits.size()==std::size(queries),"#pickup","Missing or extra entries");
