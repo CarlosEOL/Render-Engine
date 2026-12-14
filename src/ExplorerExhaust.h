@@ -15,29 +15,6 @@ unsigned int compileShaderProgram(const char*,const char*);
 class ExplorerExhaust {
     unsigned program=0,vao=0,buffer=0;
     static constexpr int slices=40,eddies=48;
-    // Wayfarer's engines sit on the outboard spars, clear of the cargo deck.
-    static constexpr std::array<ExplorerNozzles::Jet,20> carrierJets{{
-        {{-24.8f, 1.2f,-63},ExplorerNozzles::direction,2.1f},
-        {{ 24.8f, 1.2f,-63},ExplorerNozzles::direction,2.1f},
-        {{-30.f,  .48f,-61},ExplorerNozzles::direction,1.29f},
-        {{ 30.f,  .48f,-61},ExplorerNozzles::direction,1.29f},
-        {{-24.8f,-2.05f,-13},ExplorerNozzles::liftDirection,1.4f},
-        {{ 24.8f,-2.05f,-13},ExplorerNozzles::liftDirection,1.4f},
-        {{-24.8f,-2.05f,-29},ExplorerNozzles::liftDirection,1.4f},
-        {{ 24.8f,-2.05f,-29},ExplorerNozzles::liftDirection,1.4f},
-        {{-24.8f,-2.05f,-45},ExplorerNozzles::liftDirection,1.4f},
-        {{ 24.8f,-2.05f,-45},ExplorerNozzles::liftDirection,1.4f},
-        {{-24.8f, .34f,-6.45f},{0,0,1},.85f},
-        {{ 24.8f, .34f,-6.45f},{0,0,1},.85f},
-        {{-24.8f,2.22f,-13},{0,1,0},.64f},
-        {{ 24.8f,2.22f,-13},{0,1,0},.64f},
-        {{-24.8f,2.22f,-29},{0,1,0},.64f},
-        {{ 24.8f,2.22f,-29},{0,1,0},.64f},
-        {{-27.54f,0,-13},{-1,0,0},.64f},
-        {{ 27.54f,0,-13},{ 1,0,0},.64f},
-        {{-27.54f,0,-29},{-1,0,0},.64f},
-        {{ 27.54f,0,-29},{ 1,0,0},.64f}
-    }};
 public:
     bool Prepare(){
         program=compileShaderProgram(R"(#version 330 core
@@ -170,7 +147,7 @@ void main(){
                 }
             };
             if(ship.carrier){
-                jets(carrierJets);
+                jets(ExplorerNozzles::carrierJets);
                 continue;
             }
             jets(ExplorerNozzles::mainJets);jets(ExplorerNozzles::liftJets);

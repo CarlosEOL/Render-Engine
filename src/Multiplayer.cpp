@@ -21,6 +21,7 @@
 #include "MineField.h"
 #include "HybridCompanion.h"
 #include "SessionConsole.h"
+#include "SpawnCatalog.h"
 #include "FighterGame.h"
 #include "GameAction.h"
 #include "SurfaceFleet.h"
@@ -429,6 +430,27 @@ struct ShipBroadcast {
     PulseEvent event{};
     CardStatus cards{};
 };
+// A sparse page per owner keeps names out of the high-frequency motion packets.
+// A revision with empty text explicitly restores the catalogue name.
+bool ValidShipName(const std::string& text){
+    return text.empty() || (text.size()<=MaxShipNameBytes && text.find('|')==std::string::npos &&
+                            TcpChat::ValidLabel(text,MaxShipNameBytes));
+}
+struct HullLabel {
+    unsigned generation=0,revision=0;
+    std::array<char,MaxShipNameBytes> bytes{};
+    std::string Text()const{
+        return {bytes.begin(),std::find(bytes.begin(),bytes.end(),'\0')};
+    }
+};
+struct NamePage {
+    unsigned mask=0;
+    std::array<HullLabel,VehiclesPerPlayer> labels{};
+    void Add(unsigned slot,const HullLabel& label){
+        labels[std::popcount(mask)]=label;
+        mask|=1u<<slot;
+    }
+};
 // One small probe also distributes the host's most recent readings. Include
 // slot generations so delayed reports cannot label a replacement player.
 struct PingReport {
@@ -470,7 +492,7 @@ struct TvLink {
 enum Kind : unsigned { Hello=1,Challenge,Update,Snapshot,Goodbye,Observe,AnimalSnapshot,
                        ShipUpdate,ShipSnapshot,FleetUpdate,FleetSnapshot,PingProbe,PingEcho,
                        CompanionUpdate,CompanionSnapshot,SocialUpdate,SocialSnapshot,WheelUpdate,WheelSnapshot,
-                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock };
+                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock,ShipNames };
 struct Message {
     unsigned magic=0x414c5052,kind=Hello; // RPLA: independent pressure doors and crew ramp
     Token nonce=0,ticket=0;
@@ -497,6 +519,11 @@ struct Message {
             case MiningUpdate:return offsetof(Message,payload)+sizeof(MiningFrame);
             case MiningStock:return offsetof(Message,payload)+sizeof(MineField::Stock);
             case ShipSnapshot:return offsetof(Message,payload)+sizeof(ShipBroadcast);
+            case ShipNames:{
+                const auto mask=Get<unsigned>();
+                if(!mask || mask>>VehiclesPerPlayer)return 0;
+                return int(offsetof(Message,payload)+offsetof(NamePage,labels)+std::popcount(mask)*sizeof(HullLabel));
+            }
             case FleetUpdate:case FleetSnapshot:return offsetof(Message,payload)+sizeof(FleetPage);
             case WheelUpdate:case WheelSnapshot:{
                 const auto mask=Get<unsigned>();
@@ -557,6 +584,7 @@ bool HasPassengerSeats(const ShipState& ship){
     return !ship.fighter && (StandardCabin(ship.variant) || GrandYacht(ship.variant));
 }
 bool (*bodyCheck)(int,int,double,bool)=nullptr;
+Session::LocationLookup locationLookup=nullptr;
 bool BodyClearance(int system,int body,double distance,bool mining=false){
     if(body<0 || body>=40 || !bodyCheck)return false;
     if(system!=-2 && system!=0 && !(system>=4 && system<=8) && !Universe::IsStar(system))return false;
@@ -1056,6 +1084,7 @@ struct Rescue {
 };
 struct ShipRecord {
     ShipFrame current{};
+    HullLabel label{};
     CardStatus cards{};
     double offerUntil=0;
     ShipState previous{};
@@ -1071,7 +1100,7 @@ struct ShipRecord {
         return copy;
     }
     void Update(const ShipFrame& next,unsigned sequence,double now){
-        if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;cards={};offerUntil=0;}
+        if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;cards={};offerUntil=0;label={};}
         previous=current.generation==next.generation && current.authority==next.authority &&
             current.ship.body==next.ship.body && current.ship.system==next.ship.system &&
             current.ship.InPassage()==next.ship.InPassage()?
@@ -1162,6 +1191,21 @@ struct Session::State {
     unsigned hatchAck=0,gravityAck=0,rampAck=0,dockAck=0;
     std::array<FleetRecord,MaxPlayers> fleets{};
     std::array<ShipRecord,MaxShips> ships{};
+    double nextNames=0;
+    void ReceiveNames(unsigned player,const NamePage& page){
+        unsigned index=0;
+        for(auto mask=page.mask;mask;mask&=mask-1){
+            auto& record=ships[ShipId(player,std::countr_zero(mask))];
+            const auto& label=page.labels[index++];
+            if(!label.generation || label.generation!=record.current.generation ||
+               label.revision<=record.label.revision)continue;
+            const auto text=label.Text();
+            if(!ValidShipName(text) || std::any_of(label.bytes.begin()+text.size(),label.bytes.end(),
+                                                  [](char c){return c!=0;}))continue;
+            record.label=label;
+            if(host)nextNames=0;
+        }
+    }
     // Keep IDs in slot order for the renderer's merge. Only membership is
     // cached. Pilot, access cards and interpolated poses are read live.
     static_assert(MaxShips<=256);
@@ -1457,7 +1501,7 @@ struct Session::State {
         viewer={};pendingTv={};televisions.clear();
         pendingTrade={};localSale={};tradeSerial=0;
         sandboxMarket=false;miningShip=MaxShips;stockSeq=0;stock={};
-        peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;
+        peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;nextNames=0;
         rescue={};
         social={};
         seats={};
@@ -2063,6 +2107,10 @@ struct Session::State {
                 auto& p=peers[slot];
                 if(p.ticket!=m.ticket || p.nonce!=m.nonce)continue;
                 if(m.kind==Goodbye){Forget(slot);continue;}
+                if(m.kind==ShipNames){
+                    if(m.slot==slot && p.seq && now-p.last<.6)ReceiveNames(slot,m.Get<NamePage>());
+                    continue;
+                }
                 if(m.kind==TvWatch || m.kind==TvChange || m.kind==TvAck){
                     if(m.slot==slot && p.seq)ReceiveTv(slot,m,now);
                     continue;
@@ -2117,6 +2165,7 @@ struct Session::State {
                 if(m.kind==Challenge && !ticket){ticket=m.ticket;self=m.recipient;lastServer=now;lastSend=0;continue;}
                 if(m.ticket!=ticket || m.recipient!=self)continue;
                 if(m.kind==Goodbye){ResetClient();continue;}
+                if(m.kind==ShipNames){ReceiveNames(m.slot,m.Get<NamePage>());continue;}
                 if(m.kind==MiningStock){
                     if(m.seq>stockSeq){stock=m.Get<MineField::Stock>();stockSeq=m.seq;}
                     continue;
@@ -2543,6 +2592,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     s.SyncTv(now);
     if(now-s.lastSend<(!s.host && !s.ticket?.5:PoseInterval))return;
     s.lastSend=now;
+    if(now>=s.nextNames)SyncShipNames(now);
     Message m{};m.seq=++s.sequence;
     // A departing guest may have a final movement or damage update queued.
     // Repeat it until the host releases the seat, including on packet loss.
@@ -2682,6 +2732,37 @@ int Session::PingMs(unsigned slot)const{
     if(!PlayerConnected(slot))return -1;
     return slot?state->peers[slot].ping.Reading(Now()):0;
 }
+void Session::SetLocationLookup(LocationLookup lookup){locationLookup=lookup;}
+std::string Session::PlayerLocation(unsigned slot,double seconds)const{
+    if(!PlayerConnected(slot) || !locationLookup)return {};
+    const auto& pose=state->peers[slot].pose;
+    if(pose.mode==Pose::Hidden)return "Location unavailable";
+    const auto aboard=[this](std::string where,const auto& ship,unsigned owner){
+        // Grand yachts also carry the carrier flag. Prefer their specific model.
+        const int model=ship.variant?SpawnCatalog::VariantId(ship.variant):
+            ship.carrier?SpawnCatalog::Carrier:ship.fighter?SpawnCatalog::Fighter:SpawnCatalog::Ship;
+        where+="  |  ";
+        const auto name=ShipNickname(owner);
+        where+=name.empty()?SpawnCatalog::ShipName(model):name;
+        return where;
+    };
+    // An attached suit can be a snapshot behind the hull during FTL or transit.
+    if(pose.mode==Pose::Suit && pose.walking && pose.walking<=MaxShips){
+        const auto& hull=state->ships[pose.walking-1].current;
+        if(hull.generation && hull.ship.health>0){
+            const auto& ship=hull.ship;
+            if(ship.InPassage())return aboard("In wormhole transit",ship,ship.owner);
+            return aboard(locationLookup(ship.system,ship.body,ship.position/Astronomy::metresPerAu,seconds),ship,ship.owner);
+        }
+    }
+    auto where=locationLookup(pose.system,pose.body,pose.position,seconds);
+    if(pose.mode==Pose::Ship){
+        for(unsigned id:state->ActiveShipIds())
+            if(state->ships[id].current.ship.pilot==slot)return aboard(std::move(where),pose,id);
+        return aboard(std::move(where),pose,MaxShips);
+    }
+    return where;
+}
 void Session::RequestCarry(unsigned passenger,Carry style){
     const auto self=Self();
     if(self>=MaxPlayers || passenger>=MaxPlayers || passenger==self ||
@@ -2792,6 +2873,72 @@ const PropPose* Session::DeckProp(unsigned player)const{
     if(id==MaxShips || !prop.seed || !PlayerConnected(ShipPlayer(id)))return nullptr;
     const auto& frame=state->ships[id].current;
     return frame.generation==prop.seed && frame.ship.health && prop.health?&prop:nullptr;
+}
+std::string Session::ShipNickname(unsigned owner)const{
+    if(owner>=MaxShips)return {};
+    if(ShipPlayer(owner)==(Active()?Self():0))return shipNames[ShipSlot(owner)].text;
+    return state?state->ships[owner].label.Text():std::string{};
+}
+bool Session::RenameShip(unsigned owner,const std::string& name){
+    if(owner>=MaxShips || ShipPlayer(owner)!=(Active()?Self():0) ||
+       (state && !ShipGeneration(owner)) || name.size()>MaxShipNameBytes)return false;
+    const auto first=name.find_first_not_of(' ');
+    const auto text=first==std::string::npos?std::string{}:name.substr(first,name.find_last_not_of(' ')-first+1);
+    if(!ValidShipName(text))return false;
+    auto& local=shipNames[ShipSlot(owner)];
+    if(local.text!=text){
+        local.text=text;
+        ++local.revision;
+        if(state)state->nextNames=0;
+    }
+    return true;
+}
+void Session::SyncShipNames(double now){
+    auto& s=*state;
+    if(!s.host && !s.clockSeq)return;
+    Message m{};
+    m.kind=ShipNames;
+    // Only the owner proposes changes. Retry until the host echoes the revision,
+    // including after a solo fleet is brought into a new session.
+    if(!s.dedicated){
+        NamePage changes;
+        for(unsigned slot=0;slot<VehiclesPerPlayer;++slot){
+            const auto& local=shipNames[slot];
+            if(!local.revision)continue;
+            const auto& hull=s.ships[ShipId(s.self,slot)];
+            const auto generation=s.input.spawned[slot];
+            if(!generation || hull.current.generation!=generation || hull.label.revision>=local.revision)continue;
+            HullLabel label{generation,local.revision};
+            std::copy(local.text.begin(),local.text.end(),label.bytes.begin());
+            changes.Add(slot,label);
+        }
+        if(changes.mask){
+            if(s.host)s.ReceiveNames(s.self,changes);
+            else{
+                m.nonce=s.nonce;m.ticket=s.ticket;m.slot=s.self;m.Set(changes);
+                s.Send(s.server,m);
+            }
+        }
+    }
+    s.nextNames=now+(s.host?1.:.25);
+    if(!s.host)return;
+    // Refresh late joiners and recover from lost snapshots. No pages for unnamed fleets.
+    for(unsigned player=0;player<MaxPlayers;++player){
+        if(player && !s.peers[player].seq)continue;
+        NamePage page;
+        for(unsigned slot=0;slot<VehiclesPerPlayer;++slot){
+            const auto& label=s.ships[ShipId(player,slot)].label;
+            if(label.revision)page.Add(slot,label);
+        }
+        if(!page.mask)continue;
+        m.slot=player;m.Set(page);
+        for(unsigned i=1;i<MaxPlayers;++i){
+            const auto& dst=s.peers[i];
+            if(!dst.seq)continue;
+            m.nonce=dst.nonce;m.ticket=dst.ticket;m.recipient=i;
+            s.Send(dst.address,m);
+        }
+    }
 }
 unsigned Session::ShipGeneration(unsigned owner)const{
     if(Self()>=MaxPlayers || owner>=MaxShips)return 0;
@@ -2940,6 +3087,7 @@ std::vector<ActionEvent> Session::ConsumeHits(){
 }
 void Session::DismissShip(unsigned owner){
     const unsigned self=Self();
+    if(owner<MaxShips && ShipPlayer(owner)==(self<MaxPlayers?self:0))shipNames[ShipSlot(owner)]={};
     if(self>=MaxPlayers || ShipPlayer(owner)!=self)return;
     auto& s=*state;
     if(s.input.helm==owner)RequestPilot(MaxShips);
@@ -3119,13 +3267,41 @@ int Session::Server(int argc,char** argv){
         server.Tick({},time,rate,playing);
         const auto now=Now();
         if(now>=nextConsole || !server.Connected()){
-            console.Refresh(GetStdHandle(STD_OUTPUT_HANDLE),server);
+            console.Refresh(GetStdHandle(STD_OUTPUT_HANDLE),server,time);
             nextConsole=now+.25;
         }
         server.WaitForActivity();
     }
 }
 int Session::Check(){
+    {
+        Session solo;
+        constexpr auto id=ShipId(0,VehiclesPerPlayer-1);
+        if(!solo.RenameShip(id,"  Aster  ") || solo.ShipNickname(id)!="Aster" ||
+           solo.RenameShip(id,"A|B") || solo.RenameShip(id,"A\nB") ||
+           solo.RenameShip(id,"\xff") || solo.RenameShip(id,std::string(MaxShipNameBytes+1,'x')) ||
+           solo.RenameShip(ShipId(1,0),"Guest") || solo.RenameShip(MaxShips,"Invalid") ||
+           solo.ShipNickname(id)!="Aster")return 473;
+        solo.DismissShip(id);
+        if(!solo.ShipNickname(id).empty())return 474;
+    }
+    if(locationLookup){
+        Session preview;
+        preview.state=std::make_unique<State>();
+        preview.state->host=true;
+        auto& player=preview.state->peers[0].pose;
+        player.mode=Pose::Ship;player.body=2;player.fighter=1;
+        if(preview.PlayerLocation(0,0)!="Earth / Solar System  |  Vesper")return 467;
+        auto& frame=preview.state->ships[ShipId(1,3)].current;
+        frame.generation=1;frame.ship.owner=ShipId(1,3);frame.ship.body=2;
+        frame.ship.variant=MeridianHull;frame.ship.carrier=1;
+        player.mode=Pose::Suit;player.fighter=0;player.walking=std::uint8_t(frame.ship.owner+1);
+        if(preview.PlayerLocation(0,0)!="Earth / Solar System  |  Meridian")return 468;
+        frame.ship.body=127;frame.ship.orbitNormal.y=1;frame.ship.variant=VesperaHull;
+        if(preview.PlayerLocation(0,0)!="In wormhole transit  |  Vespera")return 469;
+        frame.generation=0;
+        if(preview.PlayerLocation(0,0)!="Earth / Solar System")return 470;
+    }
     {
         // Crew TV is scoped to a particular visit and ship generation.
         // This check needs no browser, remote media or running server.
@@ -3919,6 +4095,22 @@ int Session::Check(){
         for(int i=0;i<100 && (b.PlayerName(slot)!=name || a.PlayerName(slot)!=name);++i)tick();
         if(host.PlayerName(slot)!=name || b.PlayerName(slot)!=name || a.PlayerName(slot)!=name ||
            (!dedicated && b.PlayerName(0)!="Horizon"))return 24;
+        if(locationLookup){
+            for(const auto* viewer:{&host,&a,&b}){
+                std::vector<std::string> rows;
+                SessionConsole::AppendPlayers(rows,*viewer,server);
+                if(rows.size()!=(dedicated?2u:3u) ||
+                   (viewer!=&host && rows.front().find("(you)")==std::string::npos))return 463;
+                bool mars=false,freeCamera=false;
+                for(const auto& line:rows){
+                    if(!line.starts_with("Ping  ") || line.find(" ms  [")==std::string::npos)return 464;
+                    mars|=line.ends_with("  |  Mars / Solar System");
+                    freeCamera|=line.find(name)!=std::string::npos && line.ends_with("  |  Solar System");
+                    if(viewer==&host)std::cout<<line<<'\n';
+                }
+                if(!mars || !freeCamera)return 465;
+            }
+        }
         if(!b.SubmitChat("/name nova \xe6\x98\x9f",move))return 25;
         for(int i=0;i<100 && b.ChatHistory().back().find("already taken")==std::string::npos;++i)tick();
         if(b.ChatHistory().back().find("already taken")==std::string::npos ||
@@ -4247,7 +4439,33 @@ int Session::Check(){
         invalid=pa;invalid.prop.velocity.z=NAN;if(Valid(invalid))return 53;
         invalid=pa;invalid.controls.keys=64;if(Valid(invalid))return 53;
         if(a.CanStartFtl(hull))return 155; // A walking passenger is still aboard.
+        if(locationLookup){
+            for(const auto* viewer:{&host,&a,&b})
+                for(const auto passenger:{slot,b.Self()})
+                    if(viewer->PlayerLocation(passenger,server)!="Earth / Solar System  |  Explorer")return 471;
+            std::vector<std::string> rows;
+            SessionConsole::AppendPlayers(rows,host,server);
+            for(const auto& row:rows)if(row.ends_with("  |  Explorer"))std::cout<<row<<'\n';
+        }
+        const std::string shipName="Aurora \xce\xa9";
+        if(!a.RenameShip(slot,shipName) || b.RenameShip(slot,"Guest"))return 475;
+        settle();
+        for(const auto* viewer:{&host,&a,&b}){
+            if(viewer->ShipNickname(slot)!=shipName)return 476;
+            if(locationLookup)for(const auto passenger:{slot,b.Self()})
+                if(viewer->PlayerLocation(passenger,server)!="Earth / Solar System  |  "+shipName)return 477;
+        }
+        const auto oldName=host.state->ships[slot].label;
+        if(!a.RenameShip(slot,"") || !a.RenameShip(slot,"Orion") || !a.RenameShip(slot,"  "))return 478;
+        settle();
+        NamePage delayed;
+        delayed.Add(0,oldName);
+        host.state->ReceiveNames(slot,delayed);
+        if(!host.ShipNickname(slot).empty() || !b.ShipNickname(slot).empty() ||
+           (locationLookup && b.PlayerLocation(slot,server)!="Earth / Solar System  |  Explorer"))return 479;
+        if(!a.RenameShip(slot,shipName))return 480;
         pb.mode=Pose::Camera;settle();
+        if(locationLookup && host.PlayerLocation(b.Self(),server)!="Earth / Solar System")return 472;
         if(!a.CanStartFtl(hull) || b.CanStartFtl(hull))return 156;
         auto arrival=hull;
         arrival.velocity={};arrival.stabilizing=1;
@@ -4344,6 +4562,7 @@ int Session::Check(){
         crew(pb,PilotSeat::pelvis.z);
         hull.pilot=b.Self();hull.position.x+=20;hull.fuel=12700;hull.wear=.4f;
         b.SetGravity(slot,true);b.PublishShip(hull);settle();
+        if(b.RenameShip(slot,"Guest pilot") || b.ShipNickname(slot)!=shipName)return 481;
         if(!helm(b.Self()) || a.Ships()[0].position.x!=20 || host.Ships()[0].fuel!=12700 ||
             a.Ships()[0].wear!=.4f || !a.Ships()[0].gravity)return 60;
         crew(pa,-4);a.SetHatch(slot,true);settle();
@@ -4367,6 +4586,11 @@ int Session::Check(){
         hull.health=1;hull.pilot=MaxPlayers;
         a.PublishShip(hull);settle();
         if(!helm(MaxPlayers))return 65; // Stale claim cannot apply to a replacement.
+        host.state->ReceiveNames(slot,delayed);
+        if(!host.ShipNickname(slot).empty() || !a.ShipNickname(slot).empty() || !b.ShipNickname(slot).empty())return 482;
+        const std::string fullName(MaxShipNameBytes,'Z');
+        if(!a.RenameShip(slot,fullName))return 483;
+        settle();
         std::cout<<"Shared ships: exclusive helm, hatch access, takeover, damage and replicated props passed\n";
         Session late;
         if(!late.Join("127.0.0.1",port))return 32;
@@ -4381,6 +4605,9 @@ int Session::Check(){
            late.Props()[1]->name!="Visitor model" || late.Props()[1]->vertices.size()!=3072)return 260;
         for(int i=0;i<80 && late.Ships().empty();++i)lateTick();
         if(late.Ships().size()!=1 || late.Ships()[0].position.x!=22)return 66;
+        for(int i=0;i<250 && late.ShipNickname(slot)!=fullName;++i)lateTick();
+        if(late.ShipNickname(slot)!=fullName)return 484;
+        std::cout<<"Ship names, crew roster, owner checks, reset, replacement and late join passed\n";
         const auto lateSettle=[&]{for(int i=0;i<36;++i)lateTick();};
         if(!authorize(late,lateSettle))return 274;
         crew(pb,1.75f);
@@ -4516,6 +4743,7 @@ int Session::Check(){
         pb.position=(hull.position+glm::dvec3(pb.crew))/Astronomy::metresPerAu;
         b.RequestSeat(last,2);settle();
         if(!chairs(-1,2))return 126;
+        if(locationLookup && host.PlayerLocation(b.Self(),server)!="Earth / Solar System  |  Wayfarer")return 473;
         b.RequestSeat(MaxShips,0);settle();
         approach(pb,2);
         hull.carrier=0;hull.cargoOpen=0;
@@ -4625,6 +4853,7 @@ int Session::Check(){
         a.Leave();host.Tick(ph,server,rate,play);
         for(int i=0;i<80 && b.PlayerName(slot)==name;++i)tick();
         if(host.Visitors().size()!=1 || b.PlayerName(slot)==name || host.PlayerName(slot)==name)return 4;
+        if(!host.PlayerLocation(slot,server).empty())return 466;
         for(int i=0;i<80 && !b.Ships().empty();++i)tick();
         if(!host.Ships().empty() || !b.Ships().empty())return 69;
         if(host.CompanionOf(slot).form || b.CompanionOf(slot).form)return 198;

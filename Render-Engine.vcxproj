@@ -239,6 +239,7 @@
     <ClInclude Include="src\GameAction.h" />
     <ClInclude Include="src\GameActions.inl" />
     <ClInclude Include="src\SessionConsole.h" />
+    <ClInclude Include="src\ConsoleLocation.h" />
     <ClInclude Include="src\WorldClock.h" />
     <ClInclude Include="src\TcpChat.h" />
     <ClInclude Include="src\Wildlife.h" />

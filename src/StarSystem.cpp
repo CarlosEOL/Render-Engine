@@ -211,7 +211,7 @@ void StarSystem::Generate(int id, const std::string &name)
         }
         const double eccentricity=Random(random,.002,architecture==0?.045:architecture==3?.24:.12);
         if(index>0){
-            const auto& previous=planets.back();
+            const auto& previous=planets[index-1];
             const double hill=std::min(.80,4*std::cbrt((previous.massEarth+planet.massEarth)/(3*332946.0487*star.massSolar)));
             axis=std::max({axis,previous.orbit.semiMajorAxis*(1+previous.orbit.eccentricity)/(1-eccentricity)*1.15,
                 previous.orbit.semiMajorAxis*(1+hill)/(1-hill)});

@@ -17,6 +17,48 @@ inline void CheckFleetCollision(){
         s.body=0;s.owner=0;s.system=1;s.position={1200.,6371600.,33000.};s.axes=axes;
         s.fighter=kind==5;s.carrier=kind==6;s.variant=kind<=4?kind:kind==7?Multiplayer::RangerHull:kind==8?Multiplayer::EnduranceHull:0;
         if(kind>=9){s.variant=kind-2;s.carrier=1;}
+        const auto clearShaft=[&](V from,V to){
+            SurfaceCollision probe(from,to-from,SurfaceCollision::Shape::Camera);
+            Geometry(s).Collect(probe,s,Frame(1),{});
+            check(glm::distance(from+probe.Sweep(to-from),to)<.01,"Obstruction in elevator shaft");
+        };
+        if(s.variant==Multiplayer::EnduranceHull){
+            constexpr double axis=RingDrive::axisHeight;
+            clearShaft({0,.55,0},{0,axis,0});
+            clearShaft({0,axis,0},{25,axis,0});
+            for(double side:{-.45,.45})for(double end:{-.55,.55}){
+                clearShaft({side,.55,end},{side,axis,end});
+                clearShaft({0,axis+side,end},{25,axis+side,end});
+            }
+            for(bool stopped:{false,true}){
+                ExplorerCabin c;
+                c.walking=true;c.feet={.27f,RingDeck::padZ-.5f};c.StandOn(c.deck);
+                auto& ring=c.ring;
+                ring.drive.phase=62000;
+                if(stopped){ring.drive.rate=0;ring.drive.off=1;}
+                for(bool returning:{false,true}){
+                    if(returning){ring.arc=-1.48f;ring.lane=.89f;}
+                    const auto start=c.Eye();
+                    check(c.CallRingLift() && !c.CallRingLift() && c.Eye()==start && ring.aboard==returning,
+                          "Ring transfer skipped boarding");
+                    for(int j=0;j<1450 && c.RingRide();++j){
+                        const auto eye=c.Eye(),upBefore=ring.Frame()[1];
+                        ring.drive.Advance(1.f/60);
+                        c.RideLift(1.f/60);
+                        check(glm::distance(eye,c.Eye())<.32f && glm::dot(upBefore,ring.Frame()[1])>.998f,
+                              "Ring elevator jumped or flipped");
+                        if(ring.riding){
+                            const auto signal=c.LiftSignal();
+                            const auto frame=RingDeck::CarAxes((signal.x-c.ringCar)*RingDrive::turn,signal.y);
+                            check(glm::distance(frame[1],ring.Frame()[1])<.0001f,"Remote elevator lost alignment");
+                        }
+                    }
+                    check(c.liftTime==0 && !ring.riding && ring.aboard!=returning &&
+                          (returning?c.Inside() && c.RingLift():RingDrive::InRing(c.Pelvis())),
+                          "Ring elevator missed landing");
+                }
+            }
+        }
         if(s.carrier){
             ExplorerCabin c;
             c.walking=c.carrier=true;
@@ -69,6 +111,28 @@ inline void CheckFleetCollision(){
                   base.z>=CargoDeck::rear+half.z-.001,"Payload escaped during a fast turn");
         }
         if(kind>=9){
+            clearShaft({0,9.8,GrandDeck::origin},{0,GrandDeck::floor+1.66,GrandDeck::origin});
+            // Include the camera sphere itself in the clearance envelope.
+            constexpr double edge=.79-SurfaceCollision::cameraRadius;
+            for(double side:{-edge,edge})for(double end:{-edge,edge})
+                clearShaft({side,9.8,GrandDeck::origin+end},{side,GrandDeck::floor+1.66,GrandDeck::origin+end});
+            ExplorerCabin c;
+            c.walking=c.carrier=c.grand=c.upper=true;
+            c.feet={-.47f,GrandDeck::origin+.68f};c.StandOn(c.upperDeck);
+            for(bool descending:{false,true}){
+                const auto start=c.Eye();
+                check(c.SkyLift() && c.Eye()==start && !c.SkyLift() && !c.CallLift() && !c.Tram(),
+                      "Sky elevator skipped or repeated boarding");
+                for(int j=0;j<240 && c.SkyRide();++j){
+                    const auto eye=c.Eye();
+                    c.RideLift(1.f/60);
+                    check(glm::distance(eye,c.Eye())<.05f && (c.Eye().y-eye.y)*(descending?-1.f:1.f)>=-.00001f,
+                          "Sky elevator jumped or reversed");
+                    check(!c.SkyRide() || c.GrandSalon()==descending,"Sky deck changed before arrival");
+                }
+                check(c.AtSkyLift() && c.GrandSalon()!=descending && std::abs(c.Eye().y-c.UpperFloor()-1.66f)<.001f,
+                      "Sky elevator missed landing");
+            }
             Ship shuttle=s;
             shuttle.carrier=0;shuttle.variant=Multiplayer::RangerHull;
             shuttle.owner=1;shuttle.grounded=1;
@@ -99,7 +163,8 @@ inline void CheckFleetCollision(){
             };
             for(float x:{-2.86f,0.f,2.86f})walk({{0,5.57f},{x,5.57f}});
             walk({{0,-6.43f},{-5.89f,-6.43f}});
-            walk({{0,-3.88f},{1.53f,-3.88f},{2.55f,-3.29f},{6.1f,-3.29f},{6.1f,-6.85f}});
+            // Approach along the stairs between the spa handrails.
+            walk({{0,GrandDeck::spaZ},{GrandDeck::spaX,GrandDeck::spaZ}});
             for(int i=0;i<4;++i){
                 auto p=GrandDeck::Stand(i);
                 const float z=i<2?-2.43f:2.43f;

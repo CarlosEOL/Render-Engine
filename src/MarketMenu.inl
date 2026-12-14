@@ -88,7 +88,9 @@ void WindowManager::FillMarket(EngineMenu::Page& page){
         if(!sandbox && !ore)continue;
         any=true;
         const int model=MarketModel(ship);
-        const auto name=L"#"+std::to_wstring(slot+1)+L"   "+ChatPanel::Wide(SpawnCatalog::ShipName(model));
+        auto name=L"#"+std::to_wstring(slot+1)+L"   ";
+        if(const auto custom=session.ShipNickname(ship.owner);!custom.empty())name+=ChatPanel::Wide(custom)+L"   /   ";
+        name+=ChatPanel::Wide(SpawnCatalog::ShipName(model));
         if(const auto* reason=SaleBlock(ship,!ore)){
             page.Add(0,name+L"    "+ChatPanel::Wide(reason),false,false);
             continue;

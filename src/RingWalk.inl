@@ -1,22 +1,11 @@
-// A deck transfer changes reference frames, just like entering a passenger
-// seat. Keep the ship's real attitude, airlock and pilot seat stationary.
+// Start the ride here. WalkShip advances the car with the moving hull.
 void WindowManager::TransferRing(){
     if(shipVariant!=Multiplayer::EnduranceHull || !cabin.RingLift() || RescueBusy())return;
-    auto& ring=cabin.ring;
-    if(!ring.aboard && !ShipAllowed(ShipOwner()))return;
+    if(!cabin.ring.aboard && !ShipAllowed(ShipOwner()))return;
+    if(!LiftAvailable(ExplorerCabin::ringCar) || !cabin.CallRingLift())return;
     EndShipFocus();
-    ring.aboard=!ring.aboard;
-    ring.arc=ring.lane=0;
-    cabin.feet={0,-2.86f};
-    cabin.suit=SuitPhysics{};
-    cabin.suit.style=astronaut.style;
-    const float level=ring.aboard?0.f:ExplorerCabin::deck;
-    cabin.suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[&](glm::vec2){return level;});
-    const auto basis=shipAxes*ring.Frame();
-    cameraFront=ring.aboard?basis[2]:-basis[2];
-    cameraUp=basis[1];
     packThrust=0;
-    SyncCameraAngles();sceneCacheValid=false;nextFlightStatus=0;
+    sceneCacheValid=false;nextFlightStatus=0;
 }
 
 void WindowManager::ToggleCentrifuge(){

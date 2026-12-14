@@ -3,6 +3,7 @@
 #include "RangerModel.h"
 #include "VehicleBuilder.h"
 #include "RingInterior.h"
+#include "WayfarerLift.h"
 
 // Adapt the mission-scene models to the common ship draw and collision
 // stream. The pressure deck, helm, door leaves and ramp stay in cabin space.
@@ -70,22 +71,75 @@ inline void Yoke(Fleet::Builder& b){
     }
 }
 
+// A pressurised spoke rotates with the marked bay. The swivel chamber
+// surrounds the axis, leaving room for the car to turn through 90 degrees.
+inline void LiftSpoke(Mesh& mesh,int first,bool detailed){
+    constexpr float h=ringHeight,end=RingInterior::ceiling;
+    const auto cut=[&](V low,V high){Wayfarer::CutShaft(mesh,first,int(mesh.size()),low,high);};
+    cut({-.8f,h-5.6f,-.8f},{.8f,h,.8f});
+    cut({-1.54f,h-1.54f,-1.54f},{1.54f,h+1.54f,1.54f});
+    cut({0,h-.92f,-.92f},{end+.08f,h+.92f,.92f});
+    Fleet::Builder b{mesh,detailed};
+    constexpr V steel(.12f,.17f,.23f),paint(.57f,.64f,.69f),ice(.32f,.82f,1.f),gold(1,.39f,.06f);
+    b.box({0,h+1.58f,0},{1.63f,.04f,1.63f},paint);
+    b.box({-1.58f,h,0},{.04f,1.54f,1.63f},steel);
+    for(float s:{-1.f,1.f}){
+        b.box({0,h,1.58f*s},{1.54f,1.54f,.04f},steel);
+        b.box({0,h-1.58f,s*1.18f},{1.54f,.04f,.38f},paint);
+        b.box({s*1.18f,h-1.58f,0},{.38f,.04f,.8f},paint);
+        b.box({1.58f,h+s*1.23f,0},{.04f,.31f,1.54f},steel);
+        b.box({1.58f,h,s*1.23f},{.04f,.92f,.31f},steel);
+        const float mid=(end+1.54f)*.5f,half=(end-1.54f)*.5f;
+        b.box({mid,h+s*.97f,0},{half,.05f,1.02f},paint);
+        b.box({mid,h,s*.97f},{half,.92f,.05f},steel);
+        for(float t:{-1.f,1.f})
+            b.box({mid,h+s*.86f,t*.89f},{half,.025f,.026f},ice,Fleet::Light);
+        for(int j=2;j<24;j+=detailed?1:3){
+            b.box({float(j),h,s*.90f},{.042f,.84f,.02f},paint);
+            b.box({float(j),h,s*.875f},{.037f,.26f,.007f},j%5?ice:gold,Fleet::Light);
+        }
+    }
+}
+
+// The narrow trolley fits the centre aisle, then locks into the axial guides.
+// Its local origin follows the rider's hips, including during hub rotation.
+inline void LiftCar(Fleet::Builder& b){
+    constexpr V steel(.13f,.19f,.24f),gold(.97f,.44f,.07f),ice(.23f,.88f,1.f);
+    b.box({0,-.91f,0},{.48f,.05f,.59f},steel,Fleet::Metal,.018f);
+    for(float s:{-1.f,1.f}){
+        b.box({s*.45f,-.856f,0},{.017f,.005f,.56f},gold,Fleet::Light);
+        b.box({s*.45f,.18f,0},{.026f,.03f,.55f},gold,Fleet::Metal);
+        for(float t:{-1.f,1.f}){
+            b.box({s*.45f,.13f,t*.55f},{.023f,1.f,.023f},steel,Fleet::Metal);
+            b.box({s*.425f,.74f,t*.55f},{.005f,.28f,.014f},ice,Fleet::Light);
+        }
+        b.box({0,1.14f,s*.55f},{.47f,.025f,.028f},steel,Fleet::Metal);
+    }
+}
+
 inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,int* rotorEnd=nullptr){
     using ExplorerMesh::Airframe;
+    int fixedStart=0;
     if(endurance){
         const size_t start=mesh.size();
         Shell(mesh,EnduranceModel::Build(detailed),true);
         RingInterior::Carve(mesh,start);
         RingInterior::Append(mesh,detailed);
         RingInterior::Equipment(mesh,start,detailed);
+        LiftSpoke(mesh,int(start),detailed);
         RingInterior::Glass(mesh);
+        fixedStart=int(mesh.size());
         if(rotorEnd)*rotorEnd=int(mesh.size());
         Fleet::Builder builder{mesh,detailed};
         Yoke(builder);
         // Amber transit pad between the pressure hatch and the flight deck.
         for(float side:{-1.f,1.f}){
-            builder.box({side*.75f,-1.017f,-2.86f},{.022f,.009f,.83f},{1,.44f,.05f},Fleet::Light);
-            builder.box({0,-1.015f,-2.86f+side*.83f},{.76f,.009f,.022f},{1,.44f,.05f},Fleet::Light);
+            builder.box({side*.75f,-1.017f,RingDeck::padZ},{.022f,.009f,.83f},{1,.44f,.05f},Fleet::Light);
+            builder.box({0,-1.015f,RingDeck::padZ+side*.83f},{.76f,.009f,.022f},{1,.44f,.05f},Fleet::Light);
+            builder.box({side*.83f,4.50f,0},{.03f,2.95f,.86f},V(.17f,.24f,.29f));
+            builder.box({0,4.50f,side*.83f},{.8f,2.95f,.03f},V(.32f,.41f,.49f));
+            for(int i=0;i<6;++i)
+                builder.box({0,1.85f+i,side*.792f},{.49f,.025f,.008f},{1,.44f,.05f},Fleet::Light);
         }
     }else{
         const auto ranger=RangerModel::Build(detailed,true);
@@ -94,5 +148,9 @@ inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,
     }
     ExplorerMesh::Append(mesh,doors,ramp,detailed,false,true,false,FleetArt::Service::Expedition,
                          endurance?Airframe::Endurance:Airframe::Ranger);
+    if(endurance){
+        const int change=Wayfarer::CutShaft(mesh,fixedStart,doors,{-.79f,1.25f,-.79f},{.79f,5.f,.79f});
+        doors+=change;ramp+=change;
+    }
 }
 } // namespace MissionMesh

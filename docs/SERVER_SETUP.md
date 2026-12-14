@@ -9,9 +9,18 @@ OpenGL and DirectX 12 players can join the same session. Use the **same build** 
 | [Host and play](../README.md#host-or-join-from-the-menu) | The host and up to seven guests | The host uses **< / >** to select 1×, 60× or 1,000× while guests are connected. |
 | Dedicated server | Up to seven players, including anyone who joins from the server computer | The server runs in real time without a graphics window. |
 
-## Read player ping in CMD
+## Read player ping and location in CMD
 
-During a session, the CMD window lists each player's round-trip time to the host in milliseconds. Your own row comes first. A player hosting locally sees **0 ms** for their own connection. A dedicated server lists only connected players. **-- ms** means the game is waiting for a fresh measurement. The rows refresh in place and clear when players leave.
+During a session, CMD shows each player's round-trip time, number, name and location on one line.
+
+```text
+Ping  0 ms  [1] Horizon (host)  |  Earth / Solar System
+Ping  24 ms  [2] Nova  |  Miller's planet / Gargantua  |  Meridian
+```
+
+Your row comes first. Dedicated servers list only connected players. **-- ms** means the game is waiting for a fresh ping measurement. Free cameras show a nearby planet or moon when in range and the system name in open space. Pilots and passengers see the ship name after the location until they step off. Rows refresh in place and clear when players leave.
+
+Owners can hold **F** at the helm and select **Rename ship**. The name appears for everyone aboard in CMD and on other players’ ship markers. A blank name restores the model name. Selling or dismissing a ship clears its name.
 
 ## World clock
 
@@ -130,18 +139,18 @@ All eleven spawnable spacecraft are private in multiplayer. Use matching builds 
 
 On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. Park vehicles fully inside the marked bays, then press **I** again to seal the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
 
-Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to transfer to the upper salon. The same pad takes you back.
+Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to ride the elevator to the upper salon. The ride takes about four seconds. Press **E** at the upper landing to descend.
 
-Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving, or at any of the three forward consoles to take the shared helm.
+Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving. At any of the three forward consoles, hold **F** and click **Flight control**. Hold **Y** to release control. You stay at the same console.
 
-When a Ranger docks with Endurance, walk through the connecting hallway and press **E** on the amber transfer pad. Press **E** at the marked bay on the ring to return. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to stop or restart the centrifuge. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
+When a Ranger docks with Endurance, walk through the connecting hallway and press **E** on the amber pad. The elevator ascends the central shaft, turns in the hub and rides along the spoke to the ring. Allow about 20 seconds. Press **E** at the marked bay to return. The elevator works with the ring spinning or stopped. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to stop or restart the centrifuge. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
 
 - **Guest** — Hold or wear a Crew, Science or Command card, stand next to the [small reader](models/HatchControl.png) and press **E**. The owner has 30 seconds to respond.
 - **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Guests already inside can still leave.
-- **Approved crew** — Use doors, seats, the helm and onboard controls. To join someone in flight, enter `/tp 1` in chat with their player number or use their name. You arrive on the cabin floor. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
+- **Approved crew** — Use doors, seats, the helm and onboard controls. Board through the ramp, airlock or a docked passage. Both players must be off their ships to use `/tp` or **Ctrl+J**. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
 
 1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. With power off, press **E** beside the rear hatch to open the doors and extend the crew ramp together. For independent controls, face the large panel, hold **F**, scroll to **Open doors** or **Enable ramp** and left-click. Wait for both to finish before boarding.
-2. Walk to the forward console and press **E** or aim at **Pilot seat** and tap **F**. The host grants one pilot at a time. Hold **Y** to stand up and let another player take over, even in flight.
+2. Walk to the forward console, hold **F** and click **Flight control**. The host grants control to one pilot at a time. Hold **Y** to let another player take over, even in flight.
 3. Press **U** on the ground to toggle power. Keep the threshold and ramp clear. Powering up closes the doors and retracts the crew ramp. Raise any cargo ramp with **I** before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. **V** switches between cockpit and chase views. You cannot switch off power in flight.
 4. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. Approved crew at the forward console can switch gravity for everyone aboard. With gravity off, enable your pack with **C**, then use **Space** to rise and **Ctrl** to descend.
 

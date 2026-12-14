@@ -3,33 +3,34 @@
 #include "ExplorerMesh.h"
 
 namespace Wayfarer {
-// Split the pressure shell against the five planes of the lift well. Each
+// Split the pressure shell against the planes of the lift well. Each
 // outside piece is final; only the inside polygon reaches the next plane.
 // This also trims the ceiling lights and the little louvres on the roof.
-inline void OpenShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int& doors,int& ramp){
+inline int CutShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int end,
+                    glm::vec3 low,glm::vec3 high){
     using Vertex=AstronautMesh::Vertex;
     using V=glm::vec3;
     struct Plane {int axis;float edge,sign;};
-    constexpr Plane planes[]={{1,1.25f,1},{0,-.98f,1},{0,.98f,-1},{2,-3.48f,1},{2,-1.52f,-1}};
+    const Plane planes[]={{1,low.y,1},{1,high.y,-1},{0,low.x,1},{0,high.x,-1},{2,low.z,1},{2,high.z,-1}};
     std::vector<Vertex> hull;
-    hull.reserve(doors-first);
+    hull.reserve(end-first);
     auto emit=[&](const Vertex* p,int n){
         for(int j=2;j<n;++j){
             const V cross=glm::cross(p[j-1].position-p[0].position,p[j].position-p[0].position);
             if(glm::dot(cross,cross)>1.e-18f)hull.insert(hull.end(),{p[0],p[j-1],p[j]});
         }
     };
-    for(int i=first;i<doors;i+=3){
+    for(int i=first;i<end;i+=3){
         const auto* t=batch.data()+i;
         const V lo=glm::min(t[0].position,glm::min(t[1].position,t[2].position));
         const V hi=glm::max(t[0].position,glm::max(t[1].position,t[2].position));
-        if(hi.y<=1.25f || hi.x<=-.98f || lo.x>=.98f || hi.z<=-3.48f || lo.z>=-1.52f){
+        if(glm::any(glm::lessThanEqual(hi,low)) || glm::any(glm::greaterThanEqual(lo,high))){
             hull.insert(hull.end(),t,t+3);
             continue;
         }
-        if(lo.y>=1.25f && lo.x>=-.98f && hi.x<=.98f && lo.z>=-3.48f && hi.z<=-1.52f)continue;
-        // Clipping a convex triangle by five half-spaces adds at most five vertices.
-        Vertex polygon[8]={t[0],t[1],t[2]},inside[8],outside[8];
+        if(glm::all(glm::greaterThanEqual(lo,low)) && glm::all(glm::lessThanEqual(hi,high)))continue;
+        // A clipped triangle gains at most one vertex per plane.
+        Vertex polygon[9]={t[0],t[1],t[2]},inside[9],outside[9];
         int count=3;
         for(const auto& plane:planes){
             int in=0,out=0;
@@ -57,14 +58,18 @@ inline void OpenShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int& d
             std::copy_n(inside,count,polygon);
         }
     }
-    const int change=int(hull.size())-(doors-first);
+    const int change=int(hull.size())-(end-first);
     // Copy the short animated suffix verbatim so the door leaf ranges and
     // the telescoping ramp stay identical in both levels of detail.
-    hull.insert(hull.end(),batch.begin()+doors,batch.end());
+    hull.insert(hull.end(),batch.begin()+end,batch.end());
     batch.resize(first);
     batch.insert(batch.end(),hull.begin(),hull.end());
-    doors+=change;
-    ramp+=change;
+    return change;
+}
+
+inline void OpenShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int& doors,int& ramp){
+    const int change=CutShaft(batch,first,doors,{-.98f,1.25f,-3.48f},{.98f,3.f,-1.52f});
+    doors+=change;ramp+=change;
 }
 
 namespace LiftDetail {

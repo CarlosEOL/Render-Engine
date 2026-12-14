@@ -33,6 +33,31 @@ inline constexpr std::array<Jet,4> sideJets{{
     {{ 3.77f,.205f,-2.34f},{ 1,0,0},.14f},{{ 3.65f,.205f,.34f},{ 1,0,0},.14f}
 }};
 
+// Carrier flight decks are fixed. Plumes and thrust lights belong on the
+// outboard spars of the parent hull, well clear of the crew passage.
+inline constexpr std::array<Jet,20> carrierJets{{
+    {{-24.8f, 1.2f,-63},direction,2.1f},
+    {{ 24.8f, 1.2f,-63},direction,2.1f},
+    {{-30.f,  .48f,-61},direction,1.29f},
+    {{ 30.f,  .48f,-61},direction,1.29f},
+    {{-24.8f,-2.05f,-13},liftDirection,1.4f},
+    {{ 24.8f,-2.05f,-13},liftDirection,1.4f},
+    {{-24.8f,-2.05f,-29},liftDirection,1.4f},
+    {{ 24.8f,-2.05f,-29},liftDirection,1.4f},
+    {{-24.8f,-2.05f,-45},liftDirection,1.4f},
+    {{ 24.8f,-2.05f,-45},liftDirection,1.4f},
+    {{-24.8f, .34f,-6.45f},{0,0,1},.85f},
+    {{ 24.8f, .34f,-6.45f},{0,0,1},.85f},
+    {{-24.8f,2.22f,-13},{0,1,0},.64f},
+    {{ 24.8f,2.22f,-13},{0,1,0},.64f},
+    {{-24.8f,2.22f,-29},{0,1,0},.64f},
+    {{ 24.8f,2.22f,-29},{0,1,0},.64f},
+    {{-27.54f,0,-13},{-1,0,0},.64f},
+    {{ 27.54f,0,-13},{ 1,0,0},.64f},
+    {{-27.54f,0,-29},{-1,0,0},.64f},
+    {{ 27.54f,0,-29},{ 1,0,0},.64f}
+}};
+
 namespace detail {
 inline constexpr V ceramic(.69f,.74f,.77f),graphite(.031f,.043f,.057f),steel(.17f,.21f,.26f);
 inline constexpr V titanium(.38f,.43f,.50f),bronze(.43f,.245f,.15f),cobalt(.10f,.16f,.25f);

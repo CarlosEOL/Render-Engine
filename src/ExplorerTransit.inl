@@ -18,7 +18,6 @@ bool WindowManager::SpawnAtMouth(){
     if(glm::length(left)<1.e-6)
         left=glm::cross(std::abs(front.y)<.95?glm::dvec3(0,1,0):glm::dvec3(1,0,0),front);
     left=glm::normalize(left);
-    if(fallingSuit.Active())cockpitView=!cabin.thirdPerson;
     LeaveAstronaut();
     starSystem.ReleaseCamera();
     landed=followSelected=followPlanet=followSpacecraft=observerGravity=false;

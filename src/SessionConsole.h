@@ -12,9 +12,7 @@ namespace Multiplayer {
 class SessionConsole {
     int first=-1, reserved=0;
 public:
-    void Refresh(HANDLE output,const Session& session,std::vector<std::string> rows={}){
-        CONSOLE_SCREEN_BUFFER_INFO info{};
-        if(!GetConsoleScreenBufferInfo(output,&info) || info.dwSize.Y<2)return;
+    static void AppendPlayers(std::vector<std::string>& rows,const Session& session,double seconds){
         if(session.Active()){
             const auto self=session.Self();
             const auto append=[&](unsigned id){
@@ -24,12 +22,18 @@ public:
                     std::to_string(id+1)+"] "+session.PlayerName(id);
                 if(!id)line+=" (host)";
                 else if(id==self)line+=" (you)";
+                if(auto where=session.PlayerLocation(id,seconds);!where.empty())line+="  |  "+where;
                 rows.push_back(std::move(line));
             };
             append(self);
             for(unsigned id=0;id<MaxPlayers;++id)if(id!=self)append(id);
             if(session.Client() && self>=MaxPlayers)rows.emplace_back("Ping  -- ms  Connecting...");
         }
+    }
+    void Refresh(HANDLE output,const Session& session,double seconds,std::vector<std::string> rows={}){
+        CONSOLE_SCREEN_BUFFER_INFO info{};
+        if(!GetConsoleScreenBufferInfo(output,&info) || info.dwSize.Y<2)return;
+        AppendPlayers(rows,session,seconds);
 
         const int needed=std::min(int(rows.size()),int(info.dwSize.Y)-1);
         if(first+reserved>=info.dwSize.Y || (needed>reserved && info.dwCursorPosition.Y!=first+reserved)){

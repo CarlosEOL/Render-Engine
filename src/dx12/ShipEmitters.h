@@ -1,5 +1,6 @@
 #pragma once
 #include "Dx12SceneBridge.h"
+#include "../ExplorerNozzles.h"
 #include <cmath>
 
 namespace NativeDX12 {
@@ -70,11 +71,20 @@ struct ShipEmitters {
                 for(int bay=0;bay<6;++bay)
                     for(float x:{3.12f,10.14f,14.526f})
                         emit({s*x,7.02f,-11.11f-(bay+.5f)*7.736f},down,warm*6.f,2.28f,1.65f,15.f);
+                continue;
             }
             const float x=s*(yacht?4.72f:2.52f);
             if(mainPower>.001f)emit({x,.03f,-5.68f},{0,0,-1},guide*(mainPower*9.f),1.63f,.76f,8.5f);
             if(liftPower>.001f)for(float z:{-2.11f,.33f})
                 emit({x,-1.40f,z},down,ice*(liftPower*7.f),.36f,.34f,4.6f);
+        }
+        if(carrier)for(const auto& jet:ExplorerNozzles::carrierJets){
+            const bool main=jet.direction==ExplorerNozzles::direction;
+            if(!main && jet.direction!=down)continue;
+            const float power=main?mainPower:liftPower;
+            if(power<=.001f)continue;
+            emit(jet.outlet+.12f*jet.direction,jet.direction,(main?guide*9.f:ice*7.f)*power,
+                 3.141593f*jet.radius*jet.radius,jet.radius,main?8.5f:4.6f);
         }
         emit({0,.09f,2.39f},{0,0,-1},guide*1.5f,.28f,.4f,2.4f);
     }

@@ -273,15 +273,14 @@ void WindowManager::SetAirlock(bool doors,bool ramp){
     }
 }
 
-void WindowManager::TakeSeat(){
+void WindowManager::TakeFlightControl(){
     pilotPending=false;
-    if(cabin.GrandSalon()){
-        cabin.upper=cabin.sky=false;cabin.seatTime=0;cabin.feet={0,PilotSeat::stand};
-    }else cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,true);
+    if(!cabin.TakeControl()){
+        session.RequestPilot(Multiplayer::MaxShips);
+        return;
+    }
     cockpitView=true;
-    cabin.walking=false;
     cameraUp=shipAxes[1];cameraFront=shipAxes[2];
-    fieldOfView=73.f;
     UpdatePlaybackControls();SyncCameraAngles();nextFlightStatus=0;
 }
 
@@ -335,11 +334,12 @@ void WindowManager::SyncShip(){
         }
         if(remote)flightSticks=session.PilotSticks(s.pilot,owner);
         if(pilotPending){
-            if(s.pilot==self && cabin.AtControls()){TakeSeat();return;}
-            if(!cabin.AtControls() || s.pilot!=Multiplayer::MaxPlayers || glfwGetTime()>seatDeadline){
+            const bool ready=cabin.CanTakeControl() && !RescueBusy() && !hullCondition.Broken();
+            if(s.pilot==self && ready){TakeFlightControl();return;}
+            if(!ready || s.pilot!=Multiplayer::MaxPlayers || glfwGetTime()>seatDeadline){
                 session.RequestPilot(Multiplayer::MaxShips);
                 pilotPending=false;
-                ShowStatusToast("Pilot seat unavailable");nextFlightStatus=glfwGetTime()+1.4;
+                ShowStatusToast("Flight control unavailable");nextFlightStatus=glfwGetTime()+1.4;
             }
         }
         return;
@@ -410,8 +410,7 @@ bool WindowManager::BoardNearby(bool interact){
     return true;
 }
 
-// Ramp entry and rendezvous attach the suit to the same hull. Neither
-// operation requests the helm or changes the ship's owner.
+// Cross the ramp or dock seam without taking control of the hull.
 void WindowManager::EnterCabin(const Multiplayer::ShipState& s,glm::vec2 feet,bool thirdPerson){
     const auto look=cameraFront;
     priorLens=visionProfile;priorField=fieldOfView;
@@ -469,29 +468,29 @@ void WindowManager::LeaveHull(bool destroy){
     if(!destroy && pilot.passage.Active()){
         ShowStatusToast("Wait for wormhole exit before leaving the ship");return;
     }
+    if(!destroy && (!cabin.walking || cabin.Inside() || cabin.CargoFloor(cabin.feet) ||
+       cabin.liftTime>0 || (cabin.OnRamp() && !cabin.SteppedOffRamp(pilot.grounded) &&
+                           rescue.carrier==Multiplayer::MaxPlayers))){
+        ShowStatusToast(!cabin.walking?"Hold Y to leave the controls":
+            cabin.upper || cabin.ring.aboard?"Take the elevator to the flight deck":
+            carrierHull?"Walk down the rear cargo ramp":"Walk out through the airlock and down the ramp");
+        return;
+    }
     const auto body=pilot.body;
     dock={};
     const bool ground=pilot.grounded,first=cabin.walking?!cabin.thirdPerson:cockpitView;
-    const auto offset=heading*glm::dvec3(cabin.walking?cabin.Pelvis():glm::vec3(0,0,ExplorerCabin::helmsman));
+    const auto offset=heading*cabin.OccupantPosition();
     const auto point=pilot.position+offset;
     EndShipFocus();EndPilotLook();pilotLook={};leaveSeatStart=-1;
-    if(!ground && fallingSuit.Begin(pilot,cabin,heading,true) && !destroy &&
-       (!cabin.walking || cabin.Inside() || cabin.CargoFloor(cabin.feet))){
-        // Detaching directly from a seat or room must start clear of the hull.
-        const auto exit=heading*glm::dvec3(0,0,carrierHull?10.:ExplorerCabin::edge-1.);
-        fallingSuit.position=pilot.position+exit;
-        fallingSuit.velocity=pilot.velocity+glm::cross(pilot.angularVelocity+heading[2]*pilot.rollRate,exit);
-    }
+    if(!ground)fallingSuit.Begin(pilot,cabin,heading,true);
     if(riding==Multiplayer::MaxShips){
         // A crash must reach the host before this slot can be recycled.
         if(destroy && !(hullCondition.Destroyed() && session.Connected()))ForgetShip(activeShipSlot);
         else StoreShip();
     }
     session.RequestPilot(Multiplayer::MaxShips);
-    const auto landing=destroy || (cabin.walking && !cabin.Inside())?point:
-        pilot.position+heading*glm::dvec3(0,-ExplorerCabin::belly,ExplorerCabin::edge-1.6);
     pilot={};replica=pilotPending=false;riding=Multiplayer::MaxShips;boardedGeneration=0;
-    if(ground)LandSuit(body,landing,first);
+    if(ground)LandSuit(body,point,first);
     else{
         cabin.thirdPerson=!first;
         fieldOfView=first?73.f:54.f;

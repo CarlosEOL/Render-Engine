@@ -28,7 +28,6 @@ struct EnduranceCabin {
     stepDistance = 0;
     velocity = {};
   }
-  void LeaveSeat() { Place({.82f, .25f}); }
 
   void Advance(glm::vec2 motion, float vertical, float seconds, bool run) {
     const float dt = glm::clamp(seconds, 0.f, .1f);

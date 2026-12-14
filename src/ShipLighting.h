@@ -115,11 +115,23 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
             vec3 nav=side>0.?vec3(1.,.05,.02):vec3(.01,.90,.43);
             sum+=shipLamp(tip-p,nav*.21,.28,1.7,base,f,n,v);
         }
-        float engineX=side*(yacht?4.72:2.52);
-        if(fixtureThrust.x>0. && p.z< -4.8)
-            sum+=shipLamp(vec3(engineX,.03,-5.88)-p,guide*fixtureThrust.x*3.,.8,3.8,base,f,n,v);
-        if(fixtureThrust.y>0. && p.y< -1.1)
-            sum+=shipLamp(vec3(engineX,-1.49,p.z< -.89?-2.11:.33)-p,ice*fixtureThrust.y,.5,2.1,base,f,n,v);
+        if(fixtureType==2){
+            // The carrier's main and lift outlets are on the outboard spars.
+            if(fixtureThrust.x>0. && p.z< -59.){
+                sum+=shipLamp(vec3(side*24.8,1.2,-63.32)-p,guide*fixtureThrust.x*9.,2.1,7.,base,f,n,v);
+                sum+=shipLamp(vec3(side*30.,.48,-61.32)-p,guide*fixtureThrust.x*6.,1.29,5.,base,f,n,v);
+            }
+            if(fixtureThrust.y>0. && p.y< -1.9){
+                float z=p.z< -37.?-45.:p.z< -21.?-29.:-13.;
+                sum+=shipLamp(vec3(side*24.8,-2.26,z)-p,ice*fixtureThrust.y*4.,1.4,4.6,base,f,n,v);
+            }
+        }else{
+            float engineX=side*(yacht?4.72:2.52);
+            if(fixtureThrust.x>0. && p.z< -4.8)
+                sum+=shipLamp(vec3(engineX,.03,-5.88)-p,guide*fixtureThrust.x*3.,.8,3.8,base,f,n,v);
+            if(fixtureThrust.y>0. && p.y< -1.1)
+                sum+=shipLamp(vec3(engineX,-1.49,p.z< -.89?-2.11:.33)-p,ice*fixtureThrust.y,.5,2.1,base,f,n,v);
+        }
     }
     if(p.z< -3.6 && p.z> -6.7 && x<2.5)
         sum+=shipLamp(vec3(side*1.058,clamp(p.y,-.84,.98),-4.98)-p,ice*.15,.33,1.46,base,f,n,v);

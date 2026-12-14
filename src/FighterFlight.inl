@@ -8,7 +8,7 @@ bool WindowManager::CanFire()const{
 
 void WindowManager::PracticeShip(){
     if(!CanFire() || session.Active()){
-        ShowStatusToast("Take the powered Vesper pilot seat in solo flight first");
+        ShowStatusToast("Take flight control of a powered Vesper in solo flight first");
         return;
     }
     auto target=ShipSnapshot();

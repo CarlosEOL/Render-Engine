@@ -1,7 +1,7 @@
 void WindowManager::ToggleDock(){
     using namespace Multiplayer;
     auto notice=[&](const char* text){ShowStatusToast(text);nextFlightStatus=glfwGetTime()+2.;};
-    if(cabin.walking || replica || pilotPending){notice("Docking requires the pilot seat");return;}
+    if(cabin.walking || replica || pilotPending){notice("Take flight control before docking");return;}
     const auto own=ShipSnapshot();
     auto ships=WorldShips();
     if(dock.Active()){

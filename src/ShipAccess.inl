@@ -208,10 +208,11 @@ std::string WindowManager::ReaderMessage()const{
     using namespace Multiplayer;
     if(!session.Connected() || EditingText() || mainMenu.Visible() || engineMenu.Open())return {};
     if(reader.ownerShip<MaxShips){
-        std::string hull="Ship";
-        if(const auto s=session.ShipById(reader.ownerShip)){
-            hull=SpawnCatalog::ShipName(s->carrier?SpawnCatalog::Carrier:s->fighter?SpawnCatalog::Fighter:
-                SpawnCatalog::VariantId(s->variant));
+        std::string hull=session.ShipNickname(reader.ownerShip);
+        if(hull.empty()){
+            const auto s=session.ShipById(reader.ownerShip);
+            hull=s?SpawnCatalog::ShipName(s->variant?SpawnCatalog::VariantId(s->variant):
+                s->carrier?SpawnCatalog::Carrier:s->fighter?SpawnCatalog::Fighter:SpawnCatalog::Ship):"Ship";
         }
         return session.PlayerName(reader.guest)+" requests full access   /   "+hull+" #"+
             std::to_string(ShipSlot(reader.ownerShip)+1)+"   PgUp  Allow    PgDn  Deny";

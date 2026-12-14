@@ -108,7 +108,8 @@ void WindowManager::DrawShipMarkers(int width,int height){
         }else if(!(-point.z>.01 && x>=0 && x<width && y>=0 && y<height))continue;
         auto& tag=shipTags[contact.slot];
         if(tag.model!=contact.name || tag.dpi!=dpi || now>=tag.nextUpdate){
-            const auto label=std::string(contact.name)+"   "+ShipRange(range(contact))+
+            const auto custom=session.ShipNickname(contact.slot);
+            const auto label=(custom.empty()?contact.name:custom)+"   "+ShipRange(range(contact))+
                 (portal?" to entry":"")+cue;
             if(tag.label!=label || tag.dpi!=dpi){
                 std::vector<unsigned char> pixels;

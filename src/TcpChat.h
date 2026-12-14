@@ -98,17 +98,21 @@ class TcpChat {
         const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),buf,MaxBytes);
         return std::wstring(buf,n);
     }
-    static bool ValidName(const std::string& name){
-        if(!Valid(name) || name.front()==' ' || name.back()==' ' || name.front()=='/' ||
-           name.find("  ")!=std::string::npos || name.find_first_not_of("0123456789")==std::string::npos)
-            return false;
+public:
+    static bool ValidLabel(const std::string& name,unsigned limit){
+        if(!Valid(name) || name.front()==' ' || name.back()==' ')return false;
         const auto wide=Wide(name);
         unsigned count=0;
         for(auto c:wide){
             if(c==0xfeff || (c>=0x200b && c<=0x200f) || c==0x2060 || (c!=L' ' && iswspace(c)))return false;
             if(c<0xdc00 || c>0xdfff)++count;
         }
-        return count<=24;
+        return count<=limit;
+    }
+private:
+    static bool ValidName(const std::string& name){
+        return ValidLabel(name,24) && name.front()!='/' && name.find("  ")==std::string::npos &&
+               name.find_first_not_of("0123456789")!=std::string::npos;
     }
     static std::string DefaultName(unsigned slot){return "Player "+std::to_string(slot+1);}
     void PublishName(unsigned slot,const std::string& name){

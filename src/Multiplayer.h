@@ -20,6 +20,7 @@ constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
 constexpr unsigned VehiclesPerPlayer=20;
 constexpr unsigned MaxShips=MaxPlayers*VehiclesPerPlayer;
+constexpr unsigned MaxShipNameBytes=32;
 struct ModeratorCandidate {
     unsigned slot,ticket; // Host-local occupant generation, never the network credential.
     std::string name;
@@ -245,6 +246,9 @@ public:
     bool PlayerConnected(unsigned slot) const;
     // Host-measured gameplay round trip. The host has 0 ms, unavailable samples -1.
     int PingMs(unsigned slot) const;
+    using LocationLookup=std::string (*)(int system,int body,const glm::dvec3& positionAu,double seconds);
+    static void SetLocationLookup(LocationLookup lookup);
+    std::string PlayerLocation(unsigned slot,double seconds) const;
     void RequestCarry(unsigned passenger,Carry style);
     void ReleaseCarry(); // Either participant can end the carry.
     unsigned CarrierOf(unsigned passenger) const;
@@ -271,6 +275,9 @@ public:
     TvState ShipTv(unsigned owner) const;
     bool SetShipTv(unsigned owner,const std::string& url,double seconds,bool playing);
     unsigned ShipGeneration(unsigned owner) const;
+    // An empty nickname keeps the catalogue model name.
+    std::string ShipNickname(unsigned owner) const;
+    bool RenameShip(unsigned owner,const std::string& name);
     // Only the owner may take an unladen ship into interstellar flight.
     bool CanStartFtl(const ShipState& ship) const;
     // Validate the body's type and radial distance for jumps and extraction.
@@ -329,6 +336,10 @@ public:
 private:
     struct State;
     ShipState SampleShip(unsigned owner,double now) const;
+    // The local fleet survives leaving a session or joining a different host.
+    struct LocalName {std::string text;unsigned revision=0;};
+    std::array<LocalName,VehiclesPerPlayer> shipNames{};
+    void SyncShipNames(double now);
     std::unique_ptr<State> state;
 };
 }

@@ -1372,8 +1372,8 @@ float ambientVisibility(vec3 p,vec3 n){
     }else if(shipModel){
         // Cabin corners, the fuselage and the nacelle nearest this side.
         float z=clamp(p.z,-4.4,2.45);
-        shade=blocked(vec3(0.,.08,z)-p,1.22,n)
-             +blocked(vec3(2.52,.03,clamp(p.z,-4.65,1.68))-p,1.,n);
+        shade=blocked(vec3(0.,.08,z)-p,1.22,n);
+        if(!wayfarer)shade+=blocked(vec3(2.52,.03,clamp(p.z,-4.65,1.68))-p,1.,n);
         if(finish>5.5 && finish<6.5){
             vec2 edge=abs(vec2(p.x-1.50,abs(p.y-.275)-1.30));
             shade+=.55*(1.-smoothstep(.04,.41,length(edge)));
@@ -1777,6 +1777,8 @@ void main(){
         model->hall=int(batch.size());
         RingInterior::Hall(batch,detailed);
         model->hallEnd=int(batch.size());
+        MissionMesh::LiftCar(fixtures);
+        model->carEnd=int(batch.size());
         for(unsigned i=0;i<model->variants.size();++i){
             if(Multiplayer::GrandYacht(i+1)){
                 auto& yacht=model->variants[i];
@@ -1868,9 +1870,26 @@ void Astronaut::Export(Multiplayer::Pose& target)const {
     target.mode=Multiplayer::Pose::Suit;
 }
 
+void ShipLifts::Sample(glm::vec3 pelvis,glm::vec2 signal){
+    using C=ExplorerCabin;
+    const float floor=pelvis.y-RingDeck::hip;
+    if(signal.x==C::crewCar)crewOffset=glm::clamp(floor,C::deck,C::upperDeck)-C::upperDeck;
+    else if(signal.x==C::skyCar)skyOffset=glm::clamp(floor,C::upperDeck,GrandDeck::floor)-GrandDeck::floor;
+    else if(signal.x==C::tramCar)tramZ=glm::clamp(pelvis.z,CargoDeck::landing,-2.5f);
+    else if(std::abs(signal.x-C::ringCar)<=.5f && signal.y>=0 && signal.y<=1 && glm::length(pelvis)<32.f){
+        ringActive=true;
+        // On the spoke use the interpolated rider's azimuth. The latest
+        // packet's rotation can be a network frame ahead of the rider.
+        const float angle=signal.y==1 && glm::length(glm::vec2(pelvis.x,pelvis.z))>.1f?
+            std::atan2(pelvis.z,pelvis.x):(signal.x-C::ringCar)*RingDrive::turn;
+        car=glm::mat4(RingDeck::CarAxes(angle,signal.y));
+        car[3]=glm::vec4(pelvis,1);
+    }
+}
+
 void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self,
                            glm::vec3 thrust,float density,float groundDistance,float cargoRamp,
-                           glm::vec4 sticks,bool holographic,float platformOffset,bool access,float spin,bool tunnel,glm::vec4 swivel,float tramZ,unsigned video){
+                           glm::vec4 sticks,bool holographic,ShipLifts lifts,bool access,float spin,bool tunnel,glm::vec4 swivel,unsigned video){
     if(visitor.mode!=Multiplayer::Pose::Suit && visitor.mode!=Multiplayer::Pose::Ship)return;
     if(!Prepare())return;
     auto transform=glm::translate(glm::mat4(1),relative)*glm::mat4(visitor.axes);
@@ -1913,7 +1932,7 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
             }
         }
         ships.push_back({transform,visitor.radial,visitor.throttle,visitor.hatch,visitor.ramp,visitor.rampFoot,
-                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,platformOffset,spin,tunnel,swivel,tramZ,video});
+                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,lifts,spin,tunnel,swivel,video});
         if(!self && visitor.walking){
             const auto occupant=glm::translate(transform,visitor.crew);
             visitors.push_back({occupant,visitor.bones,false,{},false,visitor.style});
@@ -2319,10 +2338,27 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light) const {
             }
             glUniform1f(projectionSide,0);
         }
+        const auto& lifts=ship.lifts;
+        if(model.rotorEnd && lifts.ringActive)
+            part(ship.transform*lifts.car,lod.hallEnd,lod.carEnd);
         if(ship.carrier){
-            part(glm::translate(ship.transform,{0,ship.platformOffset,0}),lod.platform,lod.console);
-            if(ship.tramZ<0){
-                const auto base=glm::translate(ship.transform,{0,CargoDeck::Passage(ship.tramZ)+.045f,ship.tramZ});
+            const auto elevator=[&](float floor,float z,float half,float offset){
+                const auto plate=[&](float height,float width){
+                    const auto base=glm::translate(ship.transform,{half*(1-width),height,z});
+                    const auto car=glm::scale(base,{half*width/.98f,1,half/.98f});
+                    part(glm::translate(car,{0,-ExplorerCabin::upperDeck,2.5f}),lod.platform,lod.console);
+                };
+                plate(floor+offset,1);
+                // Close the landing behind the car once the helmet clears
+                // the hatch. The closed cover stays visible at the lower stop.
+                const float cover=glm::smoothstep(2.35f,4.1f,-offset);
+                if(cover>.001f)plate(floor,cover);
+            };
+            elevator(ExplorerCabin::upperDeck,-2.5f,.98f,lifts.crewOffset);
+            if(Multiplayer::GrandYacht(ship.variant))
+                elevator(GrandDeck::floor,GrandDeck::origin,.80f,lifts.skyOffset);
+            if(lifts.tramZ<0){
+                const auto base=glm::translate(ship.transform,{0,CargoDeck::Passage(lifts.tramZ)+.045f,lifts.tramZ});
                 const auto car=glm::scale(base,{.78f,.54f,.74f});
                 part(glm::translate(car,{0,-ExplorerCabin::upperDeck,2.5f}),lod.platform,lod.console);
             }

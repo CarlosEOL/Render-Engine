@@ -7,7 +7,7 @@ void WindowManager::SurveyRocks(){
     };
     if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
        cabin.walking || !shipPowered || hullCondition.Broken()){
-        report("Take the pilot seat and power up a mining ship");
+        report("Take flight control and power up a mining ship");
         return;
     }
     if(pilot.grounded || (pilot.body!=WormholeTransit::MouthBody && pilot.Altitude()<ExplorerFlight::terrainBand)){

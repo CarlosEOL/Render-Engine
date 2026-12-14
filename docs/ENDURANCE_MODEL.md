@@ -3,9 +3,9 @@
 ## Boarding in astronaut mode
 
 1. In Gargantua, choose **Navigation > Endurance exterior** and press **V**. You start on a rotating module. Move forward with **W** until the gold hatch is underfoot. Press **F** or **E** to enter.
-2. Walk around either side of the pilot seat with **WASD**. Press **F** at the forward console to sit down.
+2. Walk around either side of the pilot seat with **WASD**. At the forward console, hold **F** and click **Flight control** to pilot from where you're standing.
 3. **Space** starts or pauses time at the helm. **U** or **B** switches between a burn and coasting. During a burn, hold **W/S** for thrust along or against your view and **A/D** for lateral thrust. Release the keys for prograde thrust. **V** switches between cockpit and chase views.
-4. **Y** or **Shift+V** leaves the seat. This keeps the current burn or coast setting. Walk back to the rear hatch and press **F** to go outside. From the deck, **V** changes the suit camera and **Shift+V** returns to free flight.
+4. Press **Y** or **Shift+V** to release control. This keeps the current burn or coast setting. Walk back to the rear hatch and press **F** to go outside. From the deck, **V** changes the suit camera and **Shift+V** returns to free flight.
 
 The access deck and flight cabin are walkable. Magnetic boots limit travel to the deck perimeter. The station continues on its orbital trajectory with a finite supply of fuel. The Explorer's ground launch, automatic landing and despawn controls do not apply to Endurance.
 

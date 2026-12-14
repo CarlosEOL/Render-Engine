@@ -102,10 +102,10 @@ Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufa
 
 Search for **Ranger** or **Endurance** in the **Tab** menu. These are independently flyable versions of the mission craft with four passenger seats and a shared cabin layout. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
 
-1. Take the pilot seat and power up. Fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
+1. At the console, hold **F** and click **Flight control**, then power up. Fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
 2. Approach to within 19–180 m and match velocity within 12 m/s. To dock with another player's ship, get access and ask them to select **Open doors** and **Enable ramp**. A receiving carrier also needs its pilot to press **I** to lower the cargo ramp.
-3. Press **Alt+D** to align with the nearest eligible ship. A clear path is required. Wait for the ramps to finish extending, then hold **Y** to leave the seat and walk across.
-4. Clear the bridge and press **Alt+D** from the pilot seat to release. The same shortcut cancels an approach.
+3. Press **Alt+D** to align with the nearest eligible ship. A clear path is required. Wait for the ramps to finish extending, then hold **Y** to release control and walk across.
+4. Clear the bridge, take flight control and press **Alt+D** to undock. The same shortcut cancels an approach.
 
 ### Airlocks and card readers
 
@@ -123,7 +123,7 @@ Keep future controls on the stationary frame, clear of the door leaves and the b
 
 ### Flight sticks
 
-All spawnable spacecraft have articulated cockpit controls. Press **V** from the pilot seat for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
+All spawnable spacecraft have articulated cockpit controls. While piloting, press **V** for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
 
 ![Analogue controls, holographic controls, hangar and lift](models/FlightDeck.png)
 
@@ -135,11 +135,11 @@ Walk down Explorer's aisle, face either of the two seats on each side, then pres
 
 ![Wayfarer in profile, plan and three-quarter view with rear gate open](models/Wayfarer.png)
 
-Land Wayfarer on level ground. From the pilot seat, **I** lowers or raises the loading ramp. Drive a vehicle up the ramp or taxi a grounded ship near the carrier using **W / S** to roll, **A / D** to turn and **Q / E** to slide. Move fully onto the 40 × 48 m deck. Keep the hinge clear and close both ramps before takeoff. Land, lower the loading ramp and reverse to unload.
+Land Wayfarer on level ground. While piloting, press **I** to lower or raise the loading ramp. Drive a vehicle up the ramp or taxi a grounded ship near the carrier using **W / S** to roll, **A / D** to turn and **Q / E** to slide. Move fully onto the 40 × 48 m deck. Keep the hinge clear and close both ramps before takeoff. Land, lower the loading ramp and reverse to unload.
 
 ### Wayfarer observation deck
 
-Hold **Y** to stand up from the helm. Walk aft to the lit chevrons in the lower cabin and press **E** to ride the lift. The upper deck has four forward-facing seats, a panoramic lounge, a galley and two private sleeping cabins. Walk to the front of a seat and press **E** to sit or stand. Use **E** on the lift pad to return to the flight deck.
+Hold **Y** to release flight control. Walk aft to the lit chevrons in the lower cabin and press **E** to ride the lift. The upper deck has four forward-facing seats, a panoramic lounge, a galley and two private sleeping cabins. Walk to the front of a seat and press **E** to sit or stand. Use **E** on the lift pad to return to the flight deck.
 
 ![Wayfarer panoramic lounge, bedroom, galley and seat view with an illustrative orbital backdrop](models/WayfarerLiving.png)
 
@@ -163,7 +163,7 @@ Each player surveys a local asteroid cluster. Resurveying the same nearby cluste
 
 ![Vesper fighter in profile, overhead, studio and dual laser views](models/Vesper.png)
 
-Near a solid planet or moon, hold **Tab**, type **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take the pilot seat and press **U** if the ship is powered down.
+Near a solid planet or moon, hold **Tab**, type **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take flight control and press **U** if the ship is powered down.
 
 Hold **J** or the **left mouse button** with the cursor captured to fire paired pulses. The sight follows the ship's forward direction in cockpit and chase views. Cyan means clear, yellow means a ship is lined up and orange confirms a hit. In solo flight, choose **Practice ship** from the Tab catalog to place a stationary Explorer ahead. Select it again to reset the exercise.
 
@@ -187,7 +187,7 @@ Each vehicle has two meshes. The close view shows individual tyre treads, fittin
 
 ![Empty helm, seated pilot, passenger view and first-person controls](models/PilotSeat.png)
 
-Walk up behind the pilot seat, face the helm and tap **F** to sit. Hold **Y** to stand up in the aisle. Passengers see the pilot turn their helmet and move both sticks. Hold **Left Alt** and look down in cockpit view to see your own gloves on the controls.
+At the forward console, hold **F** and click **Flight control**. Keep **F** held to operate the displays or release it to fly. Hold **Y** to resume walking at the same spot.
 
 The cabin has 2.65 m from deck to ceiling. The side seats leave a central aisle leading to the flight consoles. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the helm.
 

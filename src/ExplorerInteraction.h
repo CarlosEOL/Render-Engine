@@ -5,10 +5,10 @@
 // All targets live in the hull frame, in metres. Project before adding the
 // astronomical world position so a keypad stays pickable at interstellar scales.
 struct ExplorerInteraction {
-    enum class Action { None, Hatch, Ramp, Sit, Power, Leave, Land, Mode, Gravity,
+    enum class Action { None, Hatch, Ramp, FlightControl, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
                         GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard,
-                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television };
+                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename };
     static bool Amenity(Action action){return action>=Action::Champagne && action<=Action::Sleep;}
     static int ServingIndex(Action action){return int(action)-int(Action::Champagne);}
     static_assert(int(Action::Sleep)-int(Action::Champagne)==LuxuryAmenities::bed);
@@ -18,7 +18,7 @@ struct ExplorerInteraction {
         const char* label;
         bool enabled;
     };
-    static constexpr int maxTargets=11;
+    static constexpr int maxTargets=12;
     std::array<Target,maxTargets> targets{};
     int count=0;
     // A stationary cursor must not override the wheel on the next frame.
@@ -67,7 +67,6 @@ struct ExplorerInteraction {
     static glm::vec3 CockpitEye(){return PilotSeat::eye;}
     static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
     static glm::vec3 FlightNavScreen(){return {0,.92f,2.566f};}
-    static glm::vec3 GravitySwitch(){return {.625f,.34f,2.615f};}
     // Surface cameras may be following the suit from several metres back.
     // Aim with the rendered eye, but only offer a panel the suit can reach.
     struct ExteriorPad {
@@ -111,9 +110,10 @@ struct ExplorerInteraction {
     }
 
     void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
-                glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,bool showFtl=false){
+                glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,
+                bool showFtl=false,bool canRename=false){
         count=0;
-        if(size.x<=0 || size.y<=0)return;
+        if(size.x<=0 || size.y<=0 || cabin.liftTime>0)return;
         if(cabin.walking && cabin.amenities.Sleeping()){
             targets[count++]={Action::Sleep,.5f*size,"Wake up",true};
             return;
@@ -178,9 +178,11 @@ struct ExplorerInteraction {
                     return;
                 }
             }
-            if(cabin.AtControls()){
-                add(Action::Sit,{0,.63f,1.04f},"Pilot seat");
-                add(Action::Gravity,GravitySwitch(),gravity);
+            if(cabin.CanTakeControl()){
+                const auto anchor=.5f*size;
+                targets[count++]={Action::FlightControl,anchor,"Flight control",true};
+                targets[count++]={Action::Gravity,anchor,gravity,true};
+                if(canRename)targets[count++]={Action::Rename,anchor,"Rename ship",true};
             }else if(cabin.AtDoor()){
                 const bool inside=cabin.Inside();
                 for(float side:{1.f,-1.f}){
@@ -195,7 +197,7 @@ struct ExplorerInteraction {
                 }
             }
             if(cabin.AtLift() && cabin.liftTime<=0){
-                const char* destination=cabin.upper?"Flight deck":"Observation deck";
+                const char* destination=cabin.upper?"Elevator to flight deck":"Elevator to observation deck";
                 const int before=count;
                 if(cabin.upper)add(Action::Lift,{0,ExplorerCabin::upperDeck,-2.5f},destination);
                 else add(Action::Lift,{look.x<0?-1.34f:1.34f,.1f,-2.5f},destination);
@@ -206,7 +208,7 @@ struct ExplorerInteraction {
         // The three slanted displays on the flight deck.
         add(grounded?Action::Power:Action::Mode,{.625f,.216f,2.566f},
             grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
-        add(Action::Leave,{0,.216f,2.566f},"Exit seat");
+        add(Action::Leave,{0,.216f,2.566f},cabin.consolePilot?"Release control":"Exit seat");
         add(grounded?Action::Hatch:Action::Land,{-.625f,.216f,2.566f},
             grounded?(powered?"Power off first":DoorLabel(cabin.open)):
             landing?"Cancel landing":"Auto land",!grounded || !powered);
@@ -218,6 +220,7 @@ struct ExplorerInteraction {
         add(Action::Markers,{-.625f,.60f,2.566f},MarkerLabel(markers));
         add(Action::Ramp,{0,grounded?.60f:.405f,2.566f},RampLabel(cabin.rampEnabled),!grounded || !powered);
         if(showFtl)add(Action::FlightNav,FlightNavScreen(),"FTL");
+        if(canRename)add(Action::Rename,{.625f,.92f,2.566f},"Rename ship");
     }
 
     // Screen right is negative hull X. Use a circular dead zone with
@@ -236,7 +239,7 @@ struct ExplorerInteraction {
         float nearest=.45f*size.y;
         for(int i=0;i<count;++i){
             const auto& t=targets[i];
-            if(!t.enabled || (!Amenity(t.action) && t.action!=Action::Sit && t.action!=Action::Hatch && t.action!=Action::Gravity))continue;
+            if(!t.enabled || (!Amenity(t.action) && t.action!=Action::Hatch))continue;
             const float distance=glm::distance(t.pixel,.5f*size);
             if(distance<nearest){nearest=distance;pick=t.action;}
         }

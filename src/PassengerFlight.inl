@@ -121,7 +121,7 @@ void WindowManager::ToggleCargoRamp(){
     if(!pilot.Active() || !carrierHull)return;
     nextFlightStatus=glfwGetTime()+1.6;
     if(replica || cabin.walking){
-        ShowStatusToast("Operate the Wayfarer ramp from the pilot seat");
+        ShowStatusToast("Take flight control to operate the Wayfarer ramp");
         return;
     }
     if(dock.Active()){ShowStatusToast("Alt+D   Release the dock first");return;}

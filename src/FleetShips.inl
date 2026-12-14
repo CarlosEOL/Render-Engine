@@ -5,6 +5,12 @@ unsigned WindowManager::LocalShipId(unsigned slot) const {
     return Multiplayer::ShipId(self<Multiplayer::MaxPlayers?self:0,slot);
 }
 
+bool WindowManager::CanRenameShip()const{
+    return pilot.Active() && riding==Multiplayer::MaxShips && fleetSlots.IsShip(activeShipSlot) &&
+           !hullCondition.Broken() && !cabin.downed && (!cabin.walking || cabin.AtControls()) &&
+           (!session.Active() || session.Self()<Multiplayer::MaxPlayers);
+}
+
 bool WindowManager::HasUnattended()const{
     for(const auto& s:unattended)if(s.body>=0)return true;
     return false;
@@ -77,16 +83,26 @@ void WindowManager::DismissOldest(){
 #include "ShipDeployment.h"
 
 // The picker can deploy another ship without deleting an occupied hull.
-// A seated pilot transfers to the new seat with matching inertial velocity.
-// Walking astronauts stay on their current deck.
+// Deploy alongside the current hull. Everyone stays at their station.
 void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     if(dock.Active()){ShowStatusToast("Alt+D   Release the dock first");return;}
     if(pilot.passage.Active()){ShowStatusToast("Wait for wormhole exit before deploying ships");return;}
-    if(!pilot.Active()){ToggleShip(fighter,carrier,variant);return;}
+    const bool fromSuit=fallingSuit.Active();
+    if(!pilot.Active() && !fromSuit){ToggleShip(fighter,carrier,variant);return;}
     const unsigned slot=fleetSlots.Next();
     if(slot>=VehicleSlots::capacity){ShowStatusToast("20 vehicles deployed   Z removes the oldest");return;}
     const auto ships=WorldShips();
-    auto next=ShipSnapshot();
+    auto next=fromSuit?Multiplayer::ShipState{}:ShipSnapshot();
+    if(fromSuit){
+        next.system=inStarSystem?activeSystemTarget:0;
+        next.body=fallingSuit.body;
+        next.velocity=fallingSuit.velocity;
+        next.inertial=1;
+        next.axes=glm::transpose(glm::mat3(ShipFrame(next.body,simulationTime)))*
+                  ExplorerDrop::ViewAxes(cameraUp,cameraFront);
+    }
+    const auto frame=fromSuit?ShipFrame(next.body,simulationTime):shipFrame;
+    const auto axes=fromSuit?glm::dmat3(next.axes):heading;
     next.owner=LocalShipId(slot);
     next.fighter=fighter;
     next.variant=variant;next.minerals={};
@@ -105,13 +121,15 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
                          variant==Multiplayer::RangerHull || shipVariant==Multiplayer::RangerHull?26.:22.;
     bool clear=false;
     for(unsigned i=0;i<VehicleSlots::capacity*2 && !clear;++i){
-        const auto offset=heading[0]*((i%2?-1.:1.)*spacing*(1+i/2));
-        next.position=pilot.position+offset;
+        // Place the aft approach ahead of a drifting suit, matching its
+        // velocity. The player remains in EVA until crossing the ramp.
+        if(fromSuit)next.position=fallingSuit.position+axes[2]*((carrier?80.:ring?40.:15.)+i*spacing);
+        else next.position=pilot.position+heading[0]*((i%2?-1.:1.)*spacing*(1+i/2));
         if(carrierHull && !carrier && !ring && next.grounded && i<8)
             next.position=pilot.position+heading*glm::dvec3(i%2?-9.:9.,0.,-87.-22.*(i/2));
         if(!mouth){
             const auto up=glm::normalize(next.position);
-            const double floor=FlightSurface(next.body,shipFrame*up);
+            const double floor=FlightSurface(next.body,frame*up);
             if(next.grounded){
                 if(std::abs(glm::length(next.position)-floor-ExplorerFlight::clearance)>1.8)continue;
                 next.position=up*(floor+ExplorerFlight::clearance);
@@ -120,8 +138,8 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
                 if(std::abs(next.rampFoot)>9)continue;
             }else if(glm::length(next.position)<floor+ExplorerFlight::clearance+1)continue;
             if(ring && glm::length(next.position)-floor<60.){
-                if(!ShipDeployment::ClearRim(next.position,heading,[&](glm::dvec3 radial){
-                    return FlightSurface(next.body,shipFrame*radial);
+                if(!ShipDeployment::ClearRim(next.position,axes,[&](glm::dvec3 radial){
+                    return FlightSurface(next.body,frame*radial);
                 }))continue;
                 const auto blocked=[&](const ParkedVehicle& v){
                     return !v.held && VehicleHere(v,next.body) &&
@@ -137,23 +155,9 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     }
     if(!clear){ShowStatusToast("No clear deployment space beside the ship");return;}
     fleetSlots.Add(slot,true);
-    if(cabin.walking){
-        next.powered=!next.grounded;
-        unattended[slot]=next;
-        session.PublishShip(next);
-    }else{
-        StoreShip();
-        session.RequestPilot(Multiplayer::MaxShips);
-        riding=Multiplayer::MaxShips;boardedGeneration=0;
-        activeShipSlot=slot;pilotPending=replica=false;
-        EndPilotLook();pilotLook={};
-        cabin={};cabin.walking=false;
-        next.powered=1;
-        RestoreShip(next);
-        fighterView.practice={};
-        PublishShip();
-        FlyShip(0);
-    }
+    next.powered=!next.grounded;
+    unattended[slot]=next;
+    session.PublishShip(next);
     sceneCacheValid=false;
     ShowStatusToast("Spacecraft deployed   "+std::to_string(fleetSlots.Count())+" / 20");
     nextFlightStatus=glfwGetTime()+1.4;

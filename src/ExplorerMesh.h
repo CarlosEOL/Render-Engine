@@ -12,7 +12,7 @@
 namespace ExplorerMesh {
 // These finish IDs are read by the shared suit/vehicle shader in Astronaut.cpp.
 enum Finish { Cabin=6, Enamel=9, Thermal=10, Windscreen=11 };
-enum class Airframe { Standard, Ranger, Endurance };
+enum class Airframe { Standard, Ranger, Endurance, CarrierDeck };
 
 // Sweep a stepped seal around the crown and both jambs. The 120 mm inner
 // radius clears the corner of the passage at (0.94,1.12) on both LODs.
@@ -655,9 +655,12 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                      pad(.204f,.24f,.34f,6-j),pad(.204f,.24f,.34f,7-j),dark);
             }
         };
+        gear(1.39f,-1.22f,1.64f,1.99f);
+        // The fixed bridge rests on the carrier's shoulders. Its hull already
+        // supplies the wings, engines and aft skids.
+        if(airframe==Airframe::CarrierDeck)continue;
         const float offset=suite?LuxuryMesh::engineOffset:0.f;
         gear(2.46f+offset,-.98f,-3.42f,2.95f+offset);
-        gear(1.39f,-1.22f,1.64f,1.99f);
         if(!fighter && !suite && airframe==Airframe::Standard){
         // Loft a cambered section across the crank and upturned tip.
         // The last fifth of the chord forms the split elevons.
@@ -827,7 +830,10 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             box(pt(.53f,roof+.243f,z),{.173f,.023f,.063f},steel);
         }
         }
-        // External service covers stay outside the sliding door pockets.
+    }
+    // External service covers stay outside the sliding door pockets.
+    for(float sign:{-1.f,1.f}){
+        auto pt=[&](float x,float y,float z){return V(sign*x,y,z);};
         box(pt(1.34f,.04f,-4.908f),{.171f,1.039f,.018f},steel);
         box(pt(1.34f,.67f,-4.933f),{.138f,.375f,.017f},ceramic);
         box(pt(1.34f,-.69f,-4.933f),{.138f,.264f,.017f},titanium);
@@ -841,7 +847,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     }
     ExplorerSeats::Append(batch,detailed,hasSeats);
     const auto jets=batch.size();
-    ExplorerNozzles::Append(batch,detailed);
+    if(airframe!=Airframe::CarrierDeck)ExplorerNozzles::Append(batch,detailed);
     if(suite)for(auto k=jets;k<batch.size();++k){
         auto& x=batch[k].position.x;
         x+=glm::sign(x)*LuxuryMesh::engineOffset;

@@ -6,7 +6,13 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.27.35 Beta
+### In 1.29.37 Beta
+
+Walk up to your ship’s forward console, hold **F** and choose **Flight control** to fly or **Rename ship** to give your ship a name. In multiplayer, the name appears on ship markers and in the [live CMD player list](docs/SERVER_SETUP.md#read-player-ping-and-location-in-cmd) alongside each crew member’s ping and location.
+
+This release also fixes overlapping planetary orbits in generated systems. Some planets may be farther from their star when you revisit a system. Update hosts and clients together.
+
+### Explore the fleet and worlds
 
 Tour the [new Solenne yacht interiors](#inside-the-solenne-yachts). Meridian and Vespera each have a redesigned bridge, a private bedroom and a walk-in spa. In Astronaut mode, hold **Tab** and search **Solenne** to find them. Press **V** at the helm to switch between the cockpit and chase camera.
 
@@ -265,7 +271,7 @@ On a direct server, confirming shares the processed prop with everyone in the se
 
 Hold **Tab** to browse the [spawn menu](docs/MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close it. Left-click a thumbnail to spawn immediately. Click its star to add or remove a favourite.
 
-Search for **Ranger** or **Endurance** to spawn a flyable ship. In free flight, match velocity with the other ship and press **Alt+D** to [dock](docs/MODELS.md#docking). Hold **Y** to leave the pilot seat and walk across the extended ramps. Press **Alt+D** from the pilot seat to release.
+Search for **Ranger** or **Endurance** to spawn a flyable ship. In free flight, match velocity with the other ship and press **Alt+D** to [dock](docs/MODELS.md#docking). Hold **Y** to release control and walk across the extended ramps. To undock, take flight control and press **Alt+D**.
 
 While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
 
@@ -273,16 +279,18 @@ You can also place **props** while standing inside a ship. You have clearance on
 
 Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
 
-1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. In deep water or in space near a solid planet or moon, **P** puts you directly at the controls.
+1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. During EVA, a new ship appears ahead of you with your current velocity. Fly to the hatch to board. Spawning another ship from the helm leaves you at your current controls.
 2. Approach the rear hatch and press **E** to open the doors and extend the ramp. For separate controls, face the keypad, hold **F** and click **Open doors** or **Enable ramp**. Wait for the ramp to extend before walking up the centre with **WASD**.
-3. Approach the forward console and tap **F** to sit down. Press **Alt+R** or **U**, or hold **F** and click **Flight ready** on the left display. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
+3. At the forward console, hold **F** and click **Flight control**. You stay where you're standing. Keep **F** held to click **Flight ready** or release **F** and press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
 4. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the right one controls automatic landing. Release **F** without clicking to cancel.
 5. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
-6. Once grounded, press **U** to power down. Hold **Y** for just over half a second to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk down the ramp and press **P** to dismiss the ship.
+6. Once grounded, press **U** to power down. Hold **Y** for just over half a second to release control. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
+
+Press **E** on a marked elevator pad to change decks. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the upper bridge. On Endurance, the amber pad leads through the hub to the rotating ring. Use the marked landing to return.
 
 Hold either **Alt** key and move the mouse to look around without steering. Release **Alt** to recenter. Drivers, pilots and passengers can use free look in surface vehicles and spacecraft.
 
-You can leave the seat in flight with **hold Y** or **Shift+V**. The ship continues flying. Use **V** to switch views while walking and tap **F** at the helm to sit down again. On foot, **E** also operates the hatch and pilot seat by proximity.
+To release control in flight, hold **Y** or press **Shift+V**. The ship continues flying. Use **V** to switch views while walking. Hold **F** and click **Flight control** at a console to take over again.
 
 | Boarding ramp | Cockpit controls |
 | --- | --- |
@@ -290,7 +298,9 @@ You can leave the seat in flight with **hold Y** or **Shift+V**. The ship contin
 
 ### Flight controls
 
-From the pilot seat, switch to cockpit view with **V**. Hold **F** and click below the centre display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
+While piloting, switch to cockpit view with **V**. Hold **F** and click below the centre display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
+
+To name your ship, hold **F** at the helm and click **Rename ship**. Type up to 32 UTF-8 bytes, then press **Enter** to save or **Esc** to cancel. Press **Delete** followed by **Enter** to restore the model name. Each ship keeps its name when you park it or let someone else pilot it. Only the owner can rename it.
 
 Press **C** while piloting to switch between assisted and inertial flight. Assisted flight brakes toward a hover when you release thrust. Use the mouse wheel in the assisted cockpit to adjust the speed limit. In inertial flight you can turn independently while coasting under gravity and drag.
 
@@ -305,10 +315,10 @@ Press **C** while piloting to switch between assisted and inertial flight. Assis
 
 ### Assisted interstellar flight
 
-The **Explorer**, **Wayfarer**, **Aurelia**, **Nocturne**, **Ranger** and **Endurance** have a fictional faster-than-light drive. You stay in the pilot seat while the destination loads in the background.
+The **Explorer**, **Wayfarer**, **Aurelia**, **Nocturne**, **Ranger** and **Endurance** have a fictional faster-than-light drive. You stay at the controls while the destination loads in the background.
 
 1. Power up your own ship, seal the doors and lift off. On worlds with an atmosphere, climb to **240 km** or higher. Use **C** to return to assisted flight if you are drifting. FTL requires an empty passenger cabin and cargo deck.
-2. From the pilot seat, hold **F** and click **FTL** above the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
+2. While piloting, hold **F** and click **FTL** above the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
 3. A burn costs **200 kg** within a system or **800 kg** between systems. The ship spends the fuel once at ignition. Press **Esc** or **WASD** to drop out without a refund. **V** switches between cockpit and chase view.
 
 You can also select a destination in **F3**. Choose **Go to** or press **G** to align for free, then press **G** again to engage FTL. **Ctrl+G** engages immediately.
@@ -377,11 +387,11 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | `/balance` | Check your credits and tokens for this session. |
 | `/market` | Show sale commands and ore prices. Open [Multiplayer > Market](docs/SERVER_SETUP.md#market-and-moderators) to see your ships and available sales. |
 | `/addcurrency credits Red Dune 500` | Give Red Dune 500 credits. Only the host and moderators can grant credits or tokens. The host assigns roles under **Multiplayer > Server Management > Add Moderators**. |
-| `/tp Red Dune` | Teleport beside that explorer, even across systems. Names ignore case. You can also use `/tp 2` or `/tp Player 2`. |
+| `/tp Red Dune` | Meet another explorer when both players are off their ships, even across systems. Names ignore case. You can also use `/tp 2` or `/tp Player 2`. |
 | `/help` | Show the command list. |
 | `//tp 2` | Send the literal message `/tp 2`. Start any message with `//` to send a leading slash. |
 
-If the next player is in another system, **Ctrl+J** starts a flight there. Press **Ctrl+J** again on arrival to meet them. Use `/tp` for an immediate transfer. If the player is piloting or riding in a ship, you arrive in the cabin and move with the ship. The pilot keeps control. To board another player's landed ship, [request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship) and press **E** at the rear ramp.
+When both players are off their ships, **Ctrl+J** starts a flight to the other player's system. Press **Ctrl+J** again on arrival to meet them, or use `/tp` for an immediate transfer. To join a crew, [request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship) and board via the ramp, airlock or a docked passage.
 
 ![Two explorers using multiplayer chat on Mars](assets/screenshots/astronaut-multiplayer-chat.png)
 
@@ -452,7 +462,7 @@ Move the free cursor to the top edge of the viewport to reveal the menu in windo
 - **F1** opens the hierarchy overview. Click to select, **Open satellites** or double-click to browse moons, and **Back** to ascend to the parent system. **Shift+F1** retains the wireframe toggle. **F9** opens the separate controls panel.
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
-- **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns or dismisses your [explorer ship](#explorer-ships). While piloting, **L** starts a landing.
+- **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns your [explorer ship](#explorer-ships) or ends boarding once you walk clear of the ramp. While piloting, **L** starts a landing.
 - **Left-click** with the cursor released to select an object. Click empty space to clear the selection pointer and stop following the object. The camera stays in place.
 - **G / Go to selection** flies to the selected object, including planets in your current system. The camera accelerates, cruises and slows for arrival while distant systems load in the background. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. For a surface destination, the camera curves around the planet before descending. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)

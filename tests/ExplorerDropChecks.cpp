@@ -197,6 +197,28 @@ void CheckExplorerDrop(){
     ExplorerDrop drop;
     const glm::dmat3 heading({0,0,-1},{0,1,0},{1,0,0});
     check(!drop.Begin(ship,cabin,heading),"No release while inside cabin");
+    for(float x:{-2.86f,0.f,2.86f}){
+        ExplorerCabin bridge;
+        bridge.walking=bridge.grand=bridge.carrier=bridge.upper=bridge.sky=true;
+        bridge.feet={x,GrandDeck::origin+5.57f};
+        bridge.StandOn(GrandDeck::floor);
+        const auto eye=bridge.Eye(),pelvis=bridge.Pelvis();
+        using Action=ExplorerInteraction::Action;
+        controls.Layout(bridge,false,true,false,false,{0,0,1},68,screen);
+        check(controls.count>=1 && controls.targets[0].action==Action::FlightControl &&
+              controls.Quick(screen)==Action::None,"Use hold F at the upper bridge");
+        auto pending=bridge;
+        pending.feet={0,GrandDeck::origin};
+        check(!pending.TakeControl() && pending.walking,"Late grant moved a pilot away from the elevator");
+        ExplorerDrop released;
+        check(bridge.TakeControl() && !bridge.walking && !bridge.SeatedPilot() && bridge.PilotEye()==eye &&
+              released.Begin(ship,bridge,heading,true) &&
+              glm::distance(released.position,ship.position+heading*glm::dvec3(pelvis))<1.e-6,
+              "Lost ship moved upper bridge pilot to the downstairs seat");
+        bridge.ReleaseControl();
+        check(bridge.walking && bridge.GrandSalon() && bridge.Eye()==eye && bridge.Pelvis()==pelvis,
+              "Upper bridge release changed decks or moved the pilot");
+    }
     bool crossed=false;
     for(int i=0;i<350 && !cabin.SteppedOffRamp(false);++i){
         walk(1.f/60);

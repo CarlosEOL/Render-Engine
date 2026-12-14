@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "WindowManager.h"
+#include "ConsoleLocation.h"
 #include "InterstellarWorlds.h"
 #include "ReleaseVersion.h"
 #include "StartupScreen.h"
@@ -23,6 +24,7 @@ int RunEngine(int argc,char** argv) {
         return 0;
     }
     if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
+    Multiplayer::Session::SetLocationLookup(Multiplayer::ConsoleLocation);
     Multiplayer::Session::SetBodyCheck([](int id,int body,double distance,bool mining){
         const auto minimum=[&](double earthRadii,bool atmosphere){
             if(mining)return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+ExplorerFlight::terrainBand;
@@ -59,7 +61,17 @@ int RunEngine(int argc,char** argv) {
         return surface.radiusEarth>=0 && distance>=minimum(surface.radiusEarth,surface.atmosphere);
     });
     if(option=="--server")return Multiplayer::Session::Server(argc,argv);
-    if(option=="--multiplayer-check")return Multiplayer::Session::Check();
+    if(option=="--multiplayer-check"){
+        using Multiplayer::ConsoleLocation;
+        const auto earth=StarSystem::SolarCatalogue().Position(2,4242.);
+        if(ConsoleLocation(-2,-1,earth,4242.)!="Earth / Solar System" ||
+           ConsoleLocation(-2,-1,{500,0,0},4242.)!="Solar System" ||
+           ConsoleLocation(0,-1,BlackHole::PlanetPosition(4242.,0),4242.)!="Miller's planet / Gargantua" ||
+           ConsoleLocation(-2,127,{},0)!="Saturn wormhole / Solar System" ||
+           ConsoleLocation(Universe::StarId(0),0,{},0)!=Universe::StarName(0)+" b" ||
+           ConsoleLocation(-99,-1,{},0)!="Location unavailable")return 462;
+        return Multiplayer::Session::Check();
+    }
 
     std::cout << "[Startup] Initializing the window system..." << std::endl;
     WindowManager window;

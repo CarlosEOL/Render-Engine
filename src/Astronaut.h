@@ -18,6 +18,12 @@
 #include "SharedProp.h"
 
 namespace VehicleRider { struct Frame; }
+struct ShipLifts {
+    float crewOffset=0,skyOffset=0,tramZ=0;
+    bool ringActive=false;
+    glm::mat4 car{1};
+    void Sample(glm::vec3 pelvis,glm::vec2 signal);
+};
 class Astronaut {
 public:
     AstronautMesh::Style style=AstronautMesh::Style::Man;
@@ -124,7 +130,7 @@ public:
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
-                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},float tramZ=0,unsigned video=0);
+                    glm::vec4 sticks={},bool holographic=false,ShipLifts lifts={},bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},unsigned video=0);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
@@ -166,10 +172,10 @@ private:
         unsigned variant;
         glm::vec4 sticks;
         bool holographic;
-        float platformOffset,spin;
+        ShipLifts lifts;
+        float spin;
         bool tunnel;
         glm::vec4 swivel;
-        float tramZ;
         unsigned video;
     };
     struct Rock {glm::mat4 transform;int material;float radius;};
@@ -251,7 +257,7 @@ private:
         struct Deposit {int start,count; Bounds bounds;};
         std::array<Deposit,3> deposits{};
         Deposit compactGloves{};
-        int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0;
+        int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0,carEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
     struct DrawUniforms {

@@ -35,14 +35,42 @@ struct RingDeck {
     float arc=0,lane=0;
     static constexpr float circumference=RingDrive::turn*RingDrive::radius;
     bool AtTransfer()const{return std::abs(arc)<1.6f;}
-    glm::mat3 Frame()const{
+    // The car climbs the stationary axis, turns in the hub, then follows
+    // the rotating spoke. Only the hub can safely change reference frames.
+    static constexpr float padZ=-2.86f,approach=2.4f,hub=approach+4.8f,
+        coupled=hub+4.f,duration=coupled+9.f,hip=.88f;
+    bool riding=false;
+    glm::vec3 car{};
+    glm::mat3 carFrame{1};
+    float yaw=0,previousAngle=0,roll=0;
+    glm::mat3 DeckFrame()const{
         if(!aboard)return glm::mat3(1);
         const float a=drive.Angle()+arc/RingDrive::radius;
         const glm::vec3 axis(0,1,0),up(-std::cos(a),0,-std::sin(a));
         return {axis,up,glm::cross(axis,up)};
     }
+    glm::mat3 Frame()const{return riding?carFrame:DeckFrame();}
     glm::vec3 Point(float height)const{
+        if(riding)return car+carFrame[1]*(height-hip);
         return glm::vec3(0,RingDrive::axisHeight+lane,0)-Frame()[1]*(RingDrive::radius-height);
+    }
+    static glm::mat3 CarAxes(float angle,float tilt){
+        auto axes=glm::rotate(glm::mat4(1),-angle,glm::vec3(0,1,0));
+        return glm::mat3(glm::rotate(axes,tilt*glm::half_pi<float>(),glm::vec3(0,0,1)));
+    }
+    void Ride(float time,float deck){
+        const float angle=drive.Angle();
+        // Unwrap the phase at the swivel so crossing zero cannot reverse the car.
+        if(!riding || time<=hub || time>=coupled)
+            yaw=std::remainder(angle,RingDrive::turn);
+        else yaw+=std::remainder(angle-previousAngle,RingDrive::turn);
+        previousAngle=angle;
+        riding=true;
+        roll=glm::smoothstep(hub,coupled,time);
+        carFrame=CarAxes(roll*yaw,roll);
+        const float y=glm::mix(deck+hip,RingDrive::axisHeight,glm::smoothstep(approach,hub,time));
+        const float radius=(RingDrive::radius-hip)*glm::smoothstep(coupled,duration,time);
+        car=glm::vec3(0,y,0)-radius*carFrame[1];
     }
     glm::vec2 Move(glm::vec2 delta){
         const float old=lane;

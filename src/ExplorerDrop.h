@@ -67,7 +67,7 @@ struct ExplorerDrop {
         radius=ship.radius;
         mu=ship.mu;
         density=ship.density;
-        const auto offset=heading*(cabin.walking?glm::dvec3(cabin.Pelvis()):glm::dvec3(0,0,ExplorerCabin::helmsman));
+        const auto offset=heading*cabin.OccupantPosition();
         const auto spin=ship.angularVelocity+heading[2]*ship.rollRate;
         position=ship.position+offset;
         velocity=ship.velocity+glm::cross(spin,offset);

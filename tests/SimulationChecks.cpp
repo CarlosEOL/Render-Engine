@@ -325,15 +325,16 @@ void CheckExplorerFlight(){
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
     Require(cabin.CanStand({0,PilotSeat::stand}) && !cabin.CanStand({0,PilotSeat::pelvis.z}),
             "Pilot seat must block walking but leave space to disembark");
-    Require(target({0,0,1})==Action::Sit,"Pilot station");
-    Require(target(glm::normalize(ExplorerInteraction::GravitySwitch()-cabin.Eye()))==Action::Gravity,
-            "Gravity switch can be targeted independently of pilot seat");
+    Require(target({0,0,1})==Action::None && controls.count==2 &&
+            controls.targets[0].action==Action::FlightControl && controls.targets[1].action==Action::Gravity,
+            "A console needs an explicit control selection while holding F");
     const auto entry=cabin.Pelvis();
-    cabin.Transfer(cabin.Eye(),{0,0,1},true);
-    cabin.walking=false;
-    Require(glm::distance(cabin.SeatPelvis(),entry)<.001f,"Pilot snapped on entry");
+    const auto eye=cabin.Eye();
+    Require(cabin.TakeControl() && !cabin.SeatedPilot() && cabin.PilotEye()==eye && !cabin.TakeControl(),
+            "Flight control moved the camera to the seat");
     cabin.Animate(.55f);
-    Require(glm::distance(cabin.SeatPelvis(),PilotSeat::pelvis)<.001f,"Pilot missed cushion");
+    Require(cabin.OccupantPosition()==glm::dvec3(entry) && cabin.PilotEye()==eye && !cabin.pilotTransfer,
+            "Standing pilot moved during flight control");
     for(float x:{-1.f,0.f,1.f})for(float y:{-1.f,0.f,1.f}){
         const glm::vec4 sticks(x,y,-y,-x);
         const auto pose=Astronaut::PilotPose(sticks,ExplorerInteraction::CockpitLook());
@@ -367,8 +368,16 @@ void CheckExplorerFlight(){
             controls.targets[2].action==Action::Land && controls.targets[3].action==Action::Hatch &&
             controls.targets[3].enabled && controls.targets[1].pixel.y-controls.targets[3].pixel.y>50.f,
             "In-flight hatch control is independent of landing and seat exit");
+        controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900},
+                        false,true,true,true);
+        Require(controls.count==12 && controls.targets[10].action==Action::FlightNav &&
+            controls.targets[11].action==Action::Rename &&
+            controls.targets[11].pixel.x<controls.targets[10].pixel.x &&
+            controls.Quick({width,900})!=Action::Rename,"Rename uses a separate owner-only helm target");
     }
-    cabin.walking=true;
+    cabin.ReleaseControl();
+    Require(cabin.walking && cabin.Pelvis()==entry && cabin.Eye()==eye && !cabin.consolePilot,
+            "Releasing control moved the pilot");
     march(-3.65f,-1);
     Require(cabin.ToggleDoor(true),"Hatch closes inside");
     cabin.Animate(2);
@@ -535,11 +544,13 @@ void CheckFleet(){
     ExplorerCabin cabin;
     cabin.walking=cabin.carrier=true;
     cabin.feet={0,-2.5f};
+    cabin.StandOn(ExplorerCabin::deck);
     Require(cabin.CallLift(),"Wayfarer lower landing");
     float previous=ExplorerCabin::deck;
-    for(int i=0;i<180;++i){
+    for(int i=0;i<360;++i){
         cabin.RideLift(1.f/60);
-        Require(cabin.LiftFloor()>=previous && std::abs(cabin.Pelvis().y-cabin.LiftFloor()-.88f)<.01f,"Lift height");
+        Require(cabin.LiftFloor()>=previous && cabin.LiftFloor()-previous<.05f &&
+                std::abs(cabin.Pelvis().y-cabin.LiftFloor()-.88f)<.01f,"Lift height");
         previous=cabin.LiftFloor();
     }
     Require(cabin.upper && cabin.Inside() && !cabin.AtDoor() && !cabin.AtControls(),"Upper deck control isolation");
@@ -549,7 +560,7 @@ void CheckFleet(){
     }
     Require(!cabin.CanStand({4.86f,-16.35f}) && !cabin.CanStand({0,6.f}),"Upper deck collision");
     Require(cabin.CallLift(),"Wayfarer upper landing");
-    for(int i=0;i<180;++i)cabin.RideLift(1.f/60);
+    for(int i=0;i<360;++i)cabin.RideLift(1.f/60);
     Require(!cabin.upper && std::abs(cabin.Pelvis().y+.17f)<.01f,"Lift return");
     SpawnCatalog picker;
     picker.AddShips(false);
@@ -734,19 +745,37 @@ void CheckFlightModels(bool detailed){
     Require(fighter.size()!=ship.size(),"Fighter incorrectly uses Explorer mesh");
     std::vector<Vertex> hull;
     int gate=0;
-    CargoMesh::Append(hull,doors,ramp,gate,detailed);
-    Require(doors>0 && doors<ramp && ramp<gate && size_t(gate)<hull.size(),"Wayfarer ramp draw ranges");
-    validateHatch(hull,doors,ramp);
-    const auto lowered=glm::rotate(glm::mat4(1),CargoDeck::GateAngle(1),glm::vec3(1,0,0));
-    float toe=0;
-    for(size_t i=gate;i<hull.size();++i){
-        const auto p=lowered*glm::vec4(hull[i].position,1);
-        Require(p.y+CargoDeck::floor>=CargoDeck::ground-.001,"Loading gate penetrates landing surface");
-        toe=std::min(toe,p.z);
+    std::cout<<(detailed?"Near":"Far")<<" fleet triangles:";
+    for(unsigned variant:{0u,Multiplayer::MeridianHull,Multiplayer::VesperaHull}){
+        hull.clear();
+        CargoMesh::Append(hull,doors,ramp,gate,detailed,variant);
+        Require(doors>0 && doors<ramp && ramp<gate && size_t(gate)<hull.size(),"Carrier ramp draw ranges");
+        validateHatch(hull,doors,ramp);
+        checkNormals(hull);
+        // Match a nozzle by its lip at the exit plane, in either LOD.
+        const auto hasRim=[&](const ExplorerNozzles::Jet& jet){
+            return std::any_of(hull.begin(),hull.begin()+doors,[&](const Vertex& v){
+                const auto d=v.position-jet.outlet;
+                return std::abs(glm::dot(d,jet.direction))<.0001f &&
+                       std::abs(glm::dot(d,d)-jet.radius*jet.radius)<.0001f;
+            });
+        };
+        const auto absent=[&](const auto& bank){return std::none_of(bank.begin(),bank.end(),hasRim);};
+        Require(absent(ExplorerNozzles::mainJets) && absent(ExplorerNozzles::liftJets) &&
+                absent(ExplorerNozzles::brakeJets) && absent(ExplorerNozzles::topJets) &&
+                absent(ExplorerNozzles::sideJets),"Explorer nozzle on fixed carrier flight deck");
+        for(const auto& jet:ExplorerNozzles::carrierJets)
+            Require(hasRim(jet),"Carrier exhaust missing its outboard nozzle");
+        const auto lowered=glm::rotate(glm::mat4(1),CargoDeck::GateAngle(1),glm::vec3(1,0,0));
+        float toe=0;
+        for(size_t i=gate;i<hull.size();++i){
+            const auto p=lowered*glm::vec4(hull[i].position,1);
+            Require(p.y+CargoDeck::floor>=CargoDeck::ground-.001,"Loading gate penetrates landing surface");
+            toe=std::min(toe,p.z);
+        }
+        Require(std::abs(toe+CargoDeck::rampLength)<.001f,"Gate toe does not match walkable ramp");
+        std::cout<<" carrier "<<variant<<"="<<hull.size()/3;
     }
-    Require(std::abs(toe+CargoDeck::rampLength)<.001f,"Gate toe does not match walkable ramp");
-    checkNormals(hull);
-    std::cout<<(detailed?"Near":"Far")<<" fleet triangles: Wayfarer="<<hull.size()/3;
     for(unsigned v=1;v<=4;++v){
         hull.clear();
         if(v<3)LuxuryMesh::Append(hull,doors,ramp,detailed,v==2);
@@ -805,7 +834,7 @@ void CheckEndurance(){
     cabin.gravity=true;
     for(int i=0;i<10;++i)cabin.Advance({},0,.1f,false);
     Require(cabin.lift==0 && cabin.velocity.y==0,"Endurance gravity failed to restore deck contact");
-    cabin.LeaveSeat();cabin.Move({0,10});
+    cabin.Move({0,10});
     Require(cabin.AtHatch(),"Cannot return to hatch");
 }
 void CheckMarineModels(){

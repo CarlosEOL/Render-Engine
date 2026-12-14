@@ -336,6 +336,7 @@ private:
     void ToggleDock();
     void ToggleCentrifuge();
     void TransferRing();
+    bool LiftAvailable(float car);
     void WalkRing(float dt,glm::vec2 input,bool run);
     bool FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp);
     bool CrossDock();
@@ -353,6 +354,7 @@ private:
     bool pilotPending=false,replica=false;
     double seatDeadline=0;
     unsigned ShipOwner()const;
+    bool CanRenameShip()const;
     bool ValidShipBody(int body)const;
     glm::dvec3 ShipCenter(int body,double time)const;
     glm::dmat3 ShipFrame(int body,double time)const;
@@ -374,7 +376,7 @@ private:
     bool BoardNearby(bool interact);
     void EnterCabin(const Multiplayer::ShipState& ship,glm::vec2 feet,bool thirdPerson);
     void SetAirlock(bool doors,bool ramp);
-    void TakeSeat();
+    void TakeFlightControl();
     void LeaveHull(bool destroy=false);
     void AdvanceDrop(float dt,const std::vector<Multiplayer::ShipState>& previous={});
     bool BoardFromSpace(bool interact);
@@ -649,7 +651,15 @@ private:
     static INT_PTR CALLBACK AddressProcedure(HWND dialog,UINT message,WPARAM w,LPARAM l);
 #endif
     bool typingChat=false;
-    bool EditingText()const{return typingChat || spawnMenu.open || inventoryOpen || propImport.model;}
+    struct ShipNameEditor {
+        unsigned ship=Multiplayer::MaxShips,generation=0;
+        bool walking=false;
+        std::string draft;
+        bool Open()const{return ship<Multiplayer::MaxShips;}
+    } shipNameEditor;
+    bool ShipNameEditorValid()const;
+    void DrawShipNameEditor(glm::vec2 viewport);
+    bool EditingText()const{return typingChat || shipNameEditor.Open() || spawnMenu.open || inventoryOpen || propImport.model;}
     std::string chatDraft;
     unsigned chatRevision=0;
     struct ChatHud {
@@ -799,7 +809,7 @@ private:
     bool AtStationHelm() const {return stationMode==StationMode::Helm || stationMode==StationMode::Chase;}
     StationMode stationMode=StationMode::Off;
     bool AtStationConsole() const {
-        return stationMode==StationMode::Helm ||
+        return AtStationHelm() ||
                (stationMode==StationMode::Walking && stationCabin.AtControls());
     }
     glm::mat3 evaFrame{1};
