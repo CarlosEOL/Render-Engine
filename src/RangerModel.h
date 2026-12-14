@@ -9,7 +9,7 @@ using Vertices=std::vector<EnduranceModel::Vertex>;
 struct Geometry { Vertices hull,glass; };
 inline constexpr V pilot{0,.18f,3.92f};
 
-inline Geometry Build(bool detailed){
+inline Geometry Build(bool detailed,bool crewCabin=false){
     Geometry mesh;
     mesh.hull.reserve(detailed?12000:1000);
     struct Finish { V tint; float roughness,ao=1,metal=0; bool glazing=false; };
@@ -33,7 +33,7 @@ inline Geometry Build(bool detailed){
     // Successive transverse sections give the bow a continuous chine, a low
     // thermal skirt and a raised, narrower pressure cabin between the wings.
     struct Station { float z,span,roof,crown,sill,deck,belt,keel; };
-    constexpr Station loft[]={
+    constexpr Station shuttle[]={
         {-.16f,2.98f,1.26f,1.36f,1.54f,.51f,-.30f,-1.27f},
         { .82f,3.67f,1.34f,1.45f,1.61f,.56f,-.26f,-1.30f},
         {2.05f,3.47f,1.29f,1.56f,1.57f,.55f,-.24f,-1.28f},
@@ -43,21 +43,40 @@ inline Geometry Build(bool detailed){
         {7.96f,1.48f, .96f, .02f,1.16f,-.13f,-.32f,-.79f},
         {8.72f, .83f, .54f,-.24f, .65f,-.31f,-.42f,-.62f}
     };
+    // The walkable version wraps the fleet pressure vessel. Widen the swept
+    // chines and lengthen the nose without scaling the cockpit or the hatch.
+    constexpr Station crew[]={
+        {-4.79f,5.13f,1.88f,1.98f,2.57f,.82f,-.30f,-1.36f},
+        {-3.20f,6.38f,1.94f,2.03f,2.69f,.86f,-.26f,-1.36f},
+        {-1.18f,6.03f,1.91f,2.06f,2.61f,.84f,-.24f,-1.36f},
+        { 1.50f,5.28f,1.85f,2.09f,2.52f,.70f,-.22f,-1.36f},
+        { 3.03f,4.66f,1.80f,2.02f,2.45f,.52f,-.22f,-1.36f},
+        { 5.80f,3.48f,1.96f, .12f,2.21f,-.11f,-.34f,-1.14f},
+        { 8.28f,2.41f,1.45f,-.16f,1.78f,-.32f,-.50f,-.96f},
+        { 9.52f,1.38f, .82f,-.39f,1.03f,-.49f,-.60f,-.82f}
+    };
+    const auto& loft=crewCabin?crew:shuttle;
     using Section=std::array<V,7>;
-    const auto section=[](float sign,const Station& s)->Section{
+    const auto section=[crewCabin](float sign,const Station& s)->Section{
+        // Turn up the thermal skirt just outside the deck, leaving the
+        // four downward-facing fleet thrusters exposed below the wing.
+        const float keelWidth=crewCabin?glm::min(s.span*.67f,1.68f):s.span*.67f;
         return {V(0,s.crown,s.z),V(sign*s.roof,s.crown-.068f,s.z),
             V(sign*s.sill,s.deck,s.z),V(sign*s.span,s.belt,s.z),
             V(sign*s.span*.965f,s.belt+(s.keel-s.belt)*.34f,s.z),
-            V(sign*s.span*.67f,s.keel+.054f,s.z),V(0,s.keel,s.z)};
+            V(sign*keelWidth,s.keel+.054f,s.z),V(0,s.keel,s.z)};
     };
     // Inset panels follow the loft. Borders and panes share edge vertices,
     // so there are no coplanar decals or gaps between the windscreen facets.
-    const auto panel=[&](V a,V b,V c,V d,V lift,const Finish& rim,const Finish& face,float inset){
+    const auto panel=[&](V a,V b,V c,V d,V lift,const Finish& rim,const Finish& face,float inset,
+                         bool centreSeam=false){
         const auto p=[&](float u,float v){
             return glm::mix(glm::mix(a,b,u),glm::mix(d,c,u),v)+lift;
         };
-        const V e=p(inset,inset),f=p(1-inset,inset),g=p(1-inset,1-inset),h=p(inset,1-inset);
-        quad(a,b,f,e,rim);quad(b,c,g,f,rim);quad(c,d,h,g,rim);quad(d,a,e,h,rim);
+        const float u=centreSeam?0.f:inset;
+        const V e=p(u,inset),f=p(1-inset,inset),g=p(1-inset,1-inset),h=p(u,1-inset);
+        quad(a,b,f,e,rim);quad(b,c,g,f,rim);quad(c,d,h,g,rim);
+        if(!centreSeam)quad(d,a,e,h,rim);
         quad(e,f,g,h,face);
     };
     // Turned axial fittings. Profiles include their return wall and throat.
@@ -81,7 +100,9 @@ inline Geometry Build(bool detailed){
                 const bool sideWindow=k==1 && i>=2 && i<=4;
                 if(windscreen || sideWindow){
                     const V recess=windscreen?V(0,-.022f,-.02f):V(-side*.026f,0,0);
-                    panel(p,q,r,s,recess,seal,glass,windscreen?.047f:.076f);
+                    // The fleet helm is on the centreline. Join the two
+                    // panes without putting a mullion in the pilot's view.
+                    panel(p,q,r,s,recess,seal,glass,windscreen?.047f:.076f,crewCabin && windscreen);
                     if(sideWindow && i==2 && detailed){
                         // A pair of short overhead strips stops at the rear
                         // cabin window to keep the pilot's sightline clear.
@@ -103,7 +124,14 @@ inline Geometry Build(bool detailed){
             if(i==0 || i==6){
                 const auto& end=i==0?a:b;
                 const V centre(0,(end[0].y+end[6].y)*.5f,end[0].z);
-                for(int j=0;j<6;++j)tri(centre,end[j],end[j+1],i==0?alloy:heat);
+                if(i==0 && crewCabin){
+                    // Close the stern around the jamb, leaving the moving
+                    // leaves and the full width of the ramp unobstructed.
+                    const float z=centre.z,x=1.36f*side;
+                    const Section inner{{{0,1.29f,z},{x,1.29f,z},{x,.88f,z},{x,-.3f,z},
+                                         {x,-.77f,z},{x,-1.19f,z},{0,-1.19f,z}}};
+                    for(int j=0;j<6;++j)quad(inner[j],end[j],end[j+1],inner[j+1],alloy);
+                }else for(int j=0;j<6;++j)tri(centre,end[j],end[j+1],i==0?alloy:heat);
             }
             // The tip lens wraps around the chine at the widest section.
             // +Z is forward and the pilot's right points along -X.
@@ -149,23 +177,26 @@ inline Geometry Build(bool detailed){
                 }
             }
         }
-        V engine(side*2.12f,-.225f,0);
-        const int segments=detailed?24:8;
-        const auto bell=[&](float a,float r,float b,float t,const Finish& f){
-            lathe(engine,segments,a,r,b,t,f);
-        };
-        bell(-.14f,.735f,-.395f,.656f,alloy);
-        bell(-.395f,.656f,-.51f,.47f,titanium);
-        bell(-.51f,.47f,-1.03f,.647f,alloy);
-        bell(-1.03f,.647f,-1.03f,.569f,titanium);
-        bell(-1.03f,.569f,-.44f,.276f,heat);
-        bell(-.44f,.276f,-.44f,0,seal);
-        if(!detailed)continue;
-        for(int band=0;band<4;++band){
-            const float t=band*.116f;
-            bell(-.56f-t,.49f+t*.34f,-.586f-t,.528f+t*.34f,titanium);
-            bell(-.586f-t,.528f+t*.34f,-.61f-t,.503f+t*.34f,heat);
+        // Fleet nacelles have their own thrust-driven nozzles.
+        if(!crewCabin){
+            V engine(side*2.12f,-.225f,0);
+            const int segments=detailed?24:8;
+            const auto bell=[&](float a,float r,float b,float t,const Finish& f){
+                lathe(engine,segments,a,r,b,t,f);
+            };
+            bell(-.14f,.735f,-.395f,.656f,alloy);
+            bell(-.395f,.656f,-.51f,.47f,titanium);
+            bell(-.51f,.47f,-1.03f,.647f,alloy);
+            bell(-1.03f,.647f,-1.03f,.569f,titanium);
+            bell(-1.03f,.569f,-.44f,.276f,heat);
+            bell(-.44f,.276f,-.44f,0,seal);
+            if(detailed)for(int band=0;band<4;++band){
+                const float t=band*.116f;
+                bell(-.56f-t,.49f+t*.34f,-.586f-t,.528f+t*.34f,titanium);
+                bell(-.586f-t,.528f+t*.34f,-.61f-t,.503f+t*.34f,heat);
+            }
         }
+        if(!detailed)continue;
         // Flush inspection covers along the cabin roof with captive fasteners.
         for(int i=0;i<3;++i){
             const auto a=section(side,loft[i]),b=section(side,loft[i+1]);
@@ -180,6 +211,7 @@ inline Geometry Build(bool detailed){
             }
         }
     }
+    if(crewCabin)return mesh;
     // Aft transfer tunnel centres on the station collar. The flanged rim
     // ends exactly on its mating plane, clear of the two recessed engines.
     const auto hub=[&](float a,float r,float b,float t,const Finish& f){

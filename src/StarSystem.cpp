@@ -2281,7 +2281,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         }
         double groundClearance=(glm::length(camera-center)-SurfaceRadius(planet,cameraRadial,seconds))*Astronomy::metresPerAu;
         const bool patch = !body.gas && groundClearance<20000.0;
-        Astronaut::BindShadows(program,planet==landedPlanet?player:nullptr);
+        Astronaut::BindShadows(program,planet==landedPlanet?player:nullptr,atmosphere.shadowQuality);
         if(seabed)groundClearance=WaterDepth(planet,glm::vec3(localDirection),seconds)-waterDepth;
         glUniform1f(glGetUniformLocation(program,"groundClearanceMetres"),static_cast<float>(std::max(0.0,groundClearance)));
         glUniform1i(glGetUniformLocation(program,"earthDetailed"),false);
@@ -2454,9 +2454,9 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         earthWonders.Render(vp,RotationDouble(earth,seconds),centre-camera,
             planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),divePlanet==earth,earthFlash);
         newYork.Render(vp,RotationDouble(earth,seconds),centre-camera,
-            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
+            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash,atmosphere.reducedFlightDetail);
         sanFrancisco.Render(vp,RotationDouble(earth,seconds),centre-camera,
-            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash);
+            planets[earth].radiusEarth*Astronomy::earthRadiusAu,glm::vec3(glm::normalize(-centre)),earthFlash,atmosphere.reducedFlightDetail);
     }
     if(player && !captureReflectionSky){
         // Keep nearby explorers inside the frustum even in deep space, where
@@ -2495,9 +2495,10 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
                           reflectOcean,1,&weather,glm::vec2(0),false,body.atmosphere,0,captureReflectionSky,scattering,
                           static_cast<float>(9.80665*body.massEarth/(body.radiusEarth*body.radiusEarth)),nullptr,body.AtmosphericDensity(solarSystem));
     }
-    for(int body=0;body<static_cast<int>(planets.size());++body)
-        if(planets[body].wormhole)wormhole.Render(vp,Position(body,seconds)-camera,
-            planets[body].radiusEarth*Astronomy::earthRadiusAu,wormholeSky);
+    if(!captureReflectionSky && wormholeSky)
+        for(int body=0;body<static_cast<int>(planets.size());++body)
+            if(planets[body].wormhole)wormhole.Render(vp,Position(body,seconds)-camera,
+                planets[body].radiusEarth*Astronomy::earthRadiusAu,wormholeSky,wormholeSkyCache.Texture());
     if(!captureReflectionSky && divePlanet>=0){
         const auto& body=planets[divePlanet];
         const auto center=Position(divePlanet,seconds);

@@ -206,6 +206,21 @@
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
     <ClInclude Include="src\SuitPhysics.h" />
+    <ClInclude Include="src\SuitPack.h" />
+    <ClInclude Include="src\SuitImpact.h" />
+    <ClInclude Include="src\Economy.h" />
+    <ClInclude Include="src\ServerMarket.inl" />
+    <ClInclude Include="src\MarketMenu.inl" />
+    <ClInclude Include="src\InteractionList.h" />
+    <ClInclude Include="src\MissionMesh.h" />
+    <ClInclude Include="src\ShipDeployment.h" />
+    <ClInclude Include="src\ShipDocking.h" />
+    <ClInclude Include="src\ShipDocking.inl" />
+    <ClInclude Include="src\FleetCollision.h" />
+    <ClInclude Include="src\CabinProps.h" />
+    <ClInclude Include="src\LuxuryAmenities.h" />
+    <ClInclude Include="src\LuxuryAmenities.inl" />
+    <ClInclude Include="src\SolenneService.h" />
     <ClInclude Include="src\BodyPhysics.h" />
     <ClInclude Include="src\ModelPhysics.h" />
     <ClInclude Include="src\SurfaceCollision.h" />
@@ -216,9 +231,13 @@
     <ClCompile Include="src\Multiplayer.cpp" />
     <ClCompile Include="src\EngineMenu.cpp" />
     <ClInclude Include="src\EngineMenu.h" />
+    <ClInclude Include="src\PerformanceGraph.h" />
+    <ClInclude Include="src\PerformanceGraph.inl" />
     <ClCompile Include="src\ServerAddressPanel.cpp" />
     <ClInclude Include="src\ServerAddressIds.h" />
     <ClInclude Include="src\Multiplayer.h" />
+    <ClInclude Include="src\GameAction.h" />
+    <ClInclude Include="src\GameActions.inl" />
     <ClInclude Include="src\SessionConsole.h" />
     <ClInclude Include="src\WorldClock.h" />
     <ClInclude Include="src\TcpChat.h" />
@@ -292,6 +311,7 @@
     <ClInclude Include="src\OrbitalMechanics.h" />
     <ClInclude Include="src\PlanetTerrain.h" />
     <ClInclude Include="src\SurfaceMaterial.h" />
+    <ClInclude Include="src\ShadowQuality.h" />
     <ClInclude Include="src\EarthWonders.h" />
     <ClInclude Include="src\EarthLandmarkModels.inl" />
     <ClInclude Include="src\EarthLandmarkSites.inl" />
@@ -351,6 +371,7 @@
   </ItemGroup>
   <Target Name="DeployRuntimeFiles" AfterTargets="Build">
     <ItemGroup>
+      <RuntimeAsset Include="assets\fleet\finish.bin;assets\fleet\crew.bin" />
       <RuntimeAsset Include="assets\galaxy*.png;assets\galaxy-hoag-hubble.jpg;assets\stellar\corona.png" />
       <RuntimeAsset Include="assets\ui\laboratories.png;assets\ui\corona-sun.png" />
       <RuntimeAsset Include="assets\galactic\milky-way-nasa.jpg;assets\galactic\CREDITS.md" />

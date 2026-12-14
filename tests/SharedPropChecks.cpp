@@ -138,14 +138,18 @@ void CheckSharedProps(){
     for(size_t i=3;i<model.vertices.size();++i)model.vertices[i]=source.vertices[i%3];
     invalid(model);
     model.vertices.resize(maxVertices);
+    model.name.assign(maxNameBytes,'A');
     auto full=Encode(model);
     const auto loaded=Decode(full);
-    check(loaded && loaded->vertices.size()==maxVertices && full.size()<=maxBytes,
+    check(loaded && loaded->vertices.size()==300'000 && full.size()==maxBytes,
           "Largest supported prop did not round-trip");
+    // A shorter name leaves space for one more triangle in the byte budget.
+    full.erase(headerBytes+1,maxNameBytes-1);
+    full[7]=1;
     full.append(bytes,start,60);
     const auto extra=std::uint32_t(maxVertices+3);
     std::memcpy(full.data()+12,&extra,4);
-    check(!Decode(full),"Oversize triangle list accepted");
+    check(full.size()<=maxBytes && !Decode(full),"Oversize triangle list accepted");
     full.resize(maxBytes+1);
     check(!Decode(full),"Oversize asset packet accepted");
     std::cout<<"Shared prop geometry, options, size limits and invalid packet checks passed\n";

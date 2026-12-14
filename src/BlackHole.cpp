@@ -1530,7 +1530,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             groundClearance=(glm::length(cameraPosition-center)-
                 PlanetSurfaceRadius(glm::normalize(glm::vec3(cameraPosition-center)),seconds,planet))*Astronomy::metresPerAu;
         const bool patch=groundClearance<20000.0;
-        Astronaut::BindShadows(program,patch?player:nullptr);
+        Astronaut::BindShadows(program,patch?player:nullptr,atmosphere.shadowQuality);
         glUniform1f(glGetUniformLocation(program,"groundClearanceMetres"),static_cast<float>(std::max(0.0,groundClearance)));
         glUniform1i(glGetUniformLocation(program,"patchEnabled"),patch);
         glUniform1i(glGetUniformLocation(program,"patchDrawing"),false);
@@ -1673,6 +1673,9 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     glDisable(GL_BLEND);
     for(int ranger=0;ranger<2;++ranger){
         if(interiorVehicle==ranger+2)continue;
+        // The +X berth at 25 m overlaps the Endurance cockpit at 23 m.
+        // Hide its exterior with the ring while the Ranger is docked.
+        if(interiorVehicle==1 && !detached && ranger==1)continue;
         // Use one emission time and one frame for the whole docked assembly.
         // Independent light-time solutions can visibly pull a berth apart.
         auto frame=ringFrame;
@@ -1812,8 +1815,9 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
                 static_cast<float>(9.80665*InterstellarWorlds::Get(planet).massEarth/
                     std::pow(InterstellarWorlds::Get(planet).radiusEarth,2)));
     }
-    gargantuaWormhole.Render(viewProjection,GargantuaWormholePosition(seconds)-cameraPosition,
-        WormholePhysics::ThroatRadiusAu(),solarWormholeSky,true);
+    if(!captureReflectionSky)
+        gargantuaWormhole.Render(viewProjection,GargantuaWormholePosition(seconds)-cameraPosition,
+            WormholePhysics::ThroatRadiusAu(),solarWormholeSky,wormholeSkyCache.Texture(),true);
     if (selected>=0 && guides.vao) {
         const auto target=glm::vec3(ResolveTarget(selected,seconds).position-cameraPosition);
         const auto delta=target;
@@ -2164,7 +2168,7 @@ unsigned int BlackHole::WormholeSky(double seconds) const {
         if(skyCubeDirty || glm::length(skyCubeOrigin)>1.0)BuildSkyCube();
         const auto vp=glm::perspective(glm::half_pi<float>(),1.f,1e-6f,20000.f)*glm::lookAt(glm::vec3(0),direction,up);
         RenderBackground(vp,mouth,false,seconds,glm::dvec3(0),false,7.f,1.f,false);
-        RenderLensing(vp,mouth,seconds,glm::vec3(0),glm::vec3(0),false);
+        RenderLensing(vp,mouth,seconds,glm::vec3(0),glm::vec3(0),false,-1,true);
     });
     lastSubmittedStars=submissionCount;
     return result;

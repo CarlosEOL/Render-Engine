@@ -53,7 +53,7 @@ private:
     unsigned texture=0,fbo=0,zbuffer=0;
 };
 
-// Capture the destination once per simulated hour without rendering either mouth recursively.
+// One non-recursive sky per system, refreshed once per simulated hour.
 class WormholeSkyCache {
 public:
     template<class Draw> unsigned Capture(double seconds, Draw draw) {
@@ -63,6 +63,7 @@ public:
         if(texture)bucket=next;
         return texture;
     }
+    unsigned Texture()const{return texture;}
     void Invalidate(){bucket=std::numeric_limits<double>::quiet_NaN();}
     void Release(){cube.Release();texture=0;}
 private:

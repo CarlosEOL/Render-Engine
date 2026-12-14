@@ -66,28 +66,48 @@ auto Headings(const std::array<Agent,N>& group,std::size_t count){
     return result;
 }
 
-template<class Agent>
-glm::vec3 Neighbors(const Agent* group, const glm::vec3* directions,
-                    std::size_t count, std::size_t index,
-                    float sight, float spacing, float cruise) {
-    const auto& self = group[index];
-    glm::vec3 separation(0), headings(0), offsets(0);
-    float neighbors = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto offset = group[i].position - self.position;
-        const float distanceSquared = glm::dot(offset, offset);
-        if (i == index || distanceSquared >= sight * sight) continue;
-        const float distance = std::sqrt(distanceSquared);
-        const float weight = 1 - distance / sight;
-        if(distance<spacing)
-            separation -= (offset / std::max(distance,.001f)) * (1 - distance / spacing);
-        headings += directions[i] * weight;
-        offsets += offset * weight;
-        neighbors += weight;
+struct Neighbors {
+    glm::vec3 separation{0},headings{0},offsets{0};
+    float weight=0;
+    glm::vec3 Steering(float cruise)const{
+        return separation * (cruise * 2.5f)
+            + Direction(headings) * (cruise * .5f)
+            + offsets * (.78f / std::max(weight, 1.f));
     }
-    return separation * (cruise * 2.5f)
-        + Direction(headings) * (cruise * .5f)
-        + offsets * (.78f / std::max(neighbors, 1.f));
+};
+
+// Visit each pair once. For each member, the lower indices still contribute
+// first, then the higher ones, preserving the order of floating-point sums.
+template<class Agent,std::size_t N,class Spacing>
+auto GatherNeighbors(const std::array<Agent,N>& group,const std::array<glm::vec3,N>& directions,
+                     std::size_t count,float sight,Spacing spacing){
+    std::array<Neighbors,N> sums{};
+    for(std::size_t i=0;i<count;++i){
+        auto& a=sums[i];
+        const float nearA=spacing(group[i]);
+        for(std::size_t j=i+1;j<count;++j){
+            const auto offset=group[j].position-group[i].position;
+            const float distanceSquared=glm::dot(offset,offset);
+            if(distanceSquared>=sight*sight)continue;
+            const float distance=std::sqrt(distanceSquared);
+            const float weight=1-distance/sight;
+            auto& b=sums[j];
+            const float nearB=spacing(group[j]);
+            if(distance<std::max(nearA,nearB)){
+                const auto direction=offset/std::max(distance,.001f);
+                if(distance<nearA)a.separation-=direction*(1-distance/nearA);
+                if(distance<nearB)b.separation+=direction*(1-distance/nearB);
+            }
+            a.headings+=directions[j]*weight;
+            b.headings+=directions[i]*weight;
+            const auto weighted=offset*weight;
+            a.offsets+=weighted;
+            b.offsets-=weighted;
+            a.weight+=weight;
+            b.weight+=weight;
+        }
+    }
+    return sums;
 }
 
 }

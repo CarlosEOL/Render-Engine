@@ -2,6 +2,7 @@
 #include "ExplorerMesh.h"
 #include "LuxuryLayout.h"
 #include "VehicleBuilder.h"
+#include "SolenneService.h"
 
 // The two Solenne plans share a single continuous pressure floor and
 // retain Explorer's existing boarding datum and cockpit eye position.
@@ -120,6 +121,7 @@ struct Yacht {
         }
         bespokeBerth();
         bespokeGalley();
+        refreshments();
     }
     void exterior(){
         // Flowing pearl mouldings on Aurelia, stepped swept shoulders on
@@ -258,7 +260,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     yacht.salon();
     yacht.exterior();
     const auto first=batch.size();
-    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,true);
+    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,true,
+                         nocturne?FleetArt::Service::Nocturne:FleetArt::Service::Solenne);
     for(auto i=first;i<size_t(doors);++i){
         auto& v=batch[i];
         if(v.material==float(ExplorerMesh::Enamel))

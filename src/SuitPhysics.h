@@ -1,5 +1,6 @@
 #pragma once
 #include "AstronautMesh.h"
+#include "SuitImpact.h"
 #include <array>
 #include <functional>
 
@@ -26,6 +27,12 @@ public:
     Pose Bones(float swim,float phase,float effort,float divePitch) const;
     static void AimHead(Pose& pose,glm::vec3 look);
     const Foot& Boot(int side) const {return feet[side];}
+    // Per-step events are reset once per Advance, outside the 120 Hz substeps.
+    int Footfall() const {return footfall;}
+    const SuitImpact::Contact& Impact() const {return contact;}
+    bool RunningStep() const {return runningStep;}
+    void SetDescent(float density,bool enabled){airDensity=density;packEnabled=enabled;}
+    float BrakeOutput() const {return brakeOutput;}
     bool Airborne() const {return airborne;}
     float Height() const {return pelvis;}
     void ConstrainHeight(float acceptedHeight){
@@ -35,6 +42,7 @@ public:
     // Transfer the actual momentum and pose from a freely moving cabin
     // occupant to the gait solver. Gravity can resume midair at any time.
     void SetAirborneMotion(float height,glm::vec3 speed){
+        contact={};
         if(!airborne){
             swing=-1;
             lead=next;
@@ -81,6 +89,10 @@ private:
     glm::mat4 BodyAxes(float weight) const;
     void Balance(float dt,float gravity,glm::vec2 acceleration,float run,float immersion);
     Foot feet[2],liftOff,takeoff[2];
+    SuitImpact::Contact contact;
+    int footfall=-1;
+    bool runningStep=false,packEnabled=false;
+    float airDensity=0,brakeOutput=0;
     int swing=-1,next=0,lead=0;
     float stride=0,duration=0,clearance=0,flightTime=0;
     glm::vec2 heading{0,1},velocity{};

@@ -371,7 +371,7 @@ void DiffuseBasis(uint2 pixel,float3 n,out float3 first,out float3 second,out fl
 // Local contact shading for opaque objects. The diffuse bounce originates
 // centimetres away to avoid terrain acne. Start these rays much closer so
 // recessed panels, suit seams and the gap under a boot can occlude the sky.
-float ObjectOcclusion(float3 location,float3 normal,float range,bool fineDetail){
+float ObjectOcclusion(float3 location,float3 normal,float range){
     const float fade=1-smoothstep(32.0,72.0,range);
     if(fade<=0)return 0;
     const float3 tangent=normalize(cross(abs(normal.y)<.96?float3(0,1,0):float3(1,0,0),normal));
@@ -382,7 +382,7 @@ float ObjectOcclusion(float3 location,float3 normal,float range,bool fineDetail)
     // Opposed pairs keep a flat plane unoccluded. The same directions on
     // successive frames keep small moving objects free of temporal noise.
     float blocked=0;
-    const int pairs=fineDetail && range<12 ? 3 : 2;
+    const int pairs=3;
     [loop] for(int i=0;i<pairs;++i){
         const float3 axis=i==0?tangent:i==1?bitangent:(tangent+bitangent)*.70710678;
         const float elevation=i==2?.98:.53;
@@ -436,22 +436,37 @@ float WetRayLength(float depth, float3 direction, float limit) {
     return elevation > .001 ? min(limit,depth/elevation) : limit;
 }
 
+// A fixed disc pattern softens distant blockers without temporal noise.
+// Keep the centre ray to retain thin contact shadows.
+float SunOcclusion(float3 start,float3 sun,float distanceLimit){
+    const float3 u=normalize(cross(abs(sun.y)<.95 ? float3(0,1,0) : float3(1,0,0),sun));
+    const float3 v=cross(sun,u);
+    float blocked=Trace(start,sun,distanceLimit,Shadow).distance>=0 ? 1.0 : 0.0;
+    [loop] for(int i=0;i<4;++i){
+        const float3 axis=i<2 ? u : v;
+        const float3 ray=normalize(sun+axis*((i&1) ? .0036 : -.0036));
+        blocked+=Trace(start,ray,distanceLimit,Shadow).distance>=0 ? 1.0 : 0.0;
+    }
+    return blocked*.2;
+}
+
 float SubmergedSunVisibility(float3 start, float depth, float3 sun) {
     const float3 across = normalize(cross(abs(sun.y)<.95 ? float3(0,1,0) : float3(1,0,0),sun));
     float visible = 0;
     // Sample either side of the refracted light direction. A little angular
     // spread from the water smooths thin frond shadows without frame noise.
-    [unroll] for (int side=-1; side<=1; side+=2) {
-        const float3 ray = normalize(sun + across*(side*.012));
+    [loop] for (int i=0; i<4; ++i) {
+        const float3 axis=i<2 ? across : cross(sun,across);
+        const float3 ray = normalize(sun + axis*((i&1) ? .012 : -.012));
         const float distance = WetRayLength(depth,ray,75.0);
-        visible += Trace(start,ray,distance,Shadow,.004).distance < 0 ? .5 : 0;
+        visible += Trace(start,ray,distance,Shadow,.004).distance < 0 ? .25 : 0;
     }
     return visible;
 }
 
 float3 SubmergedLighting(uint2 pixel,float3 base, Hit surface, float3 location, float3 normal) {
     const bool animal=materials[surface.geometry].kind==Submerged;
-    if(animal)base=ShadeAmbient(base,ObjectOcclusion(location,normal,surface.distance,true),
+    if(animal)base=ShadeAmbient(base,ObjectOcclusion(location,normal,surface.distance),
                                 dot(normal,submergedSunDepth.xyz));
     const float receiverDepth = submergedSunDepth.w - dot(location,sky.xyz);
     const float day = smoothstep(-.035,.22,dot(sky.xyz,lightRange.xyz));
@@ -676,11 +691,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float3 exterior = location + geometryNormal * offset;
                 const float3 interior = location - geometryNormal * offset;
                 if (!glass && geometryInfluence > 0 && dot(normal, lightRange.xyz) > .035) {
-                    const Hit occluder = Trace(exterior, lightRange.xyz, lightRange.w, Shadow);
-                    if (occluder.distance >= 0) {
-                        const float shadow = water ? smoothstep(.035,.10,dot(geometryNormal,lightRange.xyz)) : 1;
-                        color *= 1 - .62*shadow*geometryInfluence*(water ? waterCoverage : 1);
-                    }
+                    const float blocked=SunOcclusion(exterior,lightRange.xyz,lightRange.w);
+                    const float shadow = water ? smoothstep(.035,.10,dot(geometryNormal,lightRange.xyz)) : 1;
+                    color *= 1 - .62*blocked*shadow*geometryInfluence*(water ? waterCoverage : 1);
                 }
                 if (!water && material.kind==Surface && material.diffusionMetres>0) {
                     // Bright, near-neutral snow on mixed Earth terrain has a
@@ -703,7 +716,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     // grazing quadrants. No screen-space depth sampling.
                     float attenuation=0;
                     if(material.kind==Solid || material.kind==Submerged){
-                        color=ShadeAmbient(color,ObjectOcclusion(location,geometryNormal,surface.distance,true),
+                        color=ShadeAmbient(color,ObjectOcclusion(location,geometryNormal,surface.distance),
                                            dot(normal,lightRange.xyz));
                     }else if (aoWeight>0) {
                         float ao=.5*(Occlusion(a,aoRadius)+Occlusion(b,aoRadius));
@@ -812,7 +825,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 location=direction*rasterRange;
             const float3 n=ReceiverNormal(id.xy,location,direction);
             const float fade=1-smoothstep(20.,32.,rasterRange);
-            color=ShadeAmbient(color,fade*ObjectOcclusion(location,n,rasterRange,false),dot(n,lightRange.xyz));
+            color=ShadeAmbient(color,fade*ObjectOcclusion(location,n,rasterRange),dot(n,lightRange.xyz));
         }
         if(lighting.x+lighting.y != 0 && options.y == 0){
             const float distance = rasterRange;

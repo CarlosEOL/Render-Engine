@@ -8,6 +8,9 @@
 struct PickupView {
     static constexpr int pulse=PickupMesh::first+int(PickupMesh::Kind::Pulse);
     static constexpr int arc=PickupMesh::first+int(PickupMesh::Kind::Arc);
+    static constexpr bool Compact(int model){
+        return model==PickupMesh::Id(PickupMesh::Kind::Heritage) || model==PickupMesh::Id(PickupMesh::Kind::Night);
+    }
     static constexpr bool Supported(int model){
         return model==pulse || model==arc ||
             (model>=PickupMesh::first+int(PickupMesh::Kind::Heritage) && model<=PickupMesh::Id(PickupMesh::Kind::Vector));

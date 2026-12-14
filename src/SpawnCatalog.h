@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <string>
 #include <vector>
@@ -9,9 +10,21 @@ struct SpawnCatalog {
     static constexpr int Carrier=-5, Practice=-4, Fighter=-3, Ship=-2, None=-1;
     static constexpr int Aurelia=Carrier-1, Nocturne=Carrier-2, Prospector=Carrier-3, Borealis=Carrier-4;
     static constexpr int BabyBoy=Borealis-1, BabyGirl=Borealis-2;
+    static constexpr int Ranger=BabyGirl-1, Endurance=BabyGirl-2;
+    static constexpr int Meridian=Endurance-1, Vespera=Endurance-2;
+    // Ship variants on the wire skip the two companion IDs in the catalog.
+    static constexpr std::array variants{Ship,Aurelia,Nocturne,Prospector,Borealis,Ranger,Endurance,Meridian,Vespera};
+    static constexpr bool IsCarrier(int id){return id==Carrier || id==Meridian || id==Vespera;}
     static constexpr bool IsBaby(int id){return id==BabyBoy || id==BabyGirl;}
     static constexpr unsigned Variant(int id){
-        return id<=Aurelia && id>=Borealis?unsigned(Carrier-id):0u;
+        for(unsigned i=1;i<variants.size();++i)if(variants[i]==id)return i;
+        return 0;
+    }
+    static constexpr int VariantId(unsigned variant){
+        return variant<variants.size()?variants[variant]:Ship;
+    }
+    static constexpr bool IsShip(int id){
+        return id==Ship || id==Fighter || id==Carrier || id==Practice || Variant(id)!=0;
     }
     static constexpr const char* ShipName(int id){
         switch(id){
@@ -22,6 +35,10 @@ struct SpawnCatalog {
         case Nocturne:return "Nocturne";
         case Prospector:return "Prospector";
         case Borealis:return "Borealis";
+        case Ranger:return "Ranger";
+        case Endurance:return "Endurance";
+        case Meridian:return "Meridian";
+        case Vespera:return "Vespera";
         case Practice:return "Practice ship";
         default:return "Spacecraft";
         }
@@ -39,7 +56,7 @@ struct SpawnCatalog {
              std::string category={},std::string info={},Group section=Vehicles){
         std::string search=name+" "+tags+" "+brand+" "+category+" "+info;
         for(auto& ch:search)ch=char(std::tolower(static_cast<unsigned char>(ch)));
-        entries.push_back({id,name,brand,category,info,search,id>=Borealis && id<=Ship?Ships:section});
+        entries.push_back({id,name,brand,category,info,search,IsShip(id)?Ships:section});
     }
     void AddShips(bool practice){
         const std::string ship="vehicle ship spacecraft spaceship space flight ";
@@ -56,6 +73,13 @@ struct SpawnCatalog {
             "2,000 kg mineral capacity");
         Add(Borealis,ShipName(Borealis),ship+"miner industrial heavy asteroid ore iron nickel ice","Strata Works","Mining",
             "12,000 kg mineral capacity");
+        Add(Ranger,ShipName(Ranger),ship+"interstellar mission lander shuttle dock docking",{},"Shuttle",
+            "Match speed and press Alt+D to dock.");
+        Add(Endurance,ShipName(Endurance),ship+"interstellar mission ring station dock docking",{},"Ring ship",
+            "Allow 64 m of clear ground. Match speed and press Alt+D to dock.");
+        const auto yacht=ship+"superyacht luxury jacuzzi spa bath shower bar meeting boardroom sofa bridge";
+        Add(Meridian,ShipName(Meridian),yacht,"Solenne","Luxury","Ivory three-deck yacht with hangar, spa and sky lounge");
+        Add(Vespera,ShipName(Vespera),yacht,"Solenne","Luxury","Copper three-deck flagship with hangar, boardroom and three helms");
         if(practice)Add(Practice,ShipName(Practice),"target solo laser dummy explorer",{},"Training");
     }
     void AddCompanions(){

@@ -75,7 +75,8 @@ int RunEngine(int argc,char** argv) {
     cout << "Made a new window.\n" << endl;
     if(renderChecks) {
         bool success=check==Check::AstronautPerformance?window.RunAstronautPerformanceCheck():
-            check==Check::LocationPerformance?window.RunLocationPerformanceCheck(hasOption("--isolate")):
+            check==Check::LocationPerformance?window.RunLocationPerformanceCheck(
+                hasOption("--isolate"),hasOption("--flight"),hasOption("--sweep"),hasOption("--loopback")):
             check==Check::SolarPerformance?window.RunSolarPerformanceCheck():
             window.RunRenderChecks(argc>2?argv[2]:"build/render-checks",check);
 #ifdef RENDER_ENGINE_DX12

@@ -86,7 +86,7 @@ The shared GL and DX12 shader uses GGX highlights, roughness and metalness. Meta
 
 Hold **Tab** to open the spawn menu and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close the pinned menu. Scroll with the wheel and left-click a thumbnail to spawn immediately. The menu stays open for more surface vehicles or items and closes when you spawn a ship. Click the star on a tile to add or remove a favorite.
 
-To choose the exact spot, stand on dry ground and right-click a thumbnail. Look around to aim the hologram. Left-click to place it. Right-click or press **Esc** to cancel.
+To choose the exact spot, stand on dry ground and right-click a thumbnail. You can also place props on a ship's deck if you own the ship or have security clearance. Look around to aim the hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
 Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufacturers, **Page Up / Page Down** cycles classes, and **Delete** clears the filters. Use the **arrow keys** to browse the grid and **Enter** to spawn and close.
 
@@ -94,18 +94,28 @@ Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufa
 | --- | --- | --- |
 | Halcyon Dynamics | Exploration and fighter | [Explorer](models/Explorer.png), [Vesper](models/Vesper.png) |
 | Keelworks | Cargo | [Wayfarer](models/Wayfarer.png) |
-| Solenne | Luxury | [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png) |
+| Solenne | Luxury | [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png), Meridian, Vespera |
 | Strata Works | Mining | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png) |
+| Mission fleet | Shuttle and ring ship | Ranger, Endurance |
+
+### Docking
+
+Search for **Ranger** or **Endurance** in the **Tab** menu. These are independently flyable versions of the mission craft with four passenger seats and a shared cabin layout. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
+
+1. Take the pilot seat and power up. Fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
+2. Approach to within 19–180 m and match velocity within 12 m/s. To dock with another player's ship, get access and ask them to select **Open doors** and **Enable ramp**. A receiving carrier also needs its pilot to press **I** to lower the cargo ramp.
+3. Press **Alt+D** to align with the nearest eligible ship. A clear path is required. Wait for the ramps to finish extending, then hold **Y** to leave the seat and walk across.
+4. Clear the bridge and press **Alt+D** from the pilot seat to release. The same shortcut cancels an approach.
 
 ### Airlocks and card readers
 
 ![Closed airlock with separate controls and a reader](models/Airlock.png)
 
-The large holographic panel on the fixed door frame shows the available action. Hold **F** and click **OPEN** or **CLOSE** while standing beside a parked ship with power off. Keep the ramp clear. The panel shows when the door is moving or locked. The smaller reader shows **PASS** or **LOCK** for your own access.
+With the ship parked and powered down, hold **F** beside the large panel on the door frame. Scroll and left-click **Open doors** or **Close doors** to move the pressure doors. **Enable ramp** and **Disable ramp** extend or retract the crew ramp independently. Keep the threshold and ramp clear. The panel shows when the door is moving or locked. The smaller reader shows **PASS** or **LOCK** for your own access.
 
 [Open airlock](models/AirlockOpen.png) | [Outside](models/HatchControl.png) | [Inside](models/HatchInside.png) | [Locked](models/HatchLocked.png) | [In motion](models/HatchMoving.png)
 
-All seven spawnable ships have card readers. Crew, Science and Command cards can request [multiplayer access](SERVER_SETUP.md#board-and-fly-a-shared-ship). Wayfarer has a separate cargo reader and a status panel for the pilot-controlled cargo ramp. Ranger and Endurance keep public access.
+All spawnable ships have card readers. Crew, Science and Command cards can request [multiplayer access](SERVER_SETUP.md#board-and-fly-a-shared-ship). Wayfarer, Meridian and Vespera have a separate cargo reader and a status panel for the pilot-controlled cargo ramp. Spawned Rangers and Endurances use the same access rules as the other player-owned ships. The original mission craft keep public access.
 
 [Reader details](models/ShipScanners.png) | [Fleet installations](models/HullReaders.png) | [Public craft](models/PublicReaders.png)
 
@@ -113,7 +123,7 @@ Keep future controls on the stationary frame, clear of the door leaves and the b
 
 ### Flight sticks
 
-All seven spacecraft have articulated cockpit controls. Press **V** from the pilot seat for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
+All spawnable spacecraft have articulated cockpit controls. Press **V** from the pilot seat for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
 
 ![Analogue controls, holographic controls, hangar and lift](models/FlightDeck.png)
 
@@ -139,7 +149,7 @@ Hold **Y** to stand up from the helm. Walk aft to the lit chevrons in the lower 
 
 Aurelia pairs ivory and teal upholstery with brass inlays, a backlit island panorama and a marble tea bar. Nocturne pairs plum upholstery and dark wood with copper trim, an eclipse relief and an espresso bar. [Compare the lounges and wall art](models/SolenneArt.png).
 
-Both salons have a central skylight, pendant lighting, a [screened berth and fitted galley](models/SolenneDetails.png). Walk through the center aisle to reach the helm. The furnishings and bar equipment are decorative.
+Both salons have a central skylight, pendant lighting, a [screened berth and fitted galley](models/SolenneDetails.png). Each bed has three sleeping spots. Hold **F** at the side of the bed and select **Sleep** for the nearest available spot. The menu shows how many places are free. Press **E** or **Space** to wake. Try the champagne and snacks at the lounge tables, then visit the galley for soda and the chocolate fountain.
 
 ### Strata Works mining
 

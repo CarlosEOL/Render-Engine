@@ -5,6 +5,7 @@
 #include "WayfarerHull.h"
 #include "WayfarerSalon.h"
 #include "WayfarerLift.h"
+#include "GrandHull.h"
 
 namespace CargoMesh {
 namespace detail {
@@ -43,23 +44,43 @@ inline void Flatbed(Builder& b)
     constexpr float stern=(end+r)*.5f, mid=(f+r)*.5f, half=(f-r)*.5f;
     constexpr float guide=y+.022f;
     b.box({0,(y+low)*.5f,stern},{w,(y-low)*.5f,(end-r)*.5f},graphite,Metal);
-    // Narrow bridge below the telescoping crew ramp and the matching cutout
-    // in the forward lip. The recess rises over exactly three metres.
-    const float sill=ExplorerCabin::sill;
-    Paint(b,{0,low+.003f,(f+sill)*.5f},2.f,(sill-f)*.5f,steel,Metal);
-    b.quad({-2,low,f},{2,low,f},{2,y,end},{-2,y,end},steel,Metal);
-    b.quad({-2,low,end},{2,low,end},{2,low,sill},{-2,low,sill},tile,Thermal);
-    for(float s : {-1.f,1.f}) {
-        b.box({s*(w+2)*.5f,(y+low)*.5f,(f+end)*.5f},{(w-2)*.5f,(y-low)*.5f,1.5f},graphite,Metal);
-        b.box({s*1.936f,low+.157f,(f+sill)*.5f},{.064f,.157f,(sill-f)*.5f},red,Enamel,.045f);
-        b.box({s*1.936f,low+.323f,(f+sill)*.5f},{.03f,.012f,(sill-f)*.47f},cyan,Lamp);
-        V p(s*1.72f,low+.012f,f), q(s*1.72f,y+.012f,end);
-        b.quad(p-.046f*X,p+.046f*X,q+.046f*X,q-.046f*X,amber,Enamel);
-        if(b.detail) for(int k=0;k<10;++k){
-            const float z=f-(k+.5f)*.30f;
-            V a(s*.86f,low+.009f+(f-z)*.2f,z);
-            const V t(.77f,0,0), v(0,-.014f,.07f);
-            b.quad(a-t+v,a+t+v,a+t-v,a-t-v,graphite,Thermal);
+    // Continuous threshold from the parking bays to the flight deck.
+    b.box({0,(low+y)*.5f,(f+end)*.5f},{w,(y-low)*.5f,1.5f},graphite,Metal);
+    constexpr float sill=ExplorerCabin::sill;
+    auto point=[](float x,float z,float off=0.f){
+        return V(x,CargoDeck::Passage(z)+off,z);
+    };
+    auto strip=[&](float x,float z,float width,float span,float height,V color,int mat){
+        b.quad(point(x-width,z+span,height),point(x+width,z+span,height),
+               point(x+width,z-span,height),point(x-width,z-span,height),color,mat);
+    };
+    strip(0,(f+sill)*.5f,2.f,(sill-f)*.5f,0,steel,Metal);
+    b.box({0,(low+y)*.5f,(f+sill)*.5f},{2.f,(y-low)*.5f,(sill-f)*.5f},tile,Thermal);
+    for(float s:{-1.f,1.f}){
+        const float x=2*s;
+        b.tri(point(x,f),point(x,sill),{x,y,sill},graphite,Metal);
+        strip(s*1.12f,(f+sill)*.5f,.037f,3.08f,.012f,cyan,Lamp);
+        strip(s*1.26f,(f+sill)*.5f,.054f,3.08f,.013f,amber,Enamel);
+        for(int i=0;i<5;++i){
+            const float z=f+.63f+i*1.21f;
+            b.box({s*1.91f,.53f,z},{.062f,1.73f,.064f},steel,Metal,.026f);
+            b.box({s*1.84f,.83f,z},{.012f,.31f,.021f},cyan,Lamp);
+            b.box({s*1.436f,2.88f,z},{.46f,.047f,.064f},graphite,Metal);
+            b.box({s*1.436f,2.819f,z},{.37f,.011f,.029f},cyan,Lamp);
+        }
+        b.beam(point(1.785f*s,f,.91f),point(1.785f*s,sill,.91f),.04f,.04f,ash,Metal);
+    }
+    for(int i=0;i<6;++i)
+        strip(0,f+.51f+i*1.01f,1.71f,.019f,.004f,tile,Thermal);
+    constexpr float pad=CargoDeck::landing;
+    strip(0,pad,.94f,.94f,.015f,graphite,Metal);
+    for(float s:{-1.f,1.f}){
+        strip(.87f*s,pad,.025f,.89f,.021f,cyan,Lamp);
+        strip(0,pad+s*.87f,.87f,.025f,.021f,cyan,Lamp);
+        for(float dz:{-.28f,.13f}){
+            const V a=point(0,pad+dz+.18f,.027f),c=point(.48f*s,pad+dz-.09f,.027f);
+            const V step=point(0,pad+.12f)-point(0,pad);
+            b.quad(a,c,c-step,a-step,amber,Lamp);
         }
     }
 
@@ -117,6 +138,32 @@ inline void LoadingRamp(Builder& b)
 {
     constexpr float w=CargoDeck::rampWidth*.5f;
     const float length=CargoDeck::GateLength();
+    const auto reinforcement=b.vertices.size();
+    // Full-width pressure gate doubles as the loading ramp. The reinforced
+    // outside face clears the ground across the entire hinge sweep.
+    for(float side:{-1.f,1.f}){
+        for(int j=0;j<4;++j){
+            const float x=side*(2.375f+4.75f*j);
+            b.box({x,-.298f,-3.15f},{2.27f,.063f,2.72f},graphite,Metal,.045f);
+            b.box({x,-.375f,-3.15f},{2.05f,.031f,2.49f},ash,Metal,.022f);
+            for(float d:{-1.f,1.f}){
+                b.beam({x+d*1.88f,-.422f,-.88f},{x,-.422f,-3.21f},.10f,.036f,steel,Metal);
+                b.beam({x+d*1.88f,-.422f,-5.46f},{x,-.422f,-3.21f},.10f,.036f,steel,Metal);
+                b.box({x+d*1.56f,-.421f,-3.15f},{.238f,.025f,.064f},amber,Lamp);
+            }
+        }
+        for(int j=0;j<6;++j)
+            Paint(b,{side*18.41f,.027f,-.82f-1.37f*j},.15f,.39f,amber,Lamp);
+    }
+    // Taper the ribs toward the toe so the armour stays above the
+    // landing surface when the gate is lowered. Shear normals inversely.
+    for(auto i=reinforcement;i<b.vertices.size();++i){
+        auto& v=b.vertices[i];
+        if(v.position.y>=0)continue;
+        v.position.y-=.034f*v.position.z;
+        v.normal.z+=.034f*v.normal.y;
+        v.normal=glm::normalize(v.normal);
+    }
     const V a(-w,0,0), c(w,0,0), d(w,0,-length), e(-w,0,-length);
     b.quad(a,c,d,e,steel,Metal);
     const V bottom(0,-.31f,0), heel(0,-.059f,1.47f);
@@ -356,19 +403,33 @@ inline void Structure(Builder& b,float s)
 } // namespace detail
 
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,
-                   int& cargoRamp,bool detailed=true)
+                   int& cargoRamp,bool detailed=true,unsigned variant=0,int* chairs=nullptr,int* chairEnd=nullptr)
 {
     Fleet::Builder b{batch,detailed};
+    const auto start=batch.size();
     detail::Flatbed(b);
     for(float s : {-1.f,1.f}) {
         detail::Structure(b,s);
         detail::Propulsion(b,s);
     }
     Wayfarer::Hangar(b);
+    GrandDeck::HangarLiner(b,variant==Multiplayer::VesperaHull);
     Wayfarer::Salon(b);
     Wayfarer::Shaft(b);
+    if(Multiplayer::GrandYacht(variant)){
+        const bool midnight=variant==Multiplayer::VesperaHull;
+        for(size_t i=start;i<batch.size();++i){
+            auto& v=batch[i];
+            if(v.material!=float(ExplorerMesh::Enamel))continue;
+            if(v.color.x>v.color.y*1.6f)v.color=midnight?Fleet::V(.92f,.34f,.12f):Fleet::V(.78f,.53f,.21f);
+            else if(v.color.x>.48f)v.color*=midnight?Fleet::V(.105f,.16f,.23f):Fleet::V(1.12f,1.04f,.90f);
+        }
+        GrandDeck::Shell(b,midnight);
+        GrandDeck::Append(batch,midnight,detailed,chairs);
+        if(chairEnd)*chairEnd=int(batch.size());
+    }
     const int cockpit=int(batch.size());
-    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false);
+    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Carrier);
     Wayfarer::OpenShaft(batch,cockpit,doors,ramp);
     cargoRamp=int(batch.size());
     detail::LoadingRamp(b);

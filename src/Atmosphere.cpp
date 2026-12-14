@@ -172,6 +172,8 @@ uniform bool detailedScattering;
 uniform sampler2D earthSunColumns;
 uniform sampler2D shaftGrid;
 uniform float shaftGridWeight;
+uniform int cloudShadowLevel;
+uniform float cloudStepBudget;
 uniform sampler2D weatherMap;
 uniform sampler2D cloudLattice;
 uniform mat3 weatherMapFrame;
@@ -419,15 +421,18 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float dept
        precipitationCloud.x<=.012 && precipitationCloud.z<=0.)return vec4(0,0,0,1);
     float travel=end-begin;
     // Keep each sample in place when the path grows by a fraction of a step.
-    float step=clamp(.42/auToKm,travel/128.0,travel/24.0);
+    // Lower-resolution views cover larger angular footprints. Keep the near
+    // samples dense, then integrate the entire remaining path with wider steps.
+    float budget=cloudStepBudget;
+    float step=clamp(.42/auToKm,travel/budget,travel/24.0);
     // A grazing ray may travel 200 km through the shell. Resolve nearby
     // banks first, then grow intervals into the distant haze.
     float nearStep=min(step,.16/auToKm);
-    float growth=max(0.0,(travel-128.0*nearStep)/(128.0*128.0));
+    float growth=max(0.0,(travel-budget*nearStep)/(budget*budget));
     float start=0.0;
     vec4 result=vec4(0,0,0,1);
     for(int i=0;i<128;++i){
-        if(start>=travel)break;
+        if(start>=travel || float(i)>=budget)break;
         float interval=min(nearStep+growth*(2.0*float(i)+1.0),travel-start);
         float midpoint=start+.5*interval;
         start+=interval;
@@ -439,8 +444,15 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float dept
         vec3 sun=normalize(lightPosition-planetCenter-p);
         float daylight=smoothstep(-.12,.10,dot(normalize(p),sun));
         float shadow=0.;
-        if(daylight>0.)shadow=cloudDensity(p+sun*(.64/auToKm),localLayers)*1.35
-            +cloudDensity(p+sun*(2.4/auToKm),localLayers)*3.4;
+        if(daylight>0.){
+            // Keep the same optical path length when changing the sample count.
+            vec3 stepKm=sun/auToKm;
+            if(cloudShadowLevel==0)shadow=4.75*cloudDensity(p+stepKm*1.90,localLayers);
+            else if(cloudShadowLevel==1)shadow=cloudDensity(p+stepKm*.64,localLayers)*1.35
+                +cloudDensity(p+stepKm*2.4,localLayers)*3.4;
+            else shadow=.675*(cloudDensity(p+stepKm*.32,localLayers)+cloudDensity(p+stepKm*.96,localLayers))
+                +1.7*(cloudDensity(p+stepKm*1.55,localLayers)+cloudDensity(p+stepKm*3.25,localLayers));
+        }
         float phase=.25+.65*pow(max(dot(direction,sun),0.0),8.0);
         vec3 lighting=vec3(.12,.17,.25)*(.08+.92*daylight)
             +vec3(1.0,.96,.88)*daylight*exp(-shadow)*(.55+phase);
@@ -464,9 +476,15 @@ float cloudSunlight(vec3 p,vec3 sun){
     float slope=max(.18,dot(normalize(entry),sun));
     // Project actual gaps in the low cloud bank down the incident light path.
     vec3 layers=layersAt(entry);
-    float dense=1.6*cloudDensity(entry,layers)
-        +2.4*cloudDensity(entry+sun*(1.65/(slope*auToKm)),layers)
-        +3.8*cloudDensity(entry+sun*(5.1/(slope*auToKm)),layers);
+    vec3 stepKm=sun/(slope*auToKm);
+    float dense;
+    if(cloudShadowLevel==0)dense=4.*cloudDensity(entry+stepKm*.99,layers)
+        +3.8*cloudDensity(entry+stepKm*5.1,layers);
+    else if(cloudShadowLevel==1)dense=1.6*cloudDensity(entry,layers)
+        +2.4*cloudDensity(entry+stepKm*1.65,layers)+3.8*cloudDensity(entry+stepKm*5.1,layers);
+    else dense=1.6*cloudDensity(entry,layers)
+        +1.2*(cloudDensity(entry+stepKm*1.05,layers)+cloudDensity(entry+stepKm*2.25,layers))
+        +1.9*(cloudDensity(entry+stepKm*4.15,layers)+cloudDensity(entry+stepKm*6.05,layers));
     return exp(-dense/slope);
 }
 
@@ -1479,6 +1497,8 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glActiveTexture(GL_TEXTURE1);
     }
     glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program,"cloudShadowLevel"),int(shadowQuality));
+    glUniform1f(glGetUniformLocation(program,"cloudStepBudget"),reducedFlightDetail && !reflectionCapture?48.f:128.f);
     glUniform1i(glGetUniformLocation(program,"cloudLattice"),earthClouds?6:0);
     glUniform1i(glGetUniformLocation(program,"earthSunColumns"),3);
     PlanetWeather::Upload(program,weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
@@ -1601,7 +1621,7 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         glActiveTexture(GL_TEXTURE1);
     };
     const bool localMaps=earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
-        viewport[2]*viewport[3]>=400000 && !glIsEnabled(GL_SCISSOR_TEST);
+        viewport[2]*viewport[3]>=300000 && !glIsEnabled(GL_SCISSOR_TEST);
     const bool mapLayers=localMaps && radius*Astronomy::metresPerAu>=3000000;
     const int mapMode=glGetUniformLocation(program,"weatherMapMode");
     glUniform1i(glGetUniformLocation(program,"weatherMap"),mapLayers?5:0);

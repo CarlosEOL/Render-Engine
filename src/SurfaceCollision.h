@@ -9,15 +9,15 @@
 class SurfaceCollision {
     using V=glm::dvec3;
 public:
-    enum class Shape {Horizontal,Standing,Swimming,Camera,Ragdoll};
+    enum class Shape {Horizontal,Standing,Swimming,Camera,Ragdoll,Flying};
     static constexpr double cameraRadius=.19;
     SurfaceCollision(glm::dvec3 waist,glm::dvec3 motion,double radius=.39)
         : centre(waist),up(glm::normalize(waist)),step(motion),reach(glm::length(step)+radius),bodyRadius(radius) {}
     // Reserve room for both feet, the next stride and the suit's vertical sweep.
-    SurfaceCollision(V waist,V motion,Shape shape,V forward={},double lookUp=0)
-        : centre(waist),up(glm::normalize(waist)),step(motion),
+    SurfaceCollision(V waist,V motion,Shape shape,V forward={},double lookUp=0,V vertical={})
+        : centre(waist),up(glm::normalize(vertical==V{}?waist:vertical)),step(motion),
           reach(shape==Shape::Camera?glm::length(step)+cameraRadius:std::max(2.4,glm::length(step)+1.1)),
-          bodyRadius(shape==Shape::Camera?cameraRadius:shape==Shape::Ragdoll?.23:.39),
+          bodyRadius(shape==Shape::Camera?cameraRadius:shape==Shape::Ragdoll?.23:shape==Shape::Flying?.32:.39),
           lookUp(shape==Shape::Ragdoll?.42:lookUp),shape(shape){
         if(shape==Shape::Camera)return; // A sphere with no step-up or sliding.
         if(shape==Shape::Ragdoll){
@@ -25,7 +25,11 @@ public:
             // pelvis clear of railings and walls after it falls to the deck.
             return;
         }
-        if(shape==Shape::Swimming){
+        if(shape==Shape::Flying){
+            // Include the soles in free flight. There is no walking floor probe.
+            bottom=-.56*up;
+            top=.62*up;
+        }else if(shape==Shape::Swimming){
             forward-=up*glm::dot(forward,up);
             if(glm::length(forward)>.001)forward=glm::normalize(forward);
             top=.52*forward+.22*up;
@@ -59,7 +63,7 @@ public:
         }
         return terrain;
     }
-    V Sweep(V motion)const{
+    V Sweep(V motion,V* velocity=nullptr,double* impactSpeed=nullptr)const{
         V pos(0);
         for(int pass=0;pass<5 && glm::length(motion)>1e-8;++pass){
             double first=1;
@@ -107,6 +111,15 @@ public:
             }
             pos+=first*motion;
             if(first>=1 || shape==Shape::Camera)break;
+            if(velocity){
+                const double closing=std::max(0.,-glm::dot(*velocity,normal));
+                if(impactSpeed)*impactSpeed=std::max(*impactSpeed,closing);
+                *velocity+=normal*closing;
+            }
+            if(shape==Shape::Flying){
+                motion=(1-first)*(motion-normal*glm::dot(normal,motion));
+                continue;
+            }
             // Gravity and diving control height. Sliding around a rounded
             // branch must not turn walking into a climb or force a crouch.
             // If the plane would add vertical motion, slide along the line

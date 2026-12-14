@@ -32,8 +32,7 @@ void WindowManager::OpenSpawnMenu(bool held){
                 i==GearMods::butterfly?"Left click to animate. Press N to select a skin.":
                 PickupMesh::Melee(i)?"Left click to animate while held.":
                 PickupView::Supported(i)?"Cosmetic prop. Hold RMB to aim. Press N for attachments.":
-                gear?"Spawns within reach on dry ground. Uses the cargo slot.":
-                cargo?"Replaces your current cargo on dry ground.":
+                cargo?"Uses your cargo slot. Place on dry ground or aboard a ship with clearance.":
                 "Spawns on clear, dry ground ahead of you.",
                 gear?S::Gear:(cargo || pod)?S::Props:S::Vehicles);
         }
@@ -80,11 +79,11 @@ void WindowManager::SpawnSelected(bool close){
     const int id=spawnMenu.Selected();
     if(id==SpawnCatalog::None)return;
     // Keep the browser open only for repeated clicks on surface models.
-    if(close || id<0)CloseSpawnMenu();
+    if(close || id<0 || pilot.Active())CloseSpawnMenu();
     if(const int part=GearMods::FromCatalog(id);part>=0)AcquireMod(part);
     else if(SpawnCatalog::IsBaby(id))AdoptBaby(id==SpawnCatalog::BabyBoy?Hybrid::babyBoy:Hybrid::babyGirl);
     else if(id==SpawnCatalog::Practice)PracticeShip();
-    else if(id<0)DeployShip(id==SpawnCatalog::Fighter,id==SpawnCatalog::Carrier,SpawnCatalog::Variant(id));
+    else if(id<0)DeployShip(id==SpawnCatalog::Fighter,SpawnCatalog::IsCarrier(id),SpawnCatalog::Variant(id));
     else CycleVehicle(false,id);
 }
 
@@ -93,6 +92,18 @@ void WindowManager::BeginPlacement(int id){
     const bool restore=spawnHud.restoreMouse;
     CloseSpawnMenu();
     if(const int part=GearMods::FromCatalog(id);part>=0){AcquireMod(part);return;}
+    if(pilot.Active() && Fleet::Known(id) && Fleet::Get(id).kind==Fleet::Kind::Prop){
+        if(const auto* reason=CabinPropBlock(id)){ShowStatusToast(reason);return;}
+        placement={};
+        placement.id=id;
+        placement.hull=ShipOwner();
+        placement.generation=session.ShipGeneration(placement.hull);
+        placement.restoreMouse=restore;
+        if(!mouseCaptured)SetMouseCaptured(true);
+        sceneCacheValid=false;
+        ShowStatusToast("Aim at the deck   Left click to place   Right click or Esc to cancel");
+        return;
+    }
     if(!RescueSurface() || RescueBusy() || LandingWater()>.08 || astronaut.SwimmingFully()){
         ShowStatusToast("V   Stand on dry ground in astronaut mode to place a model");
         return;
@@ -118,14 +129,23 @@ void WindowManager::CancelPlacement(){
 }
 
 bool WindowManager::PlacementContext()const{
+    if(placement.hull<Multiplayer::MaxShips)
+        return !EditingText() && !shipFocus && !mainMenu.Visible() && !CabinPropBlock(placement.id) &&
+            placement.hull==ShipOwner() && placement.generation==session.ShipGeneration(placement.hull);
     return RescueSurface() && !RescueBusy() && !EditingText() && !shipFocus && !mainMenu.Visible() &&
         placement.body==(inStarSystem?starSystem.LandingBody():landedPlanet) &&
         placement.system==(inStarSystem?activeSystemTarget:0) && LandingWater()<=.08 && !astronaut.SwimmingFully();
 }
 
-void WindowManager::UpdatePlacement(glm::dvec3 eye){
+void WindowManager::UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset){
     if(!PlacementContext()){CancelPlacement();return;}
     auto& p=placement;
+    if(p.hull<Multiplayer::MaxShips){
+        p.valid=FitCabinProp(p,true,seatOffset);
+        astronaut.AddSpawnPreview(p.id,shipAxes*glm::vec3(p.position)-seatOffset,shipAxes*glm::mat3(p.axes),p.valid);
+        sceneCacheValid=false;
+        return;
+    }
     const auto frame=ShipFrame(p.body,simulationTime);
     const auto inverse=glm::transpose(frame);
     const auto offset=(eye-ShipCenter(p.body,simulationTime))*Astronomy::metresPerAu;
@@ -138,7 +158,8 @@ void WindowManager::UpdatePlacement(glm::dvec3 eye){
     if(inStarSystem)starSystem.PrepareFooting();
     const double datum=inStarSystem?starSystem.Planets()[p.body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu:0.;
     const double boom=astronaut.firstPerson?0.:std::max(0.,glm::dot(SuitInteractionPoint()-p.origin,ray));
-    const double reach=boom+(p.id==SpawnCatalog::Carrier?130.:p.id<0?65.:Fleet::Portable(p.id)?5.:32.);
+    const bool largeShip=SpawnCatalog::IsCarrier(p.id) || p.id==SpawnCatalog::Endurance;
+    const double reach=boom+(largeShip?130.:p.id<0?65.:Fleet::Portable(p.id)?5.:32.);
     // Find the first crossing in the same rotating frame as the physics.
     // The quadratic spacing keeps close placements precise in chase view.
     auto above=[&](double distance){
@@ -171,6 +192,17 @@ void WindowManager::UpdatePlacement(glm::dvec3 eye){
 
 void WindowManager::ConfirmPlacement(){
     if(!PlacementContext()){CancelPlacement();return;}
+    if(placement.hull<Multiplayer::MaxShips){
+        if(!placement.valid || !ClearCabinProp(placement)){
+            ShowStatusToast("Blocked   Aim at a clear section of deck");
+            placement.valid=false;
+            return;
+        }
+        const auto target=placement;
+        CancelPlacement();
+        SpawnCabinProp(target);
+        return;
+    }
     // Recheck for intruders without replacing the displayed transform with
     // a different terrain sample from the end of the rendered frame.
     auto check=placement;
@@ -186,8 +218,13 @@ void WindowManager::ConfirmPlacement(){
         SpawnSurfaceAt(target,prop?cargoSlot:fleetSlots.Next(),false,true);
         return;
     }
-    // Park an unoccupied ship. Placement never transfers control or teleports the suit.
+    ParkShip(target);
+}
+
+// Placement never transfers control or moves the astronaut.
+void WindowManager::ParkShip(const SpawnPlacement& target){
     const unsigned slot=fleetSlots.Next();
+    if(slot>=VehicleSlots::capacity){ShowStatusToast("20 vehicles deployed   Z removes the oldest");return;}
     auto& ship=unattended[slot];
     ship={};
     ship.owner=LocalShipId(slot);
@@ -197,12 +234,13 @@ void WindowManager::ConfirmPlacement(){
     ship.axes=glm::mat3(target.axes);
     ship.grounded=1;
     ship.fighter=target.id==SpawnCatalog::Fighter;
-    ship.carrier=target.id==SpawnCatalog::Carrier;
+    ship.carrier=SpawnCatalog::IsCarrier(target.id);
     ship.cargoOpen=ship.carrier;
     ship.variant=SpawnCatalog::Variant(target.id);
     ship.rampFoot=target.rampFoot;
     fleetSlots.Add(slot,true);
     session.PublishShip(ship);
+    sceneCacheValid=false;
     ShowStatusToast(std::string("Parked ")+SpawnCatalog::ShipName(target.id));
 }
 
@@ -326,7 +364,7 @@ void WindowManager::DrawSpawnMenu(){
     if(w<1 || h<1)return;
     glUniform4f(glGetUniformLocation(overlayProgram,"bounds"),(2.f*l.x+l.w)/w-1,
                 1-(2.f*l.y+l.h)/h,float(l.w)/w,float(l.h)/h);
-    glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),1);
+    glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),.93f);
     glBindTexture(GL_TEXTURE_2D,hud.texture);
     glDrawArrays(GL_TRIANGLES,0,6);
 }

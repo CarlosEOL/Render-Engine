@@ -15,6 +15,7 @@ void WindowManager::PracticeShip(){
     target.owner=Multiplayer::MaxShips-1;target.pilot=Multiplayer::MaxPlayers;target.fighter=0;
     target.health=1;target.wear=0;target.throttle=0;target.thrust={};
     target.velocity={};target.angularVelocity={};target.open=0;target.hatch=0;
+    target.rampEnabled=0;target.ramp=0;
     target.position+=heading[2]*95.;
     if(target.body!=WormholeTransit::MouthBody){
         const auto normal=glm::normalize(target.position);
@@ -53,7 +54,9 @@ void WindowManager::UpdateFighter(){
     if(ui.practice.body>=0)targets.push_back(ui.practice);
     ui.shot=Multiplayer::TracePulse(ShipSnapshot(),targets);
     ui.firedAt=now;
+    LocalEffect(PlanetAudio::Effect::Pulse,ui.shot.system,ui.shot.body,ui.shot.start);
     if(ui.shot.target==Multiplayer::MaxShips)return;
+    LocalEffect(PlanetAudio::Effect::Impact,ui.shot.system,ui.shot.body,ui.shot.end);
     ui.confirmedUntil=now+.16;
     if(ui.shot.target!=ui.practice.owner){
         const auto slot=Multiplayer::ShipSlot(ui.shot.target);
@@ -61,13 +64,14 @@ void WindowManager::UpdateFighter(){
             auto& hull=unattended[slot];
             hull.health=std::max(0.f,hull.health-Multiplayer::PulseDamage);
             if(hull.health<=.25f)hull.powered=0;
-            if(hull.health<=0)ForgetShip(slot);
+            if(hull.health<=0){ShipDestroyed(hull);ForgetShip(slot);}
         }
         nextFlightStatus=0;
         return;
     }
     ui.practice.health=std::max(0.f,ui.practice.health-Multiplayer::PulseDamage);
     if(ui.practice.health==0){
+        ShipDestroyed(ui.practice);
         ui.practice={};
         ShowStatusToast("Practice ship destroyed   /   Tab to reset");
         nextFlightStatus=now+1.4;
@@ -80,6 +84,13 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
     if((!inStarSystem && !showBlackHole) || interiorVehicle || blackHoleJourney.inside)return;
     const auto now=glfwGetTime();
     const auto here=inStarSystem?activeSystemTarget:0;
+    std::erase_if(shipBursts,[&](const auto& b){return now-b.started>=FighterEffects::explosionLifetime;});
+    for(const auto& b:shipBursts){
+        if(b.system!=here || !ValidShipBody(b.body))continue;
+        const auto offset=ShipFrame(b.body,simulationTime)*b.position-
+                          (eye-ShipCenter(b.body,simulationTime))*Astronomy::metresPerAu;
+        if(glm::length(offset)<10000.)astronaut.AddExplosion(glm::vec3(offset),float(now-b.started),b.radius);
+    }
     auto render=[&](const Multiplayer::Pulse& p){
         if(p.system!=here || !ValidShipBody(p.body) || p.age>=Multiplayer::PulseLifetime)return;
         const auto frame=ShipFrame(p.body,simulationTime);
@@ -91,7 +102,16 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
         if(hit && p.owner==ShipOwner())ui.confirmedUntil=now+Multiplayer::PulseLifetime-p.age;
     };
     if(session.Active()){
-        for(const auto& p:session.Pulses())render(p);
+        for(const auto& p:session.Pulses()){
+            if(p.owner>=heardPulse.size())continue;
+            const auto serial=session.PulseSerial(p.owner);
+            if(heardPulse[p.owner]!=serial){
+                heardPulse[p.owner]=serial;
+                LocalEffect(PlanetAudio::Effect::Pulse,p.system,p.body,p.start);
+                if(p.target<Multiplayer::MaxShips)LocalEffect(PlanetAudio::Effect::Impact,p.system,p.body,p.end);
+            }
+            render(p);
+        }
     }else if(ui.firedAt>=0 && now-ui.firedAt<Multiplayer::PulseLifetime){
         ui.shot.age=float(now-ui.firedAt);
         render(ui.shot);

@@ -133,6 +133,94 @@ struct Breaker {
     }
 };
 
+struct Cue {
+    Effect effect{};
+    float gain=0,pan=0;
+    float Priority() const {
+        if(effect==Effect::Walk || effect==Effect::Run)return .4f*gain;
+        return gain*(effect==Effect::Explosion?3.f:1.f);
+    }
+};
+
+struct OneShot {
+    Cue cue;
+    BandNoise noise{};
+    unsigned frame=0,length=0;
+    float pitch=1;
+    glm::vec2 stereo{};
+
+    bool Active()const{return frame<length;}
+    float Priority()const{return Active()?cue.Priority()*float(length-frame)/float(length):0.f;}
+    void Start(Cue next,uint32_t seed){
+        cue=next;
+        frame=0;
+        length=next.effect==Effect::Explosion?sampleRate*2:
+            next.effect==Effect::Pulse?sampleRate*2/5:sampleRate/4;
+        noise={seed};
+        pitch=1.f+.055f*noise.Noise();
+        const float angle=(next.pan+1.f)*(.25f*pi);
+        stereo=next.gain*glm::vec2(std::cos(angle),std::sin(angle));
+    }
+    glm::vec2 Next(){
+        const float age=float(frame++)/sampleRate;
+        const float t=age*pitch;
+        const float envelope=glm::smoothstep(0.f,.0015f,age)*
+            glm::smoothstep(0.f,.028f,float(length-frame)/sampleRate);
+        noise.Advance();
+        float value;
+        if(cue.effect==Effect::Pulse){
+            // Swept oscillator with a quickly fading FM shimmer.
+            const float sweep=std::exp(-23.f*t);
+            const float phase=2*pi*(163.f*t+45.f*(1.f-sweep));
+            const float shimmer=1.65f*sweep*std::sin(2*pi*294.f*t);
+            value=std::exp(-13.f*t)*(.31f*std::sin(phase+shimmer)+
+                .075f*std::sin(phase*1.998f)+.18f*sweep*noise.high);
+        }else if(cue.effect==Effect::Impact){
+            // A short knock and a pair of inharmonic ringing partials.
+            value=std::exp(-57.f*t)*(.60f*noise.high+.24f*std::sin(2*pi*156.f*t))+
+                std::exp(-21.f*t)*(.14f*std::sin(2*pi*803.f*t)+.085f*std::sin(2*pi*1313.f*t));
+        }else if(cue.effect==Effect::Walk || cue.effect==Effect::Run){
+            // A padded heel strike, then the sole flexes and scuffs. Running
+            // loads the boot harder and rolls onto the toe more quickly.
+            const bool run=cue.effect==Effect::Run;
+            const float toe=t-(run?.039f:.075f);
+            const float roll=glm::smoothstep(-.010f,.005f,toe)*std::exp(-21.f*std::max(0.f,toe));
+            const float thud=std::exp(-34.f*t);
+            const float phase=2*pi*((run?62.f:77.f)*t+.75f*(1.f-std::exp(-66.f*t)));
+            const float pad=.145f*std::sin(phase)+.90f*(noise.low-noise.slow)+.28f*noise.mid;
+            const float sole=.22f*(noise.high-noise.mid)+.24f*noise.mid;
+            value=(run?1.4f:.92f)*(thud*pad+(.38f*thud+roll)*sole);
+        }else{
+            // Initial rupture, descending bass and a second swell of debris.
+            const float phase=2*pi*(43.f*t+5.4f*(1.f-std::exp(-21.f*t)));
+            const float swell=std::exp(-1.85f*t)+.44f*std::exp(-9.f*std::abs(t-.32f));
+            value=.56f*std::exp(-24.f*t)*noise.high+
+                .36f*std::exp(-4.3f*t)*std::sin(phase)+
+                swell*(4.3f*noise.slow+1.7f*noise.low+.48f*noise.mid);
+        }
+        return stereo*(envelope*value);
+    }
+};
+
+// Continuous suit-borne vibration and stereo airflow. Keep the phase alive
+// across input changes so holding a direction never retriggers a short cue.
+struct Backpack {
+    BandNoise motor{267049},left{927011},right{570239};
+    float level=0,phase=0;
+    glm::vec2 Next(float thrust){
+        level+=(thrust>level?.0013f:.00055f)*(thrust-level);
+        motor.Advance();
+        left.Advance();
+        right.Advance();
+        phase+=2*pi*(49.f+43.f*level+8.f*motor.slow)/sampleRate;
+        if(phase>=2*pi)phase-=2*pi;
+        const float hum=.027f*std::sin(phase)+.016f*std::sin(3*phase)+.008f*std::sin(5*phase);
+        const float body=hum+.46f*motor.low+.16f*motor.mid;
+        const auto jet=[](const BandNoise& n){return .16f*n.mid+.083f*(n.high-n.mid);};
+        return level*glm::vec2(body+jet(left),body+jet(right));
+    }
+};
+
 struct Mixer {
     std::array<Voice,2> voices{{{370271,2801927,173831},{1725103,110503,941707}}};
     BandNoise weatherNoise{617103},seaNoise{29731};
@@ -142,6 +230,19 @@ struct Mixer {
     std::array<Breaker,2> surfSets{{{.12f,.14f,.88f,-.56f},{.55f,.21f,.73f,.45f}}};
     float chirpClock=3.1f,chirpAge=1.f,chirpPhase=0,chirpPitch=1900,chirpPan=0;
     float thunderAge=8,thunderGain=0,thunderPan=0,thunderDistance=0,thunderEcho=.56f;
+    std::array<OneShot,12> effects{};
+    Backpack pack;
+    uint32_t effectSeed=912743;
+
+    void Play(Cue cue){
+        // Prefer free voices, then quiet tails. Preserve a nearby explosion
+        // when many distant cues arrive in the same network update.
+        auto voice=std::min_element(effects.begin(),effects.end(),
+            [](const auto& a,const auto& b){return a.Priority()<b.Priority();});
+        if(voice->Priority()>cue.Priority())return;
+        effectSeed=effectSeed*1664525u+1013904223u;
+        voice->Start(cue,effectSeed);
+    }
 
     void Thunder(float range,float pan){
         thunderAge=0;
@@ -159,7 +260,10 @@ struct Mixer {
         const float life=target.wildlife*(1.f-target.rain)*(.28f+.72f*target.daylight);
         const float immersion=glm::smoothstep(0.f,1.25f,target.waterDepth);
         const bool fadeThunder=!target.stormsAudible || target.air<=0;
-        if(wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
+        const bool cues=std::any_of(effects.begin(),effects.end(),[](const auto& v){return v.Active();});
+        const float thrust=target.packThrust>0?std::min(1.f,target.packThrust):0.f;
+        const bool propelling=thrust>0 || pack.level>.0001f;
+        if(!cues && !propelling && wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
             current={};
             std::fill(samples.begin(),samples.end(),0);
             return;
@@ -245,6 +349,13 @@ struct Mixer {
                     if(thunderGain<.0001f)thunderAge=8;
                 }
             }
+            glm::vec2 fx(0);
+            if(propelling)fx=pack.Next(thrust);
+            if(cues)for(auto& voice:effects)if(voice.Active())fx+=voice.Next();
+            if(cues || propelling){
+                // Soft-limit overlapping cues before adding them to the ambience.
+                fx*=glm::inversesqrt(1.f+1.6f*fx*fx)*glm::mix(1.f,.35f*transmission,submerged);
+            }
             for(size_t channel=0;channel<2;++channel){
                 auto& voice=voices[channel];
                 const float side=channel==0?-1.f:1.f;
@@ -277,7 +388,7 @@ struct Mixer {
                 const float lightning=(thunder+crack)*(1.f+.56f*side*thunderPan);
                 const float sound=(airSound+ocean+rainSound+landLife+lightning)*glm::mix(1.f,.31f*transmission,submerged)+wash;
                 voice.filtered+=glm::mix(.82f,.009f+.01f*transmission,submerged)*(sound-voice.filtered);
-                samples[i+channel]=static_cast<int16_t>(glm::clamp(voice.filtered,-.94f,.94f)*32767);
+                samples[i+channel]=static_cast<int16_t>(glm::clamp(voice.filtered+fx[int(channel)],-.94f,.94f)*32767);
             }
         }
     }
@@ -288,6 +399,9 @@ struct Player::Output {
     std::mutex mutex;
     Environment target;
     std::optional<std::pair<float,float>> thunder;
+    std::array<Cue,24> pending{};
+    size_t pendingCount=0;
+    bool muted=false,clearEffects=false;
     std::atomic<unsigned> played=0;
     std::jthread worker;
 
@@ -327,6 +441,9 @@ struct Player::Output {
                     environment=target;
                     if(thunder)mixer.Thunder(thunder->first,thunder->second);
                     thunder.reset();
+                    if(clearEffects){mixer.effects={};mixer.pack={};clearEffects=false;}
+                    for(size_t i=0;i<pendingCount;++i)mixer.Play(pending[i]);
+                    pendingCount=0;
                 }
                 mixer.Render(environment,buffer.samples);
                 buffer.queued=waveOutWrite(device,&buffer.header,sizeof(WAVEHDR))==MMSYSERR_NOERROR;
@@ -350,8 +467,32 @@ void Player::Set(const Environment& environment,bool strike){
     if(!output)return;
     const std::scoped_lock lock(output->mutex);
     output->target=environment;
+    if(output->muted)output->target.packThrust=0;
     if(!environment.stormsAudible || environment.air<=0)output->thunder.reset();
     else if(strike)output->thunder=std::pair{environment.thunderRange,environment.thunderPan};
+}
+void Player::Play(Effect effect,float gain,float pan){
+    if(!output || !std::isfinite(gain) || gain<=0 || !std::isfinite(pan))return;
+    const Cue next{effect,std::min(gain,1.f),glm::clamp(pan,-1.f,1.f)};
+    const std::scoped_lock lock(output->mutex);
+    if(output->muted)return;
+    auto& queue=output->pending;
+    if(output->pendingCount<queue.size())queue[output->pendingCount++]=next;
+    else{
+        auto quiet=std::min_element(queue.begin(),queue.end(),
+            [](const auto& a,const auto& b){return a.Priority()<b.Priority();});
+        if(quiet->Priority()<next.Priority())*quiet=next;
+    }
+}
+void Player::MuteEffects(bool muted){
+    if(!output)return;
+    const std::scoped_lock lock(output->mutex);
+    output->muted=muted;
+    if(muted){
+        output->target.packThrust=0;
+        output->pendingCount=0;
+        output->clearEffects=true;
+    }
 }
 bool Player::CheckOutput(){
     Start();
@@ -427,10 +568,52 @@ bool RunChecks(){
     std::cout<<"Environmental PCM RMS silence="<<silence.first<<" shore="<<calm.first
         <<" wind="<<wind.first<<" rain="<<storm.first<<" submerged="<<water.first
         <<" thunder near="<<nearby.first<<" far="<<distant.first<<" peak="<<nearby.second<<'\n';
+    // Check the game bus with no atmosphere, including overlapping
+    // events, stereo direction and silence after the tail.
+    Mixer game;
+    const auto energy=[&](Cue cue){
+        game.Play(cue);
+        game.Render({},pcm);
+        glm::dvec2 power(0);
+        for(size_t i=0;i<pcm.size();i+=2){
+            const glm::dvec2 pair(pcm[i],pcm[i+1]);
+            power+=pair*pair;
+        }
+        return glm::sqrt(power/double(framesPerBuffer));
+    };
+    const auto pulse=energy({Effect::Pulse,1,-1});
+    const auto impact=energy({Effect::Impact,1,1});
+    const auto blast=energy({Effect::Explosion,1,0});
+    for(int i=0;i<35;++i)game.Render({},pcm);
+    const bool rumbling=std::any_of(pcm.begin(),pcm.end(),[](auto s){return std::abs(int(s))>150;});
+    for(int i=0;i<70;++i)game.Render({},pcm);
+    const bool finished=std::all_of(pcm.begin(),pcm.end(),[](auto s){return s==0;});
+    const bool effectsOk=pulse.x>500 && pulse.y==0 && impact.x>500 && impact.y>500 &&
+        blast.x>500 && blast.y>500 && rumbling && finished;
+    std::cout<<"Game cues RMS pulse="<<pulse.x<<" impact="<<impact.y<<" explosion="<<blast.x
+        <<" rumble="<<rumbling<<" silent after tail="<<finished<<'\n';
+    // Suit sounds must work in a vacuum and return to silence after release.
+    const auto walk=energy({Effect::Walk,1,-1});
+    for(int i=0;i<14;++i)game.Render({},pcm);
+    const auto run=energy({Effect::Run,1,1});
+    Environment jets;
+    jets.packThrust=.35f;
+    const auto gentle=measure(jets);
+    jets.packThrust=1;
+    const auto full=measure(jets);
+    for(int i=0;i<30;++i)game.Render(jets,pcm);
+    game.Render({},pcm);
+    const bool windingDown=std::any_of(pcm.begin(),pcm.end(),[](auto s){return std::abs(int(s))>150;});
+    for(int i=0;i<25;++i)game.Render({},pcm);
+    const bool stopped=std::all_of(pcm.begin(),pcm.end(),[](auto s){return s==0;});
+    const bool suitOk=walk.x>500 && walk.y==0 && run.y>500 && run.x==0 && gentle.first>100 &&
+        full.first>gentle.first*1.8 && full.second<30000 && windingDown && stopped;
+    std::cout<<"Suit RMS walk="<<walk.x<<" run="<<run.y<<" pack partial="<<gentle.first
+        <<" full="<<full.first<<" release="<<windingDown<<" silent after release="<<stopped<<'\n';
     Player device;
     const bool playback=device.CheckOutput();
     std::cout<<"Windows audio buffers completed="<<playback<<'\n';
-    return playback && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
+    return playback && effectsOk && suitOk && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
         && storm.first>calm.first*1.35 && water.first<wind.first*.6
         && minPower>100 && maxPower>minPower*2 && faded && abyss.first>0 && abyss.first<water.first*.7
         && lightRain.first>10 && heavyRain.first>lightRain.first*2 && heavyRain.second<30000

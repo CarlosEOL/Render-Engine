@@ -276,7 +276,7 @@ namespace {
     }
 }
 
-static std::filesystem::path PlanetAssetPath(const std::filesystem::path& relative){
+std::filesystem::path PlanetTerrain::AssetPath(const std::filesystem::path& relative){
 #ifdef _WIN32
     wchar_t executable[32768];
     const auto length=GetModuleFileNameW(nullptr,executable,32768);
@@ -289,19 +289,19 @@ static std::filesystem::path PlanetAssetPath(const std::filesystem::path& relati
 }
 
 std::filesystem::path PlanetTerrain::EarthAssetPath(const char* filename){
-    return PlanetAssetPath(std::filesystem::path("assets/earth")/filename);
+    return AssetPath(std::filesystem::path("assets/earth")/filename);
 }
 
 std::filesystem::path PlanetTerrain::MarsAssetPath(const char* filename){
-    return PlanetAssetPath(std::filesystem::path("assets/mars")/filename);
+    return AssetPath(std::filesystem::path("assets/mars")/filename);
 }
 
 std::filesystem::path PlanetTerrain::MoonAssetPath(const char* filename){
-    return PlanetAssetPath(std::filesystem::path("assets/moon")/filename);
+    return AssetPath(std::filesystem::path("assets/moon")/filename);
 }
 
 std::filesystem::path PlanetTerrain::MercuryAssetPath(const char* filename){
-    return PlanetAssetPath(std::filesystem::path("assets/mercury")/filename);
+    return AssetPath(std::filesystem::path("assets/mercury")/filename);
 }
 
 namespace {
@@ -1088,20 +1088,43 @@ const char* PlanetTerrain::SurfaceDetailShaderFunctions(){
 uniform float groundClearanceMetres;
 uniform vec3 explorerBootA;
 uniform vec3 explorerBootB;
+uniform int suitShadowLevel;
+uniform vec4 suitShadowSegments[20];
 // Contact patches fade independently with each sole's clearance.
 float explorerShadow(vec3 position,vec3 up,vec3 light){
-    if(dot(explorerBootA,explorerBootA)<.001)return 1.0;
+    if(suitShadowLevel<0)return 1.0;
     vec3 a=position*149597870700.0-explorerBootA;
     vec3 b=position*149597870700.0-explorerBootB;
     vec3 p=(a+b)*.5;
+    if(dot(p,p)>256.)return 1.0;
+    float contact=1.-smoothstep(.05,.29,min(length(a),length(b)));
+    float visibility=1.-.52*contact;
     float elevation=dot(light,up);
+    if(suitShadowLevel==0 || elevation<=0.)return visibility;
+    if(suitShadowLevel==2){
+        // Project posed capsules perpendicular to incoming light. Union their
+        // silhouettes so overlapping limbs never darken the same pixel twice.
+        float coverage=0.;
+        for(int i=0;i<20;i+=2){
+            vec3 start=suitShadowSegments[i].xyz-position*149597870700.0;
+            vec3 axis=suitShadowSegments[i+1].xyz-suitShadowSegments[i].xyz;
+            vec3 span=axis-light*dot(axis,light);
+            float t=clamp(-dot(start,span)/max(dot(span,span),1e-7),0.,1.);
+            vec3 delta=start+axis*t;
+            float depth=dot(delta,light);
+            float radius=suitShadowSegments[i].w;
+            float blur=.018+.006*max(depth,0.);
+            float edge=length(delta-depth*light)-radius;
+            coverage=max(coverage,smoothstep(-radius,0.,depth)*(1.-smoothstep(-blur,blur,edge)));
+        }
+        return visibility*(1.-.49*coverage*smoothstep(.0,.19,elevation));
+    }
     vec3 projection=(up*elevation-light)/max(elevation,.21);
     p-=up*dot(p,up)+projection*max(0.,-dot(p,up));
     vec3 end=projection*1.73;
     vec3 closest=end*clamp(dot(p,end)/max(dot(end,end),.001),0.,1.);
     float shade=(1.-smoothstep(.15,.49,length(p-closest)))*smoothstep(.0,.19,elevation);
-    float contact=1.-smoothstep(.05,.29,min(length(a),length(b)));
-    return (1.-.49*shade)*(1.-.52*contact);
+    return (1.-.49*shade)*visibility;
 }
 vec3 terrainNormal(vec3 point,vec3 radial){
     vec3 slope=cross(dFdx(point),dFdy(point));

@@ -12,7 +12,10 @@
 // complete model. No source files, material paths or executable code travel.
 namespace SharedProp {
 inline constexpr int first=10000,limit=32;
-inline constexpr size_t maxVertices=180000,maxBytes=4*1024*1024;
+// One budget covers triangulated instances, texture refinement and REP1 transfers.
+inline constexpr size_t maxTriangles=100'000,maxVertices=3*maxTriangles;
+inline constexpr size_t headerBytes=16,maxNameBytes=96,vertexBytes=20;
+inline constexpr size_t maxBytes=headerBytes+maxNameBytes+vertexBytes*maxVertices;
 inline constexpr bool IsId(int id){return id>=first && id<first+limit;}
 enum class Handling {Static,Push,Hand,Carry};
 enum class Animation {Still,Spin,Bob,Rock};
@@ -51,7 +54,7 @@ inline void Append(Fleet::Builder& b,const Model& model){
 // alongside the RGB sampled from the source material at import time.
 static_assert(std::endian::native==std::endian::little && sizeof(float)==4);
 inline bool ValidName(std::string_view name){
-    if(name.empty() || name.size()>96 || name.find_first_not_of(' ')==std::string_view::npos)return false;
+    if(name.empty() || name.size()>maxNameBytes || name.find_first_not_of(' ')==std::string_view::npos)return false;
     for(unsigned char c:name)if(c<32 || c==127 || c=='/' || c=='\\')return false;
     return true;
 }
@@ -80,7 +83,7 @@ inline bool Valid(const Model& m){
 inline std::string Encode(const Model& model){
     if(!Valid(model))return {};
     std::string out="REP1";
-    out.reserve(16+model.name.size()+20*model.vertices.size());
+    out.reserve(headerBytes+model.name.size()+vertexBytes*model.vertices.size());
     auto put=[&](auto value){out.append(reinterpret_cast<const char*>(&value),sizeof(value));};
     put(std::uint8_t(model.handling));put(std::uint8_t(model.animation));
     put(std::uint8_t(unsigned(model.hasUV) | (unsigned(model.hasColor)<<1) | (unsigned(model.hasTexture)<<2)));
@@ -95,18 +98,19 @@ inline std::string Encode(const Model& model){
     return out;
 }
 inline Asset Decode(std::string_view bytes){
-    if(bytes.size()<16 || bytes.size()>maxBytes || !bytes.starts_with("REP1"))return {};
+    if(bytes.size()<headerBytes || bytes.size()>maxBytes || !bytes.starts_with("REP1"))return {};
     const auto size=std::uint8_t(bytes[7]),flags=std::uint8_t(bytes[6]);
     std::uint32_t count;
     std::memcpy(&count,bytes.data()+12,4);
-    if(size>96 || flags>7 || count>maxVertices || count%3 || bytes.size()!=16+size+20*count)return {};
+    if(size>maxNameBytes || flags>7 || count>maxVertices || count%3 ||
+       bytes.size()!=headerBytes+size+vertexBytes*count)return {};
     auto model=std::make_shared<Model>();
-    model->name=bytes.substr(16,size);
+    model->name=bytes.substr(headerBytes,size);
     model->handling=Handling(std::uint8_t(bytes[4]));
     model->animation=Animation(std::uint8_t(bytes[5]));
     model->hasUV=flags&1;model->hasColor=bool(flags&2);model->hasTexture=bool(flags&4);
     std::memcpy(&model->size,bytes.data()+8,4);
-    const char* next=bytes.data()+16+size;
+    const char* next=bytes.data()+headerBytes+size;
     model->vertices.resize(count);
     for(auto& v:model->vertices){
         for(int j=0;j<3;++j){std::int16_t x;std::memcpy(&x,next,2);next+=2;v.position[j]=x/32767.f;}

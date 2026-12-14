@@ -1,6 +1,7 @@
 #pragma once
 #include "AstronautMesh.h"
 #include "ExplorerCabin.h"
+#include "FleetArt.h"
 #include "ExplorerNozzles.h"
 #include "ExplorerSeats.h"
 #include "LuxuryLayout.h"
@@ -11,6 +12,7 @@
 namespace ExplorerMesh {
 // These finish IDs are read by the shared suit/vehicle shader in Astronaut.cpp.
 enum Finish { Cabin=6, Enamel=9, Thermal=10, Windscreen=11 };
+enum class Airframe { Standard, Ranger, Endurance };
 
 // Sweep a stepped seal around the crown and both jambs. The 120 mm inner
 // radius clears the corner of the passage at (0.94,1.12) on both LODs.
@@ -127,7 +129,8 @@ inline void PressureSkin(Face& face,float s,float start,float z,glm::vec3 cerami
 // Bake each level into the shared suit buffer once. The distant exterior
 // keeps the same moving ranges but strips out the walkable cabin fittings.
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
-                   bool fighter=false,bool passengerSeats=true,bool suite=false){
+                   bool fighter=false,bool passengerSeats=true,bool suite=false,
+                   FleetArt::Service tier=FleetArt::Service::Expedition,Airframe airframe=Airframe::Standard){
     const bool hasSeats=!fighter && passengerSeats && !suite;
     using namespace AstronautMesh;
     using V=glm::vec3;
@@ -155,12 +158,16 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 auto normal=[&](V radial){
                     return glm::normalize(V(radial.x,radial.y,(rx-bx)/(b.z-a.z)));
                 };
-                const auto endQ=point(b,bx,by,j+1),endP=point(b,bx,by,j);
-                const auto n=normal((p-a)/rx),m=normal((q-a)/rx);
-                for(auto v:{Vertex{p,n,tint,0,float(material)},Vertex{q,m,tint,0,float(material)},
-                            Vertex{endQ,m,tint,0,float(material)},Vertex{endQ,m,tint,0,float(material)},
-                            Vertex{endP,n,tint,0,float(material)},Vertex{p,n,tint,0,float(material)}})
-                    batch.push_back(v);
+                // Aft-running rings need the opposite winding. Otherwise the
+                // outside of a nacelle shades as the back of its smooth shell.
+                const bool aft=b.z<a.z;
+                const auto u=aft?q:p,v=aft?p:q;
+                const auto endV=point(b,bx,by,j+!aft),endU=point(b,bx,by,j+aft);
+                const auto n=normal((u-a)/rx),m=normal((v-a)/rx);
+                for(auto vtx:{Vertex{u,n,tint,0,float(material)},Vertex{v,m,tint,0,float(material)},
+                            Vertex{endV,m,tint,0,float(material)},Vertex{endV,m,tint,0,float(material)},
+                            Vertex{endU,n,tint,0,float(material)},Vertex{u,n,tint,0,float(material)}})
+                    batch.push_back(vtx);
             }else face(p,q,point(b,bx,by,j+1),point(b,bx,by,j),tint,material);
         }
     };
@@ -217,6 +224,12 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             face({s*1.34f,1.12f,end},{s*1.63f,1.12f,end},
                  {s*1.36f,roof,end},{s*1.34f,roof,end},titanium,Cabin);
         }
+        // Close the wedge between the lining and the sloping windshield post.
+        // This sits aft of the pane, leaving the sightline through glass clear.
+        face({s*1.63f,.27f,3.f},{s*1.63f,1.12f,3.f},
+             {s*1.36f,roof,3.f},{s*1.36f,roof,2.94f},titanium,Cabin);
+        face({s*1.63f,.27f,3.f},{s*1.36f,roof,2.94f},
+             {s*1.34f,roof,2.94f},{s*1.34f,.27f,3.f},carbon,Cabin);
         // Chamfered shoulders, split maintenance panels and deck lighting.
         for(int j=0;j<(detailed?6:2);++j){
             float a=-4.78f+1.30f*j,b=(!detailed && j==1)?3.f:a+1.28f;
@@ -318,6 +331,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                              mount(.074f,{.429f,y-.016f}),mount(.074f,{-.429f,y-.016f}),lining,Cabin);
                     }
                     for(float t:{-1.f,1.f})box(mount(.058f,{.21f*t,.48f}),{.022f,.326f,.009f},dark,Cabin);
+                }else if(j==0 && s<0 && !FleetArt::parts[FleetArt::cabin].empty()){
+                    // The port refreshment bay replaces the locker faces.
+                    module({0,.389f},{.534f,.365f},.026f,slate);
                 }else{
                     // Paired crew lockers with recessed handles, hinge pins and
                     // tactile colour bars keyed to the bay.
@@ -403,7 +419,18 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 box({s*.507f,ceiling-.043f,z+t*.50f},{.034f,.008f,.036f},slate,Cabin);
         }
     }
+    // Tie the suite floor and both jamb pockets to the ramp threshold.
+    box({0,deck-.041f,-4.757f},{1.615f,.044f,.13f},titanium,Cabin);
+    // Fixed outer stops cover the clearance above and below the leaves.
+    // Keep both outside the swept tracks and above the ramp hinge.
+    box({0,-1.023f,-4.818f},{1.01f,.036f,.018f},carbon,Cabin);
+    box({0,1.113f,-4.818f},{1.01f,.034f,.018f},carbon,Cabin);
     PressureFrame(face,detailed,ivory);
+    if(detailed){
+        FleetArt::Append(batch,0);
+        if(!suite)FleetArt::Append(batch,FleetArt::cabin);
+        FleetArt::Append(batch,FleetArt::service(fighter?FleetArt::Service::Pilot:tier));
+    }
     box({0,-.59f,2.73f},{1.4f,.58f,.19f},dark,Cabin);
     box({0,.019f,2.62f},{1.15f,.054f,.24f},titanium,Cabin);
     // Removable avionics covers, guarded breakers and footwell lamps.
@@ -564,16 +591,20 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             }else
                 face(a.roof,b.roof,center(b.roof),center(a.roof),radome?carbon:ivory,radome?Thermal:Enamel);
         };
-        bow(cabinFront,brow,Panel::Roof);
-        bow(brow,nose,Panel::Window);
+        // The Ranger loft already includes its own glazing and ceramic bow.
+        const bool ranger=airframe==Airframe::Ranger;
+        if(!ranger){
+            bow(cabinFront,brow,Panel::Roof);
+            bow(brow,nose,Panel::Window);
+        }
         // Vesper joins a longer prow at the forward edge of the glazing.
-        if(!fighter){
+        if(!fighter && !ranger){
             bow(nose,cap,Panel::Radome);
             face(cap.roof,cap.sill,center(cap.sill),center(cap.roof),titanium);
             face(cap.sill,cap.chine,center(cap.chine),center(cap.sill),carbon);
             face(cap.chine,cap.keel,center(cap.keel),center(cap.chine),titanium);
         }
-        if(detailed && !fighter){
+        if(detailed && !fighter && !ranger){
             // Recessed pairs of forward illumination optics in the chines.
             auto projector=[&](float z,float r,float end,float q,V color,int material){
                 pod(pt(1.31f,-.185f,z),pt(1.31f,-.185f,end),r,r*.69f,q,q*.69f,color,12,material);
@@ -627,7 +658,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         const float offset=suite?LuxuryMesh::engineOffset:0.f;
         gear(2.46f+offset,-.98f,-3.42f,2.95f+offset);
         gear(1.39f,-1.22f,1.64f,1.99f);
-        if(!fighter && !suite){
+        if(!fighter && !suite && airframe==Airframe::Standard){
         // Loft a cambered section across the crank and upturned tip.
         // The last fifth of the chord forms the split elevons.
         auto section=[&](float x,float chord,float height){
@@ -821,10 +852,14 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         const float start=ExplorerCabin::leafPitch*(leaf%2);
         const float x=s*(start+ExplorerCabin::leafWidth*.5f);
         const float z=ExplorerCabin::sill+(leaf%2?.089f:.031f);
-        // Equal draw ranges on both tracks. The leading leaf overlaps its
-        // partner by 10 mm when sealed, with 16 mm between their trims.
-        box({x,.05f,z},{ExplorerCabin::leafWidth*.5f,1.06f,.012f},detailed?carbon:ivory,Cabin);
-        if(detailed)PressureSkin(face,s,start,z,ivory);
+        // Recess the returns on separate tracks, with a light trap at the overlap.
+        box({x,.040f,z},{ExplorerCabin::leafWidth*.5f,1.07f,.012f},detailed?carbon:ivory,Cabin);
+        const float lip=leaf%2?start+.013f:ExplorerCabin::leafWidth-.013f;
+        box({s*lip,.040f,z+(leaf%2?-.015f:.015f)},{.023f,1.07f,.007f},carbon,Cabin);
+        if(detailed){
+            PressureSkin(face,s,start,z,ivory);
+            FleetArt::Append(batch,1,{x,0,z});
+        }
     }
     ramp=int(batch.size());
     // Telescoping ramp is transformed about the sill at draw time.

@@ -1,6 +1,7 @@
 #pragma once
 #include "SharedProp.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -12,12 +13,16 @@ namespace Multiplayer {
 // One catalog per authenticated game session. Connections retain only a
 // cursor into the shared catalog and at most one partially received model.
 class PropTransfers {
-    static constexpr size_t CatalogBudget=8*SharedProp::maxBytes;
+    static constexpr size_t CatalogBudget=32*1024*1024;
+    static constexpr size_t LegacyVertices=60000*3;
     static constexpr size_t Chunk=16384,Header=5;
     static constexpr unsigned Upload=255;
     static constexpr double BytesPerSecond=1024.*1024.;
     static_assert(SharedProp::limit<Upload && SharedProp::maxBytes<=UINT32_MAX);
     SharedProp::Catalog catalog;
+    // The host checks drifting cargo on each pose update. Immutable models
+    // only need their collision dimensions calculated once per transfer.
+    std::array<glm::vec3,SharedProp::limit> halfSizes{};
     std::vector<std::string> encoded;
     std::deque<std::string> uploads;
     size_t total=0;
@@ -25,6 +30,7 @@ class PropTransfers {
         if(encoded.size()>=SharedProp::limit || bytes.size()>CatalogBudget-total)return false;
         auto model=SharedProp::Decode(bytes);
         if(!model)return false;
+        halfSizes[catalog.size()]=SharedProp::Half(*model);
         total+=bytes.size();
         catalog.push_back(std::move(model));
         encoded.push_back(std::move(bytes));
@@ -40,7 +46,7 @@ public:
         size_t offset=0,expected=0;
         std::string partial;
         double sendAfter=0,lastPart=0;
-        bool awaitingReply=false;
+        bool awaitingReply=false,largeProps=false;
         bool Expired(double now)const{return !partial.empty() && now-lastPart>30.;}
     };
     // Retained across TCP reconnects for the same session ticket. Charge a
@@ -55,8 +61,9 @@ public:
         }
     };
     const SharedProp::Catalog& Models()const{return catalog;}
-    bool Submit(const SharedProp::Asset& model,bool hosting){
-        if(!model)return false;
+    glm::vec3 HalfSize(size_t index)const{return halfSizes[index];}
+    bool Submit(const SharedProp::Asset& model,bool hosting,bool largeProps){
+        if(!model || (!hosting && !largeProps && model->vertices.size()>LegacyVertices))return false;
         auto bytes=SharedProp::Encode(*model);
         if(bytes.empty() || bytes.size()>SharedProp::maxBytes)return false;
         if(Known(bytes) || std::find(uploads.begin(),uploads.end(),bytes)!=uploads.end())return true;
@@ -66,7 +73,10 @@ public:
         return true;
     }
     bool Pending(const Pipe& pipe,bool hosting)const{
-        return hosting?pipe.index<encoded.size():!uploads.empty() && !pipe.awaitingReply;
+        if(!hosting)return !uploads.empty() && !pipe.awaitingReply;
+        // Slot IDs form a contiguous prefix. Skipping a large model would
+        // assign the wrong ID to everything following it on an older peer.
+        return pipe.index<catalog.size() && (pipe.largeProps || catalog[pipe.index]->vertices.size()<=LegacyVertices);
     }
     // Outer framing is TCP chat's length and tag. The inner header is an
     // index (clients may only submit 255) and a little-endian total length.

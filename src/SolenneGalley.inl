@@ -7,7 +7,7 @@ void bespokeGalley(){
     const V enamel=night?V(.112f,.028f,.066f):V(.046f,.216f,.209f);
     const V china=night?V(.779f,.743f,.722f):V(.975f,.943f,.826f);
     const V walnut=night?V(.111f,.044f,.057f):V(.377f,.182f,.086f);
-    const V mocha(.108f,.041f,.023f),nickel(.508f,.606f,.663f);
+    const V nickel(.508f,.606f,.663f);
     const V under=night?V(1.05f,.501f,.256f):V(1.12f,.825f,.534f);
     // Recessed plinth, bookmatched end panels and a shadow gap directly
     // under the stone edge. The sink cabinet has a dropped internal top.
@@ -127,24 +127,6 @@ void bespokeGalley(){
         turn(h+.114f,h+.141f,.041f,.045f,enamel,inside);
         box(base+V(-.076f,h*.63f,0),{.011f,.062f,.052f},i?trim:enamel,.005f,i?brass:inside);
     }
-    // A fitted service tray with demitasses, folded napkin and spoons.
-    box(p(-.041f,.966f,-.057f),{.492f,.017f,.644f},trim,.008f,brass);
-    box(p(-.041f,.978f,-.057f),{.468f,.012f,.62f},enamel,.005f,weave);
-    box(p(.111f,.991f,-.054f),{.127f,.017f,.502f},linen,.006f,silk);
-    for(float side:{-1.f,1.f}){
-        const float z=-.051f+.143f*side;
-        const V cup=p(-.106f,.983f,z);
-        b.cone(cup,cup+.017f*up,.069f,.089f,china,inside,16);
-        b.cone(cup+.017f*up,cup+.102f*up,.032f,.052f,china,inside,16);
-        b.tube(cup+.101f*up,cup+.106f*up,.052f,trim,brass,16);
-        b.tube(cup+.106f*up,cup+.107f*up,.047f,mocha,inside,16);
-        for(float dy:{.044f,.083f})
-            box(cup+V(0,dy,side*.062f),{.011f,.01f,.051f},trim,.004f,brass);
-        box(cup+V(0,.063f,side*.085f),{.011f,.048f,.011f},trim,.004f,brass);
-        V spoon=p(.103f,1.002f,z);
-        box(spoon,{.012f,.006f,.148f},trim,.002f,brass);
-        b.tube(spoon+.066f*right,spoon+.066f*right+.005f*up,.019f,trim,brass,10);
-    }
     if(night){
         // Copper lever machine with temperature dial and drip grate.
         box(p(.15f,1.189f,.779f),{.211f,.436f,.478f},enamel,.041f,metal);
@@ -179,4 +161,75 @@ void bespokeGalley(){
         }
         b.tube(pot+V(-.096f,.365f,0),pot+V(.096f,.365f,0),.017f,walnut,wood,12);
     }
+}
+
+void refreshments(){
+    const V up(0,1,0),pearl(.963f,.916f,.786f),bottle(.019f,.119f,.084f);
+    const int n=b.detail?20:8;
+    const float height=b.detail?(night?.464f:.518f):.52f;
+    const V drinks=at(champagne.x,height,champagne.z);
+    const V platter=at(snacks.x,height,snacks.z);
+    // Both settings fit the smaller round tables in the Nocturne.
+    b.cone(drinks,drinks+.013f*up,.173f,.18f,trim,brass,n);
+    b.tube(drinks+.013f*up,drinks+.018f*up,.168f,hide,weave,n);
+    const V base=drinks+V(-.061f,.018f,0);
+    b.cone(base,base+.193f*up,.048f,.051f,bottle,Fleet::Paint,n);
+    b.cone(base+.193f*up,base+.25f*up,.051f,.019f,bottle,Fleet::Paint,n);
+    b.cone(base+.25f*up,base+.331f*up,.019f,.016f,trim,brass,n);
+    if(b.detail){
+        b.tube(base+.318f*up,base+.335f*up,.021f,trim,brass,14);
+        b.tube(base+.065f*up,base+.151f*up,.0515f,pearl,inside,16);
+        for(float h:{.066f,.15f})b.tube(base+h*up,base+(h+.004f)*up,.052f,trim,brass,16);
+        crest(base+V(.052f,.109f,0),V(0,0,-.017f),.031f*up,brass);
+        for(float side:{-1.f,1.f})Serve(b,drinks+V(.072f,.087f,side*.067f),Flute);
+    }
+    b.cone(platter,platter+.025f*up,.118f,.168f,pearl,inside,n);
+    b.tube(platter+.025f*up,platter+.029f*up,.168f,trim,brass,n);
+    b.tube(platter+.029f*up,platter+.031f*up,.152f,pearl,inside,n);
+    if(b.detail)for(int i=-1;i<=1;++i){
+        Serve(b,platter+V(.07f,.049f,i*.073f),Macaron);
+        Serve(b,platter+V(0,.053f,i*.073f),Strawberry);
+        Serve(b,platter+V(-.07f,.04f,i*.073f),Chocolate);
+    }
+
+    // Three cans in fitted recesses below the illuminated bottle rail.
+    const V rack=at(soda.x,.958f,soda.z);
+    box(rack+.012f*up,{.189f,.024f,.345f},timber,.01f,wood);
+    for(int i=0;i<3;++i){
+        const V foot=rack+V(0,.024f,(i-1)*.103f);
+        b.tube(foot,foot+.009f*up,.044f,trim,brass,12);
+        Serve(b,foot+.077f*up,Orange+i);
+    }
+    // A three-tier cascade, with the lip of each skirt overhanging the
+    // one above. The narrow waist and scalloped rim catch the bar lighting.
+    const V origin=at(fountain.x,.958f,fountain.z);
+    const V cocoa(.205f,.058f,.023f);
+    b.cone(origin,origin+.096f*up,.155f,.139f,hide,leather,n);
+    b.cone(origin+.096f*up,origin+.132f*up,.139f,.184f,trim,brass,n);
+    b.tube(origin+.132f*up,origin+.137f*up,.175f,cocoa,Fleet::Paint,n);
+    if(b.detail){
+        b.tube(origin+.01f*up,origin+.02f*up,.155f,trim,brass,n);
+        box(origin+V(-.149f,.054f,0),{.007f,.024f,.082f},trim,.003f,brass);
+        box(origin+V(-.153f,.054f,0),{.003f,.008f,.062f},light,0,lamp);
+    }
+    for(int j=0;j<3;++j){
+        const V lower=origin+(.136f+j*.109f)*up;
+        const float radius=.122f-j*.032f;
+        // Interpolate normals around the circumference. The sheet curls
+        // inward as it falls, then spreads back out over the next dish.
+        b.sweep<4>(b.detail?32:10,4,false,[&](auto& row,V u){
+            const V radial(u.x,0,-u.y);
+            const float fold=std::sin(8.f*std::atan2(u.y,u.x)+j*1.13f);
+            auto edge=[&](int k,float scale,float h,float slope,float value){
+                row[k]={lower+scale*radius*radial+h*up,glm::normalize(radial+slope*up),
+                        cocoa*(value+.065f*fold),0,float(Fleet::Paint)};
+            };
+            edge(0,1.04f,0,.94f,.77f);
+            edge(1,.87f+.025f*fold,.018f,-.035f,.93f);
+            edge(2,.98f+.019f*fold,.083f+.006f*fold,-.18f,1.f);
+            edge(3,1.f,.105f,.57f,1.22f);
+            edge(4,.46f,.114f,4.f,1.1f);
+        });
+    }
+    b.cone(origin+.463f*up,origin+.49f*up,.042f,.02f,cocoa,Fleet::Paint,n);
 }

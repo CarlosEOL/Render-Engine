@@ -13,14 +13,14 @@ int WindowManager::NearbyChair()const{
     int selected=-1;
     float best=3.f;
     for(int i=0;i<PassengerSeats::count;++i){
-        const auto delta=PassengerSeats::Pelvis(i,upper)-cabin.Pelvis();
+        const auto delta=(cabin.GrandSalon()?GrandDeck::Seat(i):PassengerSeats::Pelvis(i,upper))-cabin.Pelvis();
         const glm::vec2 across(delta.x,delta.z);
         const float reach=glm::length(across);
-        if(reach>PassengerSeats::Reach(upper) || std::abs(delta.y)>1.1f)continue;
-        if(upper && delta.z>0)continue; // No boarding through the sofa back.
+        if(reach>(cabin.GrandSalon()?GrandDeck::chairReach:PassengerSeats::Reach(upper)) || std::abs(delta.y)>1.1f)continue;
+        if(upper && !cabin.GrandSalon() && delta.z>0)continue; // No boarding through the sofa back.
         bool occupied=false;
         for(unsigned player=0;player<Multiplayer::MaxPlayers;++player)
-            if(session.SeatedShip(player)==ShipOwner() && session.SeatOf(player)==i){
+            if(session.SeatedShip(player)==ShipOwner() && session.SeatOf(player)==i+(cabin.GrandSalon()?PassengerSeats::count:0)){
                 occupied=true;break;
             }
         // Both sides are often in reach. Looking across the aisle selects
@@ -35,15 +35,25 @@ void WindowManager::MoveToChair(int seat){
     cabin.pendingSeat=-1;
     cabin.seatTimeout=0;
     if(seat==cabin.passenger)return;
+    EndPilotLook();
+    pilotLook={};
     cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront);
     const bool upper=carrierHull && cabin.upper;
-    const auto place=seat>=0?PassengerSeats::Origin(seat,upper):
+    const auto place=cabin.GrandSalon()?(seat>=0?GrandDeck::Seat(seat):GrandDeck::Stand(cabin.passenger)):
+        seat>=0?PassengerSeats::Origin(seat,upper):
         PassengerSeats::Stand(cabin.passenger,upper);
     cabin.passenger=seat;
     cabin.suit={};
     cabin.feet={place.x,place.z};
     cameraUp=shipAxes[1];
     cameraFront=seat>=0?shipAxes*PassengerSeats::Facing(seat,upper):shipAxes[2];
+    if(cabin.GrandSalon()){
+        cabin.seatTime=0;
+        if(seat>=0){
+            cabin.swivel=GrandDeck::Facing(seat);
+            cameraFront=shipAxes*glm::vec3(std::sin(cabin.swivel),0,std::cos(cabin.swivel));
+        }
+    }
     if(seat<0)WalkShip(0,{},false);
     SyncCameraAngles();
     nextFlightStatus=0;
@@ -63,7 +73,7 @@ bool WindowManager::UseChair(){
     if(session.Self()>=Multiplayer::MaxPlayers){
         MoveToChair(seat);
     }else{
-        session.RequestSeat(ShipOwner(),unsigned(seat));
+        session.RequestSeat(ShipOwner(),unsigned(seat+(cabin.GrandSalon()?PassengerSeats::count:0)));
         cabin.pendingSeat=seat;
         cabin.seatTimeout=glfwGetTime()+1.6;
         nextFlightStatus=cabin.seatTimeout;
@@ -80,7 +90,7 @@ void WindowManager::UpdatePassenger(){
         return;
     }
     const auto self=session.Self();
-    const int granted=session.SeatedShip(self)==ShipOwner()?session.SeatOf(self):-1;
+    const int granted=session.SeatedShip(self)==ShipOwner()?session.SeatOf(self)-(cabin.GrandSalon()?PassengerSeats::count:0):-1;
     if(cabin.pendingSeat>=0){
         if(glfwGetTime()>=cabin.seatTimeout || self>=Multiplayer::MaxPlayers){
             // Supersede a delayed request, so a late grant cannot reserve a
@@ -100,7 +110,10 @@ void WindowManager::ToggleCargoRamp(){
         ShowStatusToast("Operate the Wayfarer ramp from the pilot seat");
         return;
     }
-    if(!pilot.grounded){ShowStatusToast("Land before lowering the loading ramp");return;}
+    if(dock.Active()){ShowStatusToast("Alt+D   Release the dock first");return;}
+    if(!pilot.grounded && !cargoOpen && (!cabin.open || !cabin.rampEnabled)){
+        ShowStatusToast("Open crew doors and enable the ramp to receive a docking ship");return;
+    }
     const auto inverse=glm::transpose(heading);
     // Test the complete swing from the ground to the upright gate, including
     // wing tips and bumpers even when the centre is already on the deck.
@@ -141,5 +154,5 @@ void WindowManager::ToggleCargoRamp(){
     }
     cargoOpen=!cargoOpen;
     PublishShip();
-    ShowStatusToast(cargoOpen?"Lowering loading ramp":"Raising loading ramp");
+    ShowStatusToast(cargoOpen?"Opening blast door and lowering ramp":"Sealing the hangar blast door");
 }

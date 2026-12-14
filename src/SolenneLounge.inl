@@ -146,19 +146,4 @@
             turned(-.22f,rear+.338f,rear+.419f,.162f,.062f,trim,brass);
             turned(-.22f,rear+.419f,rear+.434f,.046f,.037f,timber,wood);
         }
-        if(side>0){
-            turned(.222f,front,front+.012f,.114f,.116f,trim,brass);
-            turned(.222f,front+.012f,front+.117f,.047f,.071f,linen,stone);
-            turned(.222f,front+.117f,front+.121f,.069f,.069f,trim,brass);
-            turned(.222f,front+.121f,front+.123f,.064f,.064f,timber,inside);
-            b.ring(pt(front+.073f,.291f),V(1,0,0),.032f,.007f,linen,stone);
-        }else{
-            for(int k=0;k<2;++k){
-                float h=front+.049f*k,x=.024f*k,w=.224f-k*.031f;
-                box(pt(h+.025f,.221f,x),{w,.042f,.277f},linen,.007f,weave);
-                for(float v:{.003f,.046f})box(pt(h+v,.221f,x),{w+.009f,.006f,.284f},k?hide:timber,0,leather);
-                box(pt(h+.025f,.221f,x-w*.5f),{.011f,.049f,.284f},k?hide:timber,.004f,leather);
-            }
-            for(float z:{.18f,.21f,.285f})box(pt(front+.10f,z,.024f),{.119f,.004f,.009f},trim,0,brass);
-        }
     }

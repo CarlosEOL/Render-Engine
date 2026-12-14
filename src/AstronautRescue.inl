@@ -6,7 +6,8 @@ bool WindowManager::RescueSurface() const {
 }
 
 bool WindowManager::RescueDeck() const {
-    return pilot.Active() && cabin.walking && cabin.passenger<0 && cabin.pendingSeat<0 && cabin.liftTime<=0;
+    return pilot.Active() && cabin.walking && cabin.passenger<0 && cabin.pendingSeat<0 && cabin.liftTime<=0 &&
+           !cabin.amenities.Sleeping();
 }
 
 bool WindowManager::RescueBusy() const {
@@ -78,11 +79,11 @@ bool WindowManager::RescueInput(int key,int mods){
             session.ReleaseCarry();
             ShowStatusToast("Setting down");
         }else if(deck){
-            if(!cabin.downed)return false;
-            cabin.downed=false;
-            cabin.suit={};
-            WalkShip(0,{},false);
-            ShowStatusToast("Getting up");
+            if(!cabin.downed && (pilotPending || cabin.seatTime>0)){
+                ShowStatusToast("Finish changing seats first");
+            }else if(!cabin.downed && !cabin.SupportedAtLaunch(false)){
+                ShowStatusToast("Step aboard or leave the ship first");
+            }else ToggleDeckRagdoll();
         }else if(astronaut.Ragdoll()){
             astronaut.SetRagdoll(false);
             fieldOfView=astronaut.firstPerson?73.f:54.f;
@@ -108,12 +109,13 @@ bool WindowManager::RescueInput(int key,int mods){
     if(key==GLFW_KEY_E && rescue.passenger<MaxPlayers){
         if(!deck){
             if(!BoardNearby(true))ShowStatusToast("Approach the rear ramp to board");
-        }else if(cabin.CanToggleDoor(pilot.grounded))SetRamp(!cabin.open);
+        }else if(cabin.CanReachPad(pilot.grounded))InteractShip();
         else ShowStatusToast("Hold F to set down your passenger");
         return true;
     }
     if(key==GLFW_KEY_V && !(mods&GLFW_MOD_SHIFT) && (astronaut.Ragdoll() || (deck && cabin.downed)))return true;
-    if(key==GLFW_KEY_SPACE || key==GLFW_KEY_J || key==GLFW_KEY_F || key==GLFW_KEY_E ||
+    if((deck && (key==1450 || key==GLFW_KEY_I)) ||
+       key==GLFW_KEY_SPACE || key==GLFW_KEY_J || key==GLFW_KEY_F || key==GLFW_KEY_E ||
        key==GLFW_KEY_P || key==1447 || key==GLFW_KEY_M || key==1459 || key==GLFW_KEY_TAB || key==1460){
         ShowStatusToast(rescue.carrier<MaxPlayers?"X   Ask to be set down":
             rescue.passenger<MaxPlayers?"Hold F to set down your passenger":"X   Get up first");

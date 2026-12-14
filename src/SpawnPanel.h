@@ -111,7 +111,7 @@ inline void Paint(Graphics& g,const Layout& l,const Catalog& catalog,int hot,int
     const int end=std::min(n,first+l.columns*l.rows);
     const int selected=hot>=0 && hot<n?hot:catalog.cursor;
     g.ScaleTransform(l.w/w,l.h/h);
-    LinearGradientBrush bg(PointF(0,0),PointF(w,h),Color(250,16,32,48),Color(249,6,13,25));
+    LinearGradientBrush bg(PointF(0,0),PointF(w,h),Color(235,16,32,48),Color(229,6,13,25));
     Round(g,{1,1,w-2,h-2},18,bg,Color(86,117,140));
     Pen divider(line,1);
     g.DrawLine(&divider,1.f,72.f,w-1,72.f);

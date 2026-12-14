@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,11 +18,13 @@ namespace Multiplayer {
 // binary prop chunk. Only the host assigns sender slots and model IDs.
 class TcpChat {
     static constexpr unsigned NameTag=128,PropTag=160,PropReply=161,NoticeTag=254,Unknown=255;
+    static constexpr unsigned TradeTag=162,ReceiptTag=163,WalletTag=164;
     static constexpr size_t MaxBytes=256,MaxPending=8192,MaxConnections=16;
     struct Link {
         SOCKET socket=INVALID_SOCKET;
         bool connecting=false,readable=true;
         unsigned slot=Unknown;
+        unsigned sentOrder=0;
         unsigned long address=0;
         std::uint64_t ticket=0;
         double opened=0,allowance=5,refill=0;
@@ -166,6 +169,28 @@ class TcpChat {
                 if(text=="0")AppendLocal("The server declined this prop or its catalog is full.");
                 continue;
             }
+            // Trades use an authenticated, private frame. Ordinary messages,
+            // including escaped slash commands, can never alter a balance.
+            if(tag==TradeTag){
+                if(!hosting || !exchange || c.slot==0 || c.slot>=MaxPlayers || len!=sizeof(Economy::Order))return false;
+                Economy::Order order{};
+                std::memcpy(&order,text.data(),sizeof(order));
+                const auto reply=exchange(c.slot,order);
+                if(!c.Queue(ReceiptTag,std::string(reinterpret_cast<const char*>(&reply),sizeof(reply))))return false;
+                continue;
+            }
+            if(tag==ReceiptTag){
+                if(hosting || !c.sentOrder || len!=sizeof(receipt))return false;
+                std::memcpy(&receipt,text.data(),sizeof(receipt));
+                if(receipt.order.serial!=c.sentOrder){receipt={};return false;}
+                wallet=receipt.wallet;
+                continue;
+            }
+            if(tag==WalletTag){
+                if(hosting || c.slot>=MaxPlayers || len!=sizeof(wallet))return false;
+                std::memcpy(&wallet,text.data(),sizeof(wallet));
+                continue;
+            }
             if(!Valid(text))return false;
             if(hosting){
                 if(tag!=c.slot && tag!=NameTag+c.slot)return false;
@@ -184,9 +209,29 @@ class TcpChat {
         return true;
     }
 public:
+    std::function<Economy::Receipt(unsigned,const Economy::Order&)> exchange;
+    Economy::Receipt receipt{};
+    Economy::Wallet wallet{};
+    void PublishWallet(unsigned slot,const Economy::Wallet& value){
+        if(!hosting || !slot || slot>=MaxPlayers)return;
+        for(auto& c:connections)if(c.slot==slot &&
+            !c.Queue(WalletTag,std::string(reinterpret_cast<const char*>(&value),sizeof(value))))c.Close();
+    }
+    void SendOrder(const Economy::Order& order){
+        // A replacement TCP stream replays only the outstanding request.
+        // The session retains its receipt across a stream reconnect.
+        if(!hosting && Ready() && order.serial && client.sentOrder!=order.serial &&
+           client.Queue(TradeTag,std::string(reinterpret_cast<const char*>(&order),sizeof(order))))
+            client.sentOrder=order.serial;
+    }
+    void Notify(unsigned slot,const std::string& text){
+        if(!hosting || slot>=MaxPlayers || !Valid(text))return;
+        for(auto& c:connections)if(c.slot==slot && !c.Queue(NoticeTag,text))c.Close();
+    }
     const SharedProp::Catalog& Props()const{return props.Models();}
+    glm::vec3 PropHalfSize(size_t index)const{return props.HalfSize(index);}
     bool SubmitProp(const SharedProp::Asset& model){
-        return (hosting || (Ready() && client.supportsProps)) && props.Submit(model,hosting);
+        return (hosting || (Ready() && client.supportsProps)) && props.Submit(model,hosting,client.transfer.largeProps);
     }
     void SwapProps(TcpChat& other){std::swap(props,other.props);}
     static bool SameName(const std::string& a,const std::string& b){
@@ -211,6 +256,7 @@ public:
     }
     void Close(){
         listener.Close();client.Close();
+        receipt={};wallet={};
         for(auto& c:connections)c.Close();
         props={};budgets={};
         hosting=false;retryAt=0;
@@ -253,8 +299,8 @@ public:
         if(WSAPoll(fds,n,timeoutMs)==SOCKET_ERROR){Sleep(5);return;}
         for(ULONG i=1;i<n;++i)watched[i]->readable=fds[i].revents!=0;
     }
-    template<class Peers>
-    void HostTick(double now,const Peers& peers){
+    template<class Peers,class Accounts>
+    void HostTick(double now,const Peers& peers,const Accounts& accounts){
         // Keep a name across TCP reconnects, never across slot reuse.
         for(unsigned i=1;i<MaxPlayers;++i)if(owners[i]!=peers[i].ticket){
             owners[i]=peers[i].ticket;
@@ -288,15 +334,18 @@ public:
                 for(auto& other:connections)if(&other!=&c && other.slot==c.slot)other.Close();
                 c.out+=char(c.slot);
                 for(unsigned i=0;i<MaxPlayers;++i)c.Queue(NameTag+i,Label(i));
+                PublishWallet(c.slot,accounts[c.slot].wallet);
             }
             c.supportsProps=peers[c.slot].acceptsProps;
+            c.transfer.largeProps=peers[c.slot].acceptsLargeProps;
             if(peers[c.slot].ticket!=c.ticket || !ReadFrames(c,now))c.Close();
         }
         // Deliver even to links visited earlier in this tick. Slow clients
         // retain their bounded queue and wake the host when writable again.
         for(auto& c:connections)if(c.socket!=INVALID_SOCKET && !SendNext(c,now))c.Close();
     }
-    void ClientTick(double now,const sockaddr_in& server,std::uint64_t ticket,unsigned slot,bool supportsProps){
+    void ClientTick(double now,const sockaddr_in& server,std::uint64_t ticket,unsigned slot,
+                    bool supportsProps,bool largeProps){
         if(!ticket || client.ticket!=ticket)client.Close();
         if(!ticket)return;
         if(client.socket==INVALID_SOCKET){
@@ -316,6 +365,7 @@ public:
             client.in.erase(0,1);client.slot=slot;
         }
         client.supportsProps=supportsProps;
+        client.transfer.largeProps=largeProps;
         if(!ReadFrames(client,now) || (client.slot!=Unknown && !SendNext(client,now)))client.Close();
     }
     bool Ready()const{return hosting || client.slot!=Unknown;}

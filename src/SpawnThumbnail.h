@@ -5,6 +5,7 @@
 #include "CargoMesh.h"
 #include "LuxuryMesh.h"
 #include "MiningMesh.h"
+#include "MissionMesh.h"
 #include "DisplayProps.h"
 #include "GearMods.h"
 #include "GearArt.h"
@@ -17,13 +18,13 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
     if(PickupMesh::IsItem(id) || SharedProp::IsId(id))return SuitPanel::ItemPreview(id);
     if(id==S::Practice)id=S::Ship;
     const int part=GearMods::FromCatalog(id);
-    if(part<0 && (id<S::BabyGirl || (id>=0 && !Fleet::Known(id)))){
+    if(part<0 && (id<0?!S::IsShip(id) && !S::IsBaby(id):!Fleet::Known(id))){
         static std::vector<Gdiplus::ARGB> missing(previewWidth*previewHeight,0);
         return missing;
     }
     static std::array<std::vector<Gdiplus::ARGB>,GearMods::count> attachments;
-    static std::array<std::vector<Gdiplus::ARGB>,int(Fleet::models.size())-S::BabyGirl> cache;
-    auto& pixels=part>=0?attachments.at(part):cache.at(id-S::BabyGirl);
+    static std::array<std::vector<Gdiplus::ARGB>,int(Fleet::models.size())-S::Vespera> cache;
+    auto& pixels=part>=0?attachments.at(part):cache.at(id-S::Vespera);
     if(pixels.empty()){
         // Exterior LOD only. Drop all triangles as soon as the preview is baked.
         std::vector<AstronautMesh::Vertex> mesh;
@@ -42,13 +43,15 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
             mesh.reserve(suit.indices.size());
             for(auto index:suit.indices)mesh.push_back(suit.vertices[index]);
         }else if(id==S::Fighter)FighterMesh::Append(mesh,doors,ramp,false);
-        else if(id==S::Carrier){
-            CargoMesh::Append(mesh,doors,ramp,end,false);
+        else if(S::IsCarrier(id)){
+            CargoMesh::Append(mesh,doors,ramp,end,false,S::Variant(id));
             mesh.resize(end);
         }else if(id==S::Aurelia || id==S::Nocturne)LuxuryMesh::Append(mesh,doors,ramp,false,id==S::Nocturne);
         else if(id==S::Prospector || id==S::Borealis)MiningMesh::Append(mesh,doors,ramp,false,id==S::Borealis);
+        else if(id==S::Ranger || id==S::Endurance)MissionMesh::Append(mesh,doors,ramp,false,id==S::Endurance);
         else ExplorerMesh::Append(mesh,doors,ramp,false);
-        const auto front=glm::normalize(S::IsBaby(id)?V(-.34f,.12f,1):id<0?V(-1,.48f,.74f):V(-1,.38f,.76f));
+        const auto front=glm::normalize(S::IsBaby(id)?V(-.34f,.12f,1):id==S::Endurance?V(-1,1.08f,.74f):
+                                       id<0?V(-1,.48f,.74f):V(-1,.38f,.76f));
         const auto right=glm::normalize(glm::cross(V(0,1,0),front));
         SuitPanel::Rasterize(pixels,mesh,glm::transpose(glm::mat3(right,glm::cross(right,front),front)),
                              previewWidth,previewHeight);

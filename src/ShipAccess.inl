@@ -26,13 +26,15 @@ void WindowManager::FindSurfacePad(const std::vector<Multiplayer::ShipState>& sh
         ExplorerInteraction::ExteriorPad aim{local*glm::vec3(camera-ship.position),
             local*glm::vec3(pelvis-ship.position),glm::transpose(view*ship.axes),fieldOfView};
         if(!aim.Test(size))continue;
-        surfacePad={ship.owner,generation,previous.focused,ship.open!=0,aim};
+        surfacePad={ship.owner,generation,previous.focused,ship.open!=0,ship.rampEnabled!=0,aim};
         return;
     }
 }
 
-void WindowManager::PressSurfacePad(){
+void WindowManager::PressSurfacePad(ShipAction action){
     using namespace Multiplayer;
+    const bool movingRamp=action==ShipAction::Ramp;
+    if(!movingRamp && action!=ShipAction::Hatch)return;
     const auto id=surfacePad.ship;
     if(id>=MaxShips || !surfacePad.focused || !ShipAllowed(id) ||
        session.ShipGeneration(id)!=surfacePad.generation || !astronaut.active || pilot.Active() ||
@@ -46,30 +48,40 @@ void WindowManager::PressSurfacePad(){
         auto aim=surfacePad.aim;
         aim.pelvis=glm::vec3(inverse*(SuitInteractionPoint()-ship.position));
         int w,h;glfwGetWindowSize(window,&w,&h);
-        if(!aim.Test({w-scenePanel.Width(),h},&shipCursor))return;
-        if(ship.powered){ShowStatusToast("Power off first");return;}
-        if((ship.open!=0)!=surfacePad.open || (ship.open?ship.hatch<.999f:ship.hatch>.001f)){
-            ShowStatusToast("Wait for the ramp to stop");return;
+        if(!aim.Test({w-scenePanel.Width(),h}))return;
+        const bool enabled=movingRamp?ship.rampEnabled:ship.open;
+        if(ship.powered && !enabled){ShowStatusToast("Power off first");return;}
+        const float progress=movingRamp?ship.ramp:ship.hatch;
+        if(enabled!=(movingRamp?surfacePad.rampEnabled:surfacePad.open) || (enabled?progress<.999f:progress>.001f)){
+            ShowStatusToast(movingRamp?"Wait for the ramp to stop":"Wait for the doors to stop");return;
         }
         // Check the whole sweep, including a suit still on the ground.
-        ExplorerCabin ramp;
-        ramp.door=1;
-        const auto obstructs=[&](glm::vec3 p){
-            return p.y>ship.rampFoot-1.f && p.y<1.5f && ramp.OnRamp({p.x,p.z});
+        ExplorerCabin sweep;
+        sweep.ramp=1;
+        const auto blocks=[&](glm::vec2 p){
+            return movingRamp?sweep.OnRamp(p):enabled && sweep.OnThreshold(p);
         };
-        if(obstructs(aim.pelvis)){ShowStatusToast("Step clear of the ramp");return;}
+        const auto obstructs=[&](glm::vec3 p){
+            return p.y>ship.rampFoot-1.f && p.y<1.5f && blocks({p.x,p.z});
+        };
+        if(obstructs(aim.pelvis)){ShowStatusToast(movingRamp?"Step clear of the ramp":"Step clear of the doors");return;}
         for(const auto& visitor:session.Visitors()){
             const auto& p=visitor.pose;
             if(p.mode!=Pose::Suit || p.system!=ship.system || p.body!=body)continue;
-            if((p.walking==id+1 && p.crew.y<6 && ramp.OnRamp({p.crew.x,p.crew.z})) ||
+            if((p.walking==id+1 && p.crew.y<6 && blocks({p.crew.x,p.crew.z})) ||
                (!p.walking && obstructs(glm::vec3(inverse*(p.position*Astronomy::metresPerAu-ship.position))))){
-                ShowStatusToast("Wait for the ramp to clear");return;
+                ShowStatusToast(movingRamp?"Wait for the ramp to clear":"Wait for the doors to clear");return;
             }
         }
-        // Let the server arbitrate even the owner's request. Offline, the
-        // parked hull advances its own door using the same open target.
-        if(session.Active())session.SetHatch(id,!ship.open);
-        else if(id==LocalShipId(ShipSlot(id)))unattended[ShipSlot(id)].open=!ship.open;
+        // Let the server arbitrate even the owner's request.
+        if(session.Active()){
+            if(movingRamp)session.SetRamp(id,!enabled);
+            else session.SetHatch(id,!enabled);
+        }else if(id==LocalShipId(ShipSlot(id))){
+            auto& hull=unattended[ShipSlot(id)];
+            if(movingRamp)hull.rampEnabled=!enabled;
+            else hull.open=!enabled;
+        }
         sceneCacheValid=false;
         return;
     }
@@ -89,14 +101,15 @@ unsigned WindowManager::NearbyReader()const{
         if(!cabin.walking || cabin.passenger>=0 || cabin.downed)return MaxShips;
         return ShipReaders::WithinReach(cabin.Pelvis(),carrierHull)?ShipOwner():MaxShips;
     }
-    if(!astronaut.active || astronaut.Ragdoll() || astronaut.Recovering() ||
-       !(inStarSystem?starSystem.IsLanded():landed))return MaxShips;
-    const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
-    const auto point=SuitInteractionPoint();
+    const bool detached=fallingSuit.Active();
+    if(!detached && (!astronaut.active || astronaut.Ragdoll() || astronaut.Recovering() ||
+       !(inStarSystem?starSystem.IsLanded():landed)))return MaxShips;
+    const int body=detached?fallingSuit.body:inStarSystem?starSystem.LandingBody():landedPlanet;
+    const auto point=detached?fallingSuit.position:SuitInteractionPoint();
     unsigned result=MaxShips;
     float best=1e6f;
     for(const auto& ship:WorldShips()){
-        if(!ship.grounded || !ship.health || ship.body!=body ||
+        if((!detached && !ship.grounded) || ship.InPassage() || !ship.health || ship.body!=body ||
            ship.system!=(inStarSystem?activeSystemTarget:0))continue;
         const auto delta=point-ship.position;
         if(glm::dot(delta,delta)>70.*70.)continue;
@@ -198,7 +211,7 @@ std::string WindowManager::ReaderMessage()const{
         std::string hull="Ship";
         for(const auto& s:session.Ships())if(s.owner==reader.ownerShip){
             hull=SpawnCatalog::ShipName(s.carrier?SpawnCatalog::Carrier:s.fighter?SpawnCatalog::Fighter:
-                s.variant?SpawnCatalog::Carrier-int(s.variant):SpawnCatalog::Ship);
+                SpawnCatalog::VariantId(s.variant));
             break;
         }
         return session.PlayerName(reader.guest)+" requests full access   /   "+hull+" #"+

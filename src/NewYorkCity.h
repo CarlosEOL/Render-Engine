@@ -27,7 +27,7 @@ class Renderer {
 public:
     explicit Renderer(City location=City::NewYork):city(location){}
     void Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,
-        const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning);
+        const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning,bool reducedFlightDetail);
     void Release();
     void ResetVisibility() { drawnTiles=detailedTiles=0; streaming=false; }
     unsigned VisibleTiles() const { return drawnTiles; }
@@ -40,7 +40,11 @@ public:
     void WallContacts(SurfaceCollision& contacts,double radius) const;
 
 private:
-    struct Mesh { unsigned vao=0,buffer=0; int vertices=0; };
+    struct Mesh {
+        unsigned vao=0,buffer=0;
+        int vertices=0;
+        glm::vec3 centre{},extent{};
+    };
     struct Tile {
         int column=0,row=0;
         unsigned buildings=0,roads=0,offset=0,bytes=0;

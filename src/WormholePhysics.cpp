@@ -147,6 +147,16 @@ bool WormholeTransit::AdvanceUnpiloted(ExplorerFlight& motion,glm::mat3& axes,in
     return true;
 }
 
+// Both the exterior lens and the ends of the folded passage must see
+// the same opening, including when the camera is looking sideways.
+const char* WormholePhysics::ApertureShader() {
+    return R"(
+float whAperture(vec3 ray,vec3 inward){
+    return smoothstep(-.8,.8,dot(ray,inward));
+}
+)";
+}
+
 const char* WormholePhysics::RayShaderFunctions() {
     return R"(
 // Rotating Damour-Solodukhin metric, throat radius = 1.

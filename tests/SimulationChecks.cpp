@@ -12,6 +12,8 @@
 #include "HybridMesh.h"
 #include "VehicleRider.h"
 #include "ExplorerMesh.h"
+#include "FleetCollisionChecks.h"
+#include "ShipDocking.h"
 #include "FighterMesh.h"
 #include "CargoMesh.h"
 #include "MiningMesh.h"
@@ -19,6 +21,7 @@
 #include "MineField.h"
 #include "CargoFlight.h"
 #include "SpawnCatalog.h"
+#include "ShipDeployment.h"
 #include "FighterGame.h"
 #include "EnduranceModel.h"
 #include "EnduranceEva.h"
@@ -64,6 +67,98 @@ void Require(bool result, const char *message)
     if (!result)
         throw std::runtime_error(message);
 }
+void CheckDocking(){
+    Multiplayer::ShipState a,b;
+    a.owner=0;b.owner=1;a.body=b.body=1;
+    b.axes=glm::mat3(glm::angleAxis(.7f,glm::vec3(0,1,0)));
+    b.position={6200000.,12000.,-30000.};
+    a.position=b.position+glm::dvec3(b.axes[0])*22.;
+    Require(ShipDocking::InRange(a,b),"Side deployment missed docking envelope");
+    ShipDocking link;
+    link.Begin(a,b,4);
+    Require(link.Active() && !link.Locked(),"Premature docking latch");
+    auto orbit=a;
+    orbit.velocity={0,7600,0};
+    orbit.position-=orbit.velocity*.05;
+    Require(link.Nearby(orbit,b,.05),"Common orbital velocity broke docking");
+    for(int i=0;i<=100;++i){
+        glm::dvec3 p;glm::dmat3 axes;
+        b.position.y+=.4;
+        link.elapsed=i*link.duration/100.;
+        link.Pose(b,link.elapsed,p,axes);
+        Require(glm::distance(p,b.position)>21.5,"Docking path cuts through hull");
+        if(i==100){
+            const glm::dvec3 tip(.36,ExplorerCabin::deck,ExplorerCabin::edge);
+            const auto other=ShipDocking::Across({tip.x,tip.z});
+            Require(glm::distance(p+axes*tip,b.position+glm::dmat3(b.axes)*glm::dvec3(other.x,tip.y,other.y))<.0001,
+                    "Ramp tips diverged on a moving ship");
+            auto obstacle=b;obstacle.owner=2;obstacle.position=p;
+            auto probe=a;probe.position=p;probe.axes=glm::mat3(axes);
+            Require(!ShipDocking::Clear(probe,b,{a,b,obstacle}),"Docking path missed a third ship");
+        }
+    }
+    // Exercise both deployment orders, including two loading ramps and
+    // identical ring hulls. Each pair must support a round trip on foot.
+    constexpr unsigned carrier=Multiplayer::EnduranceHull+1;
+    constexpr unsigned hulls[]={0,Multiplayer::RangerHull,Multiplayer::EnduranceHull,carrier};
+    for(unsigned first:hulls)for(unsigned second:hulls){
+        auto ship=a,other=b;
+        ship.carrier=first==carrier;ship.variant=ship.carrier?0:first;
+        other.carrier=second==carrier;other.variant=other.carrier?0:second;
+        ship.axes=other.axes;
+        const bool largeA=first>=Multiplayer::EnduranceHull,largeB=second>=Multiplayer::EnduranceHull;
+        const bool roll=largeA && largeB && !(ship.carrier && other.carrier);
+        const auto separation=largeA && largeB?72.:largeA || largeB?49.:26.;
+        ship.position=other.position+glm::dvec3(other.axes[0])*separation;
+        Require(ShipDocking::InRange(ship,other),"Spawned ship outside docking range");
+        link.Begin(ship,other,5);
+        glm::dmat3 axes;
+        glm::dvec3 p;
+        link.Pose(other,link.duration,p,axes);
+        ship.position=p;ship.axes=glm::mat3(axes);
+        ship.open=other.open=1;ship.hatch=other.hatch=1;
+        ship.rampEnabled=other.rampEnabled=1;ship.ramp=other.ramp=1;
+        ship.cargoOpen=ship.carrier;other.cargoOpen=other.carrier;
+        ship.rampFoot=other.rampFoot=link.bridge;
+        Require(ShipDocking::Joined(ship,other),"Docked ramps are misaligned");
+        Require((glm::dot(ship.axes[1],other.axes[1])<0)==roll,"Upper hulls overlap");
+        const glm::vec2 atTip(.37f,ShipDocking::Edge(ship.carrier)-.18f);
+        const auto there=ShipDocking::Across(atTip,ship.carrier,other.carrier,roll);
+        const auto back=ShipDocking::Across(there,other.carrier,ship.carrier,roll);
+        Require(there.y>ShipDocking::Edge(other.carrier) && glm::distance(atTip,back)<.0001f,
+                "Walking transfer flipped or dropped a crew member");
+        if(other.carrier){
+            other.cargoOpen=0;
+            Require(!ShipDocking::Joined(ship,other),"Closed cargo gate allowed a transfer");
+            other.cargoOpen=1;
+        }
+        other.rampEnabled=0;
+        Require(!ShipDocking::Joined(ship,other),"Retracting ramp allowed a transfer");
+        other.rampEnabled=1;other.ramp=.5f;
+        Require(!ShipDocking::Joined(ship,other),"Half-extended ramp allowed a transfer");
+        other.ramp=1;
+        other.open=0;
+        Require(!ShipDocking::Joined(ship,other),"Closed hatch allowed a transfer");
+    }
+    b.axes=glm::mat3(1);b.variant=Multiplayer::EnduranceHull;a.variant=Multiplayer::RangerHull;
+    a.position=b.position+glm::dvec3(0,0,95);
+    Require(ShipDocking::InRange(a,b),"Front approach to Endurance rejected");
+    link.Begin(a,b,6);
+    for(int i=0;i<=40;++i){
+        glm::dvec3 p;glm::dmat3 axes;
+        link.Pose(b,link.turn*i/40.,p,axes);
+        Require(glm::distance(p,b.position)>=link.clearance-.001 && glm::determinant(axes)>.9999,
+                "Head-on alignment entered the ring or lost its orientation");
+    }
+    auto obstacle=b;obstacle.owner=2;obstacle.position+=glm::dvec3(0,0,-21.6);
+    Require(!link.ClearApproach(a,b,{a,b,obstacle}),"Occupied port accepted a second approach");
+    a.velocity.x=ShipDocking::speed+1.;
+    Require(!ShipDocking::InRange(a,b),"Fast flyby captured by docking");
+    b.grounded=1;Require(!ShipDocking::Compatible(a,b),"Landed docking permitted");
+    b.grounded=0;b.body=2;Require(!ShipDocking::Compatible(a,b),"Cross-body docking permitted");
+    link={};Require(!link.Active(),"Dock did not release");
+}
+
 void CheckCrewModels(){
     using namespace AstronautMesh;
     auto finite=[](glm::vec3 v){return std::isfinite(glm::dot(v,v));};
@@ -88,6 +183,7 @@ void CheckCrewModels(){
         for(bool detail:{false,true}){
             auto suit=Build(detail,style);
             Require(!suit.indices.empty() && suit.indices.size()%3==0,"Incomplete crew mesh");
+            Require(suit.indices.size()<=12000u*3,"Player triangle budget exceeded");
             for(auto i:suit.indices)
                 Require(i<suit.vertices.size() && finite(suit.vertices[i].position) &&
                         finite(suit.vertices[i].normal),"Invalid crew vertex");
@@ -180,7 +276,9 @@ void CheckExplorerFlight(){
         controls.Layout(cabin,true,false,false,false,look,68,screen);
         return controls.Quick(screen);
     };
-    Require(target({0,0,1})==Action::Hatch && controls.count==2,"Hatch keypads");
+    Require(target({0,0,1})==Action::Hatch && controls.count==2 &&
+            controls.targets[0].action==Action::Hatch && controls.targets[1].action==Action::Ramp,
+            "Keypads expose separate door and ramp controls");
     using Display=HatchDisplay::State;
     Require(HatchDisplay::Action(0,true,false)==Display::Open &&
             HatchDisplay::Action(.5f,true,false)==Display::Cycling &&
@@ -215,11 +313,14 @@ void CheckExplorerFlight(){
         }
     };
     Require(!cabin.CanStand({0,-4.85f}) && !cabin.ToggleDoor(false),"Closed hatch and no airborne exterior keypad access");
-    Require(cabin.ToggleDoor(true),"Hatch opens");
+    Require(cabin.ToggleDoor(true) && !cabin.rampEnabled,"Hatch opens independently");
+    Require(cabin.ToggleRamp(true) && cabin.open,"Ramp extends independently");
     cabin.Animate(2);
     march(-7,1);
-    Require(cabin.OnRamp() && !cabin.ToggleDoor(true),"Ramp interlock");
-    Require(target({0,0,1})==Action::None,"Can't close the ramp underfoot");
+    Require(cabin.OnRamp() && !cabin.ToggleRamp(true),"Ramp interlock");
+    Require(target(glm::normalize(ExplorerCabin::HatchPad(1,false)-cabin.Eye()))==Action::Hatch &&
+            !controls.targets[1].enabled,
+            "Can use the doors without retracting the ramp underfoot");
     march(PilotSeat::stand,1);
     Require(cabin.AtControls() && !cabin.CanStand({0,2.5f}),"Reach flight deck");
     Require(cabin.CanStand({0,PilotSeat::stand}) && !cabin.CanStand({0,PilotSeat::pelvis.z}),
@@ -252,12 +353,14 @@ void CheckExplorerFlight(){
             ExplorerInteraction::GripInput({120,0},900).x<-.99f,"Stick dead zone and axis direction");
     for(float width:{540.f,1280.f,2560.f}){
         controls.Layout(cabin,true,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
-        Require(controls.count==8 && controls.targets[7].action==Action::Markers &&
+        Require(controls.count==9 && controls.targets[7].action==Action::Markers &&
+            controls.targets[8].action==Action::Ramp && !controls.targets[8].enabled &&
             controls.targets[4].action==Action::Sticks && controls.targets[0].action==Action::Power &&
             controls.targets[1].action==Action::Leave && !controls.targets[2].enabled &&
             controls.targets[3].action==Action::Gravity,"Powered hatch interlock and docked gravity control");
         controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900});
-        Require(controls.count==9 && controls.targets[8].action==Action::Markers &&
+        Require(controls.count==10 && controls.targets[8].action==Action::Markers &&
+            controls.targets[9].action==Action::Ramp && controls.targets[9].enabled &&
             controls.targets[8].pixel.x>controls.targets[3].pixel.x &&
             controls.targets[5].action==Action::Sticks && controls.targets[0].action==Action::Mode &&
             controls.targets[4].action==Action::Gravity &&
@@ -453,6 +556,32 @@ void CheckFleet(){
     picker.query="strata mining";
     picker.Filter();
     Require(picker.hits.size()==2 && SpawnCatalog::Variant(picker.Selected())==3,"Mining ship catalog");
+    {
+        using S=SpawnCatalog;
+        static_assert(S::BabyBoy==-10 && S::BabyGirl==-11 && !S::IsShip(S::BabyBoy) && !S::IsShip(S::BabyGirl));
+        static_assert(S::Variant(S::Ranger)==Multiplayer::RangerHull && S::Variant(S::Endurance)==Multiplayer::EnduranceHull);
+        picker.AddCompanions();
+        picker.Choose(S::Ships);
+        picker.query="#interstellar #dock";
+        picker.Filter();
+        Require(picker.hits.size()==2 && picker.Selected()==S::Ranger,"Ranger missing from ship search");
+        picker.Move(1);
+        Require(picker.Selected()==S::Endurance && S::VariantId(S::Variant(picker.Selected()))==S::Endurance,
+                "Endurance catalog round trip");
+        Multiplayer::ShipState ring,other;
+        ring.variant=Multiplayer::EnduranceHull;
+        other.variant=Multiplayer::RangerHull;
+        other.position.x=22.;
+        Require(ShipDeployment::Overlap(ring,other),"Small ship placement intersects ring");
+        other.position.x=50.;
+        Require(!ShipDeployment::Overlap(other,ring),"Clear Ranger deployment blocked");
+        other.variant=Multiplayer::EnduranceHull;
+        Require(ShipDeployment::Overlap(ring,other),"Two ring ships intersect");
+        other.position.x=72.;
+        Require(!ShipDeployment::Overlap(ring,other),"Clear Endurance deployment blocked");
+        Require(!ShipDeployment::ClearRim({0,1002.25,0},glm::dmat3(1),
+            [](glm::dvec3 up){return up.x>.03?1010.:1000.;}),"Endurance rim intersects terrain");
+    }
     MineField::Field field;
     const glm::dvec3 here(0,6700000,0);
     field.Survey(0,2,here,glm::dmat3(1));
@@ -495,7 +624,7 @@ void CheckFlightModels(bool detailed){
     };
     const auto suit=AstronautMesh::Build(detailed);
     Require(suit.indices.size()%3==0,"Incomplete suit triangle");
-    Require(suit.indices.size()/3<=(detailed?40000u:2000u),"Suit LOD exceeded its triangle budget");
+    Require(suit.indices.size()/3<=(detailed?12000u:2000u),"Suit LOD exceeded its triangle budget");
     checkNormals(suit.vertices);
     std::array<bool,JointCount> joints{};
     for(size_t i=0;i<suit.indices.size();i+=3){
@@ -653,6 +782,13 @@ void CheckEndurance(){
     Require(EnduranceEva::CanBoard(p+axis*2.f) && !EnduranceEva::CanBoard(p-axis),"Hatch approach");
     auto contact=EnduranceEva::Clip(p+axis*100.f,p-axis*100.f);
     Require(contact.z>p.z && contact.z<p.z+1,"Fast approach crossed the Endurance hull");
+    eva.BeginAtHatch();
+    eva.Fly(axis,false,.05f,eva.Height(),{});
+    Require(eva.Drifting() && eva.AtHatch(),"Cannot re-enter Endurance while hovering at the hatch");
+    for(int i=0;i<20;++i)eva.Fly(axis,false,.05f,eva.Height(),{});
+    Require(!eva.AtHatch(),"Endurance hatch reached through space");
+    for(int i=0;i<50;++i)eva.Fly(-axis,false,.05f,eva.Height(),{});
+    Require(eva.AtHatch() && eva.Height()>=eva.Floor({})+.87f,"EVA fell through the access deck");
     EnduranceCabin cabin;
     Require(cabin.AtHatch(),"Missing interior hatch");
     cabin.Move({0,-10});
@@ -757,6 +893,9 @@ int main()
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
     try {
+    Require(FleetArt::Load("assets/fleet/finish.bin"),"Missing fleet bake");
+    CheckDocking();
+    CheckFleetCollision();
     CheckCrewModels();
     CheckExplorerFlight();
     CheckExplorerDrop();

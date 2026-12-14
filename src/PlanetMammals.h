@@ -70,7 +70,8 @@ public:
     void Grip(D p){grip=p;}
     void Drop();
     bool Holding()const;
-    unsigned Sample(D origin,D direction,float reach)const;
+    // No hit lets the scanner try a different habitat. Zero means blocked.
+    std::optional<unsigned> Sample(D origin,D direction,float reach)const;
     std::optional<D> CompanionTarget(D from,bool hunt,double reach)const;
     bool CompanionFeed(D from,bool hunt);
     std::string Action(D origin,D direction,float damage,float reach);

@@ -27,6 +27,7 @@ void WindowManager::Mine(float dt){
     mining=false;
     miningAim=-1;
     miningDepth=MineField::range;
+    if(riding==Multiplayer::MaxShips && MarketLocked(activeShipSlot))return;
     if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
        cabin.walking || !shipPowered || hullCondition.Broken() || pilot.grounded ||
        deposits.body!=pilot.body || deposits.system!=(inStarSystem?activeSystemTarget:0))return;

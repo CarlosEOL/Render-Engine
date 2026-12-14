@@ -125,7 +125,8 @@ inline void PaintModel(Graphics& g,const RectF& box,const SharedProp::Model& mod
         RectF(box.X+15,box.Y+4,box.Width-30,31),&format,&label);
     const auto source=model.hasTexture?L"Texture colors":model.hasColor?L"Vertex colors":
         model.hasUV?L"UV mapped":L"Solid color";
-    Text(g,std::to_wstring(model.vertices.size()/3)+L" triangles",box.X+14,base+17,box.Width*.47f,14,sub);
+    const auto count=std::to_wstring(model.vertices.size()/3)+L" / "+std::to_wstring(SharedProp::maxTriangles)+L" tris";
+    Text(g,count,box.X+14,base+17,box.Width*.47f,box.Width<300?12.f:14.f,sub);
     Text(g,source,cx,base+17,box.Width*.5f-14,14,cyan,StringAlignmentFar);
 }
 

@@ -1,4 +1,5 @@
 #include "SuitPhysics.h"
+#include "SuitPack.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -167,6 +168,9 @@ void SuitPhysics::Jump(){
 
 vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g,float immersion,const Floor& floor,
                           bool firstPerson,float elevation){
+    footfall=-1;
+    contact={};
+    brakeOutput=0;
     if(!initialized || (!airborne && !feet[0].planted && !feet[1].planted && immersion<.99f)){
         if(!initialized)heading=forward;
         for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*(i?-.16f:.16f),heading,floor);
@@ -267,11 +271,29 @@ void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,c
     if(glm::length(velocity)<.004f)velocity=vec2(0);
     else if(water<.95f){
         vec2 dir=glm::normalize(velocity);
-        float rise=floor(dir*.32f)-floor(vec2(0));
-        if(airborne)rise-=std::max(0.f,pelvis-.88f-floor(vec2(0)));
+        float base=floor(vec2(0));
+        if(airborne)base=std::max(base,pelvis-.88f);
+        const float rise=floor(dir*.32f)-base;
         // Reject a ledge taller than the suit can step over. Grade also
         // reduces horizontal speed for a given distance along the ground.
-        if(rise>.40f)velocity=vec2(0);
+        if(rise>.40f){
+            // The gait blocks tall ledges before a mesh sweep. Estimate the
+            // face direction at the riser so skating along it is harmless.
+            if(SuitImpact::Hard(glm::length(velocity))){
+                float nearEdge=0,farEdge=.32f;
+                for(int i=0;i<5;++i){
+                    const float mid=.5f*(nearEdge+farEdge);
+                    if(floor(dir*mid)>base+.40f)farEdge=mid;
+                    else nearEdge=mid;
+                }
+                const vec2 edge=dir*(.5f*(nearEdge+farEdge));
+                const vec2 x(.08f,0),z(0,.08f);
+                const vec3 normal(floor(edge-x)-floor(edge+x),0,floor(edge-z)-floor(edge+z));
+                const vec3 incoming(velocity.x,verticalSpeed,velocity.y);
+                contact.Record(SuitImpact::NormalSpeed(incoming,normal),incoming);
+            }
+            velocity=vec2(0);
+        }
         else if(!airborne){
             float slope=rise/.32f;
             velocity*=std::min(1.f,speed/(glm::length(velocity)*std::sqrt(1+slope*slope)));
@@ -311,6 +333,10 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         verticalSpeed=2.15f;
     }
     if(airborne){
+        if(verticalSpeed<0){
+            if(packEnabled)verticalSpeed+=float(SuitPack::Brake(-verticalSpeed,gravity,airDensity,dt,brakeOutput));
+            verticalSpeed/=1.f+float(SuitPack::drag(airDensity))*(-verticalSpeed)*dt;
+        }
         pelvis+=dt*(verticalSpeed-.5f*gravity*dt);
         verticalSpeed-=gravity*dt;
         flightTime+=dt;
@@ -329,9 +355,24 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         for(int i=0;i<2;++i)feet[i]=Probe(landing[i]+(i?-push:push),facing[i],floor);
         // Absorb an uneven touchdown with the higher knee. A single tall
         // foothold must not keep resetting flight before the other foot lands.
-        float low=std::min(feet[0].height,feet[1].height);
-        float high=std::max(feet[0].height,feet[1].height);
-        bool landed=verticalSpeed<=0 && pelvis<=.87f+std::max(low,high-.31f);
+        const int low=feet[0].height<=feet[1].height?0:1;
+        const float highSupport=feet[1-low].height-.31f;
+        const float touchdown=.87f+std::max(feet[low].height,highSupport);
+        const bool landed=verticalSpeed<=0 && pelvis<=touchdown;
+        if(landed){
+            // Back out gravity accrued after crossing the support plane,
+            // before the knee spring limits downward speed. Only a real
+            // airborne touchdown counts, never the planted stride's bob.
+            const auto normal=feet[highSupport>feet[low].height?1-low:low].normal;
+            vec3 incoming(velocity.x,verticalSpeed,velocity.y);
+            const double closing=SuitImpact::NormalSpeed(incoming,normal);
+            const double acceleration=gravity*normal.y;
+            const double distance=(touchdown-pelvis)*normal.y;
+            const double hitSpeed=std::sqrt(std::max(0.,closing*closing-2*acceleration*distance));
+            const double delta=std::min(double(dt)*acceleration,closing-hitSpeed);
+            incoming.y+=float(delta/normal.y);
+            contact.Record(closing-delta,incoming);
+        }
         for(int i=0;i<2;++i){
             auto& foot=feet[i];
             float tuck=glm::smoothstep(0.f,.28f,pelvis-foot.height-.87f);
@@ -418,6 +459,8 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         foot.planted=false;
         if(stride>=1){
             foot=goal;
+            footfall=swing;
+            runningStep=run>.4f;
             swing=-1;
         }
     }

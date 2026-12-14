@@ -17,5 +17,6 @@ double ThroatRadiusAu();
 double MassLength(); // Geometric M / throat radius, not a dynamical body mass.
 double SpinLength(); // a / throat radius
 OrbitalMechanics::Orbit SaturnOrbit();
+const char* ApertureShader();
 const char* RayShaderFunctions();
 }

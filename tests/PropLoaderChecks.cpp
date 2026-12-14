@@ -137,7 +137,10 @@ int main()try{
     reject("empty.obj","v 0 0 0\n");
     reject("line.obj","v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3\n");
     std::string large="v 0 0 0\nv 0 1 0\nv 1 0 0\n";
-    for(size_t i=0;i<=SharedProp::maxVertices/3;++i)large+="f 1 2 3\n";
+    for(size_t i=0;i<SharedProp::maxTriangles;++i)large+="f 1 2 3\n";
+    Check(Load(fixtures.Write("limit.obj",large)).vertices.size()==SharedProp::maxVertices,
+          "Importer rejected or truncated a model exactly at the triangle limit");
+    large+="f 1 2 3\n";
     reject("large.obj",large);
     std::cout<<"Passed OBJ, ZIP, UV, RGB, texture, path and validation checks.\n";
 

@@ -6,6 +6,28 @@ void CheckExplorerDrop(){
     const auto check=[](bool ok,const char* message){if(!ok)throw std::runtime_error(message);};
     constexpr double earth=6371000;
     const auto sea=[](glm::dvec3){return earth;};
+    for(int i=0;i<LuxuryMesh::berthSpots;++i){
+        ExplorerCabin guest;
+        guest.walking=true;
+        guest.luxury=1;
+        guest.feet={-1.f,LuxuryMesh::BerthLane(i)};
+        check(LuxuryMesh::CanStand(guest.feet,false) && LuxuryAmenities::Reach(LuxuryAmenities::bed,
+            {guest.feet.x,ExplorerCabin::deck+.88f,guest.feet.y},ExplorerCabin::deck),"Pillow is unreachable");
+        guest.amenities.active=LuxuryAmenities::bed;
+        guest.amenities.sleepSlot=i;
+        const auto p=guest.Pelvis();
+        check(p.z==guest.feet.y && std::abs(p.z-LuxuryMesh::berthZ)+.4f<=LuxuryMesh::berthHalfWidth,
+              "Sleeping position outside mattress");
+        check(!guest.amenities.Advance(.02f,true,{0,1}) && !guest.amenities.Sleeping(),"Motion did not wake sleeper");
+    }
+    ExplorerInteraction::Choice choice;
+    ExplorerInteraction rows;
+    for(int i=0;i<3;++i)rows.targets[i].enabled=i!=1;
+    choice.Scroll(-.5);
+    check(choice.Select(rows.targets,3,-1)==0,"Fractional wheel tick lost");
+    choice.Scroll(-.5);
+    check(choice.Select(rows.targets,3,-1)==2 && choice.Select(rows.targets,3,0)==2,
+          "A disabled action or idle pointer intercepted wheel choice");
     ExplorerFlight ship;
     check(ship.Spawn(2,1,1,1,{0,earth+1000.,0},earth) && !ship.grounded,"Airborne ship");
     ExplorerCabin cabin;
@@ -17,15 +39,15 @@ void CheckExplorerDrop(){
     walk(0);
     {
         const auto ground=[](glm::vec2){return -ExplorerCabin::belly;};
-        // Follow both stages through every reversal. The follower slides
-        // behind the lead, never exposing a gap in the middle of a panel.
+        // Retract the ramp while the leaves move in the opposite direction.
         ExplorerCabin gate;
-        float lastLead=0,lastRear=0,lastTip=0;
+        float lastLead=0,lastRear=0,lastTip=1;
         for(int frame=0;frame<=120;++frame){
             gate.door=frame/120.f;
+            gate.ramp=1.f-gate.door;
             const float lead=gate.LeafOffset(2,gate.door),rear=gate.LeafOffset(3,gate.door);
-            const float panel=gate.RampExtension(gate.door);
-            check(lead>=lastLead && rear>=lastRear && panel>=lastTip &&
+            const float panel=gate.RampExtension(gate.ramp);
+            check(lead>=lastLead && rear>=lastRear && panel<=lastTip &&
                   lead>=rear && lead-rear<=gate.leafPitch+.0001f,"Hatch leaves separated or reversed");
             check(gate.LeafOffset(0,gate.door)==-lead && gate.LeafOffset(1,gate.door)==-rear,
                   "Hatch leaves crossed the centre");
@@ -37,11 +59,31 @@ void CheckExplorerDrop(){
             }
             lastLead=lead;lastRear=rear;lastTip=panel;
         }
+        gate=cabin;
+        check(gate.ToggleRamp(false) && !gate.open,"Enabling the ramp opened the doors");
+        gate.Animate(2);
+        check(gate.ramp==1 && gate.door==0 && !gate.CanStand({0,gate.sill}),
+              "Extended ramp allowed crossing a closed hatch");
+        gate.feet={0,-7};
+        check(gate.OnRamp() && !gate.ToggleRamp(false) && gate.ToggleDoor(false),
+              "Ramp occupancy should only block ramp retraction");
+        gate.Animate(2);
+        check(gate.ToggleDoor(false) && gate.rampEnabled,"Closing the doors retracted the ramp");
+        gate.Animate(2);
+        check(!gate.SteppedOffRamp(false) && gate.ramp==1 && gate.ToggleDoor(false),
+              "Suit outside the closed doors lost ramp support");
+        gate.feet=cabin.feet;
+        check(gate.ToggleRamp(false) && gate.open,"Disabling the ramp closed the doors");
+        gate.Animate(2);
+        gate.feet={0,gate.sill-.1f};
+        check(!gate.ToggleDoor(false) && !gate.OnRamp() && gate.Floor(gate.feet,-20)==-20 &&
+              gate.SteppedOffRamp(false) && !gate.SteppedOffRamp(true),
+              "Open doors with no ramp should release the suit at the sill in flight");
         // Traverse Wayfarer's loading gate, hangar, bridge and pressure
         // hatch in both directions, then step off the deployed gate.
         ExplorerCabin carrier;
         carrier.walking=carrier.carrier=carrier.loading=carrier.open=true;
-        carrier.door=1;
+        carrier.rampEnabled=true;carrier.door=carrier.ramp=1;
         constexpr float toe=CargoDeck::rear-CargoDeck::rampLength;
         carrier.feet={0,toe};
         for(int i=0;i<1800 && carrier.feet.y< -3.f;++i)
@@ -57,7 +99,7 @@ void CheckExplorerDrop(){
         for(float side:{-1.f,1.f})for(float dt:{1.f/120,1.f/30,.1f})for(bool run:{false,true})
         for(bool seats:{false,true})for(float offset:{.60f,.90f,1.04f}){
             ExplorerCabin crew;
-            crew.walking=true;crew.chairs=seats;crew.open=true;crew.door=1;
+            crew.walking=true;crew.chairs=seats;crew.open=crew.rampEnabled=true;crew.door=crew.ramp=1;
             crew.feet={side*offset,-8};
             for(int i=0;i<8.f/dt && crew.feet.y< -2.8f;++i){
                 auto before=crew.feet;
@@ -70,7 +112,7 @@ void CheckExplorerDrop(){
         }
         for(float side:{-1.f,1.f}){
             ExplorerCabin angled;
-            angled.walking=angled.open=true;angled.door=1;
+            angled.walking=angled.open=angled.rampEnabled=true;angled.door=angled.ramp=1;
             angled.feet={side*.77f,-6.1f};
             for(int i=0;i<120 && angled.feet.y<=angled.innerStop;++i)
                 angled.Walk(1.f/60,{0,1},glm::normalize(glm::vec2(side*.24f,1)),false,9.81f,ground);
@@ -94,7 +136,7 @@ void CheckExplorerDrop(){
             check((crew.feet.y-crew.sill)*side>.50f,"Suit failed to retreat after hatch closure");
         }
         crew=cabin;
-        crew.open=true;crew.door=1;crew.feet={.94f,-5.55f};
+        crew.open=crew.rampEnabled=true;crew.door=crew.ramp=1;crew.feet={.94f,-5.55f};
         const auto start=crew.feet;
         for(int i=0;i<30;++i)crew.Walk(1.f/60,{0,1},{0,1},false,9.81f,ground,
             [](glm::vec3){return glm::vec3(0);});
@@ -138,7 +180,8 @@ void CheckExplorerDrop(){
         crew.Animate(2);
         for(int i=0;i<360 && !crew.SteppedOffRamp(false);++i)drift({0,0,1},1);
         ExplorerDrop release;
-        check(release.Begin(ship,crew,glm::dmat3(1)) && release.velocity.z<-1.,
+        check(!crew.rampEnabled && crew.feet.y>crew.sill-.2f &&
+              release.Begin(ship,crew,glm::dmat3(1)) && release.velocity.z<-1.,
               "Floating passenger can drift out of the cabin and carry momentum");
     }
     ExplorerInteraction controls;
@@ -146,8 +189,10 @@ void CheckExplorerDrop(){
     controls.Layout(cabin,false,true,false,false,{0,0,-1},68,screen);
     check(controls.Quick(screen)==ExplorerInteraction::Action::Hatch && cabin.ToggleDoor(false),
           "Passenger can operate rear keypad during flight");
+    check(controls.count==2 && controls.targets[1].action==ExplorerInteraction::Action::Ramp &&
+          controls.targets[1].enabled && cabin.ToggleRamp(false),"Rear keypad has a separate ramp control");
     cabin.Animate(.5f);
-    check(!cabin.CanStand({0,ExplorerCabin::sill}),"Wait for ramp extension");
+    check(!cabin.CanStand({0,ExplorerCabin::sill}),"Wait for doors to open");
     cabin.Animate(1.f);
     ExplorerDrop drop;
     const glm::dmat3 heading({0,0,-1},{0,1,0},{1,0,0});
@@ -156,7 +201,7 @@ void CheckExplorerDrop(){
     for(int i=0;i<350 && !cabin.SteppedOffRamp(false);++i){
         walk(1.f/60);
         if(cabin.OnRamp() && cabin.feet.y>=ExplorerCabin::edge){
-            check(!cabin.ToggleDoor(false) && !cabin.SteppedOffRamp(false),"Ramp supports passenger during flight");
+            check(!cabin.ToggleRamp(false) && !cabin.SteppedOffRamp(false),"Ramp supports passenger during flight");
             crossed=true;
         }
     }
@@ -186,6 +231,8 @@ void CheckExplorerDrop(){
           "Atmosphere slows descent");
     check(drop.Advance(30,sea) && std::abs(glm::length(drop.position)-earth-ExplorerDrop::clearance)<1e-6,
           "Drop stops at sea or terrain");
+    check(SuitImpact::Hard(drop.touchdownSpeed) && drop.velocity==glm::dvec3(0),
+          "Landing lost its incoming speed before ragdoll handoff");
     vacuum.position={0,earth+20,0};
     vacuum.velocity={4000,-1000,0};
     check(vacuum.Advance(.1,[](glm::dvec3){return earth+9.;}) &&

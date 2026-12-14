@@ -4,6 +4,7 @@
 #include "MeleeMotion.h"
 #include "SurfaceFleet.h"
 #include "GearMods.h"
+#include "GearArt.h"
 #include "VehiclePhysics.h"
 #include <array>
 #include <cmath>
@@ -193,6 +194,7 @@ void CheckMesh(const Fleet::Vehicle& item){
         item.generate(builder);
         const auto count=vertices.size()-start;
         Check(count>0 && count%3==0,item.label,"Expected triangles");
+        Check(count<20000u*3,item.label,"Pickup triangle budget exceeded");
         if(detail)full=count;
         else Check(count<full,item.label,"Distant mesh did not reduce triangle count");
         glm::vec3 lo(1e6f),hi(-1e6f);
@@ -252,6 +254,19 @@ void CheckFinishes(){
     using namespace PickupMesh;
     std::vector<AstronautMesh::Vertex> vertices;
     int variants=0;
+    for(auto k:{Kind::Pulse,Kind::Arc,Kind::Miner}){
+        const auto id=Id(k);
+        for(int bits=0;bits<256;++bits){
+            const auto mask=GearMods::Visible(id,GearMods::Set(bits));
+            if(mask!=bits)continue;
+            vertices.clear();
+            Fleet::Builder b{vertices,true};
+            AppendEquipment(vertices,k,true);
+            for(int part=0;part<GearMods::rail;++part)
+                if(GearMods::Installed(mask,part))GearArt::Append(b,part,GearMods::Enabled(id,mask,part));
+            Check(vertices.size()<60000,Fleet::models[id].label,"Customized equipment exceeded triangle budget");
+        }
+    }
     for(int id=Id(Kind::Heritage);id<end;++id){
         if(!Wardrobe::Supports(id) && id!=GearMods::butterfly)continue;
         const auto k=Kind(id-first);
@@ -266,6 +281,7 @@ void CheckFinishes(){
                 Fleet::Builder b{vertices,detail};
                 if(id==GearMods::butterfly)MeleeArt::Append(b,k,GearMods::SkinIndex(mask));
                 else Wardrobe::Append(b,k,GearMods::Kit(id,mask));
+                Check(vertices.size()<60000,label,"Customized pickup exceeded triangle budget");
                 bool metal=false;
                 for(const auto& v:vertices){
                     const V p=bind.rest()*v.position+bind.origin-V(0,bind.half.y,0);

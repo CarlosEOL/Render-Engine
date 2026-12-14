@@ -152,7 +152,7 @@ void main(){
                     const float power=glm::clamp(-glm::dot(ship.thrust,jet.direction)*ship.throttle,0.f,1.f);
                     if(power<.001f)continue;
                     auto outlet=jet.outlet;
-                    if(ship.variant==1 || ship.variant==2)outlet.x+=std::copysign(LuxuryMesh::engineOffset,outlet.x);
+                    if(Multiplayer::LuxuryTier(ship.variant))outlet.x+=std::copysign(LuxuryMesh::engineOffset,outlet.x);
                     const auto exit=frame*outlet,centre=origin+exit,direction=frame*jet.direction;
                     // The bridge and the near engine can be over 60 m apart.
                     // Select detail at the exit plane, even from inside a bay.

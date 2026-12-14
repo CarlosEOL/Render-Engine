@@ -4,6 +4,7 @@
 #include "UtilityVehicles.h"
 #include "SurfaceProps.h"
 #include "PickupCollectibles.h"
+#include "FleetArt.h"
 #include "PickupEquipment.h"
 #include "DisplayProps.h"
 #include "MeleeProps.h"
@@ -53,11 +54,13 @@ template<PickupMesh::Kind kind>
 inline Vehicle Pickup(const char* label,const char* tags){
     return {label,PickupMesh::mount(kind).half,[](Builder& b){
         const auto start=b.vertices.size();
-        if constexpr(kind>=PickupMesh::Kind::Rod)PickupMesh::MeleeArt::Append(b,kind);
-        else if constexpr(kind>=PickupMesh::Kind::Heritage)
-            PickupMesh::Wardrobe::Append(b,kind,PickupMesh::Wardrobe::Default(kind));
-        else if constexpr(kind<PickupMesh::Kind::Pulse)PickupMesh::AppendCollectible(b.vertices,kind,b.detail);
-        else PickupMesh::AppendEquipment(b.vertices,kind,b.detail);
+        if(!b.detail || !FleetArt::Append(b.vertices,2+int(kind))){
+            if constexpr(kind>=PickupMesh::Kind::Rod)PickupMesh::MeleeArt::Append(b,kind);
+            else if constexpr(kind>=PickupMesh::Kind::Heritage)
+                PickupMesh::Wardrobe::Append(b,kind,PickupMesh::Wardrobe::Default(kind));
+            else if constexpr(kind<PickupMesh::Kind::Pulse)PickupMesh::AppendCollectible(b.vertices,kind,b.detail);
+            else PickupMesh::AppendEquipment(b.vertices,kind,b.detail);
+        }
         constexpr auto binding=PickupMesh::mount(kind);
         const auto rotation=binding.rest();
         for(size_t i=start;i<b.vertices.size();++i){

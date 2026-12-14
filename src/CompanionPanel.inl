@@ -1,104 +1,23 @@
 namespace CompanionUI {
-using namespace Gdiplus;
 constexpr int count=5;
-constexpr glm::vec2 extent(352,394);
-RectF Row(int index){return {14,78.f+54*index,324,48};}
-
-void Icon(Graphics& g,int command,bool held,float center,Color color){
-    const auto state=g.Save();
-    g.TranslateTransform(42,center);
-    Pen p(color,2.f);
-    p.SetLineJoin(LineJoinRound);
-    p.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
-    switch(command){
-    case 0:{
-        const int d=held?-1:1;
-        g.DrawLine(&p,-10,10,10,10);
-        g.DrawLine(&p,0,-10,0,5);
-        g.DrawLine(&p,-6,-2-2*d,0,-2-8*d);
-        g.DrawLine(&p,6,-2-2*d,0,-2-8*d);
-        break;
-    }
-    case 1:
-        for(int x:{-9,1}){
-            g.DrawLine(&p,x,-8,x+8,0);
-            g.DrawLine(&p,x+8,0,x,8);
-        }
-        break;
-    case 2:
-        g.DrawEllipse(&p,-11,-11,22,22);
-        for(int x:{-3,3})g.DrawLine(&p,x,-4,x,4);
-        break;
-    case 3:
-        g.DrawBezier(&p,-7,7,-15,-9,4,-6,10,-11);
-        g.DrawBezier(&p,10,-11,10,3,6,10,-7,7);
-        g.DrawLine(&p,-10,10,3,-2);
-        break;
-    case 4:
-        g.DrawEllipse(&p,-8,-8,16,16);
-        for(int d:{-1,1}){
-            g.DrawLine(&p,0,12*d,0,5*d);
-            g.DrawLine(&p,12*d,0,5*d,0);
-        }
-        break;
-    }
-    g.Restore(state);
-}
-
-void Paint(Graphics& g,const std::string& name,bool held,bool aboard,int selected){
-    using namespace SuitPanel;
-    const Color ink(5,28,36),amber(255,195,115);
-    Box(g,{1,1,350,392},14,Color(233,6,19,31),Color(103,154,174));
-    Text(g,L"COMPANION",21,21,186,13,cyan);
-    Text(g,std::wstring(name.begin(),name.end()),20,49,216,25,white);
-    if(held){
-        Box(g,{244,35,88,27},12,Color(25,67,75));
-        Text(g,L"Carried",244,48,88,14,cyan,StringAlignmentCenter);
-    }
-    const wchar_t* labels[count]={held?L"Set down":L"Pick up",L"Follow",L"Stay",L"Find food",L"Hunt"};
-    for(int i=0;i<count;++i){
-        const auto row=Row(i);
-        const bool hot=i==selected,disabled=aboard && i>=3;
-        const Color accent=disabled?amber:cyan;
-        const float cy=row.Y+row.Height*.5f;
-        Box(g,row,7,hot?accent:Color(191,20,40,56));
-        Icon(g,i,held,cy,hot?ink:disabled?quiet:cyan);
-        Text(g,labels[i],68,cy,140,19,hot?ink:disabled?quiet:white);
-        if(disabled)Text(g,L"Surface only",210,cy,112,14,hot?ink:sub,StringAlignmentFar);
-        else if(hot)Text(g,L">",291,cy,30,21,ink,StringAlignmentFar);
-    }
-    Text(g,L"Scroll to select    /    Left-click to confirm",16,356,320,15,white,StringAlignmentCenter);
-    Text(g,L"Release F or right-click to cancel",16,377,320,14,sub,StringAlignmentCenter);
-}
 }
 
 void WindowManager::CompanionPanel::Scroll(double delta){
-    if(!std::isfinite(delta))return;
-    // Retain fractional wheel ticks from touchpads across input events.
-    wheel+=delta;
-    const double steps=std::trunc(wheel+std::copysign(1e-9,wheel));
-    wheel-=steps;
-    constexpr int count=CompanionUI::count;
-    selected=(selected-int(std::fmod(steps,count))+count)%count;
+    InteractionList::Scroll(selected,wheel,delta,CompanionUI::count);
 }
 
 int WindowManager::CompanionPanel::Hit(glm::vec2 mouse)const{
-    if(!open || size.x<=0 || size.y<=0)return -1;
-    const auto p=(mouse-origin)*CompanionUI::extent/size;
-    for(int i=0;i<CompanionUI::count;++i)if(CompanionUI::Row(i).Contains(p.x,p.y))return i;
-    return -1;
+    return open?InteractionList::Layout::Hit(mouse,origin,size,CompanionUI::count,true):-1;
 }
 
 void WindowManager::DrawCompanionPanel(glm::vec2 viewport){
     auto& panel=companionPanel;
     if(!panel.open || viewport.x<1 || viewport.y<1)return;
-    const auto units=CompanionUI::extent;
     const int dpi=GetDpiForWindow(glfwGetWin32Window(window));
-    const float scale=std::min({dpi/96.f,.94f*viewport.x/units.x,.90f*viewport.y/units.y});
-    panel.size=glm::max(glm::vec2(1),glm::round(units*scale));
-    // Leave the companion visible beside the list while aiming at it.
-    panel.origin=glm::round((viewport-panel.size)*.5f);
-    if(viewport.x*.5f>=panel.size.x+48*scale)panel.origin.x=std::round(viewport.x*.5f+32*scale);
+    const auto anchor=InteractionList::Project(interactionOffset,cameraFront,cameraUp,fieldOfView,viewport);
+    const InteractionList::Layout layout(CompanionUI::count,anchor,viewport,dpi,true);
+    panel.size=layout.size;
+    panel.origin=layout.origin;
 
     const bool held=!companionMotion.loose,aboard=RescueDeck();
     const std::string name=Hybrid::Name(companion.species);
@@ -108,8 +27,11 @@ void WindowManager::DrawCompanionPanel(glm::vec2 viewport){
     if(!tag.texture || tag.width!=w || tag.height!=h || tag.label!=key){
         std::vector<unsigned char> pixels;
         if(!SuitPanel::Render(w,h,pixels,[&](auto& g){
-            g.ScaleTransform(w/units.x,h/units.y);
-            CompanionUI::Paint(g,name,held,aboard,panel.selected);
+            layout.Caption(g,ChatPanel::Wide(name)+(held?L"   \u00b7   Carried":L""));
+            const wchar_t* labels[CompanionUI::count]={held?L"Set down":L"Pick up",L"Follow",L"Stay",
+                aboard?L"Find food (surface only)":L"Find food",aboard?L"Hunt (surface only)":L"Hunt"};
+            for(int i=0;i<CompanionUI::count;++i)
+                layout.Paint(g,i,labels[i],i==panel.selected,!aboard || i<3);
         }))return;
         UploadPanel(tag.texture,w,h,pixels);
         tag.label=key;tag.width=w;tag.height=h;tag.dpi=dpi;
@@ -120,4 +42,84 @@ void WindowManager::DrawCompanionPanel(glm::vec2 viewport){
     glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),1.f);
     glBindTexture(GL_TEXTURE_2D,tag.texture);
     glDrawArrays(GL_TRIANGLES,0,6);
+}
+
+// Cache the lettering and four independent sprites. The moving shell,
+// pulse and confirmation mark only change their transforms each frame.
+void WindowManager::DrawHybridFeedback(glm::vec2 viewport,float seconds){
+    using namespace SuitPanel;
+    using namespace Gdiplus;
+    const bool hatched=!companion.readyAt;
+    const unsigned label=companion.species+(hatched?Hybrid::speciesCount:0);
+    constexpr glm::vec2 card(354,94),icon(72,72);
+    const Color mint(106,248,207),gold(255,204,114);
+    for(unsigned layer=0;layer<hybridLayers.size();++layer){
+        auto& texture=hybridLayers[layer];
+        if(texture && (layer || label==hybridLabel))continue;
+        const auto size=layer?icon:card;
+        const int w=int(2*size.x),h=int(2*size.y);
+        std::vector<unsigned char> pixels;
+        if(!Render(w,h,pixels,[&](Graphics& g){
+            g.ScaleTransform(2,2);
+            if(!layer){
+                const std::string name=Hybrid::Name(companion.species);
+                Box(g,{1,1,352,92},14,Color(241,6,21,34),Color(133,76,174,179));
+                Text(g,hatched?L"COMPANION HATCHED":L"SCAN SUCCESSFUL",94,21,248,13,hatched?gold:mint);
+                Text(g,std::wstring(name.begin(),name.end())+L" hybrid",93,46,245,22,white);
+                Text(g,hatched?L"Hold F for commands":L"Incubating for 60 s     N for status",94,72,245,14,sub);
+                return;
+            }
+            g.TranslateTransform(36,36);
+            if(layer==1 || layer==2){
+                GraphicsPath shell;
+                shell.AddLine(-17,1,-10,-3);
+                shell.AddLine(-3,3,3,-3);
+                shell.AddLine(10,2,17,1);
+                if(layer==1)shell.AddBezier(17,1,15,-30,-15,-30,-17,1);
+                else shell.AddBezier(17,1,17,26,-17,26,-17,1);
+                shell.CloseFigure();
+                SolidBrush surface(layer==1?Color(29,108,122):Color(16,65,85));
+                Pen edge(cyan,1.7f);
+                edge.SetLineJoin(LineJoinRound);
+                g.FillPath(&surface,&shell);
+                g.DrawPath(&edge,&shell);
+            }else if(layer==3){
+                Pen tick(gold,3.6f);
+                tick.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+                g.DrawLine(&tick,-10,0,-3,7);
+                g.DrawLine(&tick,-3,7,11,-8);
+            }else{
+                Pen rim(mint,1.5f);
+                g.DrawEllipse(&rim,-33,-33,66,66);
+            }
+        }))return;
+        UploadPanel(texture,w,h,pixels);
+    }
+    hybridLabel=label;
+    const float scale=std::min({GetDpiForWindow(glfwGetWin32Window(window))/96.f,
+                                .92f*viewport.x/card.x,.22f*viewport.y/card.y});
+    const float enter=glm::smoothstep(0.f,.28f,seconds);
+    const float fade=glm::smoothstep(3.9f,4.5f,seconds);
+    const glm::vec2 center(viewport.x*.5f,viewport.y*.74f+scale*(16*(1-enter)+8*fade));
+    const auto sprite=[&](unsigned layer,float y,float zoom,float opacity){
+        const auto at=center+glm::vec2(layer?-130.f:0.f,y)*scale;
+        const auto ndc=(2.f*at/viewport-1.f)*glm::vec2(1,-1);
+        const auto half=(layer?icon:card)*(scale*zoom)/viewport;
+        glUniform4f(glGetUniformLocation(overlayProgram,"bounds"),ndc.x,ndc.y,half.x,half.y);
+        glUniform1f(glGetUniformLocation(overlayProgram,"opacity"),opacity*enter*(1-fade));
+        glBindTexture(GL_TEXTURE_2D,hybridLayers[layer]);
+        glDrawArrays(GL_TRIANGLES,0,6);
+    };
+    sprite(0,0,1,1);
+    const float reveal=glm::smoothstep(.64f,1.13f,seconds);
+    const float pulse=glm::fract(seconds*.82f);
+    sprite(4,0,.62f+.48f*pulse,.72f*(1-pulse));
+    // The scanner seals the pod on the wrist tap. On hatching the
+    // shell splits and recedes, revealing the confirmation mark.
+    const float split=hatched?reveal:1.f-reveal;
+    const float shake=hatched?2.f*std::sin(seconds*30.f)*(1-reveal):0.f;
+    const float shellOpacity=hatched?1.f-.85f*reveal:1.f-.55f*reveal;
+    sprite(1,shake-13*split,1,shellOpacity);
+    sprite(2,shake+13*split,1,shellOpacity);
+    sprite(3,0,.35f+(hatched?1.18f:.65f)*reveal+.18f*std::sin(reveal*3.14159f),reveal);
 }

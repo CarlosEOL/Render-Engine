@@ -1,0 +1,42 @@
+#pragma once
+#include "CargoFlight.h"
+#include <glm/gtc/constants.hpp>
+#include <cmath>
+
+namespace ShipDeployment {
+using Ship=Multiplayer::ShipState;
+constexpr double ringRadius=CargoFlight::Dimensions(false,Multiplayer::EnduranceHull).width;
+constexpr double ringEnvelope=35.; // Includes the ring's offset above the crew module.
+
+inline bool Overlap(const Ship& a,const Ship& b){
+    if(a.body!=b.body || a.system!=b.system || b.health<=0 || b.InPassage())return false;
+    if(a.variant==Multiplayer::EnduranceHull || b.variant==Multiplayer::EnduranceHull){
+        const auto& ring=a.variant==Multiplayer::EnduranceHull?a:b;
+        const auto& other=a.variant==Multiplayer::EnduranceHull?b:a;
+        const auto delta=ring.position-other.position;
+        if(other.carrier){
+            // The Wayfarer's reference point is at the forward cabin.
+            const auto p=glm::transpose(glm::dmat3(other.axes))*delta;
+            const auto nearest=glm::clamp(p,glm::dvec3(-33,-3,CargoDeck::rear-CargoDeck::rampLength),
+                                           glm::dvec3(33,16,9));
+            return glm::distance(p,nearest)<ringEnvelope;
+        }
+        return glm::length(delta)<ringEnvelope+(other.variant==Multiplayer::EnduranceHull?ringEnvelope:13.);
+    }
+    const auto separation=glm::transpose(glm::dmat3(b.axes))*(a.position-b.position);
+    return (a.carrier || b.carrier)?std::abs(separation.x)<(a.carrier && b.carrier?66.:43.) &&
+           std::abs(separation.z)<80.:glm::length(separation)<19.;
+}
+
+// Probe the lower rim of a parked or tilted Endurance near the terrain.
+template<class Ground>
+bool ClearRim(glm::dvec3 center,const glm::dmat3& axes,Ground ground){
+    const double low=glm::dot(center,axes[1])>=0?4.:19.;
+    for(int i=0;i<12;++i){
+        const double angle=i*glm::two_pi<double>()/12.;
+        const auto point=center+axes*glm::dvec3(ringRadius*std::cos(angle),low,ringRadius*std::sin(angle));
+        if(glm::length(point)<ground(glm::normalize(point))+.25)return false;
+    }
+    return true;
+}
+}

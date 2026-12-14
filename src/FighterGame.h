@@ -57,7 +57,7 @@ inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships
             for(double side:{-1.,1.})hull({side*21,3.5,-34},{1.,3.75,23.5});
             for(double side:{-1.,1.})hull({side*25,1,-34},{5,3.1,28});
             if(!ship.cargoOpen)hull({0,4.35,-59},{19,6,.18});
-        }else if(ship.variant==1 || ship.variant==2){
+        }else if(Multiplayer::LuxuryTier(ship.variant)){
             hull({0,.12,-1.2},{3.92,1.5,4.1});
             hull({0,0,-2.5},{9.15,.48,2.1});
         }else if(ship.variant>=3){

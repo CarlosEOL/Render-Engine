@@ -1,4 +1,5 @@
 #include "AstronautMesh.h"
+#include "FleetArt.h"
 
 #include <algorithm>
 #include <array>
@@ -276,9 +277,11 @@ void Suit::distant(){
         cylinder(elbow,shoulder,.091f,white,10,Fabric);
         cylinder(glm::mix(shoulder,elbow,.28f),glm::mix(shoulder,elbow,.41f),.099f,red,10,Fabric);
         joint=s>0?ForearmX:ForearmNegX;
+        const auto sleeve=mesh.indices.size();
         oval(elbow,{.081f,.084f,.088f},grey,8,6);
         cylinder(wrist,elbow,.077f,ivory,10,Fabric);
         cylinder(wrist-.029f*Y,wrist+.031f*Y,.079f,graphite,10);
+        mesh.sleeveCount[s<0]=unsigned(mesh.indices.size()-sleeve);
         oval(wrist-.106f*Y,{.053f,.11f,.064f},white,8,6);
         joint=s>0?ThighX:ThighNegX;
         V hip(.145f*s,.91f,0),knee(.145f*s,.49f,0),ankle(.145f*s,.13f,0);
@@ -606,6 +609,7 @@ void Suit::arm(float s){
     oval(elbow,{.076f,.083f,.079f},grey,24,14);
     bellows(elbow+.012f*axis,axis,3,.019f,.086f,grey);
     joint=s>0?ForearmX:ForearmNegX;
+    const auto sleeve=mesh.indices.size();
     V forearm=glm::normalize(elbow-wrist);
     cloth(wrist,elbow,.058f,.08f,.01f,1.04f,s*3.f,ivory,19,16);
     oval(elbow+V(0,-.008f,-.055f),{.069f,.074f,.040f},grey,24,13);
@@ -626,6 +630,7 @@ void Suit::arm(float s){
         box(panel+V(-.034f,.017f,0),{.007f,.036f,.024f},.003f,graphite);
     }
 
+    mesh.sleeveCount[s<0]=unsigned(mesh.indices.size()-sleeve);
     V palm=wrist-.082f*Y;
     oval(palm,{.051f,.080f,.062f},white,16,9);
     oval(palm+V(-.027f*s,-.017f,0),{.029f,.065f,.056f},graphite,22,13);
@@ -854,7 +859,69 @@ void Suit::finish(){
 }
 }
 
+Mesh BuildCompactGloves(bool detailed){
+    // One rigid pair below the wrist seals. The inner edges leave a channel
+    // through the palms for both compact skins, even as the sleeves turn.
+    Suit g(Style::Man);
+    g.distantLOD=!detailed;
+    struct Section { V center; float width,height; };
+    const auto palm=[&](const std::array<Section,6>& profile){
+        g.loft(int(profile.size()),detailed?16:8,white,Fabric,[&](int i,int,float a){
+            const auto& p=profile[i];
+            return p.center+V(p.width*std::cos(a),-p.height*std::sin(a),0);
+        });
+    };
+    const auto right=HandRig::Wrist(1),left=HandRig::Wrist(0);
+    palm({{{right,.047f,.045f},{{-.057f,-.046f,-.101f},.054f,.050f},
+           {{-.043f,-.036f,-.079f},.055f,.048f},{{-.053f,-.032f,-.052f},.033f,.045f},
+           {{-.055f,-.032f,-.009f},.028f,.044f},{{-.048f,-.035f,.012f},.022f,.037f}}});
+    palm({{{left,.044f,.043f},{{.076f,-.063f,-.069f},.044f,.044f},
+           {{.063f,-.052f,-.045f},.035f,.043f},{{.057f,-.045f,-.018f},.029f,.044f},
+           {{.053f,-.043f,.016f},.028f,.043f},{{.046f,-.042f,.037f},.023f,.036f}}});
+    // Rounded fabric over each wrist bridges the changing cuff angle.
+    for(auto wrist:{right,left})g.oval(wrist,V(.048f),ivory,12,8);
+    g.oval({-.011f,-.034f,-.069f},{.040f,.038f,.015f},white,14,8);
+    const auto digit=[&](V base,V bend,V tip,float r){
+        g.cylinder(base,bend,r,white,10,Fabric);
+        g.oval(bend,V(r*1.04f),white,10,7);
+        g.cylinder(bend,tip,r*.94f,ivory,10,Fabric);
+        g.oval(tip,V(r*.95f),graphite,10,7,Matte);
+        if(detailed){
+            const auto axis=glm::normalize(bend-base);
+            g.cylinder(bend-axis*.007f,bend-axis*.004f,r*1.025f,grey,10,Fabric);
+        }
+    };
+    digit({-.056f,-.014f,-.063f},{-.044f,.003f,-.039f},{-.038f,.005f,-.008f},.015f);
+    digit({.062f,-.030f,-.038f},{.046f,-.005f,-.017f},{.040f,.002f,.021f},.015f);
+    if(detailed){
+        for(int i=0;i<4;++i){
+            const float y=-.005f-.020f*i,z=.036f-.005f*i;
+            digit({-.051f,y,.003f},{-.034f,y,z},{-.007f,y-.005f,z+.006f},.0108f);
+            digit({.052f,y-.009f,.027f},{.028f,y-.011f,z+.024f},
+                  {-.009f,y-.015f,z+.031f},.0115f);
+        }
+        for(int i=0;i<3;++i){
+            const float y=-.011f-.022f*i;
+            g.box({-.083f,y,-.021f},{.014f,.021f,.052f},.006f,ivory);
+            g.box({.084f,y-.010f,-.005f},{.014f,.021f,.052f},.006f,ivory);
+        }
+    }else{
+        g.oval({-.033f,-.037f,.025f},{.024f,.041f,.020f},white,8,5);
+        g.oval({.023f,-.049f,.051f},{.044f,.041f,.018f},ivory,8,5);
+    }
+    return std::move(g.mesh);
+}
+
 Mesh Build(bool detailed,Style style){
+#ifndef FLEET_ART_SOURCE
+    // Keep the full sculpt as the Blender input. A missing bake falls back
+    // to the low LOD, never to a 40k-triangle player in a multiplayer scene.
+    if(detailed){
+        const auto& mesh=FleetArt::Player(style);
+        if(!mesh.indices.empty())return mesh;
+        detailed=false;
+    }
+#endif
     Suit suit(style);
     suit.mesh.vertices.reserve(detailed?30000:1600);
     suit.mesh.indices.reserve(detailed?126000:5600);

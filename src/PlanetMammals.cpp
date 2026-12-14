@@ -278,10 +278,10 @@ PlanetMammals::Hit PlanetMammals::Pick(D origin,D direction,float reach,bool car
     return picked;
 }
 
-unsigned PlanetMammals::Sample(D origin,D direction,float reach)const{
-    if(!visible)return 0;
+std::optional<unsigned> PlanetMammals::Sample(D origin,D direction,float reach)const{
+    if(!visible)return {};
     const auto hit=Pick(origin,direction,reach,false);
-    if(hit.index==animals.size())return 0;
+    if(hit.index==animals.size())return {};
     // Check the nearest animal first so a youngster or carcass blocks the ray.
     const auto& a=animals[hit.index];
     return a.health>0 && a.maturity>=1.f?1u+unsigned(a.species):0u;

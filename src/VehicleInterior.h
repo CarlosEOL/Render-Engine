@@ -6,8 +6,11 @@ struct EnduranceCabin {
   static constexpr float halfWidth = 1.6f, floorY = -.99f;
   glm::vec2 feet{0, 1.63f};
 
-  bool gravity = true;
+  static constexpr float headroom = 1.175f - .15f - (floorY + 1.66f);
+  bool gravity = true, downed = false;
   float lift = 0;
+  float stepDistance = 0;
+  int nextBoot = 0;
   glm::vec3 velocity{};
 
   glm::vec3 Eye() const { return {feet.x, floorY + 1.66f + lift, feet.y}; }
@@ -20,7 +23,9 @@ struct EnduranceCabin {
   bool AtControls() const { return feet.y < .62f && glm::abs(feet.x) <= 1.05f; }
   void Place(glm::vec2 point) {
     feet = point;
+    downed = false;
     lift = 0;
+    stepDistance = 0;
     velocity = {};
   }
   void LeaveSeat() { Place({.82f, .25f}); }
@@ -30,8 +35,10 @@ struct EnduranceCabin {
     if (dt <= 0) return;
     const float limit = run ? 2.4f : 1.35f;
     if (gravity) {
-      velocity.x = velocity.z = 0;
+      const auto before = feet;
       Move(motion * (limit * dt / glm::max(1.f, glm::length(motion))));
+      velocity.x = (feet.x - before.x) / dt;
+      velocity.z = (feet.y - before.y) / dt;
     } else {
       const glm::vec3 thrust(motion.x, vertical, motion.y);
       const float maxSpeed = glm::max(limit, glm::length(velocity));
@@ -44,7 +51,6 @@ struct EnduranceCabin {
       if (glm::abs(feet.y - before.y - step.y) > 1e-6f) velocity.z = 0;
     }
     // Roof underside is 1.175 m above the seated eye. Allow helmet clearance.
-    constexpr float headroom = 1.175f - .15f - (floorY + 1.66f);
     const float acceleration = gravity ? -9.81f : 0.f;
     lift += dt * (velocity.y + .5f * acceleration * dt);
     velocity.y += acceleration * dt;

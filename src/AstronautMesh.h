@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <array>
 #include <vector>
 
 namespace AstronautMesh {
@@ -25,8 +26,19 @@ struct Vertex {
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<unsigned> indices;
+    std::array<unsigned,2> sleeveCount{};
 };
 
+// The wrist is the end of the arm IK chain. The hand bone can rotate
+// independently of the elbow. It is derived locally, outside JointCount.
+struct HandRig {
+    static constexpr glm::vec3 BindWrist(int i){return {i?-.355f:.355f,.932f,.016f};}
+    // The compact glove pair is authored around one shared prop socket.
+    static constexpr glm::vec3 Wrist(int i){
+        return i?glm::vec3(-.069f,-.054f,-.126f):glm::vec3(.087f,-.077f,-.089f);
+    }
+};
+Mesh BuildCompactGloves(bool detailed);
 Mesh Build(bool detailed=true,Style style=Style::Man);
 
 }

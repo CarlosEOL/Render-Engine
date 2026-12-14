@@ -487,6 +487,16 @@ void Renderer::Build(const Tile& tile,TileMeshes& meshes,bool detail,bool contac
 
 void Renderer::Upload(Mesh& mesh,const void* data,std::size_t count) {
     if(!count)return;
+    // Keep the archive's generous streaming margin, but submit only the
+    // meshes that intersect the view. Include overhangs and curved ground.
+    const auto* vertices=static_cast<const Vertex*>(data);
+    auto low=vertices->position,high=low;
+    for(std::size_t i=1;i<count;++i){
+        low=glm::min(low,vertices[i].position);
+        high=glm::max(high,vertices[i].position);
+    }
+    mesh.centre=(low+high)*.5f;
+    mesh.extent=(high-low)*.5f+glm::vec3(.1f);
     glGenVertexArrays(1,&mesh.vao);glBindVertexArray(mesh.vao);
     glGenBuffers(1,&mesh.buffer);glBindBuffer(GL_ARRAY_BUFFER,mesh.buffer);
     glBufferData(GL_ARRAY_BUFFER,count*sizeof(Vertex),data,GL_STATIC_DRAW);
@@ -573,7 +583,7 @@ void Renderer::WallContacts(SurfaceCollision& contacts,double radius) const {
 }
 
 void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation,
-    const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning) {
+    const glm::dvec3& centreRelativeAu,double radiusAu,const glm::vec3& light,const glm::vec4& lightning,bool reducedFlightDetail) {
     const bool sf=city==City::SanFrancisco;
     const auto basis=rotation*Frame(city);
     const auto centre=centreRelativeAu*Astronomy::metresPerAu;
@@ -595,8 +605,29 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
 #ifdef RENDER_ENGINE_DX12
     const bool trace=NativeDX12::CapturingRayScene();
     const float night=trace?1.f-glm::smoothstep(-.10f,.015f,glm::dot(frameMatrix[1],light)):0.f;
+#else
+    constexpr bool trace=false;
 #endif
+    int viewport[4];
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    const auto rows=glm::transpose(viewProjection);
+    const glm::vec4 planes[]={rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1]};
+    const auto visible=[&](const Mesh& mesh,glm::vec3 world){
+        if(!mesh.vertices)return false;
+        const auto centre=world+frameMatrix*mesh.centre;
+        for(const auto& plane:planes){
+            const glm::vec3 n(plane);
+            const float distance=glm::dot(n,centre)+plane.w*float(Astronomy::metresPerAu);
+            if(distance<0 && distance+glm::dot(glm::abs(glm::transpose(frameMatrix)*n),mesh.extent)<0)return false;
+        }
+        return true;
+    };
     const auto clipScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
+    // At reduced resolution use SF's precomputed equivalent boxes beyond
+    // the roads. Zoomed views still stream blocks at the original range.
+    const float focalPixels=.5f*viewport[3]*clipScale;
+    const bool reduced=reducedFlightDetail && focalPixels<900.f;
+    const float blockRange=reduced?std::min(range,1800.f+tileMetres):range;
     const float margin=clipScale*((sf?720.f:490.f)/float(Astronomy::metresPerAu));
     const Point eye(camera.x,camera.z);
     const float tileRange=sf?19000.f:range;
@@ -625,7 +656,7 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         if(projected.w< -margin || std::abs(projected.x)>projected.w+margin || std::abs(projected.y)>projected.w+margin)continue;
         if(sf && !tile.skyline){
             distant.push_back(i);
-            if(distance>range || camera.y>3000)continue;
+            if(distance>blockRange || camera.y>3000)continue;
         }
         candidates.push_back({i,distance});
     }
@@ -647,7 +678,7 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
     const int lod=glGetUniformLocation(program,"lod");
     const int position=glGetUniformLocation(program,"originMetres");
     const int tileOffset=glGetUniformLocation(program,"tileOffset");
-    if(bridges.vertices){
+    if(bridges.vertices && (trace || visible(bridges,worldOrigin))){
         glUniform1i(lod,3);
         glUniform2f(tileOffset,0,0);
         glUniform3fv(position,1,glm::value_ptr(worldOrigin));
@@ -661,6 +692,10 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         if(rayBridge)NativeDX12::SetRayMaterial({});
 #endif
     }
+    // Extruded polygons and roads have outward winding. The procedural
+    // bridge beams above are two-sided and ray capture needs the full mesh.
+    const bool cullBacks=reduced && !trace && !glIsEnabled(GL_CULL_FACE);
+    if(cullBacks)glEnable(GL_CULL_FACE);
     int loads=0;
     for(const auto& entry:candidates){
         auto& tile=tiles[entry.index];
@@ -675,10 +710,11 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         }
         if(!meshes.ready)continue;
         const auto world=worldOrigin+frameMatrix*glm::vec3(offset.x,0,offset.y);
+        const bool traceTile=distance<220 && trace;
         glUniform2f(tileOffset,offset.x,offset.y);
         glUniform3fv(position,1,glm::value_ptr(world));
         const auto draw=[&](const Mesh& mesh,int level){
-            if(!mesh.vertices)return;
+            if(!mesh.vertices || (!traceTile && !visible(mesh,world)))return;
             glUniform1i(lod,level);glBindVertexArray(mesh.vao);glDrawArrays(GL_TRIANGLES,0,mesh.vertices);
         };
 #ifdef RENDER_ENGINE_DX12
@@ -691,7 +727,6 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
                     glm::vec4(frameMatrix*facade.normal,65.f),glm::vec4(glm::vec3(1.f,.65f,.31f)*night*.66f,facade.area)});
             }
         }
-        const bool traceTile=distance<220 && trace;
         if(traceTile)
             NativeDX12::SetRayMaterial({NativeDX12::RayKind::Solid,NativeDX12::RaySpace::RelativeMetres,{.31f,.30f,.28f},.025f});
 #endif
@@ -723,12 +758,13 @@ void Renderer::Render(const glm::mat4& viewProjection,const glm::dmat3& rotation
         uploadedTiles.swap(distant);
     }
     if(!visibleBoxes.empty()){
-        const bool overhead=camera.y>highestBoxRoof+1.f;
-        glUniform1i(lod,overhead?5:4);
+        const bool nearWalls=cullBacks || camera.y>highestBoxRoof+1.f;
+        glUniform1i(lod,nearWalls?5:4);
         glUniform3fv(position,1,glm::value_ptr(worldOrigin));
         glBindVertexArray(unit.vao);
-        glDrawArraysInstanced(GL_TRIANGLES,0,overhead?18:unit.vertices,static_cast<int>(visibleBoxes.size()));
+        glDrawArraysInstanced(GL_TRIANGLES,0,nearWalls?18:unit.vertices,static_cast<int>(visibleBoxes.size()));
     }
+    if(cullBacks)glDisable(GL_CULL_FACE);
     glBindVertexArray(0);
     for(auto it=resident.begin();it!=resident.end();){
         if(frame-it->second.seen>72){

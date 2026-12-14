@@ -20,6 +20,41 @@ Wildlife::Site Habitat(unsigned player,unsigned site){
     return s;
 }
 
+// Compare the pairwise pass to independent directed sums, including mixed
+// spacing, coincident agents, a point on the sight boundary and empty groups.
+bool CheckSteering(){
+    using namespace FlockSteering;
+    auto group=Wildlife::School(17,4,8,true,false).members;
+    group[0].kind=Wildlife::Fish;
+    group[1].position=group[0].position;
+    group[2].position=group[0].position+glm::vec3(1,0,0);
+    group[3].position=group[0].position+glm::vec3(0,0,9);
+    group[4].velocity={};
+    const auto spacing=[](const Wildlife::Agent& a){return a.kind==Wildlife::Fish?1.45f:.63f;};
+    for(std::size_t count=0;count<=group.size();++count){
+        const auto directions=Headings(group,count);
+        const auto sums=GatherNeighbors(group,directions,count,9.f,spacing);
+        for(std::size_t i=0;i<count;++i){
+            glm::vec3 separation(0),headings(0),offsets(0);
+            float weight=0;
+            for(std::size_t j=0;j<count;++j){
+                const auto delta=group[j].position-group[i].position;
+                const auto distance2=glm::dot(delta,delta);
+                if(i==j || distance2>=81.f)continue;
+                const float distance=std::sqrt(distance2),w=1-distance/9.f;
+                if(distance<spacing(group[i]))
+                    separation-=(delta/std::max(distance,.001f))*(1-distance/spacing(group[i]));
+                headings+=directions[j]*w;
+                offsets+=delta*w;
+                weight+=w;
+            }
+            if(sums[i].separation!=separation || sums[i].headings!=headings ||
+               sums[i].offsets!=offsets || sums[i].weight!=weight)return false;
+        }
+    }
+    return true;
+}
+
 // Fixed input and timestep separate the simulation cost from scheduling
 // and sockets. The digest is for comparing runs with the same x64 compiler.
 bool CheckWildlife(){
@@ -128,7 +163,7 @@ bool CheckHost(){
 }
 
 int main(){
-    if(CheckWildlife() && CheckHost())return 0;
+    if(CheckSteering() && CheckWildlife() && CheckHost())return 0;
     std::cerr<<"Server performance checks failed\n";
     return 1;
 }

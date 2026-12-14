@@ -200,11 +200,15 @@ void WindowManager::StepCompanion(float seconds){
 void WindowManager::ShowGroundCompanions(glm::dvec3 eye,glm::vec3 seatOffset){
     if((!inStarSystem && !showBlackHole) || blackHoleJourney.inside)return;
     std::optional<std::vector<Multiplayer::ShipState>> ships;
-    const auto show=[&](Multiplayer::CompanionPose p){
+    const auto show=[&](Multiplayer::CompanionPose p,bool focused){
         if(!p.form)return;
+        const auto draw=[&](glm::vec3 offset,glm::mat3 axes){
+            if(focused)interactionOffset=offset+axes[1]*.36f;
+            astronaut.ShowGroundCompanion(p.form,offset,axes,p.gait);
+        };
         if(p.walking){
             if(pilot.Active() && p.walking==ShipOwner()+1){
-                astronaut.ShowGroundCompanion(p.form,shipAxes*glm::vec3(p.position)-seatOffset,shipAxes*p.axes,p.gait);
+                draw(shipAxes*glm::vec3(p.position)-seatOffset,shipAxes*p.axes);
                 return;
             }
             if(!ships)ships=WorldShips();
@@ -217,10 +221,9 @@ void WindowManager::ShowGroundCompanions(glm::dvec3 eye,glm::vec3 seatOffset){
         if(p.system!=(inStarSystem?activeSystemTarget:0) || !ValidShipBody(p.body))return;
         const auto frame=ShipFrame(p.body,simulationTime);
         const auto offset=frame*p.position-(eye-ShipCenter(p.body,simulationTime))*Astronomy::metresPerAu;
-        if(glm::length(offset)<200.)
-            astronaut.ShowGroundCompanion(p.form,glm::vec3(offset),glm::mat3(frame)*p.axes,p.gait);
+        if(glm::length(offset)<200.)draw(glm::vec3(offset),glm::mat3(frame)*p.axes);
     };
-    if(companionMotion.loose)show(companionMotion.pose);
+    if(companionMotion.loose)show(companionMotion.pose,companionPanel.open);
     if(session.Connected())for(unsigned i=0;i<Multiplayer::MaxPlayers;++i)
-        if(i!=session.Self())show(session.CompanionOf(i));
+        if(i!=session.Self())show(session.CompanionOf(i),false);
 }

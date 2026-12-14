@@ -1,8 +1,9 @@
 #pragma once
 #include "EnduranceModel.h"
+#include "SuitImpact.h"
 
-// All coordinates are metres in TargetRotation(9)'s rotating frame. The suit
-// handles stride and lift. Magnetic boots keep lateral travel on the access deck.
+// Metres in TargetRotation(9)'s rotating frame. Magnetic boots constrain
+// walking to the access deck. A detached suit can coast around the station.
 struct EnduranceEva {
     bool active=false;
     static glm::vec3 Up(){return {0,0,1};}
@@ -11,30 +12,94 @@ struct EnduranceEva {
 
     void Begin(){
         active=true;
+        drifting=false;
+        velocity={};
         deck=glm::vec2(EnduranceModel::accessHatch)+glm::vec2(6.8f,0);
     }
     void BeginAtHatch(){
-        active=true;
+        Begin();
         deck=glm::vec2(EnduranceModel::accessHatch)+glm::vec2(.95f,0);
     }
-    glm::vec3 Feet()const{return ToStation({deck,Floor({0,0,0})});}
+    bool Drifting()const{return active && drifting;}
+    float Height()const{return Drifting()?pelvis:Floor({})+bootHeight;}
+    glm::vec3 Velocity()const{return Drifting()?velocity:glm::vec3(0);}
+    glm::vec3 Feet()const{return ToStation({deck,Drifting()?pelvis-bootHeight:Floor({})});}
     bool AtHatch()const{
-        return active && glm::distance(deck,glm::vec2(EnduranceModel::accessHatch))<=1.35f;
+        return active && glm::distance(deck,glm::vec2(EnduranceModel::accessHatch))<=1.35f &&
+               (!drifting || std::abs(pelvis-Floor({})-bootHeight)<.45f);
     }
     static bool CanBoard(glm::vec3 eye){
         const auto offset=eye-Hatch();
         return offset.z>=0 && glm::dot(offset,offset)<=16.f;
     }
     glm::vec3 Move(glm::vec3 delta){
-        if(!active)return {};
+        if(!active || drifting)return {};
         // Leave room for a planted boot even at the chamfered corners.
-        const glm::vec2 limit(4.8f,3.12f);
         const auto target=deck+Planar(delta);
-        deck=glm::clamp(target,-limit,limit);
+        deck=glm::clamp(target,-deckLimit,deckLimit);
         // Apply only the rejected travel. Differencing two positions on the
         // rotating ring introduces enough roundoff to cancel a short stride.
         const auto correction=deck-target;
         return delta-Forward()*correction.x+Tangent()*correction.y;
+    }
+    void Fly(glm::vec3 drive,bool run,float seconds,float height,glm::vec3 initialVelocity,
+             SuitImpact::Contact* impact=nullptr){
+        const float dt=glm::clamp(seconds,0.f,.1f);
+        const bool thrust=glm::dot(drive,drive)>1.e-8f;
+        if(!active || dt<=0 || (!drifting && !thrust))return;
+        if(!drifting){
+            pelvis=glm::max(height,Floor({})+bootHeight);
+            velocity=initialVelocity;
+            drifting=true;
+        }
+        const auto before=velocity;
+        if(thrust){
+            velocity+=drive*((run?5.f:2.5f)*dt);
+            const float limit=glm::max(run?3.6f:1.6f,glm::length(before));
+            velocity*=limit/glm::max(limit,glm::length(velocity));
+        }
+        auto travel=(before+velocity)*(.5f*dt);
+        const auto start=ToStation({deck,pelvis});
+        const auto aboveDeck=[&](glm::vec3 delta){
+            return pelvis>3.9f && glm::all(glm::lessThanEqual(glm::abs(deck+Planar(delta)),deckLimit));
+        };
+        // Sweep the helmet, torso and boots. Over the walkable deck use
+        // the same detailed sole height as walking, not the coarse hull box.
+        for(float z:{.62f,.03f,-.55f}){
+            if(z<0 && aboveDeck(travel))break;
+            const auto from=start+Up()*z;
+            const auto hit=Clip(from,from+travel,.33f);
+            if(glm::distance(hit,from+travel)<1.e-5f)continue;
+            travel=hit-from;
+            glm::vec3 normal;
+            for(int i=0;i<3;++i){
+                glm::vec3 step(0);
+                step[i]=.005f;
+                normal[i]=Clearance(hit+step)-Clearance(hit-step);
+            }
+            if(glm::length(normal)<1.e-6f){
+                if(impact)impact->Record(SuitImpact::NormalSpeed(velocity,hit-from-(before+velocity)*(.5f*dt)),velocity);
+                velocity={};break;
+            }
+            normal=glm::normalize(normal);
+            if(impact)impact->Record(SuitImpact::NormalSpeed(velocity,normal),velocity);
+            velocity-=normal*glm::min(0.f,glm::dot(velocity,normal));
+            travel+=normal*.003f; // Leave enough room to slide next frame.
+        }
+        const bool landing=aboveDeck(travel);
+        deck+=Planar(travel);
+        pelvis+=travel.z;
+        if(!landing)return;
+        const float resting=Floor({})+bootHeight;
+        if(pelvis<=resting+.055f && velocity.z<=0 && (!thrust || drive.z<-.99f)){
+            if(impact)impact->Record(-velocity.z,velocity);
+            drifting=false;
+            velocity={};
+        }else if(pelvis<resting){
+            if(impact)impact->Record(-velocity.z,velocity);
+            pelvis=resting;
+            velocity.z=glm::max(0.f,velocity.z);
+        }
     }
     float Floor(glm::vec3 offset)const{
         const glm::vec2 p=deck+Planar(offset);
@@ -74,6 +139,11 @@ struct EnduranceEva {
     }
 
 private:
+    static constexpr float bootHeight=.88f;
+    static constexpr glm::vec2 deckLimit{4.8f,3.12f};
+    bool drifting=false;
+    float pelvis=0;
+    glm::vec3 velocity{};
     glm::vec2 deck{};
     static glm::vec3 Tangent(){return glm::cross(Forward(),Up());}
     static glm::vec2 Planar(glm::vec3 p){return {-glm::dot(p,Forward()),glm::dot(p,Tangent())};}

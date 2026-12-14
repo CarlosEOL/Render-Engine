@@ -1,9 +1,11 @@
 #pragma once
 #include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <glm/glm.hpp>
 #include "SuitPhysics.h"
+#include "ShadowQuality.h"
 #include "SuitRagdoll.h"
 #include "Multiplayer.h"
 #include "CameraOptics.h"
@@ -24,10 +26,20 @@ public:
     void Jump(){if(swim<.5f && !limp && !recovering)physics.Jump();}
     bool Airborne() const {return Carried() || ((limp || recovering)?ragdoll.Airborne():physics.Airborne());}
     float Height() const {return Carried()?carryHeight:(limp || recovering)?ragdoll.Height():physics.Height();}
+    const SuitPhysics& Gait() const {return physics;}
+    void SetDescent(float density,bool enabled){physics.SetDescent(density,enabled);}
+    glm::vec3 EvaVelocity() const {
+        auto v=physics.Velocity();
+        return basis*glm::vec3(v.x,physics.VerticalSpeed(),v.y);
+    }
+    void FloatEva(float height,glm::vec3 velocity,glm::vec3 front,float seconds);
+    void PlantEvaBoots(){physics=SuitPhysics{};}
     bool Ragdoll() const {return limp;}
     bool Recovering() const {return recovering;}
     bool Carried() const {return carried!=0;}
     void SetRagdoll(bool enabled);
+    // Incoming velocity in the same rotating frame as EvaVelocity().
+    void RagdollImpact(glm::vec3 velocity){BeginRagdoll(glm::transpose(basis)*velocity,false);}
     // 0 = no passenger, 1 = back, 2 = shoulder. Attach uses planet-fixed axes
     // and velocity, with height in metres above the same datum as Step.
     void SetCarrying(unsigned style){carrying=limp?0:style;}
@@ -71,6 +83,7 @@ public:
     bool HasModels()const{return active || !visitors.empty() || !ships.empty() || !rocks.empty() || parkedCount!=0 || preview.count || !pulses.Empty();}
     void ClearVisitors(){
         visitors.clear();ships.clear();rocks.clear();pulses.Clear();
+        handSockets.fill(std::nullopt);
         for(auto& mesh:vehicleMeshes)mesh.count=0;
         parkedCount=0;wheelPoses.clear();
         preview.count=0;
@@ -80,6 +93,9 @@ public:
                     const VehicleRider::Frame* riding=nullptr,const WheelRig::Poses* wheels=nullptr);
     void AddGear(int model,const glm::mat4& transform,GearMods::Set mask,float wear=0,float health=1,
                  glm::vec3 up={0,1,0},float propMotion=0);
+    void BindGloves(unsigned wearer,const glm::mat4& socket){
+        if(wearer<handSockets.size())handSockets[wearer]=socket;
+    }
     void SetSharedProps(const SharedProp::Catalog& catalog);
     glm::mat4 HoldShared(int model);
     void AddSpawnPreview(int catalogId,glm::vec3 relativeMetres,glm::mat3 axes,bool valid);
@@ -91,6 +107,7 @@ public:
     PickupView pickupView;
     glm::mat4 HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action=0);
     glm::vec3 HoldAnimal();
+    void ScanPose(float phase);
     void StrikePose(float phase,bool heavy);
     SuitInventory inventory;
     std::array<GearMods::Set,2> wornMods{};
@@ -103,15 +120,16 @@ public:
     void AddRock(int material,glm::vec3 relative,glm::mat3 axes,float radius);
     void ExtractBeam(glm::vec3 origin,glm::mat3 axes,glm::vec3 end,bool industrial,float age);
     void AddPulse(glm::vec3 origin,glm::mat3 axes,glm::vec3 endpoint,float age,bool hit);
+    void AddExplosion(glm::vec3 relativeMetres,float ageSeconds,float hullRadius=7.f);
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
-                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true);
+                    glm::vec4 sticks={},bool holographic=false,float platformOffset=0,bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},float tramZ=0);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
     std::array<glm::vec3,2> Soles() const;
-    static void BindShadows(unsigned shader,const Astronaut* player);
+    static void BindShadows(unsigned shader,const Astronaut* player,ShadowQuality quality);
     const char* Activity() const;
     bool active=false,firstPerson=false,headlamp=false;
     float range=4.1f;
@@ -121,6 +139,7 @@ public:
         return (range.back()-range.front())/3;
     }
 private:
+    void BeginRagdoll(glm::vec3 localVelocity,bool impulse);
     struct Guest {
         glm::mat4 transform;
         SuitPhysics::Pose joints;
@@ -128,7 +147,10 @@ private:
         glm::vec4 visorLight{};
         bool hideHelmet=false;
         unsigned style=0;
+        unsigned wearer=Multiplayer::MaxPlayers;
     };
+    // The final slot is reserved for the local suit, even in solo play.
+    std::array<std::optional<glm::mat4>,Multiplayer::MaxPlayers+1> handSockets;
     glm::vec4 visorLight{};
     // Exposure at boots, thighs, chest and helmet, from bottom to top.
     glm::vec4 suitBlood{},suitWater{};
@@ -136,7 +158,7 @@ private:
     struct Ship {
         glm::mat4 transform;
         glm::vec3 radial;
-        float throttle,hatch,rampFoot;
+        float throttle,hatch,rampTravel,rampFoot;
         glm::vec3 thrust;
         float density,groundDistance;
         bool fighter,carrier;
@@ -144,7 +166,10 @@ private:
         unsigned variant;
         glm::vec4 sticks;
         bool holographic;
-        float platformOffset;
+        float platformOffset,spin;
+        bool tunnel;
+        glm::vec4 swivel;
+        float tramZ;
     };
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
@@ -205,18 +230,27 @@ private:
     struct SuitRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
         std::array<Bounds,AstronautMesh::JointCount> bounds{};
+        std::array<int,2> sleeveEnd{};
         std::array<int,3> signGloves{};
     };
     struct ModelRanges {
         std::array<SuitRanges,unsigned(AstronautMesh::Style::Count)> suits{};
         struct Hull {
-            int shipStart=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0;
+            int chairs=0,chairEnd=0;
+            int shipStart=0,rotorEnd=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0;
             Bounds fixedBounds{};
+            struct Section {int start,end; Bounds bounds;};
+            std::vector<Section> sections;
+            std::array<Bounds,4> chairBounds{};
+            Bounds gateBounds{};
+            int firstIndex=-1;
+            void PrepareYacht(std::vector<AstronautMesh::Vertex>& batch,std::vector<unsigned>& indices);
         } explorer,fighter,carrier;
-        std::array<Hull,4> variants{};
+        std::array<Hull,Multiplayer::LastHull> variants{};
         struct Deposit {int start,count; Bounds bounds;};
         std::array<Deposit,3> deposits{};
-        int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0;
+        Deposit compactGloves{};
+        int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
     SuitPhysics physics;

@@ -10,12 +10,13 @@
 namespace CargoGravity {
 using V=glm::dvec3;
 using Axes=glm::dmat3;
+inline constexpr double ceiling=6.55;
 
 inline BayPhysics::Bounds Bounds(const Multiplayer::ShipState& parent,V centre){
     const auto infinity=std::numeric_limits<double>::infinity();
     const double stern=parent.cargoOpen && std::abs(centre.x)<CargoDeck::rampWidth*.5?-infinity:CargoDeck::rear;
     return {{-CargoDeck::halfWidth,CargoDeck::Level(centre),stern},
-            { CargoDeck::halfWidth,6.55,CargoDeck::front}};
+            { CargoDeck::halfWidth,ceiling,CargoDeck::front}};
 }
 
 // Automatic retention engages again only after contact at low speed. Do
@@ -23,7 +24,8 @@ inline BayPhysics::Bounds Bounds(const Multiplayer::ShipState& parent,V centre){
 // already share it. The main drive reports proper acceleration as thrust.
 inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
                  V half,V centreOffset,VehiclePhysics::Condition& condition,
-                 const Multiplayer::ShipState& parent,double seconds){
+                 const Multiplayer::ShipState& parent,double seconds,
+                 const BayPhysics::Bounds* room=nullptr){
     if(parent.gravity && !motion.loose)return true;
     if(seconds<=0)return true;
     BayPhysics::State body;
@@ -46,8 +48,19 @@ inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
     body.angularVelocity=turn*(body.angularVelocity+previousSpin);
     body.position=turn*body.position;
     body.axes=turn*body.axes;
-    const auto bounds=Bounds(parent,body.position);
+    const auto bounds=room?*room:Bounds(parent,body.position);
+    // A sudden turn of the ship can put a long, free prop across two
+    // walls before the regular angular substeps have a chance to limit it.
+    if(!bounds.Fits(body.Extent(half))){
+        body.axes=axes;
+        body.angularVelocity=spin;
+    }
     body.Advance(seconds,parent.gravity!=0,bounds,half,condition,acceleration);
+    // A damaged vehicle can stop integrating while the carrier still turns.
+    // Retain the full footprint behind the closed gate, including wrecks.
+    const auto clearance=body.Extent(half);
+    if(bounds.Fits(clearance))
+        body.position=glm::clamp(body.position,bounds.low+clearance,bounds.high-clearance);
     axes=body.axes;
     base=body.position-axes*centreOffset;
     motion.velocity=body.velocity-glm::cross(spin,body.position);
@@ -60,6 +73,7 @@ inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
     motion.loose=!parent.gravity || body.position.y-extent.y>bounds.low.y+.005 ||
         glm::length(motion.velocity)>.04 || glm::length(motion.spin)>.03;
     if(!motion.loose)motion={};
+    if(room)return true;
     // A vehicle wholly clear of the open gate or above the deck's operating
     // volume continues as a free body with the inherited world velocity.
     return body.position.z+extent.z>=CargoDeck::rear-CargoDeck::rampLength &&

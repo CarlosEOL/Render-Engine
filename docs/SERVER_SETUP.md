@@ -17,7 +17,7 @@ During a session, the CMD window lists each player's round-trip time to the host
 
 The first guest joining starts a paused clock and caps faster speeds at 1,000×. The world keeps running even when the host opens the main menu. Guests follow the host's speed. A dedicated server runs at 1×.
 
-Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. In zero gravity hold **Space** to rise or **Ctrl** to descend. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
+Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. Press **C** on foot to toggle the flight pack. In zero gravity, use **WASD** for thrust and hold **Space** to rise or **Ctrl** to descend. Under gravity, the armed pack brakes a fast fall automatically without lifting you. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
 
 ## Graphics on each computer
 
@@ -27,7 +27,7 @@ The host controls the world clock. You can see another player's flashlight beam 
 
 ## Share an internet address
 
-1. Choose **Multiplayer → Host LAN / direct IP**. The menu tries port `27840` first and picks a free port if it is busy. The panel checks existing router rules through UPnP. Reopen it with **Multiplayer → Server controls → Server addresses**.
+1. Choose **Multiplayer → Host LAN / direct IP**. The menu tries port `27840` first and picks a free port if it is busy. The panel checks existing router rules through UPnP. Reopen it with **Multiplayer → Server Management → Server addresses**.
 2. The game uses a rule automatically when both UDP and TCP on one internet port lead to this PC's current server port. If the router forwards `41000` to `27840`, internet guests use `41000` and LAN guests use `27840`.
 3. If a different local port is listed, select **Use port** only if the rule is intended for this game. You can change local ports before players connect. If the port is busy, the original server keeps running.
 4. Choose **Find IP** to request your public IPv4 address from [ipify](https://www.ipify.org/). Choose **Copy** next to the internet address and send the full `IPv4:port` privately. Finding the address does not verify connectivity.
@@ -36,7 +36,7 @@ The game leaves your router and firewall settings unchanged. Some routers hide m
 
 For a shared LAN or VPN, copy the matching **Local network** address instead. No public IP lookup is needed.
 
-While hosting, **Server controls** replaces **Host LAN / direct IP**. It lets you reopen the addresses panel, copy the first LAN address, copy the internet address after lookup, show players or stop the server. Stopping the server disconnects guests and restores the hosting option.
+While hosting, **Server Management** replaces **Host LAN / direct IP**. It lets you reopen the addresses panel, copy the first LAN address, copy the internet address after lookup, show players, [manage moderators](#market-and-moderators) or stop the server. Stopping the server disconnects guests and restores the hosting option.
 
 The console updates your position in place after startup. The rows below it show the server status, player count, first local address and, after **Find IP**, the internet address. Use the address panel to choose another network adapter. You can keep the top menu open while the simulation and multiplayer session run.
 
@@ -66,17 +66,44 @@ The server prints local addresses. Add `--public-address` to check the router fo
 2. Open **Planetorium**, choose **Solar System**, then select **Multiplayer → Join by IP**. Paste the address and press **Enter**. You can also choose **Join IP address from clipboard** or launch with `--join 192.168.1.10:27841`. An explicit port in the address overrides the default or `--port`.
 3. Wait for the window title to change from **Connecting...** to **Online**. Press **Enter**, type `/players` and press **Enter** again. Use [chat and teleport commands](../README.md#meet-players-and-chat) to meet another player.
 
+## Market and moderators
+
+Open **Multiplayer > Market** in solo play or on a server to see your credits, tokens, sale prices and ship numbers. Sales pay credits.
+
+- **Minerals and weapons** - Hold the item you want to sell and select its price in the menu.
+- **Mined ore** - Choose one of your ships and sell all its ore or select a single resource. Iron pays 4 credits per kg, nickel pays 9 and ice pays 2.
+- **Ships** - Undock, land and sell any ore first. Unload cargo, vehicles and companions. Have everyone disembark, including the pilot. Select the hull to see its value based on model and condition. **Confirm ship sale** removes it from your fleet.
+
+In multiplayer, press **Enter** to open chat. Use the ship numbers in **Market** for sales and the player numbers in `/players` for grants.
+
+| Command | Result |
+|---|---|
+| `/balance` | Show both balances. |
+| `/market` or `/sell` | Show sale commands and ore prices. |
+| `/sell held` | Sell the mineral sample or weapon in your hand. Use `/sell raw` or `/sell weapon` to restrict the sale to that item type. |
+| `/sell ore 2` | Sell all ore from your ship #2. |
+| `/sell iron 2 10` | Sell 10 kg of iron from ship #2. Substitute `nickel` or `ice` as needed. Omit the quantity to sell all of that resource. |
+| `/sell ship 2` | Submit the sale of ship #2 immediately, without the menu confirmation. |
+
+Only the host can manage roles. Open **Multiplayer > Server Management > Add Moderators** and choose **Add** beside a connected player. Reopen the list and choose **Remove** beside a moderator to revoke access.
+
+Only the host (admin) and moderators can use `/addcurrency <credits|tokens> <player name or number> <amount>`. Enter a positive whole amount. For example, `/addcurrency credits Red Dune 500` gives Red Dune 500 credits and `/addcurrency tokens 2 10` gives player #2 ten tokens.
+
+Balances and moderator roles last for the current connection. Changing your display name keeps them. Disconnecting or stopping the server clears them. There are no persistent accounts. Solo play uses a separate wallet until you close the application. Dedicated servers have no in-game host to assign moderators, and joining does not grant admin rights.
+
 ## Landing and astronaut rescue
 
 Use **G** to travel to a landable planet, moon or surface site. On arrival the camera follows the object's motion and rotation. Move toward the surface as usual, or press **Shift+R** to release the camera.
 
-On dry ground, press **X** in Astronaut mode to go limp. Press **X** again to get up. A standing astronaut can approach within 2.5 metres, face the fallen player and hold **F**. Click **Carry on back** or **Carry over shoulder**. Release **F** without clicking to cancel.
+On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Press **X** again to get up. With cabin gravity on, you fall to the deck. With gravity off, you drift. At the helm of a spawned ship, **X** still starts a powered escape.
+
+You can carry another player on the surface or aboard the same spawned ship. Player rescue is unavailable aboard Endurance. Approach within 2.5 metres, face the fallen player and hold **F**. Click **Carry on back** or **Carry over shoulder**. Release **F** without clicking to cancel.
 
 The carrier can hold **F** again to switch positions or choose **Set down**. Either player can press **X** to end the carry. The passenger stays down until they press **X** to stand. The host prevents competing pickups and releases the passenger if the carrier disconnects.
 
-To carry someone onto a landed ship, approach the rear ramp and press **E** to open it. Walk up the extended ramp together. Inside the cabin, use **X** or hold **F** and click **Set down** before taking a seat. The passenger lands on the deck and travels with the ship.
+To carry someone onto a landed ship, ask the pilot to power down, approach the rear hatch and press **E** to open the doors and extend the crew ramp together. Wait for both to finish moving before walking up. Inside the cabin, use **X** or hold **F** and click **Set down** before taking a seat. The passenger stays aboard and moves with the ship.
 
-Each player can have one [companion](../README.md#companions). Hold **Tab**, search for `baby` and select a human baby boy or girl to adopt an NPC. **N** scans wildlife or checks companion status. **Shift+N** cancels incubation or releases your companion.
+Each player can have one [companion](../README.md#companions). Hold **Tab**, search for `baby` and select a human baby boy or girl to adopt an NPC. Adult astronauts can press **N** with empty hands to scan wildlife. The pod closes when incubation starts and opens after 60 real seconds. **N** also checks companion status. **Shift+N** cancels incubation or releases your companion.
 
 Carry your companion or face them nearby, then hold **F**, scroll and left-click a command. Release **F** or right-click to cancel. **Pick up**, **Set down**, **Follow** and **Stay** also work aboard a shared ship. While carrying aboard, look down and hold **F** or hold **Shift+F** to prioritize companion controls. **Find food** (fallen mammals) and **Hunt** (live adult wild mammals) work only on the surface.
 
@@ -88,22 +115,34 @@ Other players can see your companion on your suit or the vehicle you drive. Vehi
 
 Hold **Tab** to browse the [spawn menu](MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to pin the menu. Press **Tab** or **Esc** to close it. Search by name or combine tags such as `#vehicle #rover` or `#prop #storage`. Left-click a thumbnail to deploy immediately, or use the **arrow keys** and **Enter**. While standing on dry ground, right-click a thumbnail to aim a hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
-Each player has 20 slots shared between spacecraft and surface vehicles. A crate or barrel uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+Each player has 20 slots shared between spacecraft and surface vehicles. A crate, barrel or imported prop uses a separate cargo slot. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+
+Drivers, pilots and passengers can look around without steering in any surface vehicle or spacecraft. Hold either **Alt** key and move the mouse. Release **Alt** to recenter.
+
+Use matching builds for multiplayer damage. The host resolves hits on players, surface vehicles and ships. A suit at zero health falls down and recovers when its player gets up with **X**. Wildlife still uses the planet simulation. Each player's environmental audio setting controls the new sound effects.
 
 ### Board and fly a shared ship
 
-All seven spawnable spacecraft are private in multiplayer. Use matching builds on the host and clients. The card-reader update uses network protocol RPL8.
+All eleven spawnable spacecraft are private in multiplayer. Use matching builds on the host and clients. Protocol RPLA synchronizes the Endurance centrifuge, pressure doors and independent crew ramps.
+
+On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. Park vehicles fully inside the marked bays, then press **I** again to seal the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
+
+Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to transfer to the upper salon. The same pad takes you back.
+
+Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving, or at any of the three forward consoles to take the shared helm.
+
+When a Ranger docks with Endurance, walk through the connecting hallway and press **E** on the amber transfer pad. Press **E** at the marked bay on the ring to return. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to stop or restart the centrifuge. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
 
 - **Guest** — Hold or wear a Crew, Science or Command card, stand next to the [small reader](models/HatchControl.png) and press **E**. The owner has 30 seconds to respond.
 - **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Guests already inside can still leave.
 - **Approved crew** — Use doors, seats, the helm and onboard controls. To join someone in flight, enter `/tp 1` in chat with their player number or use their name. You arrive on the cabin floor. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
 
-1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. Approach the rear hatch, press **E** or tap **F** to board and walk up the fully extended ramp. To operate the ramp from outside, stand beside the large screen, hold **F** and click **OPEN** or **CLOSE** with the power off and ramp clear.
+1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. With power off, press **E** beside the rear hatch to open the doors and extend the crew ramp together. For independent controls, face the large panel, hold **F**, scroll to **Open doors** or **Enable ramp** and left-click. Wait for both to finish before boarding.
 2. Walk to the forward console and press **E** or aim at **Pilot seat** and tap **F**. The host grants one pilot at a time. Hold **Y** to stand up and let another player take over, even in flight.
-3. Press **U** on the ground to toggle power. Keep everyone clear of the ramp so it can close before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. Hold **Left Alt** to look around without steering. Release it to recenter. **V** switches between cockpit and chase views. You cannot switch off power in flight.
-4. Hold **F** and click a cockpit control to toggle cabin gravity or open the ramp in flight. Approved crew at the forward console can switch gravity for everyone aboard. With gravity off, use **Space** to rise and **Ctrl** to descend.
+3. Press **U** on the ground to toggle power. Keep the threshold and ramp clear. Powering up closes the doors and retracts the crew ramp. Raise any cargo ramp with **I** before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. **V** switches between cockpit and chase views. You cannot switch off power in flight.
+4. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. Approved crew at the forward console can switch gravity for everyone aboard. With gravity off, enable your pack with **C**, then use **Space** to rise and **Ctrl** to descend.
 
-Passengers can use **E** or **F** at the rear hatch during flight. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Press **Shift+V** to return to the free camera.
+At the rear hatch in flight, press **E** to toggle just the doors. Hold **F** to choose **Open doors**, **Close doors**, **Enable ramp** or **Disable ramp**. Keep the doorway clear when closing and step off the ramp before retracting it. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Press **Shift+V** to return to the free camera.
 
 ### Spacecraft markers
 
@@ -116,6 +155,8 @@ On an Explorer, stand at the front console or sit in the cockpit. Hold **F** and
 ### Load a Wayfarer
 
 Search for `Wayfarer` or `#cargo` in **Tab**. With the carrier landed, the owner can press **I** at the helm to lower or raise the loading ramp. Drive a rover fully past the hinge, stop, and press **E** to get out. Raise the ramp before takeoff.
+
+On foot inside a ship, hold **Tab** and select a prop. Left-click to place it nearby or right-click to aim a preview at the deck. Owners have automatic access. Guests need approval at the hatch keycard reader. The host checks clearance for each new placement. Each prop uses its player's cargo slot and follows cabin gravity. **Shift+M** packs your prop aboard that ship.
 
 The cabin gravity switch also releases the cargo deck's automatic restraints. A parked rover or smaller spacecraft keeps its momentum as the carrier accelerates or turns. Switching gravity off while both are at rest leaves them at rest. Restore gravity to bring loose cargo down and secure it once it settles.
 
@@ -131,11 +172,13 @@ Press **P** outside either mouth, more than 1,000 km and up to 100,000 km from i
 2. Drop an OBJ, FBX or ZIP onto the game window. Include the OBJ's MTL and any image files in the same folder structure. Keep paths relative. A ZIP imports one model, preferring a matching filename, then a shallow path and FBX.
 3. Review the preview. Choose **Fixed scenery**, **Pushable cargo**, **One hand** or **Two hands**. Pick **Still**, **Spin**, **Hover** or **Rock**. The animation plays while the prop is set down. Size sets the longest dimension, up to 0.75 m for one hand, 1.5 m for two hands or 10 m for scenery and cargo.
 4. Click **Publish to server** or press **Enter**. After the host validates the mesh, the open **Tab** catalog updates on each computer. Search for `#custom` or the filename. Late joiners receive the current catalog too.
-5. Spawn on clear, dry ground. The new object uses your cargo slot. Use **E** to pick up or drop your portable copy, or hold **F** to place it. Portable imports stay in your hands or in the world. Each player can spawn their own copy.
+5. Spawn on clear, dry ground or inside a ship where you have clearance. The new object uses your cargo slot. Use **E** to pick up or drop your portable copy, or hold **F** to place it. Portable imports stay in your hands or in the world. Each player can spawn their own copy.
 
 The importer reads the first UV set and available vertex and material colours. Diffuse textures are sampled into vertex colours, so fine details can soften. Only processed geometry, colours, UVs and settings are shared. Embedded animation tracks are ignored.
 
-Use standard stored or deflated ZIP files without encryption. Keep the input within 64 MiB, with at most 256 ZIP entries, 128 MiB unpacked and 60,000 final triangles per model. A session holds up to 32 models or 32 MiB encoded. The server clears its catalog when it shuts down. Steam relay sessions do not transfer props.
+Use standard stored or deflated ZIP files without encryption. Keep the input within 64 MiB, with at most 256 ZIP entries and 128 MiB unpacked. Each imported prop can have **100,000 triangles** across all meshes and instances. The importer rejects larger models and limits texture refinement to the remaining triangle budget.
+
+A session holds up to 32 models or 32 MiB encoded. The server clears its catalog when it shuts down. Steam relay sessions do not transfer props. For models above 60,000 triangles, update both the host and clients. Older clients receive the catalog up to the first model over their limit.
 
 ### Drive and move cargo
 

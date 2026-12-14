@@ -16,14 +16,67 @@ void WindowManager::FollowRescuer(const Multiplayer::Pose& carrier){
     Astronaut::CarryPose(carried,local,unsigned(rescue.style));
     for(auto& bone:carried.bones)bone=glm::mat4(carried.axes)*bone;
     rescue.deckPose=carried.bones;
-    cabin.downed=cabin.thirdPerson=true;
+    cabin.SetDowned(true);
     cabin.upper=carrierHull && carrier.crew.y>6.f;
+        cabin.sky=cabin.grand && carrier.crew.y>=GrandDeck::floor-.4f;
     cabin.rescuerFeet={carrier.crew.x,carrier.crew.z};
     cabin.feet={carried.crew.x,carried.crew.z};
     cabin.suit.ConstrainHeight(carried.crew.y);
 }
 
+void WindowManager::ToggleDeckRagdoll(const glm::vec3* incoming){
+    if(stationMode==StationMode::Walking){
+        // Endurance uses a separate first-person controller with a flat deck.
+        constexpr float standing=EnduranceCabin::floorY+.88f;
+        if(!stationCabin.downed){
+            const auto look=glm::transpose(glm::mat3(lastCabinRotation))*cameraFront;
+            const glm::vec2 flat(look.x,look.z);
+            SuitPhysics suit;
+            suit.style=astronaut.style;
+            suit.Advance(0,{},glm::length(flat)>.001f?glm::normalize(flat):glm::vec2(0,-1),
+                         false,0,0,[](glm::vec2){return EnduranceCabin::floorY;});
+            deckRagdoll.Begin(suit.Bones(0,0,0,0),standing+stationCabin.lift,
+                              incoming?*incoming:stationCabin.velocity,!incoming);
+        }else{
+            stationCabin.lift=glm::clamp(deckRagdoll.Height()-standing,0.f,EnduranceCabin::headroom);
+            stationCabin.velocity=deckRagdoll.Velocity();
+        }
+        stationCabin.downed=!stationCabin.downed;
+        ShowStatusToast(stationCabin.downed?"Ragdoll   X to get up":"Getting up");
+        return;
+    }
+    // Keep the simulation in metres relative to the hull. Ship motion is
+    // already applied to every occupant when the ship is drawn.
+    if(!cabin.downed){
+        const auto pose=cabin.WalkingPose(glm::transpose(shipAxes)*cameraFront);
+        deckRagdoll.Begin(pose,cabin.suit.Height(),incoming?*incoming:cabin.Velocity(),!incoming);
+        cabin.SetDowned(true);
+        ShowStatusToast("Ragdoll   X to get up");
+    }else{
+        cabin.SetDowned(false);
+        cabin.suit={};
+        WalkShip(0,{},false);
+        // Replant the boots on a solid deck, but keep drifting in zero G.
+        if(!cabin.gravity || deckRagdoll.Airborne()){
+            const float height=std::max(cabin.suit.Height(),deckRagdoll.Height());
+            cabin.suit.SetAirborneMotion(height,deckRagdoll.Velocity());
+        }
+        ShowStatusToast("Getting up");
+    }
+    nextFlightStatus=glfwGetTime()+1.;
+}
+
 void WindowManager::StepDeckRagdoll(float seconds){
+    if(stationMode==StationMode::Walking){
+        const auto motion=deckRagdoll.Advance(seconds,stationCabin.gravity?9.81f:0.f,
+            [](glm::vec2){return EnduranceCabin::floorY;});
+        const auto start=stationCabin.feet;
+        stationCabin.Move(motion);
+        deckRagdoll.ConstrainMotion(motion,stationCabin.feet-start);
+        constexpr float limit=EnduranceCabin::floorY+.88f+EnduranceCabin::headroom;
+        if(deckRagdoll.Height()>limit)deckRagdoll.ConstrainHeight(limit);
+        return;
+    }
     const auto floor=[&](glm::vec2 delta){return cabin.Floor(cabin.feet+delta,cabin.rampFoot);};
     const auto motion=deckRagdoll.Advance(seconds,cabin.gravity?9.81f:0.f,floor);
     auto step=motion;
@@ -31,7 +84,11 @@ void WindowManager::StepDeckRagdoll(float seconds){
     if(!cabin.HatchStep(cabin.feet+step))step.y=0;
     deckRagdoll.ConstrainMotion(motion,step);
     cabin.feet+=step;
-    cabin.suit.ConstrainHeight(deckRagdoll.Height());
+    if(cabin.Inside() || (cabin.OnRamp() && cabin.feet.y>ExplorerCabin::sill-.38f)){
+        const auto limit=cabin.HeightLimit(cabin.feet);
+        if(deckRagdoll.Height()>limit)deckRagdoll.ConstrainHeight(limit);
+    }
+    cabin.suit.SetAirborneMotion(deckRagdoll.Height(),deckRagdoll.Velocity());
 }
 
 void WindowManager::PlacePassenger(){

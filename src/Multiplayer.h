@@ -1,6 +1,8 @@
 #pragma once
 #include "SuitPhysics.h"
+#include "RingDeck.h"
 #include "PickupItems.h"
+#include "Economy.h"
 #include "SharedProp.h"
 #include "WheelRig.h"
 #include "Wildlife.h"
@@ -16,11 +18,22 @@ constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
 constexpr unsigned VehiclesPerPlayer=20;
 constexpr unsigned MaxShips=MaxPlayers*VehiclesPerPlayer;
+struct ModeratorCandidate {
+    unsigned slot,ticket; // Host-local occupant generation, never the network credential.
+    std::string name;
+    bool moderator;
+};
 constexpr double FtlCostKg(int fromSystem,int toSystem){
     return fromSystem==toSystem?200.:800.;
 }
 // Variant 0 retains the Explorer, fighter and carrier flags. The two
 // passenger yachts are 1/2, Prospector and Borealis are 3/4.
+constexpr unsigned RangerHull=5, EnduranceHull=6, MeridianHull=7, VesperaHull=8, LastHull=VesperaHull;
+constexpr bool GrandYacht(unsigned v){return v==MeridianHull || v==VesperaHull;}
+constexpr unsigned LuxuryTier(unsigned v){return v<=2?v:0;}
+constexpr bool StandardCabin(unsigned variant){
+    return variant==0 || variant==RangerHull || variant==EnduranceHull;
+}
 constexpr unsigned MineralCapacity(unsigned variant){
     return variant==3?2000u:variant==4?12000u:0u;
 }
@@ -47,6 +60,16 @@ struct PropPose {
     // Preserve the passenger ID + 1 in the low byte of the old seat word.
     std::uint8_t childSeat=0,modMask=0;
     std::array<std::uint8_t,2> wornMods{}; // Chest and back, even with an empty hand.
+    // In the avatar's prop slot only, higher driver IDs encode a deck
+    // attachment. The pose is hull-local in metres and seed pins the hull generation.
+    unsigned DeckShip()const{
+        const auto code=driver&255u;
+        return code>MaxPlayers && code<=MaxPlayers+MaxShips?code-MaxPlayers-1:MaxShips;
+    }
+    unsigned DeckSerial()const{return driver>>8;}
+    void SetDeckShip(unsigned ship,unsigned generation,unsigned serial=1){
+        driver=(serial<<8)|(MaxPlayers+1+ship);seed=generation;
+    }
 };
 struct VehiclePose : PropPose {
     WheelRig::Poses wheels{};
@@ -95,11 +118,16 @@ struct Pose {
     std::uint8_t carrier:5=0;
     std::uint8_t style:3=0;
     std::uint8_t companion=0;
-    // Hull variants use values 0..4. Keep the original four-byte slot
+    // Hull variants use values 0..6. Keep the original four-byte slot
     // and send cosmetic displacement with the same hand pose.
     std::uint16_t variant=0;
-    std::uint8_t propMotion=0,reserved=0;
+    std::uint8_t propMotion=0,sleepSlot=0; // Former padding. Zero when awake, otherwise the berth position + 1.
     SuitInventory inventory{};
+    // Placement stays fixed as the simulated prop moves. deckYaw is in
+    // radians about the hull's up axis, measured from +Z toward +X.
+    glm::vec3 deckSpawn{};
+    float deckYaw=0;
+    float ramp=0; // Ship animation fraction. WirePose reuses the suit-only sleep slot.
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
     // Attached suits reuse the ship-only fields so seats need no extra
@@ -114,6 +142,8 @@ struct Visitor {
     unsigned id;
     Pose pose;
     float cargoRamp=0; // Resolved locally from the ship snapshot.
+    // Local estimate only, in rotating planet or hull-local metres per second.
+    glm::dvec3 suitVelocity{};
 };
 // Ships persist independently of the owner's avatar. Positions and velocities
 // are metres and m/s in the rotating parent frame. Thrust is hull-local.
@@ -125,12 +155,16 @@ struct ShipState {
     glm::vec3 thrust{};
     double fuel=16000,speedLimit=1100;
     float throttle=0,hatch=0,rampFoot=-2.25f;
-    unsigned grounded=0,powered=0,open=0,assist=0,inertial=0,stabilizing=0,landingMode=0;
-    unsigned gravity=1;
+    unsigned grounded=0;
+    std::uint8_t powered=0,open=0,rampEnabled=0;
+    float ramp=0;
+    unsigned assist=0,inertial=0,stabilizing=0;
+    std::uint8_t landingMode=0,gravity=1;
+    RingDrive rotor;
     float health=1,wear=0;
     unsigned fighter=0,carrier=0,cargoOpen=0,variant=0;
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
-    bool HasFtl() const {return !fighter && variant<=2;}
+    bool HasFtl() const {return !fighter && (LuxuryTier(variant) || StandardCabin(variant));}
     // In the moving mouth frame the orbit vector stores passage direction and time.
     bool InPassage() const {return body==127 && orbitNormal!=glm::dvec3(0);}
 };
@@ -140,6 +174,29 @@ struct Pulse {
     glm::dvec3 start{},end{};
     float age=0;
     glm::mat3 axes{1};
+};
+// Surface actions are in the planet's rotating metre frame. Only the host
+// resolves a client intent into a target and remaining game health.
+struct GameAction {
+    unsigned actor=MaxPlayers;
+    int model=-1,system=-2,body=-1;
+    glm::dvec3 origin{},direction{};
+    double reach=0;
+};
+enum class HitKind : unsigned { None, Suit, Vehicle, Ship };
+struct GameHit {
+    HitKind kind=HitKind::None;
+    unsigned id=0;
+    double distance=0;
+};
+struct ActionEvent {
+    unsigned actor=MaxPlayers;
+    int model=-1,system=-2,body=-1;
+    glm::dvec3 origin{};
+    GameHit hit{};
+    float health=1;
+    unsigned seed=0; // Planet seed of a surface vehicle.
+    int vehicleModel=-1;
 };
 class Session {
 public:
@@ -187,6 +244,8 @@ public:
     bool ConsumeNewBaby(); // Only the initiator receives a completed family event.
     void PublishVehicles(const SurfaceFleet& fleet);
     const SurfaceFleet& Vehicles(unsigned player) const;
+    // Replicated deck cargo outlives a hidden avatar. Valid until the next update.
+    const PropPose* DeckProp(unsigned player) const;
     void PublishCompanion(const CompanionPose& companion);
     CompanionPose CompanionOf(unsigned player) const;
     std::vector<ShipState> Ships() const;
@@ -200,6 +259,9 @@ public:
     void PublishShip(const ShipState& ship);
     void FirePulse(unsigned owner);
     std::vector<Pulse> Pulses() const;
+    unsigned PulseSerial(unsigned owner) const;
+    bool SubmitAction(const GameAction& action);
+    std::vector<ActionEvent> ConsumeHits();
     void DismissShip(unsigned owner);
     // A scan asks the hull owner to authorize a guest for this generation.
     // PendingCard returns MaxPlayers when no request needs attention.
@@ -214,9 +276,20 @@ public:
     int SeatOf(unsigned player) const;
     unsigned SeatedShip(unsigned player) const;
     void SetHatch(unsigned owner,bool open);
+    void SetRamp(unsigned owner,bool enabled);
+    // Docking also actuates the other locally owned ship in the same tick.
+    void SetDockPort(unsigned owner,bool enabled);
     void SetGravity(unsigned owner,bool enabled);
+    void SetCentrifuge(unsigned owner,bool enabled);
     Wildlife::View* Animals();
     bool ChatReady() const;
+    std::vector<ModeratorCandidate> Moderators() const;
+    bool SetModerator(unsigned slot,unsigned ticket,bool enabled);
+    Economy::Wallet Balance() const;
+    bool Sell(Economy::Order order);
+    bool TakeSale(Economy::Receipt& receipt);
+    const Economy::Order* PendingSale() const;
+    bool SalePending() const{return PendingSale()!=nullptr;}
     // A direct server assigns IDs as first + index in this session's catalog.
     // Client submissions are queued until the host validates the model.
     bool SubmitProp(SharedProp::Asset asset);

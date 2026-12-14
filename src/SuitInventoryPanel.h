@@ -9,6 +9,7 @@ using std::max;
 #pragma comment(lib,"gdiplus.lib")
 #include "SurfaceFleet.h"
 #include "ExplorerInteraction.h"
+#include "InteractionList.h"
 
 // All coordinates are in panel units. Hit testing and rendering share the
 // same layout, even when the scene is rendered below the window resolution.
@@ -304,11 +305,10 @@ inline void Paint(Graphics& g,const Items& items,int hot,int drag){
 struct Menu {
     using Action=ExplorerInteraction::Action;
     struct Row {Action action;const wchar_t* label;bool enabled;};
-    static constexpr int span=216,top=69,step=41;
     std::array<Row,4> rows{};
     int count=0,hot=-1,model;
     bool held,space;
-    glm::vec2 origin{},size{};
+    InteractionList::Layout layout;
     Menu(int id,bool carrying,bool room,glm::vec2 anchor,glm::vec2 screen,glm::vec2 cursor,int dpi):
         model(id),held(carrying),space(room){
         if(!Fleet::Portable(id))return;
@@ -320,36 +320,17 @@ struct Menu {
             rows[count++]={Action::DropItem,L"Drop",true};
         }
         if(stowable)rows[count++]={Action::ItemInventory,L"Suit inventory",true};
-        const int tall=top+step*count+9;
-        const float scale=std::min({dpi/96.f,.85f*screen.y/tall,.68f*screen.x/span});
-        size=glm::max(glm::vec2(1),glm::round(scale*glm::vec2(span,tall)));
         const auto point=screen*(anchor.x<0?glm::vec2(.5f):anchor);
-        const float gap=std::min(.10f*screen.x,110*scale);
-        origin={point.x+(point.x>screen.x*.52f?-gap-size.x:gap),point.y-size.y*.5f};
-        origin=glm::round(glm::clamp(origin,.02f*screen,glm::max(.02f*screen,.98f*screen-size)));
-        const auto p=(cursor-origin)/size*glm::vec2(span,tall);
-        if(p.x>=9 && p.x<span-9 && p.y>=top && p.y<top+count*step)hot=int(p.y-top)/step;
+        layout=InteractionList::Layout(count,point,screen,dpi,true);
+        hot=layout.Hit(cursor);
     }
     Action Hit()const{return hot>=0 && rows[hot].enabled?rows[hot].action:Action::None;}
     void PaintMenu(Graphics& g)const{
         if(!count)return;
-        g.ScaleTransform(size.x/span,size.y/(top+step*count+9));
-        Box(g,{1,1,span-2,float(top+step*count+7)},13,Color(242,9,21,35),Color(81,114,138));
-        Thumbnail(g,model,10,9,47);
-        Text(g,Name(model),65,23,span-77,15,white);
-        Text(g,Mass(Grams(model)),65,43,span-77,13,cyan);
-        Pen line(Color(47,72,94));
-        g.DrawLine(&line,13,62,span-13,62);
+        layout.Caption(g,Name(model)+L"   \u00b7   "+Mass(Grams(model)));
         for(int i=0;i<count;++i){
-            const float y=top+(i+.5f)*step;
             const auto& row=rows[i];
-            const bool active=hot==i && row.enabled;
-            if(active)Box(g,{9,y-19,span-18,38},7,Color(22,69,79),Color(59,149,149));
-            Text(g,row.label,22,y,span-72,15,active?cyan:row.enabled?white:quiet);
-            if(i==0 && row.enabled)Key(g,L"F",span-46,y,active);
-            else if(row.action==Action::ItemInventory)Key(g,L"I",span-46,y,active);
-            else if(row.action==Action::DropItem)Key(g,L"E",span-46,y,active);
-            else if(row.action==Action::StowItem && row.enabled)Text(g,L"+",span-46,y,24,18,cyan,StringAlignmentCenter);
+            layout.Paint(g,i,row.label,hot==i,row.enabled);
         }
     }
 };

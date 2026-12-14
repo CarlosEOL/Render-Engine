@@ -1,7 +1,9 @@
 #pragma once
+#include "WormholePhysics.h"
 #include "glad/glad.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
+#include <string>
 
 unsigned int compileShaderProgram(const char*,const char*);
 
@@ -17,14 +19,15 @@ void main(){
     gl_Position=vec4(uv*2.0-1.0,0,1);
 }
 )";
-        const char* fragment=R"(#version 330 core
+        const auto fragment=std::string(R"(#version 330 core
 in vec2 uv;
 out vec4 color;
-uniform mat4 inverseVP;
+uniform mat4 inverseViewProjection;
 uniform mat3 destinationRotation;
-uniform vec3 axis;
+uniform vec3 axis,entryInward;
 uniform float progress,arcRadius;
 uniform samplerCube sourceSky,destinationSky;
+)")+WormholePhysics::ApertureShader()+R"(
 
 // A narrow optical neck in a half-turn of the embedding. Approximate the
 // ray by a helix, integrating its winding rate 1 + 4 sin²(bend) analytically.
@@ -48,7 +51,7 @@ float dust(vec3 p){
 
 void main(){
     const float pi=3.14159265;
-    vec3 ray=normalize((inverseVP*vec4(uv*2.0-1.0,1,1)).xyz);
+    vec3 ray=normalize((inverseViewProjection*vec4(uv*2.0-1.0,1,1)).xyz);
     float mu=clamp(dot(ray,axis),-1.0,1.0);
     vec3 transverse=ray-mu*axis;
     float aperture=length(transverse);
@@ -58,12 +61,20 @@ void main(){
     // fold as a central one, even at the midpoint of the crossing.
     float depth=arcRadius*sin(bend);
     float inside=smoothstep(0.0,.59,depth);
-    float across=smoothstep(-.065,.065,mu);
+    // The chord's two contact normals differ for a grazing traversal.
+    // Match the exterior at both ends. Deep inside, both skies contribute
+    // across the whole view, even when the pilot is looking sideways.
+    vec3 exitInward=reflect(entryInward,axis);
+    float through=mix(whAperture(ray,entryInward),1.0-whAperture(ray,exitInward),
+                      smoothstep(0.0,1.0,progress));
+    float across=mix(through,.5+.15*mu,inside);
     // A finite aperture bounds winding for grazing rays. Rays directly
     // along the flight axis always see the corresponding sky straight on.
     float slope=aperture*inversesqrt(.07+.93*mu*mu);
-    float angle=atan(aperture,abs(mu));
-    float nearAngle=angle+inside*winding(bend)*slope;
+    // Use the full angle so both rays reduce to the unreflected camera
+    // ray at the endpoints, including rays behind the flight direction.
+    float angle=atan(aperture,mu);
+    float nearAngle=pi-angle+inside*winding(bend)*slope;
     float farAngle=angle+inside*winding(pi-bend)*slope;
     float twist=.45*depth*aperture;
     spoke=spoke*cos(twist)+cross(axis,spoke)*sin(twist);
@@ -92,7 +103,7 @@ void main(){
     color=vec4(sky+scatter*light,0);
 }
 )";
-        program=compileShaderProgram(vertex,fragment);
+        program=compileShaderProgram(vertex,fragment.c_str());
         GLint linked=0;
         glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
@@ -100,7 +111,7 @@ void main(){
         return true;
     }
 
-    void Render(const glm::mat4& vp,const glm::vec3& forward,const glm::mat3& turn,
+    void Render(const glm::mat4& vp,const glm::vec3& forward,const glm::vec3& entryInward,const glm::mat3& turn,
                 unsigned sourceCube,unsigned destinationCube,float progress,float arcRadius) const {
         if(!program || (!sourceCube && !destinationCube))return;
         GLint active,previousProgram,previousVao,cubes[2];
@@ -117,9 +128,10 @@ void main(){
         glUseProgram(program);
         glUniform1i(glGetUniformLocation(program,"sourceSky"),0);
         glUniform1i(glGetUniformLocation(program,"destinationSky"),1);
-        glUniformMatrix4fv(glGetUniformLocation(program,"inverseVP"),1,GL_FALSE,glm::value_ptr(inverse));
+        glUniformMatrix4fv(glGetUniformLocation(program,"inverseViewProjection"),1,GL_FALSE,glm::value_ptr(inverse));
         glUniformMatrix3fv(glGetUniformLocation(program,"destinationRotation"),1,GL_FALSE,glm::value_ptr(turn));
         glUniform3fv(glGetUniformLocation(program,"axis"),1,glm::value_ptr(forward));
+        glUniform3fv(glGetUniformLocation(program,"entryInward"),1,glm::value_ptr(entryInward));
         glUniform1f(glGetUniformLocation(program,"progress"),glm::clamp(progress,0.f,1.f));
         glUniform1f(glGetUniformLocation(program,"arcRadius"),glm::clamp(arcRadius,0.f,1.f));
         const bool blending=glIsEnabled(GL_BLEND),depth=glIsEnabled(GL_DEPTH_TEST);

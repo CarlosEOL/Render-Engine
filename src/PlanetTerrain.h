@@ -9,6 +9,7 @@ namespace PlanetWeather {struct State;}
 namespace PlanetTerrain {
     const char* ShaderFunctions();
     const char* SurfaceDetailShaderFunctions();
+    std::filesystem::path AssetPath(const std::filesystem::path& relative);
     std::filesystem::path EarthAssetPath(const char* filename);
     std::filesystem::path MarsAssetPath(const char* filename);
     std::filesystem::path MoonAssetPath(const char* filename);

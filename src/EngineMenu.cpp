@@ -8,6 +8,19 @@
 #include <algorithm>
 #include <cmath>
 
+void EngineMenu::Page::Slider(int id,std::wstring label,int value){
+    items.push_back({id,std::move(label),nullptr,false,true,std::clamp(value,0,100)});
+}
+void EngineMenu::SetSlider(int id,int value){
+    value=std::clamp(value,0,100);
+    for(auto& page:pages)for(auto& item:page.items)
+        if(item.id==id && item.slider>=0 && item.slider!=value){item.slider=value;dirty=true;}
+}
+int EngineMenu::SliderValue(int id)const{
+    for(const auto& page:pages)for(const auto& item:page.items)
+        if(item.id==id && item.slider>=0)return item.slider;
+    return 0;
+}
 void EngineMenu::Check(int id,bool on){
     for(auto& page:pages)for(auto& item:page.items)
         if(item.id==id && item.checked!=on){item.checked=on;dirty=true;}
@@ -31,10 +44,12 @@ bool EngineMenu::Enabled(int id)const{
     return false;
 }
 void EngineMenu::Reset(){
+    FinishSlider(false);
     Select(-1);hot=px=py=-1;slide=linger=0;show=keyboard=false;
 }
 void EngineMenu::Resize(int w,int h,int scale){
     if(w==width && h==height && dpi==scale)return;
+    FinishSlider(false);
     width=w;height=h;dpi=scale;
     bar=MulDiv(40,dpi,96);row=MulDiv(29,dpi,96);
     span=std::min(width,MulDiv(666,dpi,96));
@@ -44,6 +59,24 @@ void EngineMenu::Resize(int w,int h,int scale){
 int EngineMenu::Top()const{return int(std::round((slide*slide*(3-2*slide)-1)*bar));}
 int EngineMenu::TabX(int i)const{return (width-span)/2+span*i/std::max(1,int(root.items.size()));}
 int EngineMenu::PanelX()const{return std::clamp(TabX(tab),0,width-panel);}
+int EngineMenu::TrackLeft()const{return PanelX()+panel*45/100;}
+int EngineMenu::TrackRight()const{return std::max(TrackLeft()+1,PanelX()+panel-2*row);}
+void EngineMenu::DragSlider(int x){
+    const int start=TrackLeft(),length=TrackRight()-start;
+    const int value=MulDiv(std::clamp(x-grabOffset-start,0,length),100,length);
+    if(value!=dragValue){dragValue=value;dirty=true;}
+}
+int EngineMenu::FinishSlider(bool commit){
+    if(dragValue<0)return 0;
+    // Keep the preview separate so losing capture can discard the drag.
+    const auto* item=Entry(hover);
+    const int value=dragValue;
+    dragValue=-1;dirty=true;
+    if(layer && GetCapture()==layer)ReleaseCapture();
+    if(!commit || !item || !item->enabled || item->slider<0 || item->slider==value)return 0;
+    SetSlider(item->id,value);
+    return item->id;
+}
 int EngineMenu::Capacity()const{return std::max(1,(height-bar-8)/std::max(1,row));}
 int EngineMenu::Count()const{
     if(!Open())return 0;
@@ -61,6 +94,7 @@ void EngineMenu::Select(int index){
 void EngineMenu::Move(int x,int y){
     if(x==px && y==py)return;
     px=x;py=y;keyboard=false;
+    if(dragValue>=0){DragSlider(x);return;}
     const bool inside=x>=0 && x<width && y>=0 && y<height;
     if(inside && y<=std::max(3,bar/7))show=true;
     const bool onBar=inside && show && y<bar;
@@ -77,7 +111,7 @@ void EngineMenu::Move(int x,int y){
     linger=onBar || onPanel?0.f:.32f;
 }
 void EngineMenu::Advance(float seconds){
-    if(linger>0 && !keyboard && (linger-=seconds)<=0){
+    if(linger>0 && !keyboard && dragValue<0 && (linger-=seconds)<=0){
         Select(-1);show=false;
     }
     slide=std::clamp(slide+(show?1.f:-1.f)*seconds/.18f,0.f,1.f);
@@ -86,28 +120,57 @@ void EngineMenu::Activate(int& command){
     if(hover==0 && !path.empty())path.pop_back();
     else{
         const auto* item=Entry(hover);
-        if(!item || !item->enabled)return;
-        if(item->sub)path.push_back(item);
+        if(!item || !item->enabled || item->slider>=0)return;
+        if(auto* page=item->sub){
+            if(page->onOpen){
+                page->items.clear();
+                page->onOpen(*page);
+            }
+            path.push_back(item);
+        }
         else{command=item->id;Select(-1);show=false;keyboard=false;return;}
     }
     hover=-1;first=0;dirty=true;
 }
 bool EngineMenu::Click(int& command){
     if(!show)return false;
+    if(dragValue>=0)return true;
     if(hot>=0){Select(tab==hot?-1:hot);slide=1;return true;}
     if(!Open())return py>=0 && py<bar;
+    if(const auto* item=Entry(hover);item && item->enabled && item->slider>=0){
+        const int left=TrackLeft(),right=TrackRight(),radius=row/5;
+        if(px>=left-radius && px<=right+radius){
+            const int thumb=left+MulDiv(item->slider,right-left,100);
+            grabOffset=std::abs(px-thumb)<=radius?px-thumb:0;
+            linger=0;dirty=true;
+            DragSlider(px);
+        }
+        return true;
+    }
     if(hover>=0)Activate(command);
     else{Select(-1);show=false;}
     return true;
 }
 bool EngineMenu::Scroll(double amount){
+    if(dragValue>=0)return true;
     if(!Open())return show && py>=0 && py<bar;
     first=std::clamp(first+(amount>0?-3:3),0,std::max(0,Count()-Capacity()));
     const int x=px;px=-1;dirty=true;Move(x,py);return true;
 }
 bool EngineMenu::Key(int key,int& command){
     if(!Open())return false;
+    if(dragValue>=0){
+        if(key==GLFW_KEY_ESCAPE)FinishSlider(false);
+        return true;
+    }
     keyboard=true;
+    if(const auto* item=Entry(hover);item && item->enabled && item->slider>=0 &&
+        (key==GLFW_KEY_LEFT || key==GLFW_KEY_RIGHT || key==GLFW_KEY_HOME || key==GLFW_KEY_END)){
+        const int value=key==GLFW_KEY_HOME?0:key==GLFW_KEY_END?100:
+            std::clamp(item->slider+(key==GLFW_KEY_LEFT?-1:1),0,100);
+        if(value!=item->slider){SetSlider(item->id,value);command=item->id;}
+        return true;
+    }
     const int n=int(root.items.size());
     switch(key){
     case GLFW_KEY_ESCAPE:Reset();break;
@@ -171,6 +234,19 @@ void EngineMenu::Composite(void* target){
         if(item && item->checked)TextAt(dc,hwnd,L"\u2713",{left,y,left+row,y+row},15,Accent,FW_BOLD,center);
         if(item && item->sub)TextAt(dc,hwnd,L"\u203A",{left+panel-row,y,left+panel,y+row},19,Accent,FW_NORMAL,center);
         InflateRect(&box,-row,0);
+        if(item && item->slider>=0){
+            const int value=active && dragValue>=0?dragValue:item->slider;
+            const int start=TrackLeft(),end=TrackRight(),mid=y+row/2;
+            const int thumb=start+MulDiv(value,end-start,100);
+            const int radius=std::max(2,row/5),half=std::max(1,row/20);
+            const auto ink=item->enabled?Accent:Muted;
+            Fill(dc,{start,mid-half,end,mid+half},Border);
+            Fill(dc,{start,mid-half,thumb,mid+half},ink);
+            Rounded(dc,{thumb-radius,mid-radius,thumb+radius,mid+radius},active?Text:ink,ink,2*radius);
+            TextAt(dc,hwnd,value?std::to_wstring(value)+L"%":L"Auto",
+                {end+radius,y,left+panel-row/3,y+row},13,ink,FW_SEMIBOLD,center);
+            box.right=start-row/2;
+        }
         TextAt(dc,hwnd,item?item->text:L"\u2039  "+path.back()->text,box,13,color,FW_NORMAL,
             DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     }
@@ -206,17 +282,30 @@ void EngineMenu::Create(void* parent){
             menu->Composite(dc);
             EndPaint(window,&paint);return 0;
         }
-        case WM_MOUSEMOVE:case WM_LBUTTONDOWN:{
-            POINT p{};GetCursorPos(&p);ScreenToClient(host,&p);
+        case WM_MOUSEMOVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP:{
+            POINT p{short(LOWORD(l)),short(HIWORD(l))};
+            MapWindowPoints(window,host,&p,1);
+            if(message==WM_LBUTTONDOWN)menu->px=-1;
             menu->Move(p.x,p.y);
             if(message==WM_LBUTTONDOWN){
                 SetFocus(host);
                 int command=0;
                 menu->Click(command);
+                if(menu->dragValue>=0){
+                    SetCapture(window);
+                    if(GetCapture()!=window)menu->FinishSlider(false);
+                }
+                if(command)PostMessageW(host,WM_COMMAND,command,0);
+            }else if(message==WM_LBUTTONUP && menu->dragValue>=0){
+                const int command=menu->FinishSlider(true);
+                // Resume ordinary hover and dismissal at the release point.
+                menu->px=-1;
+                menu->Move(p.x,p.y);
                 if(command)PostMessageW(host,WM_COMMAND,command,0);
             }
             return 0;
         }
+        case WM_CANCELMODE:case WM_CAPTURECHANGED:menu->FinishSlider(false);return 0;
         case WM_RBUTTONDOWN:menu->Reset();return 0;
         case WM_MOUSEWHEEL:menu->Scroll(GET_WHEEL_DELTA_WPARAM(w));return 0;
         }
@@ -273,6 +362,7 @@ void EngineMenu::Update(float seconds,bool allowed){
     }
 }
 void EngineMenu::Release(){
+    FinishSlider(false);
     if(layer)DestroyWindow(static_cast<HWND>(layer));
     layer=owner=nullptr;
 }

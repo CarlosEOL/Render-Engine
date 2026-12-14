@@ -16,6 +16,8 @@ constexpr double gear=2.25;
 struct Envelope {double z,width,length;};
 inline constexpr Envelope Dimensions(bool fighter,unsigned variant){
     if(fighter)return {1.60,8.25,8.12};
+    if(variant==Multiplayer::EnduranceHull)return {0.,32.,32.};
+    if(variant==Multiplayer::RangerHull)return {1.75,6.7,8.25};
     if(variant==1 || variant==2)return {0.,9.25,6.8};
     if(variant==4)return {2.1,7.85,8.90};
     if(variant==3)return {1.25,6.95,6.90};

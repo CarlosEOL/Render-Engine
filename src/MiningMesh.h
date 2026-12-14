@@ -254,7 +254,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     // Keep machinery in the rigid hull range. Explorer appends the moving
     // leaves and ramp last, preserving their original pivot and draw offsets.
     const auto hull=batch.size();
-    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false);
+    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Industrial);
     for(auto i=hull;i<static_cast<std::size_t>(doors);++i){
         auto& vertex=batch[i];
         if(vertex.material!=float(ExplorerMesh::Enamel))continue;

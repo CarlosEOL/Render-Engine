@@ -350,7 +350,7 @@ struct Builder {
         for(unsigned i=0;i<mesh.mNumFaces;++i){
             const auto& face=mesh.mFaces[i];
             if(face.mNumIndices!=3)continue;
-            if(++triangles>SharedProp::maxVertices/3)throw std::runtime_error("Model exceeds 60,000 triangles");
+            if(++triangles>SharedProp::maxTriangles)throw std::runtime_error("Model exceeds 100,000 triangles");
             Face f{};
             f.image=uv?material.image:nullptr;
             for(unsigned j=0;j<3;++j){
@@ -569,8 +569,9 @@ void CheckInput(const Source& src){
             if(count>4096)throw std::runtime_error("OBJ polygon too complex");
             if(count>=3)faces+=count-2;
         }
-        if(positions>SharedProp::maxVertices || faces>SharedProp::maxVertices/3 || materials>64)
-            throw std::runtime_error("OBJ exceeds the model limits (60,000 triangles)");
+        if(faces>SharedProp::maxTriangles)throw std::runtime_error("Model exceeds 100,000 triangles");
+        if(positions>SharedProp::maxVertices)throw std::runtime_error("OBJ exceeds 300,000 vertex positions");
+        if(materials>64)throw std::runtime_error("OBJ exceeds 64 material libraries");
     }
     if(!positions || !faces)throw std::runtime_error("OBJ has no usable faces");
 }

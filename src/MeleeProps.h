@@ -1,5 +1,6 @@
 #pragma once
 #include "PickupGeometry.h"
+#include "FleetArt.h"
 
 namespace PickupMesh::MeleeArt {
 inline void Append(Fleet::Builder& b,Kind k,unsigned skin=0){
@@ -118,14 +119,25 @@ inline void Append(Fleet::Builder& b,Kind k,unsigned skin=0){
     case Kind::Butterfly:{
         const V colors[]={black,V(.053f,.403f,.65f),V(.644f,.063f,.387f),V(.24f,.676f,.178f),brass};
         const V color=colors[skin%5];
+        const auto first=b.vertices.size();
+        if(b.detail && FleetArt::Append(b.vertices,2+int(k))){
+            // Tint the enamel panels. Preserve the metallic trim and star inlay.
+            if(skin)for(size_t i=first;i<b.vertices.size();++i){
+                auto& v=b.vertices[i];
+                if(v.material==Paint)v.color=color;
+                else if(v.material==Polished && v.color.b>.92f && v.color.r<.65f)
+                    v.color=glm::mix(color,edge,.07f+.67f*v.color.g);
+            }
+            break;
+        }
         blade(.024f,.195f,.029f,skin?glm::mix(color,edge,.60f):edge);
         for(float s:{-1.f,1.f}){
-            b.box({s*.017f,0,-.059f},{.015f,.016f,.083f},color,Metal,.008f);
+            b.box({s*.017f,0,-.059f},{.015f,.012f,.083f},color,Metal,.006f);
             for(float t:{-1.f,1.f}){
                 const V p(.017f*s,0,.013f);
-                b.tube(p,p+y*(.043f*t),.012f,skin?gold:metal,Metal);
+                b.tube(p,p+y*(.0145f*t),.012f,skin?gold:metal,Metal);
                 if(b.detail)for(int j=0;j<6;++j){
-                    const V q(.017f*s,.014f*t,-.025f-j*.018f);
+                    const V q(.017f*s,.011f*t,-.025f-j*.018f);
                     b.tube(q,q+y*(.003f*t),.005f,skin?edge:metal,Metal,8);
                 }
             }

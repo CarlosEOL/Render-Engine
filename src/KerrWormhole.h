@@ -9,7 +9,7 @@ public:
     void SetDiagnostic(bool value) {diagnostic=value;}
     static bool InView(const glm::mat4& vp,const glm::dvec3& centerFromCamera,double radiusAu,int height);
     void Render(const glm::mat4& vp,const glm::dvec3& centerFromCamera,double radiusAu,
-                unsigned int skyCube,bool reverse=false) const;
+                unsigned int destinationSky,unsigned int localSky,bool reverse=false) const;
 private:
     unsigned int program=0,vao=0,color=0,depth=0;
     mutable int width=0,height=0;

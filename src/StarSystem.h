@@ -103,6 +103,8 @@ class StarSystem
     void SetEarthShoreDetail(bool enabled){earthShoreDetail=enabled;}
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
+    void SetShadowQuality(ShadowQuality quality){atmosphere.shadowQuality=quality;wormholeSkyCache.Invalidate();}
+    void SetReducedFlightDetail(bool reduced){atmosphere.reducedFlightDetail=reduced;}
     void SetAurorasEnabled(bool enabled){aurorasEnabled=enabled;}
     void SetVegetationEnabled(bool enabled){vegetationEnabled=enabled;}
     size_t VisibleTrees() const {return vegetation.LastTrees();}
@@ -121,7 +123,7 @@ class StarSystem
     unsigned AnimalSample(int body,glm::dvec3 origin,glm::dvec3 direction,float reach)const{
         if(body<0 || body>=int(planets.size()) || body!=wildlifePlanet ||
            !(reach>0 && std::isfinite(reach)))return 0;
-        if(const auto land=mammals.Sample(origin,direction,std::min(reach,3.f)))return land;
+        if(const auto land=mammals.Sample(origin,direction,std::min(reach,3.f)))return *land;
         double skyReach=std::min(180.,double(reach));
         const auto bird=birdsEnabled?birds.Scan(origin,direction,skyReach):0u;
         double waterReach=std::min(12.,skyReach);

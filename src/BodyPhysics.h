@@ -1,4 +1,5 @@
 #pragma once
+#include "SuitImpact.h"
 #include <glm/glm.hpp>
 #include <algorithm>
 #include <cmath>
@@ -148,7 +149,8 @@ inline double CameraFraction(V start,V travel,double radius,bool ship,bool cabin
     }else Detail::Sweep(start,travel,axes,lens,{},axes,suitBox,hit,false);
     return std::min(1.,hit.time);
 }
-inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool otherShip,V start,Ramp ramp={}){
+inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool otherShip,V start,Ramp ramp={},
+                          double* impactSpeed=nullptr){
     const V travel=a.position-start;
     const double t=glm::clamp(glm::dot(b.position-start,travel)/std::max(1e-15,glm::dot(travel,travel)),0.,1.);
     const bool extended=otherShip && ramp.tip.z<ramp.sill.z;
@@ -176,6 +178,10 @@ inline bool PlayerContact(Body& a,Axes axes,bool ship,Body& b,Axes basis,bool ot
     };
     if(ship){for(const auto& hull:shipBoxes)test(hull);}
     else test(suitBox);
+    if(impactSpeed && !ship && !otherShip && hit.time<=1){
+        const auto relative=a.VelocityAt(hit.point)-b.VelocityAt(hit.point);
+        *impactSpeed=std::max(*impactSpeed,SuitImpact::NormalSpeed(relative,hit.normal));
+    }
     return Detail::Respond(a,b,start,hit,!ship);
 }
 }

@@ -285,6 +285,21 @@ void Jump(float g){
 }
 
 void CheckSuitPhysics(){
+    Check(!SuitImpact::Hard(19.99/3.6) && SuitImpact::Hard(20./3.6),"Impact threshold is not inclusive");
+    Check(!SuitImpact::Hard(SuitImpact::NormalSpeed({900,0,-2},{0,0,1})) &&
+          !SuitImpact::Hard(SuitImpact::NormalSpeed({0,0,10},{0,0,1})) &&
+          SuitImpact::Hard(SuitImpact::NormalSpeed({0,0,-6},{0,0,1})),
+          "Glancing, separating or direct contact misclassified");
+    for(float speed:{4.f,7.f}){
+        SuitPhysics suit;
+        suit.Advance(0,{},forward,false,9.81f,0,Flat);
+        suit.SetAirborneMotion(.92f,{0,-speed,0});
+        suit.Advance(.05f,{},forward,false,9.81f,0,Flat);
+        Check(suit.Impact().Hard()==(speed>6) && suit.Impact().velocity.y<=-speed,
+              "Lost the incoming velocity when the boots touched down");
+        suit.Advance(.05f,{},forward,false,9.81f,0,Flat);
+        Check(!suit.Impact().Hard(),"Contact leaked into the next step");
+    }
     for(int hz:{30,60,120})for(bool run:{false,true})Contacts(hz,run);
     for(bool run:{false,true})Stride(run);
     for(float g:{1.62f,3.71f,9.81f,19.6f})Jump(g);

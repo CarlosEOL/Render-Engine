@@ -51,7 +51,7 @@ inline constexpr Mount mount(Kind kind){
     case Kind::Novelty: return {{0.040f,0.040f,0.089f},{0,0.040f,0.000f},false};
     case Kind::Gloves: return {{0.125f,0.125f,0.152f},{0,0.125f,-0.017f},false};
     case Kind::Wraps: return {{0.090f,0.090f,0.114f},{0,0.090f,0.000f},false};
-    case Kind::Butterfly: return {{0.043f,0.043f,0.173f},{0,0.043f,-0.025f},false};
+    case Kind::Butterfly: return {{0.043f,0.0145f,0.173f},{0,0.0145f,-0.025f},false};
     case Kind::Stunner: return {{0.133f,0.053f,0.154f},{-.039f,0.053f,-0.053f},true};
     case Kind::Foam: return {{0.040f,0.040f,0.089f},{0,0.040f,0.000f},false};
     default:             return {{.054f,.003f,.034f},{0,.0026f,0},false};
