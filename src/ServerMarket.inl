@@ -22,6 +22,8 @@ Economy::Wallet Session::Balance()const{
     return state->host?state->accounts[0].wallet:state->chat.wallet;
 }
 
+constexpr char oreOnlyNotice[]="This server buys mined ore only.";
+
 Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& order){
     using namespace Economy;
     Receipt reply{order};
@@ -42,6 +44,9 @@ Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& 
         account.last=reply;
         return reply;
     };
+    // Free catalogue spawns have no purchase cost or proof of acquisition.
+    if(!sandboxMarket && (order.action==Action::Held || order.action==Action::Hull))
+        return finish(Result::Denied);
     if(order.action==Action::Grant){
         if(seller!=0 && !account.moderator)return finish(Result::Denied);
         const unsigned target=order.slot;
@@ -146,10 +151,12 @@ void Session::State::FinishTrade(const Economy::Receipt& reply){
     if(!order.serial || order!=pendingTrade)return;
     pendingTrade={};
     switch(reply.result){
-    case Result::Denied:chat.AppendLocal("Only the host and moderators can use /addcurrency.");return;
+    case Result::Denied:chat.AppendLocal(order.action==Action::Grant?
+        "Only the host and moderators can use /addcurrency.":oreOnlyNotice);return;
     case Result::Missing:chat.AppendLocal(order.action==Action::Grant?"Player unavailable. Try /players.":
         "Sale declined. Check the item, quantity and ownership in Market.");return;
-    case Result::Occupied:chat.AppendLocal("Land the ship and clear the crew before selling.");return;
+    case Result::Occupied:chat.AppendLocal(order.action==Action::Ore?"Another pilot is aboard.":
+        "Land the ship and clear the crew before selling.");return;
     case Result::Loaded:chat.AppendLocal("Unload cargo, carried vehicles and ore before selling the ship.");return;
     case Result::Limit:chat.AppendLocal("Wallet limit reached. No money moved.");return;
     case Result::Accepted:break;
@@ -192,7 +199,8 @@ bool Session::State::MarketChat(const std::string& command,const std::string& ar
     if(command=="/balance")return say(wallet.Label());
     if(command=="/market" || (command=="/sell" && arg.empty())){
         say(wallet.Label()+"   Multiplayer > Market shows prices and ship numbers.");
-        say("/sell held   /sell weapon   /sell ore <ship #>   /sell ship <ship #>");
+        say(sandboxMarket?"/sell held   /sell weapon   /sell ore <ship #>   /sell ship <ship #>":
+                          "Mined ore only   /sell ore <ship #>");
         return say("/sell iron|nickel|ice <ship #> [kg]   Rates per kg  4 / 9 / 2 credits");
     }
     std::istringstream words(arg);
@@ -221,7 +229,9 @@ bool Session::State::MarketChat(const std::string& command,const std::string& ar
         }
         return say("Player unavailable. Use /players to find their name or number.");
     }
-    if(type=="held" || type=="weapon" || type=="raw"){
+    const bool held=type=="held" || type=="weapon" || type=="raw";
+    if(!sandboxMarket && (held || type=="ship"))return say(oreOnlyNotice);
+    if(held){
         const auto& prop=peers[self].pose.prop;
         const bool mineral=prop.model>=PickupMesh::Id(PickupMesh::Kind::Quartz) &&
                            prop.model<=PickupMesh::Id(PickupMesh::Kind::Amethyst);

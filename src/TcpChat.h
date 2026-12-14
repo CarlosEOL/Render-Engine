@@ -233,7 +233,7 @@ public:
     bool SubmitProp(const SharedProp::Asset& model){
         return (hosting || (Ready() && client.supportsProps)) && props.Submit(model,hosting,client.transfer.largeProps);
     }
-    void SwapProps(TcpChat& other){std::swap(props,other.props);}
+    void SwapListener(TcpChat& other){std::swap(listener,other.listener);}
     static bool SameName(const std::string& a,const std::string& b){
         const auto x=Wide(a),y=Wide(b);
         return !x.empty() && CompareStringOrdinal(x.data(),int(x.size()),y.data(),int(y.size()),TRUE)==CSTR_EQUAL;

@@ -127,24 +127,52 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int material,bool d
     }
 }
 
+// A client can describe where it surveyed, never the yield or material.
+struct SurveyPose {
+    glm::dvec3 position{};
+    glm::mat3 axes{1};
+    bool operator==(const SurveyPose&)const=default;
+};
+
+// Only the surveying pilot needs the remaining stock. Repeat the full
+// cluster briefly so a lost final packet cannot leave an exhausted target.
+struct Stock {
+    SurveyPose source{};
+    int system=-1,body=-1;
+    std::array<unsigned,9> remaining{};
+};
+
 struct Field {
     std::vector<Rock> rocks;
     int system=-1,body=-1;
+    const SurveyPose& Source()const{return source;}
+    Stock Snapshot()const{
+        Stock stock{source,system,body};
+        if(rocks.size()==stock.remaining.size())
+            for(size_t i=0;i<rocks.size();++i)stock.remaining[i]=rocks[i].remaining;
+        return stock;
+    }
+    void Apply(const Stock& stock){
+        if(system!=stock.system || body!=stock.body || source!=stock.source ||
+           rocks.size()!=stock.remaining.size())return;
+        for(size_t i=0;i<rocks.size();++i)rocks[i].remaining=stock.remaining[i];
+    }
     // Survey coordinates are rotating body-frame metres. Repeated surveys
     // of the current cluster retain exhausted rocks and fractional progress.
     void Survey(int nextSystem,int nextBody,glm::dvec3 shipPosition,glm::dmat3 heading){
         if(nextBody<0 || !std::isfinite(glm::length(shipPosition)))return;
         if(nextSystem==system && nextBody==body && !rocks.empty()){
-            if(glm::distance(shipPosition,origin)<220.)return;
+            if(glm::distance(shipPosition,source.position)<220.)return;
             for(const auto& r:rocks)if(glm::distance(shipPosition,r.position)<=range+r.radius)return;
         }
-        origin=shipPosition;system=nextSystem;body=nextBody;
+        source={shipPosition,glm::mat3(heading)};system=nextSystem;body=nextBody;
         std::uint32_t seed=Detail::Hash(std::uint32_t(system))^Detail::Hash(std::uint32_t(body)+741u);
         for(int i=0;i<3;++i)
             seed=Detail::Hash(seed^std::uint32_t(std::int64_t(std::floor(shipPosition[i]/256.))));
         auto random=[&](){seed=Detail::Hash(seed+0x9e3779b9u);return float(seed>>8)/16777216.f;};
         constexpr glm::dvec3 sites[]={{0,0,80},{-18,5,75},{19,-6,71},{-32,-8,98},{32,9,96},
                                     {-9,-16,101},{12,17,106},{-43,11,117},{46,-12,121}};
+        static_assert(std::size(sites)==std::tuple_size_v<decltype(Stock::remaining)>);
         rocks.clear();
         const int first=int(random()*3);
         for(auto site:sites){
@@ -224,6 +252,6 @@ struct Field {
         return true;
     }
 private:
-    glm::dvec3 origin{};
+    SurveyPose source{};
 };
 } // namespace MineField

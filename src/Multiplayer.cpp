@@ -18,6 +18,7 @@
 #include "PassengerSeats.h"
 #include "PilotSeat.h"
 #include "ShipReaders.h"
+#include "MineField.h"
 #include "HybridCompanion.h"
 #include "SessionConsole.h"
 #include "FighterGame.h"
@@ -93,6 +94,10 @@ template<class T> bool Number(std::string_view s,T& n){
     auto end=s.data()+s.size();
     const auto result=std::from_chars(s.data(),end,n);
     return result.ec==std::errc{} && result.ptr==end && n!=0;
+}
+bool SandboxRequested(int argc,char** argv){
+    for(int i=1;i<argc;++i)if(std::string_view(argv[i])=="--sandbox-market")return true;
+    return false;
 }
 bool Port(int argc,char** argv,unsigned short& port){
     port=DefaultPort;
@@ -287,6 +292,7 @@ constexpr unsigned sharedPropBit=cosmeticBit<<1;
 constexpr unsigned deckPropBit=sharedPropBit<<1;
 constexpr unsigned largePropBit=deckPropBit<<1;
 constexpr unsigned tvBit=largePropBit<<1;
+constexpr unsigned sandboxMarketBit=tvBit<<1;
 enum class SocialVerb : std::uint8_t { Invite,Accept,Decline,Cancel };
 struct SocialIntent {
     unsigned order=0,serial=0,occupant=0,birthAck=0;
@@ -376,6 +382,10 @@ struct ShipFrame {
     int ftlOrigin=-1; // Occupies the old trailing padding. -1 is ordinary flight.
 };
 static_assert(sizeof(ShipFrame)==272);
+struct MiningFrame {
+    ShipFrame motion;
+    MineField::SurveyPose survey;
+};
 struct PulseEvent {
     Pulse pulse{};
     unsigned id=0;
@@ -460,7 +470,7 @@ struct TvLink {
 enum Kind : unsigned { Hello=1,Challenge,Update,Snapshot,Goodbye,Observe,AnimalSnapshot,
                        ShipUpdate,ShipSnapshot,FleetUpdate,FleetSnapshot,PingProbe,PingEcho,
                        CompanionUpdate,CompanionSnapshot,SocialUpdate,SocialSnapshot,WheelUpdate,WheelSnapshot,
-                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck };
+                       ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock };
 struct Message {
     unsigned magic=0x414c5052,kind=Hello; // RPLA: independent pressure doors and crew ramp
     Token nonce=0,ticket=0;
@@ -484,6 +494,8 @@ struct Message {
             case Update:return offsetof(Message,payload)+sizeof(PlayerUpdate);
             case Snapshot:return offsetof(Message,payload)+sizeof(PlayerSnapshot);
             case ShipUpdate:return offsetof(Message,payload)+sizeof(ShipFrame);
+            case MiningUpdate:return offsetof(Message,payload)+sizeof(MiningFrame);
+            case MiningStock:return offsetof(Message,payload)+sizeof(MineField::Stock);
             case ShipSnapshot:return offsetof(Message,payload)+sizeof(ShipBroadcast);
             case FleetUpdate:case FleetSnapshot:return offsetof(Message,payload)+sizeof(FleetPage);
             case WheelUpdate:case WheelSnapshot:{
@@ -544,11 +556,11 @@ bool Valid(const CompanionPose& p){
 bool HasPassengerSeats(const ShipState& ship){
     return !ship.fighter && (StandardCabin(ship.variant) || GrandYacht(ship.variant));
 }
-bool (*ftlBodyCheck)(int,int,double)=nullptr;
-bool FtlDestination(int system,int body,double distance){
-    if(body<0 || body>=40 || !ftlBodyCheck)return false;
+bool (*bodyCheck)(int,int,double,bool)=nullptr;
+bool BodyClearance(int system,int body,double distance,bool mining=false){
+    if(body<0 || body>=40 || !bodyCheck)return false;
     if(system!=-2 && system!=0 && !(system>=4 && system<=8) && !Universe::IsStar(system))return false;
-    return ftlBodyCheck(system,body,distance);
+    return bodyCheck(system,body,distance,mining);
 }
 bool FtlReady(const ShipState& ship,bool arriving=false){
     // The approach ends at rest outside the throat. No assisted departure
@@ -557,7 +569,7 @@ bool FtlReady(const ShipState& ship,bool arriving=false){
         glm::length(ship.position)>WormholePhysics::ThroatRadiusKm*1000.))return false;
     return ship.HasFtl() && ship.powered && !ship.inertial && !ship.grounded &&
            !ship.open && !ship.hatch && !ship.rampEnabled && !ship.ramp && !ship.cargoOpen && ship.health>.25f &&
-           (ship.body==127 || FtlDestination(ship.system,ship.body,glm::length(ship.position)));
+           (ship.body==127 || BodyClearance(ship.system,ship.body,glm::length(ship.position)));
 }
 bool ValidPassage(const ShipState& s){
     if(!s.InPassage())return true;
@@ -1133,6 +1145,7 @@ void SteamLink::JoinGame(GameRichPresenceJoinRequested_t* event){
 struct Session::State {
     SOCKET socket=INVALID_SOCKET;
     bool host=false,dedicated=false,steam=false,loopbackOnly=false;
+    bool sandboxMarket=false;
     unsigned short port=0;
     Address server{};
     Token nonce=0,ticket=0;
@@ -1173,6 +1186,10 @@ struct Session::State {
         ships[id].Update(frame,seq,now);
     }
     std::array<ShipFrame,MaxShips> outgoing{};
+    unsigned miningShip=MaxShips;
+    MineField::SurveyPose miningSurvey{};
+    MineField::Stock stock{};
+    unsigned stockSeq=0;
     std::array<PlayerSnapshot,MaxPlayers> playerSnapshots{};
     std::array<ShipInput,MaxPlayers> requests{};
     std::map<unsigned,TvRoom> televisions;
@@ -1191,6 +1208,8 @@ struct Session::State {
     unsigned fireOwner=MaxShips,fireGeneration=0,fireAuthority=0;
     TcpChat chat;
     struct Account {
+        MineField::Field deposits;
+        double minedAt=0;
         Economy::Wallet wallet{};
         Economy::Receipt last{};
         bool moderator=false;
@@ -1437,6 +1456,7 @@ struct Session::State {
         chat.Close();
         viewer={};pendingTv={};televisions.clear();
         pendingTrade={};localSale={};tradeSerial=0;
+        sandboxMarket=false;miningShip=MaxShips;stockSeq=0;stock={};
         peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;
         rescue={};
         social={};
@@ -1877,7 +1897,25 @@ struct Session::State {
             DisableBroken(victim,now);
         }
     }
-    void ApplyShip(unsigned slot,const ShipFrame& update,unsigned seq,double now){
+    void ExtractOre(unsigned slot,ShipState& ship,const MineField::SurveyPose& survey,
+                    double previous,double now){
+        auto& account=accounts[slot];
+        // One time budget per pilot, including handoffs. Idle time, duplicate
+        // packets and accelerated simulation clocks cannot be banked as ore.
+        const double elapsed=std::min(.125,now-std::max(previous,account.minedAt));
+        if(!(elapsed>0.) || !MineralCapacity(ship.variant) || !ship.powered || ship.grounded ||
+           !ship.health || ship.InPassage() || !ValidTransform(survey.position,survey.axes) ||
+           glm::distance(survey.position,ship.position)>300.)return;
+        account.minedAt=now;
+        if(ship.body!=127 && !BodyClearance(ship.system,ship.body,
+           std::min(glm::length(ship.position),glm::length(survey.position)),true))return;
+        auto& field=account.deposits;
+        field.Survey(ship.system,ship.body,survey.position,glm::dmat3(survey.axes));
+        const int rock=field.Aim(ship.position,glm::dvec3(ship.axes[2]));
+        field.Extract(rock,ship.variant,float(elapsed),ship.minerals);
+    }
+    void ApplyShip(unsigned slot,const ShipFrame& update,unsigned seq,double now,
+                   const MineField::SurveyPose* extraction=nullptr){
         const auto owner=update.ship.owner;
         const auto player=ShipPlayer(owner);
         if(!update.generation || !Valid(update.ship) || requests[player].spawned[ShipSlot(owner)]!=update.generation)return;
@@ -1888,6 +1926,7 @@ struct Session::State {
         if(!frame.generation){
             if(slot!=player)return;
             const auto& request=requests[player];
+            accepted.ship.minerals={};
             accepted.ship.pilot=(!rescue.Busy(slot) && request.helm==owner && request.helmGeneration==update.generation &&
                                  update.ship.pilot==player && update.ship.health>0)?player:MaxPlayers;
             accepted.authority=1;
@@ -1929,19 +1968,16 @@ struct Session::State {
             accepted.ship.fighter=ship.fighter;
             accepted.ship.carrier=ship.carrier;
             accepted.ship.variant=ship.variant;
-            // The manifest follows the hull, including the final pilot
-            // handoff packet. An owner simulating a parked ship cannot
-            // erase a guest's load or manufacture additional ore. Reject
-            // the entire cargo change if it rewinds any one component.
-            if(ship.pilot!=slot || ship.variant!=update.ship.variant || !ship.health ||
-               update.ship.minerals[0]<ship.minerals[0] ||
-               update.ship.minerals[1]<ship.minerals[1] ||
-               update.ship.minerals[2]<ship.minerals[2])
-                accepted.ship.minerals=ship.minerals;
+            // Cargo is output only. Motion packets cannot mint or restore it.
+            accepted.ship.minerals=ship.minerals;
             if(!ship.carrier)accepted.ship.cargoOpen=0;
             // A later motion or handoff packet cannot refund a burn.
             accepted.ship.fuel=std::min(ship.fuel,accepted.ship.fuel);
             accepted.ship.health=std::min(ship.health,accepted.ship.health);
+            if(extraction && ship.pilot==slot && requests[slot].helm==owner &&
+               requests[slot].helmGeneration==frame.generation && ship.variant==update.ship.variant &&
+               ship.system==update.ship.system && ship.body==update.ship.body)
+                ExtractOre(slot,accepted.ship,*extraction,entry.received,now);
         }
         accepted.ftlOrigin=-1;
         StoreShip(owner,accepted,seq,now);
@@ -2002,7 +2038,7 @@ struct Session::State {
             Address from{};Message m{};
             int n=Read(from,m);
             if(n<0)break;
-            const auto limit=m.kind==ShipUpdate || m.kind==ShipSnapshot?MaxShips:MaxPlayers;
+            const auto limit=m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ShipSnapshot?MaxShips:MaxPlayers;
             if(m.magic!=Message{}.magic || !m.nonce || m.slot>=limit ||
                n!=m.Size())continue;
             if(host){
@@ -2067,13 +2103,24 @@ struct Session::State {
                     ApplySocial(slot,m.Get<SocialIntent>(),now);
                 if(m.kind==ActionUpdate && m.slot==slot && m.seq==p.seq && p.seq && now-p.last<=.5)
                     ApplyAction(slot,m.Get<ActionIntent>(),now);
-                if(m.kind==ShipUpdate && p.seq && now-p.last<.6)
-                    ApplyShip(slot,m.Get<ShipFrame>(),m.seq,now);
+                if((m.kind==ShipUpdate || m.kind==MiningUpdate) && p.seq && now-p.last<.6){
+                    if(m.kind==MiningUpdate){
+                        const auto op=m.Get<MiningFrame>();
+                        if(m.slot==op.motion.ship.owner)ApplyShip(slot,op.motion,m.seq,now,&op.survey);
+                    }else{
+                        const auto motion=m.Get<ShipFrame>();
+                        if(m.slot==motion.ship.owner)ApplyShip(slot,motion,m.seq,now);
+                    }
+                }
             }else{
                 if(!(from==server) || m.nonce!=nonce || !m.ticket || !m.recipient || m.recipient>=MaxPlayers)continue;
                 if(m.kind==Challenge && !ticket){ticket=m.ticket;self=m.recipient;lastServer=now;lastSend=0;continue;}
                 if(m.ticket!=ticket || m.recipient!=self)continue;
                 if(m.kind==Goodbye){ResetClient();continue;}
+                if(m.kind==MiningStock){
+                    if(m.seq>stockSeq){stock=m.Get<MineField::Stock>();stockSeq=m.seq;}
+                    continue;
+                }
                 if(m.kind==TvSnapshot || m.kind==TvAck){
                     if(clockSeq)ReceiveTv(0,m,now);
                     continue;
@@ -2152,6 +2199,7 @@ struct Session::State {
                 ResolveProp(pose.prop,m.slot,chat.Props(),(snapshot.surfaces&sharedPropBit)!=0);
                 if(m.seq>clockSeq){
                     epoch=m.seconds;rate=m.rate;clockSeq=m.seq;lastServer=now;
+                    sandboxMarket=(snapshot.surfaces&sandboxMarketBit)!=0;
                     if(!(snapshot.surfaces&socialBit))social.pairs={};
                     rescue.links=snapshot.links;
                     seats=snapshot.seats;
@@ -2251,10 +2299,10 @@ bool Session::UseForward(Forward rule){
     // Acquire both sockets before releasing a working server.
     Session replacement;
     if(!replacement.Host(rule.local,state->dedicated,state->loopbackOnly))return false;
-    replacement.state->chat.SwapProps(state->chat);
-    replacement.state->accounts[0]=state->accounts[0];
-    replacement.state->tradeSerial=state->tradeSerial;
-    state.swap(replacement.state);
+    // Rebinding must preserve the authoritative holds and pending receipts.
+    state->chat.SwapListener(replacement.state->chat);
+    std::swap(state->socket,replacement.state->socket);
+    std::swap(state->port,replacement.state->port);
     return true;
 }
 std::string Session::PublicAddress(unsigned short port){
@@ -2325,6 +2373,7 @@ void Session::Leave(){
 }
 Wildlife::View* Session::Animals(){return state?&state->wildlife:nullptr;}
 #include "ServerMarket.inl"
+bool Session::SandboxMarket()const{return !state || state->sandboxMarket;}
 #include "ShipTv.inl"
 bool Session::ChatReady()const{return state && state->chat.Ready();}
 bool Session::SubmitProp(SharedProp::Asset asset){
@@ -2413,7 +2462,11 @@ bool Session::Start(int argc,char** argv){
     unsigned short port;if(!Port(argc,argv,port))return false;
     for(int i=1;i<argc;++i){
         std::string_view arg(argv[i]);
-        if(arg=="--host")return Host(port);
+        if(arg=="--host"){
+            if(!Host(port))return false;
+            state->sandboxMarket=SandboxRequested(argc,argv);
+            return true;
+        }
         if(arg=="--join")return i+1<argc && Join(argv[i+1],port);
         if(arg=="--steam-host")return Steam();
         if(arg=="--steam-join"){Token id=0;return i+1<argc && Number(argv[i+1],id) && Steam(id);}
@@ -2519,7 +2572,11 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
             m.kind=SocialUpdate;m.slot=s.self;m.Set(s.social.command);s.Send(s.server,m);
         }
         if(s.ticket)for(auto& update:s.outgoing)if(update.generation){
-            m.kind=ShipUpdate;m.slot=update.ship.owner;m.Set(update);
+            m.slot=update.ship.owner;
+            if(s.miningShip==m.slot){
+                m.kind=MiningUpdate;m.Set(MiningFrame{update,s.miningSurvey});
+                s.miningShip=MaxShips;
+            }else{m.kind=ShipUpdate;m.Set(update);}
             s.Send(s.server,m);
             if(m.slot!=s.input.handoff && update.ftlOrigin==-1)update={};
         }
@@ -2533,9 +2590,10 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         s.rampAck=s.input.ramp.serial;
         s.dockAck=s.input.dockPort.serial;
         for(auto& update:s.outgoing)if(update.generation){
-            s.ApplyShip(0,update,m.seq,now);
+            s.ApplyShip(0,update,m.seq,now,s.miningShip==update.ship.owner?&s.miningSurvey:nullptr);
             update={};
         }
+        s.miningShip=MaxShips;
     }
     ShipMask mask{};
     // Slot zero always sends the clock, including on a headless server.
@@ -2556,6 +2614,11 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         auto& dst=s.peers[i];
         if(!dst.seq)continue;
         m.ticket=dst.ticket;m.nonce=dst.nonce;m.recipient=i;
+        const auto& account=s.accounts[i];
+        if(account.minedAt>0 && now-account.minedAt<.5){
+            m.kind=MiningStock;m.slot=0;m.Set(account.deposits.Snapshot());
+            s.Send(dst.address,m);
+        }
         if(dst.ping.Due(now)){
             PingReport report{RandomToken(),occupants,{}};
             for(unsigned j=1;j<MaxPlayers;++j)report.ms[j]=s.peers[j].ping.Reading(now);
@@ -2581,7 +2644,8 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
                 if(missing){pose.mode=Pose::Hidden;ClearProp(pose.prop);}
                 objects[j]=missing?0u:s.ObjectMask(j,now);
                 snapshot={pose,mask,s.rescue.offers[j],s.rescue.links,
-                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|(active?socialBit:0u),occupants,s.seats};
+                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|
+                          (s.sandboxMarket?sandboxMarketBit:0u)|(active?socialBit:0u),occupants,s.seats};
                 packedFor[j]=profile;
             }
             m.Set(snapshot);
@@ -2733,8 +2797,8 @@ unsigned Session::ShipGeneration(unsigned owner)const{
     if(Self()>=MaxPlayers || owner>=MaxShips)return 0;
     return ShipPlayer(owner)==state->self?state->input.spawned[ShipSlot(owner)]:state->ships[owner].current.generation;
 }
-void Session::SetFtlBodyCheck(bool (*check)(int,int,double)){
-    ftlBodyCheck=check;
+void Session::SetBodyCheck(bool (*check)(int,int,double,bool)){
+    bodyCheck=check;
 }
 bool Session::CanStartFtl(const ShipState& ship)const{
     if(!state)return true;
@@ -2785,7 +2849,12 @@ void Session::SampleShips(std::vector<ShipState>& result)const{
     result.reserve(active.size());
     for(unsigned id:active)result.emplace_back(SampleShip(id,now));
 }
-void Session::PublishShip(const ShipState& ship){
+void Session::SyncSurvey(MineField::Field& field)const{
+    if(!state)return;
+    if(state->host)field.Apply(state->accounts[0].deposits.Snapshot());
+    else if(state->stockSeq)field.Apply(state->stock);
+}
+void Session::PublishShip(const ShipState& ship,const MineField::SurveyPose* extraction){
     const unsigned self=Self();
     if(self>=MaxPlayers || !Valid(ship))return;
     auto& s=*state;
@@ -2808,6 +2877,11 @@ void Session::PublishShip(const ShipState& ship){
     if(update.ftlOrigin!=-1 && update.ship.system==ship.system && update.ship.body==ship.body &&
        ship.pilot==self && s.input.helm==ship.owner)return;
     update={ship,player==self?generation:current.generation,current.authority};
+    if(s.miningShip==ship.owner)s.miningShip=MaxShips;
+    if(extraction && MineralCapacity(ship.variant) && ship.pilot==self && s.input.helm==ship.owner){
+        s.miningShip=ship.owner;
+        s.miningSurvey=*extraction;
+    }
     // A post-sale authority update can reach the pilot over UDP before the
     // TCP receipt updates their inventory. Never echo the old cargo under it.
     if(const auto* sale=PendingSale();sale && sale->action==Economy::Action::Ore &&
@@ -2872,6 +2946,7 @@ void Session::DismissShip(unsigned owner){
     s.EmptyCabin(owner);
     s.input.spawned[ShipSlot(owner)]=0;
     s.ClearShip(owner);
+    if(s.miningShip==owner)s.miningShip=MaxShips;
     s.outgoing[owner]={};
 }
 bool Session::CanAccess(unsigned ship,unsigned player)const{
@@ -3013,6 +3088,8 @@ int Session::Server(int argc,char** argv){
     if(!Port(argc,argv,port) || !server.Host(port,true)){
         std::cerr<<"Cannot start UDP and TCP server. Check the port number and availability.\n";return 1;
     }
+    server.state->sandboxMarket=SandboxRequested(argc,argv);
+    if(server.state->sandboxMarket)std::cout<<"Sandbox market enabled. Free spawns can be sold.\n";
     std::cout<<"Planetorium dedicated server listening on UDP and TCP "<<port<<std::endl;
     for(const auto& address:server.LocalAddresses())std::cout<<"LAN address  "<<address<<std::endl;
     std::jthread lookup;
@@ -3119,6 +3196,9 @@ int Session::Check(){
             order.serial=++serial;
             return host->Exchange(seller,order);
         };
+        if(sell({Action::Held,unsigned(item.model)}).result!=Result::Denied ||
+           item.model!=staleSuit.prop.model || wallet.credits)return 445;
+        host->sandboxMarket=true;
         if(sell({Action::Held,unsigned(item.model+1)}).result!=Result::Missing || wallet.credits)return 410;
         const auto held=sell({Action::Held,unsigned(item.model)});
         if(held.result!=Result::Accepted || held.paid!=Economy::Price(staleSuit.prop.model) ||
@@ -3139,6 +3219,8 @@ int Session::Check(){
         const auto loaded=frame;
         if(sell({Action::Ore,1,bay,7,6}).result!=Result::Missing || ship.minerals!=loaded.ship.minerals)return 414;
         const auto ore=sell({Action::Ore,1,bay,7,4});
+        const auto paid=wallet.credits;
+        if(host->Exchange(seller,ore.order).result!=Result::Accepted || wallet.credits!=paid)return 446;
         if(ore.result!=Result::Accepted || ore.paid!=4*Economy::oreRates[1] ||
            ore.remaining!=std::array<unsigned,3>{2,1,3} || frame.authority==loaded.authority)return 415;
         // A delayed physics update cannot restore material already sold.
@@ -3152,12 +3234,49 @@ int Session::Check(){
         if(sell({Action::Hull,0,bay,6}).result!=Result::Missing || frame.generation!=7)return 418;
         const auto parked=frame;
         if(host->ActiveShipIds().size()!=1 || host->ActiveShipIds().front()!=id)return 443;
+        host->sandboxMarket=false;
+        if(sell(hull).result!=Result::Denied || frame.generation!=7 || wallet.credits!=subtotal)return 447;
+        host->sandboxMarket=true;
         const auto sold=sell(hull);
         const auto total=subtotal+Economy::HullPrice(parked.ship);
         if(sold.result!=Result::Accepted || frame.generation || wallet.credits!=total)return 419;
         if(!host->ActiveShipIds().empty())return 444;
         host->ApplyShip(seller,parked,3,2.);
         if(frame.generation || sell(hull).result!=Result::Missing || wallet.credits!=total)return 420;
+    }
+    {
+        // A pilot may request extraction, never specify a yield. Exercise
+        // the same host path for forged loads, bad aim and post-sale retries.
+        auto host=std::make_unique<State>();
+        host->host=true;
+        constexpr unsigned pilot=1,id=ShipId(pilot,0);
+        host->peers[pilot].seq=1;
+        auto& input=host->requests[pilot];
+        input.spawned[0]=input.helmGeneration=1;input.helm=id;
+        ShipState ship{};
+        ship.owner=id;ship.pilot=pilot;ship.variant=4;ship.body=2;
+        ship.position={0,7200000,0};ship.powered=1;ship.minerals={0,12000,0};
+        auto& frame=host->ships[id].current;
+        host->ApplyShip(pilot,{ship,1,0},1,1.);
+        if(frame.ship.pilot!=pilot || Economy::OrePrice(frame.ship.minerals))return 448;
+        MineField::SurveyPose survey{ship.position,ship.axes};
+        auto attempt=[&](unsigned serial,double time){
+            host->ApplyShip(pilot,{ship,1,frame.authority},serial,time,&survey);
+        };
+        ship.powered=0;attempt(2,2.);
+        ship.powered=1;ship.axes[0].x=ship.axes[2].z=-1;attempt(3,3.);
+        ship.axes=glm::mat3(1);survey.position.y+=500;attempt(4,4.);
+        survey.position=ship.position={0,6371000,0};attempt(5,5.);
+        if(Economy::OrePrice(frame.ship.minerals))return 449;
+        survey.position=ship.position={0,7200000,0};attempt(6,60.);
+        const auto cargo=frame.ship.minerals;
+        if(cargo[0]+cargo[1]+cargo[2]!=12)return 450;
+        attempt(6,61.);attempt(7,60.);
+        if(frame.ship.minerals!=cargo)return 451;
+        const auto sale=host->Exchange(pilot,{Economy::Action::Ore,3,0,1,0,1});
+        if(sale.result!=Economy::Result::Accepted || sale.paid!=Economy::OrePrice(cargo))return 452;
+        host->ApplyShip(pilot,{ship,1,frame.authority},8,62.);
+        if(Economy::OrePrice(frame.ship.minerals))return 453;
     }
     {
         using Result=PropTransfers::Result;
@@ -3586,7 +3705,7 @@ int Session::Check(){
         invalid=source;
         invalid.velocity.x=10;
         if(tryJump(invalid) || tryJump(source,0,3) || tryJump(source,9,0) ||
-           tryJump(source,47,40) || FtlDestination(-2,20,1.e9) || FtlDestination(-2,5,1.e9))return 153;
+           tryJump(source,47,40) || BodyClearance(-2,20,1.e9) || BodyClearance(-2,5,1.e9))return 153;
         auto low=source;
         low.position.y=6400000.;
         if(tryJump(low))return 404; // Inside Miller's atmosphere on arrival.
@@ -3911,6 +4030,11 @@ int Session::Check(){
         // Exercise the same seat, door and motion path on listen and dedicated
         // hosts. Ownership and piloting are separate from either avatar.
         auto settle=[&]{for(int i=0;i<36;++i)tick();};
+        if(a.SandboxMarket() || b.SandboxMarket() || host.SandboxMarket())return 456;
+        host.state->sandboxMarket=true;settle();
+        if(!a.SandboxMarket() || !b.SandboxMarket())return 457;
+        host.state->sandboxMarket=false;settle();
+        if(a.SandboxMarket() || b.SandboxMarket())return 458;
         if(a.Self()!=slot || slot==b.Self() || host.Self()!=0 || !host.Ships().empty())return 51;
         {
             const auto saveA=pa,saveB=pb;
@@ -4419,12 +4543,22 @@ int Session::Check(){
         if(miner.pilot!=b.Self())return 125;
         miner.minerals={2500,1000,8000};
         b.PublishShip(miner);settle();
-        if(a.Ships().back().minerals!=miner.minerals)return 126;
+        if(Economy::OrePrice(a.Ships().back().minerals))return 126;
+        miner.minerals={};miner.powered=1;miner.grounded=0;
+        miner.position={0,7200000,0};miner.axes=glm::mat3(1);
+        MineField::Field survey;
+        survey.Survey(miner.system,miner.body,miner.position,glm::dmat3(miner.axes));
+        for(int i=0;i<36;++i){b.PublishShip(miner,&survey.Source());tick();}
+        settle();
+        miner.minerals=a.Ships().back().minerals;
+        if(!miner.minerals[survey.rocks.front().material])return 454;
+        const auto initial=survey.rocks.front().remaining;
+        b.SyncSurvey(survey);
+        if(survey.rocks.front().remaining+miner.minerals[survey.rocks.front().material]!=initial)return 455;
         auto staleCargo=miner;
         staleCargo.minerals={500,2000,8000};
         b.PublishShip(staleCargo);settle();
         if(a.Ships().back().minerals!=miner.minerals)return 127;
-        miner.minerals[1]+=500;
         b.PublishShip(miner);b.RequestPilot(MaxShips);settle();
         hull.variant=3; // Neither owner drift nor a stale model may reset the load.
         a.PublishShip(hull);settle();
@@ -4432,7 +4566,15 @@ int Session::Check(){
             const auto cargo=viewer->Ships().back();
             if(cargo.variant!=4 || cargo.pilot!=MaxPlayers || cargo.minerals!=miner.minerals)return 128;
         }
-        std::cout<<"Luxury and mining variants, ore capacity and pilot handoff passed\n";
+        const auto beforeSale=a.Balance().credits;
+        const auto payout=Economy::OrePrice(miner.minerals);
+        if(!a.Sell({Economy::Action::Ore,3,ShipSlot(last)}))return 459;
+        Economy::Receipt receipt;
+        for(int i=0;i<100 && !a.TakeSale(receipt);++i)tick();
+        if(receipt.paid!=payout || a.Balance().credits!=beforeSale+payout)return 460;
+        a.PublishShip(miner);settle();
+        for(auto* viewer:{&host,&a,&b})if(Economy::OrePrice(viewer->Ships().back().minerals))return 461;
+        std::cout<<"Host-validated mining, stock sync, pilot handoff and single payout passed\n";
 
         pa={};pa.mode=Pose::Suit;pa.body=2;pa.rescuable=1;pa.bones.fill(glm::mat4(1));
         pa.position.y=6400000./Astronomy::metresPerAu;

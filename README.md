@@ -128,9 +128,17 @@ Please keep the complete fan build noncommercial. The MIT license permits commer
 
 ## Native DX12 and OpenGL builds
 
-For a source build, run `powershell -NoProfile -File tools/GetWebView2.ps1` once to install the pinned x64 WebView2 SDK in the sibling `External_Lib` directory. The Windows release includes the loader.
+To build from source, install Git, CMake, Visual Studio 2022 with the x64 C++ tools, and a Windows SDK that includes `dxc.exe`. Create `External_Lib` alongside the repository. Both renderers use the same dependencies.
 
-Run `Build-Release.cmd` from the repository root to build both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
+| Path relative to the repository root | What to put there |
+| --- | --- |
+| `../External_Lib/include/` | Header folders `glm/`, `GLFW/`, `glad/`, `KHR/` and `assimp/`, plus `stb_image.h` and `tiny_obj_loader.h`. The supplied loader uses GLAD 0.1.36 with the OpenGL 4.6 compatibility profile. |
+| `../External_Lib/lib/` | The x64 GLFW static library `glfw3.lib`. |
+| `../External_Lib/build/assimp-5.4.3/` | Matching x64 Assimp files `lib/Release/assimp-vc143-mt.lib` and `bin/Release/assimp-vc143-mt.dll`. Keep the source license at `../External_Lib/src/assimp-5.4.3/LICENSE` for packaging. |
+
+From the repository root, run `powershell -NoProfile -File tools/GetWebView2.ps1` once to install the pinned WebView2 SDK into those include and library folders. The Windows release includes the loader.
+
+Run `Build-Release.cmd` to fetch the pinned DX12 dependencies, build the shader tools and compile both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
 
 | Renderer | Launcher |
 | --- | --- |
@@ -138,6 +146,20 @@ Run `Build-Release.cmd` from the repository root to build both Windows x64 rende
 | DirectX 12 | `Render-Engine-DX12.exe` |
 
 Keep the DLLs and `assets` folder beside the launchers. To rebuild only DirectX 12, run `Build-DX12.cmd Release`.
+
+Keep generated builds and signing credentials local. [`.gitignore`](.gitignore) covers `build/`, Visual Studio caches, `.private/`, `server-data/`, private keys and local `.env` files. Share only templates such as `.env.example` with secrets removed.
+
+### Signed releases
+
+An ordinary `Build-Release.cmd` works without a signing key. To produce a signed release, the maintainer runs `Build-Release.cmd signed` and includes `Render-Engine.release.sig` beside both launchers. The signing key stays in `%LOCALAPPDATA%\Render-Engine\Signing\release-key.dpapi`, protected by the maintainer's Windows account. A pull preserves it. Keep a secure backup of the Windows profile and key. Losing access requires a new trusted public key.
+
+To check a downloaded pair, run this from a trusted checkout with [the public key](tools/ReleasePublicKey.xml). Replace the final path with the directory containing both executables and the signature.
+
+```powershell
+powershell.exe -NoProfile -File tools\ReleaseSignature.ps1 -Action Verify -BinDir "C:\Games\Render-Engine"
+```
+
+The detached signature covers both executable files. Rebuilding either one requires signing the pair again. DLLs and assets are outside its scope. Multiplayer servers validate payouts independently of this check.
 
 Beta versions start at `1.0.0`. Each commit on the beta line adds one to the patch number. Each successful push that updates `main` adds one to the minor number. The next build uses both counters in the window title, Windows file details, and `--version`. GitHub records branch pushes as version tags so other checkouts can pick them up with `git fetch --tags`.
 
@@ -305,6 +327,8 @@ For interstellar travel, select a destination with **F3** and choose **Go to**. 
 
 Use the same build on each computer. A **player host** can play with up to seven guests (eight people total) and uses **< / >** to choose 1×, 60× or 1,000×. The world clock runs continuously while any guest is connected. A **dedicated server** runs in real time without a graphics window. It reserves the host slot, leaving room for seven players.
 
+By default, the host verifies mined ore for [market sales](docs/SERVER_SETUP.md#market-and-moderators). Only hosts and moderators can grant credits or tokens. You can also sell spawned items and empty ships in solo play and on servers started with `--host --sandbox-market` or `--server --sandbox-market`. Reserve that option for trusted private sessions because players can repeatedly spawn and sell free assets.
+
 ### Host or join from the menu
 
 1. Open **Planetorium** on each computer. Choose **Multiplayer → Host LAN / direct IP** on the host. Reopen the panel with **Multiplayer → Server Management → Server addresses**.
@@ -351,7 +375,7 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | `/name Red Dune` | Choose a unique display name for this session. Names can include spaces and Unicode and have a 24-character limit. |
 | `/players` | See your number and the names and numbers of explorers you can meet. |
 | `/balance` | Check your credits and tokens for this session. |
-| `/market` | Show sale commands and ore prices. Open [Multiplayer > Market](docs/SERVER_SETUP.md#market-and-moderators) to sell held minerals, weapons, ore or empty ships, including in solo play. |
+| `/market` | Show sale commands and ore prices. Open [Multiplayer > Market](docs/SERVER_SETUP.md#market-and-moderators) to see your ships and available sales. |
 | `/addcurrency credits Red Dune 500` | Give Red Dune 500 credits. Only the host and moderators can grant credits or tokens. The host assigns roles under **Multiplayer > Server Management > Add Moderators**. |
 | `/tp Red Dune` | Teleport beside that explorer, even across systems. Names ignore case. You can also use `/tp 2` or `/tp Player 2`. |
 | `/help` | Show the command list. |

@@ -31,6 +31,7 @@ void WindowManager::Mine(float dt){
     if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
        cabin.walking || !shipPowered || hullCondition.Broken() || pilot.grounded ||
        deposits.body!=pilot.body || deposits.system!=(inStarSystem?activeSystemTarget:0))return;
+    if(session.Active())session.SyncSurvey(deposits);
     miningAim=deposits.Aim(pilot.position,heading[2],&miningDepth);
     if(miningAim<0 || !isFocused || shipFocus || EditingText() || mainMenu.Visible() ||
        engineMenu.Open() || leaveSeatStart>=0)return;
@@ -39,6 +40,11 @@ void WindowManager::Mine(float dt){
         glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)!=GLFW_PRESS;
     const bool click=mouseCaptured && glfwGetMouseButton(window,GLFW_MOUSE_BUTTON_LEFT)==GLFW_PRESS;
     if(!key && !click)return;
+    // Predict only beam contact. Both hold and rock balances come from the host.
+    if(session.Active()){
+        mining=dt>0 && minerals[0]+minerals[1]+minerals[2]<MineField::Capacity(shipVariant);
+        return;
+    }
     mining=deposits.Extract(miningAim,shipVariant,dt,minerals);
     if(!mining)return;
     const auto& rock=deposits.rocks[miningAim];

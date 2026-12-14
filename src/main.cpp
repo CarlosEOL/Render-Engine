@@ -23,12 +23,17 @@ int RunEngine(int argc,char** argv) {
         return 0;
     }
     if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
-    Multiplayer::Session::SetFtlBodyCheck([](int id,int body,double distance){
+    Multiplayer::Session::SetBodyCheck([](int id,int body,double distance,bool mining){
+        const auto minimum=[&](double earthRadii,bool atmosphere){
+            if(mining)return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+ExplorerFlight::terrainBand;
+            return atmosphere?ExplorerFlight::AtmosphereRadius(earthRadii):0.;
+        };
         if(id==0)return body>=0 && body<3 &&
-            distance>=ExplorerFlight::AtmosphereRadius(InterstellarWorlds::Get(body).radiusEarth);
+            distance>=minimum(InterstellarWorlds::Get(body).radiusEarth,true);
         // Validate both ends of each transition without regenerating the
         // departure system when checking an arrival or a retransmission.
-        struct Clearance {int id=0;std::vector<double> radii;};
+        struct Surface {double radiusEarth;bool atmosphere;};
+        struct Clearance {int id=0;std::vector<Surface> radii;};
         static thread_local std::array<Clearance,2> cache;
         static thread_local unsigned recent=0;
         if(cache[recent].id!=id)recent^=1;
@@ -44,14 +49,14 @@ int RunEngine(int argc,char** argv) {
                 limits.radii.resize(planets.size());
                 for(size_t i=0;i<planets.size();++i){
                     const auto& p=planets[i];
-                    limits.radii[i]=p.gas || p.wormhole ? -1. :
-                        p.atmosphere ? ExplorerFlight::AtmosphereRadius(p.radiusEarth) : 0.;
+                    limits.radii[i]={p.gas || p.wormhole ? -1. : p.radiusEarth,bool(p.atmosphere)};
                 }
                 limits.id=id;
             }catch(const std::exception&){return false;}
         }
-        return body>=0 && body<int(limits.radii.size()) && limits.radii[body]>=0 &&
-            distance>=limits.radii[body];
+        if(body<0 || body>=int(limits.radii.size()))return false;
+        const auto& surface=limits.radii[body];
+        return surface.radiusEarth>=0 && distance>=minimum(surface.radiusEarth,surface.atmosphere);
     });
     if(option=="--server")return Multiplayer::Session::Server(argc,argv);
     if(option=="--multiplayer-check")return Multiplayer::Session::Check();

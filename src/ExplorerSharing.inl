@@ -104,7 +104,7 @@ void WindowManager::RestoreShip(const Multiplayer::ShipState& s){
 
 void WindowManager::PublishShip(){
     if(pilot.Active() && !replica && session.Self()<Multiplayer::MaxPlayers)
-        session.PublishShip(ShipSnapshot());
+        session.PublishShip(ShipSnapshot(),mining?&deposits.Source():nullptr);
 }
 
 static void SetHullPose(Multiplayer::Pose& p,const Multiplayer::ShipState& s){
@@ -318,6 +318,7 @@ void WindowManager::SyncShip(){
             }
             RestoreShip(s);
         }else{
+            minerals=s.minerals;
             cabin.open=s.open!=0;cabin.rampEnabled=s.rampEnabled!=0;
             cabin.SetGravity(s.gravity!=0);cabin.ring.drive.off=s.rotor.off;
             if(s.health<hullCondition.Health())
@@ -711,6 +712,7 @@ void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float
             s=current;return;
         }
         if(s.pilot!=Multiplayer::MaxPlayers)s=current;
+        s.minerals=current.minerals;
         s.health=std::min(s.health,current.health);
         if(s.health<=.25f)s.powered=0;
         s.open=current.open;s.rampEnabled=current.rampEnabled;

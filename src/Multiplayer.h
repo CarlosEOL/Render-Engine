@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+namespace MineField {struct SurveyPose;struct Field;}
 namespace Multiplayer {
 constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
@@ -272,11 +273,12 @@ public:
     unsigned ShipGeneration(unsigned owner) const;
     // Only the owner may take an unladen ship into interstellar flight.
     bool CanStartFtl(const ShipState& ship) const;
-    // Validate the body's type and radial distance on both ends of a jump.
-    static void SetFtlBodyCheck(bool (*check)(int system,int body,double distanceMetres));
+    // Validate the body's type and radial distance for jumps and extraction.
+    static void SetBodyCheck(bool (*check)(int system,int body,double distanceMetres,bool mining));
     // Only the pilot (or owner of an empty ship) publishes motion. The host
     // arbitrates seat requests and the door target, including for its own ship.
-    void PublishShip(const ShipState& ship);
+    void PublishShip(const ShipState& ship,const MineField::SurveyPose* extraction=nullptr);
+    void SyncSurvey(MineField::Field& field)const;
     void FirePulse(unsigned owner);
     std::vector<Pulse> Pulses() const;
     unsigned PulseSerial(unsigned owner) const;
@@ -306,6 +308,7 @@ public:
     std::vector<ModeratorCandidate> Moderators() const;
     bool SetModerator(unsigned slot,unsigned ticket,bool enabled);
     Economy::Wallet Balance() const;
+    bool SandboxMarket() const;
     bool Sell(Economy::Order order);
     bool TakeSale(Economy::Receipt& receipt);
     const Economy::Order* PendingSale() const;

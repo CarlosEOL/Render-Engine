@@ -72,8 +72,10 @@ void WindowManager::FillMarket(EngineMenu::Page& page){
         list.Add(marketBalance+int(marketOffers.size()),text+L"    "+CreditPrice(price));
     };
     page.Separator();
+    const bool sandbox=session.SandboxMarket();
     const auto& hand=surfaceVehicles[cargoSlot];
-    if(const auto price=hand.held?Price(hand.model):0)
+    if(!sandbox)page.Add(0,L"This server buys mined ore only",false,false);
+    else if(const auto price=hand.held?Price(hand.model):0)
         offer(page,L"Sell "+ChatPanel::Wide(Fleet::Get(hand.model).label),
               {Action::Held,unsigned(hand.model)},price,hand.model);
     else page.Add(0,L"Hold a mineral or weapon to sell it",false,false);
@@ -82,10 +84,11 @@ void WindowManager::FillMarket(EngineMenu::Page& page){
     for(unsigned slot=0;slot<marketPages.size();++slot){
         const auto ship=MarketShip(slot);
         if(ship.body<0)continue;
+        const auto ore=OrePrice(ship.minerals);
+        if(!sandbox && !ore)continue;
         any=true;
         const int model=MarketModel(ship);
         const auto name=L"#"+std::to_wstring(slot+1)+L"   "+ChatPanel::Wide(SpawnCatalog::ShipName(model));
-        const auto ore=OrePrice(ship.minerals);
         if(const auto* reason=SaleBlock(ship,!ore)){
             page.Add(0,name+L"    "+ChatPanel::Wide(reason),false,false);
             continue;
@@ -108,7 +111,8 @@ void WindowManager::FillMarket(EngineMenu::Page& page){
             offer(list,L"Confirm ship sale",{Action::Hull,0,slot,generation},price,model);
         }
     }
-    if(!any)page.Add(0,L"Park an empty ship or collect ore to sell",false,false);
+    if(!any)page.Add(0,sandbox?L"Park an empty ship or collect ore to sell":
+                               L"Collect ore with a mining ship to sell it",false,false);
 }
 
 void WindowManager::MarketCommand(int id){
@@ -139,6 +143,10 @@ void WindowManager::RequestSale(Economy::Order order){
     if(!order.Sale())return;
     nextFlightStatus=glfwGetTime()+2.;
     if(session.SalePending()){ShowStatusToast("Sale pending");return;}
+    if(order.action!=Action::Ore && !session.SandboxMarket()){
+        ShowStatusToast("This server buys mined ore only");
+        return;
+    }
     Receipt receipt;
     if(order.action==Action::Held){
         const auto& hand=surfaceVehicles[cargoSlot];

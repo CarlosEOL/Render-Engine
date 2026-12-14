@@ -6,6 +6,8 @@
 *.lo
 *.o
 *.obj
+# Wavefront models are source assets.
+!assets/**/*.obj
 
 # Precompiled Headers
 *.gch
@@ -31,7 +33,70 @@
 *.out
 *.app
 
-# Generated build and validation outputs.
-/build/
+# Generated build and validation outputs, including nested renderer builds.
+build/
+Build/
+[Bb]uild-*/
+[Bb]uild_*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake_install.cmake
+/out/
+/bin/
+/obj/
+/x64/
+/x86/
+/Win32/
+/[Dd]ebug/
+/[Rr]elease/
 /Render-Engine/x64/
 /Render-E.*/
+
+# Local Visual Studio state and MSVC intermediates.
+.vs/
+*.suo
+*.rsuser
+*.vcxproj.user
+*.csproj.user
+*.sln.user
+*.sln.docstates
+*.VC.db
+*.VC.opendb
+*.ipch
+*.pdb
+*.idb
+*.ipdb
+*.iobj
+*.ilk
+*.exp
+*.tlog
+*.lastbuildstate
+*.binlog
+
+# Private deployment settings, credentials and signing keys.
+/.private/
+/server-data/
+*.dpapi
+Render-Engine.release.sig
+*.publishsettings
+*.pubxml.user
+*.local.props
+*.local.targets
+*.private.props
+*.secrets.json
+secrets.json
+credentials.json
+.secrets/
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+!.env.template
+*.pfx
+*.p12
+*.pem
+*.key
+*.snk

@@ -2,7 +2,7 @@
 
 [Back to documentation](../README.md#documentation)
 
-OpenGL and DirectX 12 players can join the same session. Use matching releases of the game and dedicated server. The updated carry and fleet messages require matching network protocols. Update the host and all clients together. Direct IP sessions have no account authentication or encryption. Use a trusted network.
+OpenGL and DirectX 12 players can join the same session. Use the **same build** on the host, dedicated server and all clients. Update everyone together. Direct IP sessions have no account authentication or encryption. Use a trusted network.
 
 | Choose this mode | Who can play | Who controls time |
 | --- | --- | --- |
@@ -70,9 +70,12 @@ The server prints local addresses. Add `--public-address` to check the router fo
 
 Open **Multiplayer > Market** in solo play or on a server to see your credits, tokens, sale prices and ship numbers. Sales pay credits.
 
-- **Minerals and weapons** - Hold the item you want to sell and select its price in the menu.
-- **Mined ore** - Choose one of your ships and sell all its ore or select a single resource. Iron pays 4 credits per kg, nickel pays 9 and ice pays 2.
-- **Ships** - Undock, land and sell any ore first. Unload cargo, vehicles and companions. Have everyone disembark, including the pilot. Select the hull to see its value based on model and condition. **Confirm ship sale** removes it from your fleet.
+**Protected market (default).** The host verifies mined ore before crediting a sale. A cargo total reported by a client alone cannot establish ownership. Choose one of your ships and sell all its ore or select a single resource. Iron pays 4 credits per kg, nickel pays 9 and ice pays 2.
+
+**Solo and sandbox sales.** To enable sales of spawned items and empty ships in multiplayer, start the game with `--host --sandbox-market` or the dedicated server with `--server --sandbox-market`. Use this option only for trusted private play. Players can repeatedly spawn free items and ships and sell them for credits. Solo play allows these sales without a flag.
+
+- **Held items** - Hold a mineral sample or weapon and select its price in the menu.
+- **Empty ships** - Undock, land and sell any ore first. Unload cargo, vehicles and companions. Have everyone disembark, including the pilot. Select the hull to see its value based on model and condition. **Confirm ship sale** removes it from your fleet.
 
 In multiplayer, press **Enter** to open chat. Use the ship numbers in **Market** for sales and the player numbers in `/players` for grants.
 
@@ -80,10 +83,10 @@ In multiplayer, press **Enter** to open chat. Use the ship numbers in **Market**
 |---|---|
 | `/balance` | Show both balances. |
 | `/market` or `/sell` | Show sale commands and ore prices. |
-| `/sell held` | Sell the mineral sample or weapon in your hand. Use `/sell raw` or `/sell weapon` to restrict the sale to that item type. |
+| `/sell held` | Sandbox only in multiplayer. Sell the mineral sample or weapon in your hand. Use `/sell raw` or `/sell weapon` to restrict the sale to that item type. |
 | `/sell ore 2` | Sell all ore from your ship #2. |
 | `/sell iron 2 10` | Sell 10 kg of iron from ship #2. Substitute `nickel` or `ice` as needed. Omit the quantity to sell all of that resource. |
-| `/sell ship 2` | Submit the sale of ship #2 immediately, without the menu confirmation. |
+| `/sell ship 2` | Sandbox only in multiplayer. Sell empty ship #2 immediately, without the menu confirmation. |
 
 Only the host can manage roles. Open **Multiplayer > Server Management > Add Moderators** and choose **Add** beside a connected player. Reopen the list and choose **Remove** beside a moderator to revoke access.
 
