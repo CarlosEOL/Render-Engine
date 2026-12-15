@@ -7,7 +7,7 @@ struct EnduranceCabin {
   glm::vec2 feet{0, 1.63f};
 
   static constexpr float headroom = 1.175f - .15f - (floorY + 1.66f);
-  bool gravity = true, downed = false;
+  bool gravity = false, downed = false;
   float lift = 0;
   float stepDistance = 0;
   int nextBoot = 0;
@@ -29,11 +29,11 @@ struct EnduranceCabin {
     velocity = {};
   }
 
-  void Advance(glm::vec2 motion, float vertical, float seconds, bool run) {
+  void Advance(glm::vec2 motion, float vertical, float seconds, bool run, bool magnetic=false) {
     const float dt = glm::clamp(seconds, 0.f, .1f);
     if (dt <= 0) return;
     const float limit = run ? 2.4f : 1.35f;
-    if (gravity) {
+    if (gravity || magnetic) {
       const auto before = feet;
       Move(motion * (limit * dt / glm::max(1.f, glm::length(motion))));
       velocity.x = (feet.x - before.x) / dt;
@@ -50,7 +50,7 @@ struct EnduranceCabin {
       if (glm::abs(feet.y - before.y - step.y) > 1e-6f) velocity.z = 0;
     }
     // Roof underside is 1.175 m above the seated eye. Allow helmet clearance.
-    const float acceleration = gravity ? -9.81f : 0.f;
+    const float acceleration = gravity || magnetic ? -9.81f : 0.f;
     lift += dt * (velocity.y + .5f * acceleration * dt);
     velocity.y += acceleration * dt;
     if (lift <= 0 || lift >= headroom) velocity.y = 0;

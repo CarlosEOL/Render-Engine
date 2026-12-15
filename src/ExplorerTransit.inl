@@ -26,6 +26,7 @@ bool WindowManager::SpawnAtMouth(){
     ApplyVisionProfile(0);
     pilot={};
     pilot.body=mouth;
+    pilot.gearUp=true;
     pilot.position=offset*Astronomy::metresPerAu;
     pilot.inertial=true;
     heading={left,glm::cross(front,left),front};

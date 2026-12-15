@@ -242,7 +242,8 @@ inline void Insignia(Fleet::Builder& b,bool industrial){
 }
 }
 
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed,bool industrial){
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed,bool industrial,
+                   ShipLandingGear::Parts* movingGear=nullptr){
     Fleet::Builder b{batch,detailed};
     detail::Insignia(b,industrial);
     if(industrial)detail::Refinery(b);
@@ -254,7 +255,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     // Keep machinery in the rigid hull range. Explorer appends the moving
     // leaves and ramp last, preserving their original pivot and draw offsets.
     const auto hull=batch.size();
-    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Industrial);
+    ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Industrial,
+                         ExplorerMesh::Airframe::Standard,movingGear);
     for(auto i=hull;i<static_cast<std::size_t>(doors);++i){
         auto& vertex=batch[i];
         if(vertex.material!=float(ExplorerMesh::Enamel))continue;

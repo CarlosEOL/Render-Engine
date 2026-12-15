@@ -1,6 +1,7 @@
 #pragma once
 #include "AstronautMesh.h"
 #include "ExplorerCabin.h"
+#include "ShipLandingGear.h"
 #include "FleetArt.h"
 #include "ExplorerNozzles.h"
 #include "ExplorerSeats.h"
@@ -130,7 +131,8 @@ inline void PressureSkin(Face& face,float s,float start,float z,glm::vec3 cerami
 // keeps the same moving ranges but strips out the walkable cabin fittings.
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
                    bool fighter=false,bool passengerSeats=true,bool suite=false,
-                   FleetArt::Service tier=FleetArt::Service::Expedition,Airframe airframe=Airframe::Standard){
+                   FleetArt::Service tier=FleetArt::Service::Expedition,Airframe airframe=Airframe::Standard,
+                   ShipLandingGear::Parts* movingGear=nullptr){
     const bool hasSeats=!fighter && passengerSeats && !suite;
     using namespace AstronautMesh;
     using V=glm::vec3;
@@ -606,22 +608,31 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             pod(pt(.109f,-.093f,6.52f),pt(.109f,-.093f,6.534f),.033f,.033f,0,0,glass,10,Visor);
         }
         // A wide aft track keeps the deployed ramp clear of the feet.
-        auto gear=[&](float x,float y,float z,float track){
+        auto gear=[&](bool front,float x,float track){
+            const float y=front?ShipLandingGear::frontY:ShipLandingGear::rearY;
+            const float z=front?ShipLandingGear::frontZ:ShipLandingGear::rearZ;
             const float ground=-ExplorerCabin::belly;
-            V mount=pt(x,y,z),axle=pt(track,ground+(detailed?.28f:.15f),z);
+            const V mount=pt(x,y,z),axle=pt(track,ShipLandingGear::AxleHeight(detailed),z);
+            const V brace=pt(front?1.24f:x-.34f,y,z);
+            const auto shockPart=front?ShipLandingGear::FrontShock:ShipLandingGear::RearShock;
+            const auto footPart=front?ShipLandingGear::FrontFoot:ShipLandingGear::RearFoot;
+            if(detailed)box(mount,{.26f,.145f,.34f},steel);
+            const auto first=batch.size();
             if(!detailed){
                 strut(mount,axle,.15f,titanium);
-                strut(pt(1.24f,-1.21f,z),axle,.073f,steel);
+                strut(brace,axle,.073f,steel);
+                ShipLandingGear::Take(movingGear,shockPart,batch,first);
                 box(pt(track,ground+.11f,z),{.45f,.11f,.69f},steel);
+                ShipLandingGear::Take(movingGear,footPart,batch,first);
                 return;
             }
             auto shock=[&](float t){return glm::mix(mount,axle,t);};
-            box(mount,{.26f,.145f,.34f},steel);
             strut(mount,shock(.56f),.16f,titanium);
             strut(shock(.44f),shock(.62f),.18f,carbon);
             strut(shock(.49f),shock(.55f),.185f,orange);
             strut(shock(.6f),axle,.093f,ceramic);
-            strut(pt(1.24f,-1.21f,z),axle,.073f,steel);
+            strut(brace,axle,.073f,steel);
+            ShipLandingGear::Take(movingGear,shockPart,batch,first);
             pod(axle-V(0,0,.19f),axle+V(0,0,.19f),.157f,.157f,.157f,.157f,carbon,10);
             for(float side:{-1.f,1.f})
                 pod(axle+V(0,0,.19f*side),axle+V(0,0,.205f*side),.157f,.157f,0,0,titanium,10);
@@ -642,13 +653,14 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 face(pad(.204f,.24f,.34f,j),pad(.204f,.24f,.34f,j+1),
                      pad(.204f,.24f,.34f,6-j),pad(.204f,.24f,.34f,7-j),dark);
             }
+            ShipLandingGear::Take(movingGear,footPart,batch,first);
         };
-        gear(1.39f,-1.22f,1.64f,1.99f);
+        gear(true,1.39f,1.99f);
         // The fixed bridge rests on the carrier's shoulders. Its hull already
         // supplies the wings, engines and aft skids.
         if(airframe==Airframe::CarrierDeck)continue;
         const float offset=suite?LuxuryMesh::engineOffset:0.f;
-        gear(2.46f+offset,-.98f,-3.42f,2.95f+offset);
+        gear(false,2.46f+offset,2.95f+offset);
         if(!fighter && !suite && airframe==Airframe::Standard){
         // Loft a cambered section across the crank and upturned tip.
         // The last fifth of the chord forms the split elevons.
@@ -822,6 +834,15 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     // External service covers stay outside the sliding door pockets.
     for(float sign:{-1.f,1.f}){
         auto pt=[&](float x,float y,float z){return V(sign*x,y,z);};
+        // A pair of luminous approach guides brackets the pressure seal.
+        // The reader stays on the outboard face, clear of the mating area.
+        box(pt(1.045f,.025f,-4.971f),{.074f,1.073f,.042f},carbon,Thermal);
+        for(float y:{-.86f,-.40f,.06f,.52f,.94f}){
+            box(pt(1.045f,y,-5.024f),{.061f,.142f,.011f},titanium,Metal);
+            box(pt(1.045f,y,-5.04f),{.019f,.116f,.005f},ice,Lamp);
+            if(detailed)for(float d:{-1.f,1.f})
+                box(pt(1.045f+d*.042f,y,-5.039f),{.005f,.092f,.004f},carbon);
+        }
         box(pt(1.34f,.04f,-4.908f),{.171f,1.039f,.018f},steel);
         box(pt(1.34f,.67f,-4.933f),{.138f,.375f,.017f},ceramic);
         box(pt(1.34f,-.69f,-4.933f),{.138f,.264f,.017f},titanium);

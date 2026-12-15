@@ -54,6 +54,11 @@ struct SpawnCatalog {
 
     void Add(int id,std::string name,std::string tags,std::string brand={},
              std::string category={},std::string info={},Group section=Vehicles){
+        if(IsShip(id) && id!=Practice){
+            tags+=" dock docking";
+            if(!info.empty())info+=". ";
+            info+="Match speed and press Alt+D to dock.";
+        }
         std::string search=name+" "+tags+" "+brand+" "+category+" "+info;
         for(auto& ch:search)ch=char(std::tolower(static_cast<unsigned char>(ch)));
         entries.push_back({id,name,brand,category,info,search,IsShip(id)?Ships:section});
@@ -73,10 +78,9 @@ struct SpawnCatalog {
             "2,000 kg mineral capacity");
         Add(Borealis,ShipName(Borealis),ship+"miner industrial heavy asteroid ore iron nickel ice","Strata Works","Mining",
             "12,000 kg mineral capacity");
-        Add(Ranger,ShipName(Ranger),ship+"FTL interstellar mission lander shuttle dock docking",{},"Shuttle",
-            "Match speed and press Alt+D to dock.");
-        Add(Endurance,ShipName(Endurance),ship+"FTL interstellar mission ring station dock docking",{},"Ring ship",
-            "Allow 64 m of clear ground. Match speed and press Alt+D to dock.");
+        Add(Ranger,ShipName(Ranger),ship+"FTL interstellar mission lander shuttle",{},"Shuttle");
+        Add(Endurance,ShipName(Endurance),ship+"FTL interstellar mission ring station",{},"Ring ship",
+            "Allow 64 m of clear ground");
         const auto yacht=ship+"superyacht luxury jacuzzi spa bath shower bar meeting boardroom bedroom suite bridge";
         Add(Meridian,ShipName(Meridian),yacht,"Solenne","Luxury","Ivory three-deck yacht with hangar, spa and sky lounge");
         Add(Vespera,ShipName(Vespera),yacht,"Solenne","Luxury","Copper three-deck flagship with private suite, boardroom and twin flight panels");

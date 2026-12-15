@@ -24,6 +24,7 @@ struct ExplorerFlight {
     float throttle=0;
     glm::dvec3 thrustDirection{}; // Actual burn in the planet frame, excluding gravity and drag.
     bool grounded=false;
+    bool gearUp=false,manualGear=false;
     bool stabilizing=false,boost=false,braking=false,inertial=false;
     double speedLimit=1100;
     glm::dvec3 requestedVelocity{};
@@ -32,8 +33,45 @@ struct ExplorerFlight {
     bool launching=false,landingMode=false;
 
     bool Active()const{return body>=0;}
+    bool ToggleGear(){
+        if(grounded)return false;
+        gearUp=!gearUp;
+        manualGear=true;
+        return true;
+    }
     double Altitude()const{return glm::length(position)-radius;}
+    // The hull and a floating suit share the uniform part of gravity.
+    // Evaluate the small difference in double precision at the suit itself.
+    struct Field {
+        glm::dvec3 radial{};
+        double gm=0;
+        glm::dvec3 At(glm::dvec3 offset={})const{
+            const auto r=radial+offset;
+            const double r2=glm::dot(r,r);
+            if(!(gm>0 && r2>1.))return {};
+            return -r*(gm/(r2*std::sqrt(r2)));
+        }
+    };
+    glm::dvec3 CabinAcceleration(const Field& field,glm::dvec3 offset,
+                                 glm::dvec3 relativeSpeed,glm::dvec3 spin)const{
+        if(grounded)return field.At(offset);
+        const double mass=dryKg+fuel;
+        const double rho=density>0?density*DensityFraction(Altitude()):0.;
+        auto result=field.At(offset)-field.At();
+        if(rho>0)result+=velocity*(.5*rho*3.*Speed()/mass);
+        if(throttle>0)result-=thrustDirection*(throttle*thrustN/mass);
+        // Centrifugal and Coriolis terms use speed relative to the deck.
+        return result-glm::cross(spin,glm::cross(spin,offset)+2.*relativeSpeed);
+    }
+    glm::dvec3 CabinAcceleration()const{
+        return CabinAcceleration({position,mu},{},{},{});
+    }
     bool AboveAtmosphere()const{return density<=0 || Altitude()>=atmosphereTop;}
+    // In this region there is no need for the pack's automatic descent brake.
+    static bool SpaceRegion(double altitude,double radius,double mu,double density){
+        return (density<=0 || altitude>=atmosphereTop) &&
+               (radius<=0 || mu<=0 || altitude>=terrainBand);
+    }
     static double AtmosphereRadius(double earthRadii){
         return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+atmosphereTop;
     }
@@ -99,6 +137,15 @@ struct ExplorerFlight {
         angularVelocity*=damping;
     }
 
+    bool RotateDeck(double dt,glm::dmat3& axes){
+        if(glm::dot(angularVelocity,angularVelocity)==0)return false;
+        RotateFromContact(dt,axes[2],axes[1]);
+        axes[2]=glm::normalize(axes[2]);
+        axes[0]=glm::normalize(glm::cross(axes[1],axes[2]));
+        axes[1]=glm::cross(axes[2],axes[0]);
+        return true;
+    }
+
     void ToggleInertial(){
         inertial=!inertial;
         landingMode=false;
@@ -117,6 +164,7 @@ struct ExplorerFlight {
         mu=earthMasses*Astronomy::solarGravityAu*std::pow(Astronomy::metresPerAu,3)/332946.0487;
         density=1.225*std::max(pressureBars,0.);
         grounded=glm::length(offset)<=surface+clearance;
+        gearUp=!grounded;
         position=grounded?glm::normalize(offset)*(surface+clearance):offset;
         return true;
     }
@@ -300,10 +348,16 @@ struct ExplorerFlight {
             double next=glm::length(position);
             drag(next,dryKg+fuel);
             velocity+=burn.second-position*(.5*dt*mu/(next*next*next));
+            // Retract only on liftoff. A manual selection survives subsequent
+            // thrust changes and approach guidance until surface contact.
+            if(grounded)gearUp=true;
             grounded=false;
             if(next-radius<terrainBand){
                 double floor=surface(position/next)+clearance;
+                if(!manualGear && (assist==Assist::Landing || landingMode) && next-floor<30.)
+                    gearUp=false;
                 if(next<=floor){
+                    gearUp=manualGear=false;
                     // The four suspended feet support a level deck. Resolve
                     // their resultant through the centre, retaining lateral
                     // momentum until friction has brought the craft to rest.

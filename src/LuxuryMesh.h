@@ -86,6 +86,14 @@ struct Yacht {
             box(at(s*1.303f,2.602f,-.865f),{.155f,.105f,7.422f},timber,.025f);
             box(at(s*1.318f,2.545f,-.865f),{.048f,.015f,7.29f},light,0,lamp);
             if(b.detail){
+                // Inset alternating slats and a reading light on each
+                // skylight crossmember, above the helmet envelope.
+                for(int k=0;k<26;++k){
+                    const float z=-4.374f+.279f*k;
+                    box(at(s*1.216f,2.58f,z),{.015f,.067f,night?.105f:.062f},trim,.005f,brass);
+                    box(at(s*1.299f,2.539f,z),{.151f,.011f,.018f},trim,0,brass);
+                    if(k%3==1)box(at(s*1.236f,2.531f,z),{.045f,.004f,.01f},glow,0,lamp);
+                }
                 for(int j=0;j<7;++j){
                     float z=-4.09f+j*1.088f;
                     box(at(s*2.52f,2.622f,z),{1.782f,.062f,.991f},marble,.023f,stone);
@@ -255,13 +263,15 @@ struct Yacht {
     }
 };
 
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed,bool nocturne){
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed,bool nocturne,
+                   ShipLandingGear::Parts* movingGear=nullptr){
     Yacht yacht{{batch,detailed},nocturne};
     yacht.salon();
     yacht.exterior();
     const auto first=batch.size();
     ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,true,
-                         nocturne?FleetArt::Service::Nocturne:FleetArt::Service::Solenne);
+                         nocturne?FleetArt::Service::Nocturne:FleetArt::Service::Solenne,
+                         ExplorerMesh::Airframe::Standard,movingGear);
     for(auto i=first;i<size_t(doors);++i){
         auto& v=batch[i];
         if(v.material==float(ExplorerMesh::Enamel))

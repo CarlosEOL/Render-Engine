@@ -55,6 +55,17 @@ constexpr unsigned ShipId(unsigned player,unsigned slot){
 }
 constexpr unsigned ShipPlayer(unsigned id){return id<MaxShips?id%MaxPlayers:MaxPlayers;}
 constexpr unsigned ShipSlot(unsigned id){return id<MaxShips?id/MaxPlayers:VehiclesPerPlayer;}
+enum class DockPhase : std::uint8_t { Idle, Requested, Approved, Linked };
+struct DockStatus {
+    unsigned token=0,request=0;
+    std::uint8_t source=MaxShips,target=MaxShips,pilot=MaxPlayers;
+    DockPhase phase=DockPhase::Idle;
+    unsigned Other(unsigned id)const{return id==source?target:id==target?source:MaxShips;}
+    bool OfferedTo(unsigned owner)const{
+        return token && phase==DockPhase::Requested && source<MaxShips && target<MaxShips &&
+               ShipPlayer(target)==owner && ShipPlayer(source)!=owner;
+    }
+};
 struct Forward {
     unsigned short local,external;
     bool operator==(const Forward&)const=default;
@@ -169,13 +180,18 @@ struct ShipState {
     float throttle=0,hatch=0,rampFoot=-2.25f;
     unsigned grounded=0;
     std::uint8_t powered=0,open=0,rampEnabled=0;
+    std::uint8_t gearUp:1=0,manualGear:1=0,floorDock:1=0; // Previously padding before ramp.
     float ramp=0;
     unsigned assist=0,inertial=0,stabilizing=0;
-    std::uint8_t landingMode=0,gravity=1;
+    std::uint8_t landingMode=0,gravity=0;
     RingDrive rotor;
     float health=1,wear=0;
     unsigned fighter=0,carrier=0,cargoOpen=0,variant=0;
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
+    void SetGravity(bool enabled){
+        gravity=enabled;
+        if(variant==EnduranceHull)rotor.off=!enabled;
+    }
     bool HasFtl() const {return FtlEquipped(variant,fighter);}
     // In the moving mouth frame the orbit vector stores passage direction and time.
     bool InPassage() const {return body==127 && orbitNormal!=glm::dvec3(0);}
@@ -315,6 +331,11 @@ public:
     void SetRamp(unsigned owner,bool enabled);
     // Docking also actuates the other locally owned ship in the same tick.
     void SetDockPort(unsigned owner,bool enabled);
+    DockStatus Docking(unsigned ship)const;
+    unsigned RequestDock(unsigned from,unsigned to);
+    void CancelDock(unsigned from,unsigned to,unsigned request);
+    DockStatus IncomingDock()const;
+    bool AnswerDock(const DockStatus& offer,bool accept);
     void SetGravity(unsigned owner,bool enabled);
     void SetCentrifuge(unsigned owner,bool enabled);
     Wildlife::View* Animals();

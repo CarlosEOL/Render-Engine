@@ -414,6 +414,16 @@ void Suit::backpack(){
         box({s*.093f,1.611f,-.288f},{.027f,.067f,.033f},.009f,graphite);
         box({s*.184f,1.307f,-.343f},{.027f,.497f,.065f},.012f,white,Metal);
         V tank(s*.206f,1.297f,-.269f);
+        // Paired cold-gas jet blocks sit inside the width of the guard rails.
+        for(float h:{1.127f,1.456f}){
+            V centre(s*.191f,h,-.36f);
+            box(centre,{.084f,.084f,.075f},.012f,graphite,Metal);
+            for(V n:{V(s,0,0),V(0,0,-1)}){
+                cylinder(centre+n*.035f,centre+n*.049f,.031f,rim,20,Metal);
+                cylinder(centre+n*.049f,centre+n*.051f,.023f,seal,20);
+                cylinder(centre+n*.051f,centre+n*.052f,.012f,graphite,16);
+            }
+        }
         cylinder(tank-.202f*Y,tank+.202f*Y,.049f,grey,24);
         for(float d:{-1.f,1.f}){
             oval(tank+Y*(d*.198f),{.049f,.052f,.049f},grey,20,9,Metal);

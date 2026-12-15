@@ -8,6 +8,7 @@
 #include "MissionMesh.h"
 #include "LuxuryMesh.h"
 #include "CargoMesh.h"
+#include "DockingPort.h"
 #include <memory>
 
 // Static triangles are cached once per model. Moving panels are kept in
@@ -40,8 +41,8 @@ inline const SurfaceWalls& Object(int id){
 }
 
 inline bool Enclosed(const Ship& s,const std::vector<Ship>& ships){
-    if(!ShipDocking::Ready(s) || (s.variant!=Multiplayer::RangerHull && s.variant!=Multiplayer::EnduranceHull))return false;
-    return std::any_of(ships.begin(),ships.end(),[&](const Ship& other){return ShipDocking::RingPair(s,other);});
+    if(!ShipDocking::Ready(s))return false;
+    return std::any_of(ships.begin(),ships.end(),[&](const Ship& other){return ShipDocking::Enclosed(s,other);});
 }
 
 inline void Tunnel(SurfaceCollision& contacts,const Ship& ship,const Frame& axes,V origin){
@@ -50,31 +51,43 @@ inline void Tunnel(SurfaceCollision& contacts,const Ship& ship,const Frame& axes
         RingInterior::Hall(vertices,true);
         return vertices;
     }();
-    // Match the ramp shear used by the renderer for remote docking ports.
-    const double slope=(ExplorerCabin::deck-ship.rampFoot)/(ExplorerCabin::sill-ExplorerCabin::edge);
-    const auto vertex=[&](V p){
-        p.y+=(p.z-ExplorerCabin::sill)*slope;
-        return origin-contacts.centre+axes*p;
-    };
+    const auto hall=ExplorerCabin::HallTransform(ship.carrier!=0,ship.rampFoot);
+    const auto base=origin-contacts.centre+axes*V(hall[3]);
+    const Frame frame=axes*Frame(glm::mat3(hall));
+    const auto vertex=[&](V p){return base+frame*p;};
     for(size_t i=0;i<mesh.size();i+=3)
         contacts.Triangle(vertex(mesh[i].position),vertex(mesh[i+1].position),vertex(mesh[i+2].position));
 }
 
 struct Hull {
     SurfaceWalls fixed,gate,rotor;
+    SurfaceWalls collar,shutter,sleeve;
+    std::array<SurfaceWalls,ShipLandingGear::Count> gear;
     std::array<SurfaceWalls,ExplorerCabin::leafCount> leaves;
     std::vector<glm::vec3> ramp;
 
     explicit Hull(const Ship& s){
         std::vector<AstronautMesh::Vertex> mesh;
+        ShipLandingGear::Parts movingGear;
         int door=0,hinge=0,end=0,rotorEnd=0;
-        if(s.carrier)CargoMesh::Append(mesh,door,hinge,end,true,s.variant);
-        else if(s.fighter)FighterMesh::Append(mesh,door,hinge,true);
-        else if(Multiplayer::LuxuryTier(s.variant))LuxuryMesh::Append(mesh,door,hinge,true,s.variant==2);
-        else if(s.variant==3 || s.variant==4)MiningMesh::Append(mesh,door,hinge,true,s.variant==4);
+        if(s.carrier)CargoMesh::Append(mesh,door,hinge,end,true,s.variant,nullptr,nullptr,&movingGear);
+        else if(s.fighter)FighterMesh::Append(mesh,door,hinge,true,&movingGear);
+        else if(Multiplayer::LuxuryTier(s.variant))LuxuryMesh::Append(mesh,door,hinge,true,s.variant==2,&movingGear);
+        else if(s.variant==3 || s.variant==4)MiningMesh::Append(mesh,door,hinge,true,s.variant==4,&movingGear);
         else if(s.variant==Multiplayer::RangerHull || s.variant==Multiplayer::EnduranceHull)
-            MissionMesh::Append(mesh,door,hinge,true,s.variant==Multiplayer::EnduranceHull,&rotorEnd);
-        else ExplorerMesh::Append(mesh,door,hinge,true);
+            MissionMesh::Append(mesh,door,hinge,true,s.variant==Multiplayer::EnduranceHull,&rotorEnd,&movingGear);
+        else ExplorerMesh::Append(mesh,door,hinge,true,false,true,false,FleetArt::Service::Expedition,
+                                  ExplorerMesh::Airframe::Standard,&movingGear);
+        if(ShipDocking::Bottom(s)){
+            DockingPort::Cut(mesh,0,door,hinge);
+            DockingPort::Mesh parts;
+            DockingPort::Frame(parts,true);
+            collar.Build(parts.data(),parts.size());
+            parts.clear();DockingPort::Panel(parts,true);
+            shutter.Build(parts.data(),parts.size());
+            parts.clear();DockingPort::Sleeve(parts,true);
+            sleeve.Build(parts.data(),parts.size());
+        }
         if(rotorEnd)rotor.Build(mesh.data(),rotorEnd);
         fixed.Build(mesh.data()+rotorEnd,door-rotorEnd);
         const int length=(hinge-door)/ExplorerCabin::leafCount;
@@ -82,17 +95,42 @@ struct Hull {
         if(s.carrier)gate.Build(mesh.data()+end,mesh.size()-end);
         else end=int(mesh.size());
         for(int i=hinge;i<end;++i)ramp.push_back(mesh[i].position);
+        for(int i=0;i<ShipLandingGear::Count;++i)
+            if(!movingGear[i].empty())gear[i].Build(movingGear[i].data(),movingGear[i].size());
     }
 
-    void Collect(SurfaceCollision& contacts,const Ship& s,const Frame& axes,V origin,bool enclosed=false,bool includeRotor=true)const{
+    // Use the same actuator phases as the renderer, including reversals.
+    void CollectGear(SurfaceCollision& contacts,const Ship& s,const Frame& axes,V origin,float phase)const{
+        const float raised=s.grounded?0.f:phase>=0.f?phase:float(s.gearUp);
+        for(int i=0;i<ShipLandingGear::Count;++i){
+            const auto motion=ShipLandingGear::Transform(i,raised,true,s.variant,s.fighter,s.carrier);
+            gear[i].Collect(contacts,axes*Frame(motion),origin+axes*V(motion[3]));
+        }
+    }
+
+    void Collect(SurfaceCollision& contacts,const Ship& s,const Frame& axes,V origin,bool enclosed=false,bool includeRotor=true,
+                 float floorCycle=0,float gearPhase=-1)const{
         fixed.Collect(contacts,axes,origin);
+        CollectGear(contacts,s,axes,origin,gearPhase);
         if(includeRotor && s.variant==Multiplayer::EnduranceHull)rotor.Collect(contacts,axes*Frame(s.rotor.Rotation()),origin);
         if(s.carrier){
             const auto hinge=origin+axes*V(0,CargoDeck::floor,CargoDeck::rear);
             gate.Collect(contacts,axes*glm::mat3_cast(glm::angleAxis(double(CargoDeck::GateAngle(float(s.cargoOpen))),V(1,0,0))),hinge);
         }
+        if(ShipDocking::Bottom(s)){
+            collar.Collect(contacts,axes,origin);
+            const float opening=ShipDocking::Lift::Door(floorCycle);
+            const double x=DockingPort::Slide(opening),y=DockingPort::Drop(opening);
+            shutter.Collect(contacts,axes,origin+axes*V(x,y,0));
+            shutter.Collect(contacts,Frame(-axes[0],axes[1],-axes[2]),origin+axes*V(-x,y,2*DockingPort::z));
+            if(enclosed)sleeve.Collect(contacts,axes,origin);
+        }else if(enclosed){
+            const auto start=origin+axes[2]*double(s.carrier?CargoDeck::rear:ExplorerCabin::sill);
+            const auto length=s.carrier?CargoDeck::rampLength:ExplorerCabin::sill-ExplorerCabin::edge;
+            if(glm::distance(contacts.centre,start)<=contacts.reach+length+3.+contacts.lookUp)
+                Tunnel(contacts,s,axes,origin);
+        }
         if(glm::distance(contacts.centre,origin)>contacts.reach+13.+contacts.lookUp)return;
-        if(enclosed)Tunnel(contacts,s,axes,origin);
         for(int i=0;i<ExplorerCabin::leafCount;++i)
             leaves[i].Collect(contacts,axes,origin+axes[0]*double(ExplorerCabin::LeafOffset(i,s.hatch)));
         const double extension=ExplorerCabin::RampExtension(s.ramp);
@@ -122,15 +160,15 @@ inline bool Near(const Ship& s,V relative,double reach){
     return glm::length(relative)<(s.carrier?90.:s.variant==Multiplayer::EnduranceHull?35.:24.)+reach;
 }
 
-inline void Collect(SurfaceCollision& contacts,const Ship& s,bool enclosed=false){
+inline void Collect(SurfaceCollision& contacts,const Ship& s,bool enclosed=false,float gearPhase=-1){
     if(Near(s,contacts.centre-s.position,contacts.reach+contacts.lookUp))
-        Geometry(s).Collect(contacts,s,Frame(s.axes),s.position,enclosed);
+        Geometry(s).Collect(contacts,s,Frame(s.axes),s.position,enclosed,true,0,gearPhase);
 }
 
 // Rebase both endpoints onto the ship's current transform. Shared orbital
 // velocity must not turn into a hundreds-of-metres sweep through the cabin.
 inline bool Sweep(const Ship& s,V before,V& position,V& velocity,V up,double dt,const Ship* previous=nullptr,
-                  double* impactSpeed=nullptr,bool enclosed=false){
+                  double* impactSpeed=nullptr,bool enclosed=false,float gearPhase=-1){
     const Frame axes(s.axes);
     const auto relative=position-s.position;
     const V start=previous?axes*(glm::transpose(Frame(previous->axes))*(before-previous->position)):
@@ -161,7 +199,7 @@ inline bool Sweep(const Ship& s,V before,V& position,V& velocity,V up,double dt,
     }
     // Resolve the corrected path against the stationary yoke and airlock.
     SurfaceCollision contacts(start,accepted,SurfaceCollision::Shape::Flying,{},0,up);
-    hull.Collect(contacts,s,axes,{},enclosed,false);
+    hull.Collect(contacts,s,axes,{},enclosed,false,0,gearPhase);
     accepted=contacts.Sweep(accepted,&speed,impactSpeed);
     if(glm::distance(accepted,travel)<1e-9)return false;
     position=s.position+start+accepted;
@@ -172,6 +210,13 @@ inline bool Sweep(const Ship& s,V before,V& position,V& velocity,V up,double dt,
 inline bool AtAirlock(V local){
     return std::abs(local.x)<1.85 && local.z<=ExplorerCabin::sill &&
            local.z>=ExplorerCabin::sill-2.7 && local.y>=ExplorerCabin::deck+.38 && local.y<=.65;
+}
+// Crossing the pressure door transfers the suit to the moving cabin frame.
+// The ramp is independent and may be completely stowed during EVA.
+inline bool ThroughHatch(const Ship& s,V local){
+    return s.open && s.hatch>=.999f && std::abs(local.x)<ExplorerCabin::hatchClearance &&
+        local.z>=ExplorerCabin::sill && local.z<=ExplorerCabin::innerStop+.45 &&
+        local.y>=ExplorerCabin::deck+.84 && local.y<=ExplorerCabin::CameraCeiling(ExplorerCabin::sill)-.88;
 }
 inline bool OnBridge(const Ship& s,V local){
     if(!s.open || s.hatch<.999f || !s.rampEnabled || s.ramp<.999f || std::abs(local.x)>.72 ||

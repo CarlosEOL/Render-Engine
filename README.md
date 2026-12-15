@@ -6,11 +6,11 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.29.38 Beta
+### In 1.29.39 Beta
 
-Walk up to the pilot chair on the lower flight deck and press **E**. Once seated, hold **F** and click **Flight control** on the centre display. Your gloves follow the analogue sticks. The left display controls power and gravity, and the right display controls the doors and ramp.
+On a spacewalk, hold **Backspace** with the flight pack on to match a nearby ship’s motion. Switch the pack off with **C** near the hull to walk on it, or coast through the open airlock. Your view and momentum carry through the hatch.
 
-As a passenger you can turn to watch the flight, look around from bed or face the spa TV. Move the mouse during the animation to take over the view. **V** switches between first and third person.
+Endurance’s gravity switch now drives its rotating crew quarters. Use the port lift to transfer from a docked Ranger while the ring is stopped.
 
 Play blackjack, five-card draw and slots in the lounge on Meridian and Vespera. To set up your own game, hold **Tab**, search for **Blackjack Table**, **Poker Table** or **Slot Machine**, then place it and hold **F** nearby. Practice uses points. Update the host and all clients together to play online.
 
@@ -25,7 +25,7 @@ Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or *
 
 The [model gallery](docs/MODELS.md) shows the new vehicles and crew animations. On a direct multiplayer server you can [share custom props](docs/SERVER_SETUP.md#share-custom-props) with other players. The chat overlay is translucent so you can keep an eye on the scene while typing.
 
-Move the mouse to look around while seated or resting in bed. **V** switches between first and third person. Pilots and drivers can hold **Alt** to look around without steering. On foot, **X** lets you go limp or stand back up. Try it in a cabin with gravity off to drift above the deck.
+Move the mouse to look around while seated or resting in bed. **V** switches between first and third person. Pilots and drivers can hold **Alt** to look around without steering. On foot, **X** lets you go limp or stand back up. Try it in a coasting ship with artificial gravity off to drift above the deck.
 
 In multiplayer, the host tracks damage to suits, vehicles and ships. If a crewmate goes down, [carry them to safety](#rescue-a-crewmate) before taking off.
 
@@ -241,11 +241,13 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 | Action | Controls |
 | --- | --- |
 | Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
-| Flight pack | Press **C** on foot to toggle the pack. In zero gravity, use **WASD** for thrust, **Space** to rise and **Ctrl** to descend. In gravity, the armed pack automatically slows fast falls. It cannot lift you or hover. |
+| Flight pack | Press **C** on foot. In free fall and zero gravity, thrust with **WASD**, **Space** and **Ctrl**. Turn with the mouse and roll with **Q/R** inside or **Q/E** outside. The pack also brakes fast descents automatically. |
+| Magnetic boots | In low gravity, approach a ship feet first. Press **C** to turn the pack off. Once the boots lock, use **WASD** to walk and **Shift** to run. Press **Space** or **J** to push off the exterior, or **C** to fly again. |
+| Match hull motion | With the pack on, hold **Backspace** within 150 m of a ship’s centre. The pack brakes relative to the nearest hull, including its rotation. Hold **Shift** for more thrust. |
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
 | Look around | Right-click to toggle mouse look. Scroll to change the third-person camera distance. The camera pulls in around obstacles, switches to helmet view in tight spaces and returns to your chosen distance when clear. |
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
-| Ragdoll | On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Hitting a surface at **20 km/h or faster** also triggers a ragdoll. Only the relative speed into the surface counts. Press **X** to recover. You fall to the deck with cabin gravity on and drift with it off. During a carry, **X** sets the player down. |
+| Ragdoll | On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Hitting a surface at **20 km/h or faster** also triggers a ragdoll. Only the relative speed into the surface counts. Press **X** to recover. You fall when the deck supports your weight and drift during weightlessness. During a carry, **X** sets the player down. |
 | Damage | Hits can reduce the health of suits, wildlife, surface vehicles and ship hulls. When your suit reaches zero HP, press **X** to get back up. Destroyed ships explode and scatter fading debris. Removing a ship with **Z** stays quiet. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. Look around freely while swimming. At the surface, your head and shoulders rise above the water. |
 | Find interactions | Hold **F** as you approach a player, prop or vehicle. Aim to prioritize a target. Scroll through the actions floating over it and left-click the highlighted line. Release **F** to cancel. |
@@ -256,7 +258,7 @@ Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose 
 | Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
 | Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
 
-Large equipment rides on the chest and backpack (**1–2**), mineral samples on the hips (**3–4**), and keycards or a sheathed utility knife on the thighs (**5–6**). Gear stays on your suit for the current session. In multiplayer, press **E** with a keycard held or worn at a ship reader to [request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the doors and crew ramp independently. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
+Large equipment rides on the chest and backpack (**1-2**), mineral samples on the hips (**3-4**), and keycards or a sheathed utility knife on the thighs (**5-6**). Gear stays on your suit for the current session. To [request ship access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship), hold or wear a keycard and press **Shift+E** at the reader. The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the doors and crew ramp independently. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
 
 While holding gear, hold **F** and choose **Place on ground** to set it down on a clear, level patch ahead of you. **Drop** releases it from your hand. Let go of **F** without clicking to dismiss the menu after a long press.
 
@@ -278,23 +280,29 @@ Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack 
 
 Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
 
-Search for **Ranger** or **Endurance** to spawn a flyable ship. In free flight, match velocity with the other ship and press **Alt+D** to [dock](docs/MODELS.md#docking). Hold **Y** to release control and walk across the extended ramps. To undock, take flight control and press **Alt+D**.
+Search **#dock** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity, then hold **F** at the helm and choose **Dock nearest**, or press **Alt+D**. For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel. Once docked, hold **Y** and walk across or press **F** at the docking lift. Use **Undock** or **Alt+D** at either helm to separate.
 
 While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
 
-You can also place **props** while standing inside a ship. You have clearance on your own ships. For another player's ship, use the hatch keycard reader and wait for approval. Left-click for a nearby spot or right-click to aim at the deck. A prop uses your single cargo slot and responds to the ship's gravity. **Shift+M** packs your prop when you're aboard that ship.
+You can place **props** on clear deck space inside a ship where you have [clearance](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). Hold **Tab** and left-click for a nearby spot or right-click to aim at the deck. Your cargo slot holds one prop. Cabin gravity affects loose props. Objects placed in Endurance's ring fasten to the rotating floor and stay attached when the centrifuge stops. **Shift+M** packs your prop when you're aboard that ship.
 
 Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
 
 1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. During EVA, a new ship appears ahead of you with your current velocity. Fly to the hatch to board. Spawning another ship from the helm leaves you at your current controls.
 2. Approach the rear hatch and press **E** to open the doors and extend the ramp. For separate controls, face the keypad, hold **F** and click **Open doors** or **Enable ramp**. Wait for the ramp to extend before walking up the centre with **WASD**.
-3. Walk up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
+3. Walk or float up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
 4. Hold **F** and click **Flight ready** on the left display, or press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
-5. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. In flight, the left display changes flight mode and the centre one controls automatic landing. Release **F** without clicking to cancel.
+5. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. Use the left display to change flight mode. On the centre display, click **Retract gear** or **Extend gear** to operate the landing gear. **Shift+G** does the same while piloting. Gear retracts at liftoff. Landing assist extends it below 30 m unless you override it.
 6. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
 7. Once grounded, press **U** to power down. Hold **Y** for just over half a second or hold **F** and click **Exit seat** to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
 
-Press **E** on a marked elevator pad to change decks. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the [standing controls on the upper bridge](#inside-the-solenne-yachts). On a spawned Endurance, the amber pad leads through the hub to the rotating ring. Use the marked landing to return.
+Press **E** on a marked elevator pad to change decks. Use **WASD** to move on the platform. Walk off or press **Space** while moving to hop off beside an open landing. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the [standing controls on the upper bridge](#inside-the-solenne-yachts). On Endurance, the amber pad leads through the hub to the [rotating crew quarters](docs/MODELS.md#endurance-crew-quarters). Return at the amber bay.
+
+Magnetic boots work at **0.5 g or less** and in orbital free fall. They can grip a ship parked on Mars or the Moon. Earth's surface gravity keeps them off. Crossing the edge of an atmosphere alone has no effect.
+
+**Artificial gravity starts off on every spacecraft.** A parked ship rests in local gravity. In orbit, the ship and crew fall together. The cabin simulation accounts for the nearest planet or moon’s gravity gradient, thrust, drag and rotation. Press **C** to fly or switch the pack off near the deck to engage your boots. At the helm, hold **F** and choose **Enable gravity**.
+
+Endurance’s centrifuge takes eight seconds to spin up from rest to 1 g at the rim or coast back to a stop. Its gravity switch and **Alt+C** in the ring or aboard a docked Ranger control the same drive. The docking collar stays stationary.
 
 As a crew member, move the mouse to look around during cabin interactions, including while sitting down, lying in bed, or waiting at the helm. **V** switches views. If the cursor is visible, right-click to resume mouse look. While piloting or riding in a surface vehicle, hold either **Alt** key to look around without steering. Release **Alt** to recenter.
 
@@ -311,8 +319,8 @@ While piloting, press **V** for cockpit view. Hold **F** to use the three cockpi
 | Display | Controls |
 | --- | --- |
 | Left · Systems | Power on the ground, flight mode in the air, gravity, grip style and ship naming for the owner |
-| Centre · Flight | Take control, stand up, land automatically or use [FTL](#assisted-interstellar-flight) on equipped ships |
-| Right · Access | Doors, ramp and ship markers |
+| Centre · Flight | Take control, stand up, toggle landing gear, land automatically or use [FTL](#assisted-interstellar-flight) on equipped ships |
+| Right · Access | Doors, ramp, ship markers and [docking](docs/MODELS.md#docking) |
 
 Hold **F** and use the left display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.
 
@@ -407,7 +415,7 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | `/help` | Show the command list. |
 | `//tp 2` | Send the literal message `/tp 2`. Start any message with `//` to send a leading slash. |
 
-When both players are off their ships, **Ctrl+J** starts a flight to the other player's system. Press **Ctrl+J** again on arrival to meet them, or use `/tp` for an immediate transfer. To join a crew, [request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship) and board via the ramp, airlock or a docked passage.
+When both players are off their ships, **Ctrl+J** starts a flight to the other player's system. Press **Ctrl+J** again on arrival to meet them, or use `/tp` for an immediate transfer. Anyone can board through open doors. [Request access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship) to use seats, amenities and ship controls. While two ships are docked, their owners have access to each other's ship.
 
 ![Two explorers using multiplayer chat on Mars](assets/screenshots/astronaut-multiplayer-chat.png)
 
@@ -617,6 +625,12 @@ See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the ea
 The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.md) protect Miller's atmospheric rim from foreground lens distortion in orbital views and give the Moon neutral regolith colours while retaining its terrain relief.
 
 ## Beta update history
+
+### 1.29.39 · Spacewalks and rotating habitats
+
+- Match hull velocity, walk on a moving ship and coast through its airlock. Suit poses follow thrust, roll and foot contact.
+- Dock with moving vessels and wait for host clearance before separating in multiplayer.
+- Explore Endurance’s hub and crew quarters. The gravity switch starts and stops the centrifuge for everyone aboard.
 
 ### 1.29.38 · The pilot chair and crew lounge
 

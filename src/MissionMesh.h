@@ -76,48 +76,68 @@ inline void Yoke(Fleet::Builder& b){
 inline void LiftSpoke(Mesh& mesh,int first,bool detailed){
     constexpr float h=ringHeight,end=RingInterior::ceiling;
     const auto cut=[&](V low,V high){Wayfarer::CutShaft(mesh,first,int(mesh.size()),low,high);};
-    cut({-.8f,h-5.6f,-.8f},{.8f,h,.8f});
+    // Carve the swept diagonal of the stationary square liner. Otherwise its
+    // corners poke into the rotating structure twice per quarter revolution.
+    cut({-1.23f,h-5.6f,-1.23f},{1.23f,h,1.23f});
     cut({-1.54f,h-1.54f,-1.54f},{1.54f,h+1.54f,1.54f});
-    cut({0,h-.92f,-.92f},{end+.08f,h+.92f,.92f});
+    constexpr float bore=1.15f;
+    cut({0,h-bore,-bore},{end+.085f,h+bore,bore});
     Fleet::Builder b{mesh,detailed};
-    constexpr V steel(.12f,.17f,.23f),paint(.57f,.64f,.69f),ice(.32f,.82f,1.f),gold(1,.39f,.06f);
+    constexpr V steel(.12f,.17f,.23f),paint(.66f,.71f,.72f),ice(.32f,.82f,1.f),gold(1,.39f,.06f),
+        seal(.027f,.043f,.064f),teal(.033f,.19f,.22f),warm(1.12f,.78f,.46f);
     b.box({0,h+1.58f,0},{1.63f,.04f,1.63f},paint);
     b.box({-1.58f,h,0},{.04f,1.54f,1.63f},steel);
     for(float s:{-1.f,1.f}){
         b.box({0,h,1.58f*s},{1.54f,1.54f,.04f},steel);
         b.box({0,h-1.58f,s*1.18f},{1.54f,.04f,.38f},paint);
         b.box({s*1.18f,h-1.58f,0},{.38f,.04f,.8f},paint);
-        b.box({1.58f,h+s*1.23f,0},{.04f,.31f,1.54f},steel);
-        b.box({1.58f,h,s*1.23f},{.04f,.92f,.31f},steel);
+        b.box({1.58f,h+s*1.345f,0},{.04f,.195f,1.54f},steel);
+        b.box({1.58f,h,s*1.345f},{.04f,bore,.195f},steel);
+        b.box({0,h+1.52f,s*1.32f},{1.37f,.018f,.045f},gold,Fleet::Light);
         const float mid=(end+1.54f)*.5f,half=(end-1.54f)*.5f;
-        b.box({mid,h+s*.97f,0},{half,.05f,1.02f},paint);
-        b.box({mid,h,s*.97f},{half,.92f,.05f},steel);
-        for(float t:{-1.f,1.f})
-            b.box({mid,h+s*.86f,t*.89f},{half,.025f,.026f},ice,Fleet::Light);
-        for(int j=2;j<24;j+=detailed?1:3){
-            b.box({float(j),h,s*.90f},{.042f,.84f,.02f},paint);
-            b.box({float(j),h,s*.875f},{.037f,.26f,.007f},j%5?ice:gold,Fleet::Light);
+        b.box({mid,h+s*1.21f,0},{half,.06f,1.27f},seal);
+        b.box({mid,h,s*1.21f},{half,bore,.06f},seal);
+        for(float t:{-1.f,1.f}){
+            b.box({mid,h+s*1.095f,t*1.095f},{half,.055f,.055f},steel,Fleet::Metal);
+            b.box({mid,h+s*1.079f,t*1.03f},{half,.027f,.009f},warm,Fleet::Light);
+        }
+        constexpr float span=(end-1.62f)/12;
+        for(int j=0;j<12;++j){
+            const float x=1.62f+(j+.5f)*span;
+            const auto mark=j%3==2?gold:ice;
+            b.box({x,h+s*1.126f,0},{span*.48f,.024f,1.027f},paint,6,.02f);
+            b.box({x,h,s*1.126f},{span*.48f,1.027f,.024f},teal,6,.02f);
+            b.box({x,h,s*1.087f},{span*.477f,.047f,.014f},steel,Fleet::Metal);
+            b.box({x,h+s*1.09f,0},{span*.32f,.01f,.033f},mark,Fleet::Light);
+            if(!detailed)continue;
+            for(float t:{-1.f,1.f}){
+                b.box({x,h+t*.548f,s*1.087f},{span*.404f,.36f,.014f},paint,6,.011f);
+                b.box({x,h+t*.85f,s*1.066f},{span*.299f,.013f,.006f},steel);
+                b.box({x,h+s*1.09f,.77f*t},{span*.443f,.012f,.076f},steel);
+                for(int k=0;k<3;++k)
+                    b.box({x-.56f+k*.113f,h+s*1.073f,.77f*t},{.028f,.005f,.051f},k<=j%3?mark:seal,Fleet::Light);
+            }
+            for(float t:{-1.f,1.f})
+                b.beam({x-.24f,h+t*.175f,s*1.052f},{x+.06f,h,s*1.052f},.02f,.018f,mark,Fleet::Light);
         }
     }
 }
 
-// The narrow trolley fits the centre aisle, then locks into the axial guides.
-// Its local origin follows the rider's hips, including during hub rotation.
+// Low-profile magnetic sled. No overhead cage across the helmet or jump arc.
 inline void LiftCar(Fleet::Builder& b){
     constexpr V steel(.13f,.19f,.24f),gold(.97f,.44f,.07f),ice(.23f,.88f,1.f);
-    b.box({0,-.91f,0},{.48f,.05f,.59f},steel,Fleet::Metal,.018f);
+    b.box({0,-.907f,0},{.476f,.021f,.574f},steel,Fleet::Metal,.015f);
+    b.box({0,-.883f,0},{.409f,.003f,.531f},{.036f,.095f,.128f},6);
     for(float s:{-1.f,1.f}){
-        b.box({s*.45f,-.856f,0},{.017f,.005f,.56f},gold,Fleet::Light);
-        b.box({s*.45f,.18f,0},{.026f,.03f,.55f},gold,Fleet::Metal);
-        for(float t:{-1.f,1.f}){
-            b.box({s*.45f,.13f,t*.55f},{.023f,1.f,.023f},steel,Fleet::Metal);
-            b.box({s*.425f,.74f,t*.55f},{.005f,.28f,.014f},ice,Fleet::Light);
-        }
-        b.box({0,1.14f,s*.55f},{.47f,.025f,.028f},steel,Fleet::Metal);
+        b.box({s*.445f,-.883f,0},{.016f,.003f,.516f},gold,Fleet::Light);
+        b.box({0,-.883f,s*.549f},{.407f,.003f,.008f},ice,Fleet::Light);
+        if(b.detail)for(int j=-4;j<=4;++j)
+            b.box({.341f*s,-.879f,j*.104f},{.041f,.001f,.009f},steel,Fleet::Metal);
     }
 }
 
-inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,int* rotorEnd=nullptr){
+inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,int* rotorEnd=nullptr,
+                   ShipLandingGear::Parts* movingGear=nullptr){
     using ExplorerMesh::Airframe;
     int fixedStart=0;
     if(endurance){
@@ -127,6 +147,8 @@ inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,
         RingInterior::Append(mesh,detailed);
         RingInterior::Equipment(mesh,start,detailed);
         LiftSpoke(mesh,int(start),detailed);
+        Fleet::Builder habitat{mesh,detailed};
+        RingInterior::Habitat(habitat);
         RingInterior::Glass(mesh);
         fixedStart=int(mesh.size());
         if(rotorEnd)*rotorEnd=int(mesh.size());
@@ -147,7 +169,7 @@ inline void Append(Mesh& mesh,int& doors,int& ramp,bool detailed,bool endurance,
         Shell(mesh,ranger.glass,false,true);
     }
     ExplorerMesh::Append(mesh,doors,ramp,detailed,false,true,false,FleetArt::Service::Expedition,
-                         endurance?Airframe::Endurance:Airframe::Ranger);
+                         endurance?Airframe::Endurance:Airframe::Ranger,movingGear);
     if(endurance){
         const int change=Wayfarer::CutShaft(mesh,fixedStart,doors,{-.79f,1.25f,-.79f},{.79f,5.f,.79f});
         doors+=change;ramp+=change;

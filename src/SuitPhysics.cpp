@@ -565,6 +565,25 @@ void SuitPhysics::AimHead(Pose& pose,vec3 look){
     head=Shift(pivot)*mat4(glm::mat3(side,glm::cross(front,side),front))*Shift(-neck);
 }
 
+SuitPhysics::Pose SuitPhysics::EvaPose(float thrust){
+    // The suit axes already carry the full attitude. Do not apply the last
+    // walking heading again. Tuck the wrists forward, clear of the hip clips.
+    using namespace AstronautMesh;
+    const auto torso=Shift({0,-.91f,0});
+    Pose pose;
+    pose[Body]=pose[Head]=torso;
+    for(int i=0;i<2;++i){
+        const float s=i?-1.f:1.f;
+        const auto arm=torso*Pivot({s*.29f,1.48f,0},-.25f-.13f*thrust,s*.025f);
+        pose[ArmX+2*i]=arm;
+        pose[ForearmX+2*i]=arm*Pivot({s*.34f,1.16f,0},-.65f-.27f*thrust);
+        const auto thigh=torso*Pivot({s*hipWidth,.91f,0},-.12f-.09f*thrust);
+        pose[ThighX+2*i]=thigh;
+        pose[ShinX+2*i]=pose[BootX+i]=thigh*Pivot({s*hipWidth,.49f,0},.25f+.19f*thrust);
+    }
+    return pose;
+}
+
 SuitPhysics::Pose SuitPhysics::Bones(float swim,float phase,float effort,float divePitch) const {
     using namespace AstronautMesh;
     Pose pose;

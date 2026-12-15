@@ -40,11 +40,12 @@ unsigned Session::State::NearTable(unsigned slot,unsigned& generation,SurfaceTab
     const auto& entry=ships[id];
     const auto& hull=entry.current.ship;
     if(!entry.current.generation || !hull.health ||
-       !entry.cards.Allows(id,slot) || p.body!=hull.body || p.system!=hull.system)return ~0u;
+       !entry.Allows(slot) || p.body!=hull.body || p.system!=hull.system)return ~0u;
     for(unsigned owner=0;owner<MaxPlayers;++owner){
         const auto& prop=peers[owner].pose.prop;
         if(prop.DeckShip()==id && prop.seed==entry.current.generation && Fleet::Game(prop.model))
-            consider(prop,deckGameBase+owner,prop.DeckSerial(),glm::dvec3(p.crew));
+            consider(prop,deckGameBase+owner,prop.DeckSerial(),
+                     glm::transpose(CabinProps::Mount(hull,prop.position))*glm::dvec3(p.crew));
     }
     if(best!=~0u || !GrandYacht(hull.variant))return best;
     generation=entry.current.generation;

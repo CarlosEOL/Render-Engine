@@ -322,8 +322,25 @@ private:
     ExplorerFlight pilot;
     WormholePassageRenderer passageRenderer;
     ExplorerDrop fallingSuit;
+    std::vector<Multiplayer::ShipState> evaShips,previousEvaShips;
+    glm::vec3 DeckAcceleration()const;
+    void RefreshGravitySource();
+    struct GravitySource {
+        int system=-1,parent=-1,nearest=-1;
+        double time=0,next=0;
+        glm::dvec3 sampledAt{};
+        ExplorerFlight::Field field;
+    } gravitySource;
+    bool CabinEva()const;
+    bool CabinFloating()const;
+    bool StationEva()const;
+    bool CabinBootsAllowed()const;
+    bool EvaBootsAllowed()const;
     bool suitFlight=false;
+    SuitPack::Attitude evaTurn;
+    void RotateEva(float dt);
     float packThrust=0;
+    glm::vec3 packDrive{};
     glm::vec3 PackInput(glm::vec2 motion,bool fast);
     void PlayFootfall(int side,bool running,float distance,float dt);
     VehiclePhysics::Condition hullCondition;
@@ -332,9 +349,19 @@ private:
     unsigned activeShipSlot=0,riding=Multiplayer::MaxShips,boardedGeneration=0;
     unsigned LocalShipId(unsigned slot) const;
     ShipDocking dock;
+    ShipDocking::Lift portLift;
+    bool PortLiftAvailable()const;
+    bool CallPortLift();
+    void RidePortLift(float dt);
+    void ChangeDeck(const Multiplayer::ShipState& from,const Multiplayer::ShipState& to,glm::vec2 feet);
+    bool AttachRanger(Multiplayer::ShipState& ring,ShipDocking& link);
+    bool visorOnly=false;
     // A local follower stays attached while its pilot visits a remote deck.
     std::array<ShipDocking,Multiplayer::VehiclesPerPlayer> visitingDocks{};
+    bool DockEngaged()const;
+    bool ShowDockStatus();
     void ToggleDock();
+    void ReleaseDock();
     void ToggleCentrifuge();
     void TransferRing();
     bool LiftAvailable(float car);
@@ -343,6 +370,13 @@ private:
     bool CrossDock();
     bool HasUnattended()const;
     std::vector<Multiplayer::ShipState> renderShips;
+    struct GearMotion {double sampled=-1;float retraction=0;unsigned generation=0;};
+    std::array<GearMotion,Multiplayer::MaxShips> landingGear{};
+    float GearPosition(unsigned id)const{
+        if(id>=landingGear.size())return -1;
+        const auto& motion=landingGear[id];
+        return motion.sampled>=0 && motion.generation==session.ShipGeneration(id)?motion.retraction:-1.f;
+    }
     std::vector<Multiplayer::Visitor> renderVisitors;
     void SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)const;
     std::vector<Multiplayer::ShipState> WorldShips() const;
@@ -365,6 +399,7 @@ private:
     bool EnterWormhole(glm::dvec3 before,double previousTime,double& seconds);
     Multiplayer::ShipState ShipSnapshot()const;
     ExplorerFlight ShipMotion(const Multiplayer::ShipState& s)const;
+    double ParkedGravity(const Multiplayer::ShipState& s)const;
     void RestoreShip(const Multiplayer::ShipState& s);
     std::vector<Multiplayer::Visitor> WorldVisitors()const{return WorldVisitors(WorldShips());}
     std::vector<Multiplayer::Visitor> WorldVisitors(std::vector<Multiplayer::ShipState> ships)const;
@@ -375,12 +410,17 @@ private:
     void SyncShip();
     void AdvanceUnattended(float seconds);
     bool BoardNearby(bool interact);
-    void EnterCabin(const Multiplayer::ShipState& ship,glm::vec2 feet,bool thirdPerson);
+    void EnterCabin(const Multiplayer::ShipState& ship,glm::vec2 feet,bool thirdPerson,
+                    std::optional<glm::vec3> climb=std::nullopt);
     void SetAirlock(bool doors,bool ramp);
     void TakeFlightControl();
     void LeaveHull(bool destroy=false);
     void AdvanceDrop(float dt,const std::vector<Multiplayer::ShipState>& previous={});
+    void UpdateDropView();
     bool BoardFromSpace(bool interact);
+    bool BoardFromSpace(bool interact,const std::vector<Multiplayer::ShipState>& ships);
+    // Retain the outside camera while the suit crosses the pressure door.
+    float boardingBlend=0,boardingFov=68,deckAlignTime=0;
     void LandSuit(int body,glm::dvec3 position,bool firstPerson);
     void PublishShip();
     ExplorerCabin cabin;
@@ -422,6 +462,15 @@ private:
     };
     std::array<ShipPrompt,ExplorerInteraction::maxTargets+1> shipPrompts{};
     ShipPrompt companionPrompt{},cardPrompt{};
+    struct DockNotice {
+        ShipPrompt panel;
+        Multiplayer::DockStatus displayed{},door{};
+        glm::vec2 origin{},size{};
+        int Hit(glm::vec2 cursor)const;
+    } dockNotice;
+    bool DockNoticeVisible()const;
+    void DrawDockNotice(const Multiplayer::DockStatus& offer);
+    void ReplyToDock(Multiplayer::DockStatus offer,bool accept);
     struct ReaderState {
         unsigned focus=Multiplayer::MaxShips,request=Multiplayer::MaxShips;
         unsigned ownerShip=Multiplayer::MaxShips,guest=Multiplayer::MaxPlayers;
@@ -496,6 +545,7 @@ private:
     bool FlightNavPanel(glm::vec2 viewport,bool draw);
     void ClickFlightNav();
     static constexpr int ShipMarkersCommand=1395;
+    static constexpr int ShipGearCommand=1462;
     bool showShipMarkers=true;
     void ToggleShipMarkers();
     struct ShipContact {

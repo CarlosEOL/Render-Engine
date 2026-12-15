@@ -43,10 +43,10 @@ struct EnduranceEva {
         return delta-Forward()*correction.x+Tangent()*correction.y;
     }
     void Fly(glm::vec3 drive,bool run,float seconds,float height,glm::vec3 initialVelocity,
-             SuitImpact::Contact* impact=nullptr){
+             SuitImpact::Contact* impact=nullptr,glm::vec3 suitUp=Up(),bool boots=true){
         const float dt=glm::clamp(seconds,0.f,.1f);
         const bool thrust=glm::dot(drive,drive)>1.e-8f;
-        if(!active || dt<=0 || (!drifting && !thrust))return;
+        if(!active || dt<=0 || (!drifting && !thrust && boots))return;
         if(!drifting){
             pelvis=glm::max(height,Floor({})+bootHeight);
             velocity=initialVelocity;
@@ -67,7 +67,7 @@ struct EnduranceEva {
         // the same detailed sole height as walking, not the coarse hull box.
         for(float z:{.62f,.03f,-.55f}){
             if(z<0 && aboveDeck(travel))break;
-            const auto from=start+Up()*z;
+            const auto from=start+suitUp*z;
             const auto hit=Clip(from,from+travel,.33f);
             if(glm::distance(hit,from+travel)<1.e-5f)continue;
             travel=hit-from;
@@ -90,8 +90,8 @@ struct EnduranceEva {
         deck+=Planar(travel);
         pelvis+=travel.z;
         if(!landing)return;
-        const float resting=Floor({})+bootHeight;
-        if(pelvis<=resting+.055f && velocity.z<=0 && (!thrust || drive.z<-.99f)){
+        const float resting=Floor({})+glm::max(bootHeight,.4f-.62f*suitUp.z);
+        if(boots && suitUp.z>.85f && pelvis<=resting+.055f && velocity.z<=0 && (!thrust || drive.z<-.99f)){
             if(impact)impact->Record(-velocity.z,velocity);
             drifting=false;
             velocity={};

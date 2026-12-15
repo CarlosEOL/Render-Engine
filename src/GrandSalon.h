@@ -65,12 +65,6 @@ struct Salon {
             box(s*.91f,3.094f,0,.05f,.024f,16.18f,glow,Fleet::Light);
         }
         box(0,.013f,0,1.71f,.012f,15.84f,suede,cloth);
-        for(float y:{8.23f,floor+.027f}){
-            b.tube({0,y,origin},{0,y+.008f,origin},.78f,ink,6,36);
-            b.ring({0,y+.014f,origin},{0,1,0},.73f,.015f,gold,brass);
-            for(float s:{-1.f,1.f})
-                b.beam({.26f*s,y+.016f,origin-.11f},{0,y+.016f,origin+.11f},.02f,.01f,glow,Fleet::Light);
-        }
     }
     void conference(){
         for(float s:{-1.f,1.f}){

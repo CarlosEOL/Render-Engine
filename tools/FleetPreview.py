@@ -181,7 +181,11 @@ def collection(numbers):
     light((-.95,-1.2,-.7),(0,0,0),43,1.2,(.75,.85,1))
 
 
-if sys.argv[-1]=='ride':
+if sys.argv[-1]=='habitat':
+    exec(Path(__file__).with_name("HabitatPreview.py").read_text())
+elif sys.argv[-1]=='airlocks':
+    exec(Path(__file__).with_name("AirlockPreview.py").read_text())
+elif sys.argv[-1]=='ride':
     reset()
     pair=ship(6)
     inside()

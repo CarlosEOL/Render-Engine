@@ -11,6 +11,7 @@
 #include "Multiplayer.h"
 #include "CameraOptics.h"
 #include "ExplorerExhaust.h"
+#include "ShipLandingGear.h"
 #include "FighterEffects.h"
 #include "VehicleBuilder.h"
 #include "PickupView.h"
@@ -19,7 +20,36 @@
 #include "SharedProp.h"
 
 namespace VehicleRider { struct Frame; }
+struct ExplorerCabin;
+struct MagneticBoots;
+
+// Work in the unscaled suit rig. The resulting joints are shared by the
+// local renderer, helmet-mounted lights and multiplayer snapshots.
+class EvaMotion {
+public:
+    using Pose=SuitPhysics::Pose;
+    void Advance(float seconds,glm::vec3 input,float thrust,float rollRate);
+    Pose Flight()const;
+    Pose Exterior(const MagneticBoots& boots,glm::mat3 axes);
+    Pose Cabin(const ExplorerCabin& cabin,bool floating,glm::mat3 axes,glm::vec3 look);
+    void Transition(Pose& target,bool floating,glm::mat3 axes);
+    bool Landing()const{return source==Source::Exterior || remaining>0;}
+    float DeckWeight()const{return weight;}
+private:
+    enum class Source { None, Deck, Flight, Exterior };
+    Source source=Source::None;
+    glm::vec3 drive{};
+    float phase=0,bank=0,dt=0;
+    float remaining=0,weight=1;
+    bool sampled=false;
+    glm::mat3 previousAxes{1};
+    Pose previous{};
+};
+
 struct ShipLifts {
+    float floorCycle=0;
+    bool arriving=false;
+    glm::vec3 cradle{};
     float crewOffset=0,skyOffset=0,tramZ=0;
     bool ringActive=false;
     glm::mat4 car{1};
@@ -83,7 +113,7 @@ public:
     using CameraSweep=std::function<double(glm::dvec3,glm::dvec3)>;
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
-                     bool placementView=false);
+                     bool placementView=false,bool drifting=false);
     void Draw(const glm::mat4& viewProjection,glm::vec3 light,double animationTime=-1.) const;
     void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
     void LightVisors(const glm::mat3& view,std::span<const CameraOptics::Flashlight> lights);
@@ -131,7 +161,8 @@ public:
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
-                    glm::vec4 sticks={},bool holographic=false,ShipLifts lifts={},bool access=true,float spin=0,bool tunnel=false,glm::vec4 swivel={},unsigned video=0);
+                    glm::vec4 sticks={},bool holographic=false,ShipLifts lifts={},bool access=true,float spin=0,bool tunnel=false,
+                    glm::vec4 swivel={},unsigned video=0,float gearUp=0.f,bool dockRequest=false);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
@@ -139,6 +170,7 @@ public:
     static void BindShadows(const SuitShadowUniforms& locations,const Astronaut* player,ShadowQuality quality);
     const char* Activity() const;
     CabinMotion::Gesture panelGesture;
+    EvaMotion evaMotion;
     bool active=false,firstPerson=false,headlamp=false;
     float range=4.1f;
     double depth=0;
@@ -179,6 +211,7 @@ private:
         bool tunnel;
         glm::vec4 swivel;
         unsigned video;
+        float gearUp;
     };
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
@@ -247,7 +280,8 @@ private:
         struct Hull {
             int chairs=0,chairEnd=0;
             int shipStart=0,rotorEnd=0,doors=0,ramp=0,shipEnd=0,cargoEnd=0;
-            Bounds fixedBounds{};
+            std::array<int,ShipLandingGear::Count+1> gear{};
+            Bounds fixedBounds{},gearBounds{};
             struct Section {int start,end; Bounds bounds;};
             std::vector<Section> sections;
             std::array<Bounds,4> chairBounds{};
@@ -260,6 +294,7 @@ private:
         std::array<Deposit,3> deposits{};
         Deposit compactGloves{};
         int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0,carEnd=0;
+        int collar=0,shutter=0,sleeve=0,cradle=0,cradleEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
     struct DrawUniforms {

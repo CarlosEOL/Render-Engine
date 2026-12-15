@@ -143,7 +143,8 @@ void WindowManager::UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset){
     auto& p=placement;
     if(p.hull<Multiplayer::MaxShips){
         p.valid=FitCabinProp(p,true,seatOffset);
-        astronaut.AddSpawnPreview(p.id,shipAxes*glm::vec3(p.position)-seatOffset,shipAxes*glm::mat3(p.axes),p.valid);
+        const auto mount=shipAxes*glm::mat3(CabinProps::Mount(ShipSnapshot(),p.position));
+        astronaut.AddSpawnPreview(p.id,mount*glm::vec3(p.position)-seatOffset,mount*glm::mat3(p.axes),p.valid);
         sceneCacheValid=false;
         return;
     }

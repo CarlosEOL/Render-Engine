@@ -3,6 +3,7 @@
 #include "ExplorerFlight.h"
 #include "SuitImpact.h"
 #include "SuitPack.h"
+#include "MagneticBoots.h"
 #include "SuitRagdoll.h"
 #include <limits>
 
@@ -19,6 +20,7 @@ struct ExplorerDrop {
     bool downed=false,priorThirdPerson=false;
     SuitRagdoll ragdoll;
     glm::mat3 ragdollAxes{1};
+    MagneticBoots boots;
 
     static glm::mat3 ViewAxes(glm::vec3 up,glm::vec3 forward){
         auto side=glm::cross(up,forward);
@@ -29,6 +31,7 @@ struct ExplorerDrop {
     }
     void BeginRagdoll(ExplorerCabin& cabin,glm::mat3 axes){
         if(downed)return;
+        boots.Release();
         downed=true;
         priorThirdPerson=cabin.thirdPerson;
         cabin.thirdPerson=true;
@@ -51,13 +54,13 @@ struct ExplorerDrop {
         return Active() && (density<=0 || glm::length(position)-radius>=ExplorerFlight::atmosphereTop);
     }
     bool FreeFlight()const{
-        // An airless planet still pulls on a suit near its surface.
-        return InVacuum() && (radius<=0 || mu<=0 || glm::length(position)-radius>=ExplorerFlight::terrainBand);
+        return Active() && ExplorerFlight::SpaceRegion(glm::length(position)-radius,radius,mu,density);
     }
+    bool CanManeuver()const{return Active() && !downed && !boots.Locked();}
     // Use the same 2.5 m/s² as the floating cabin suit. Add to the inherited
     // orbital velocity so the suit coasts after the controls are released.
     glm::dvec3 LiftImpulse(int axis,glm::dvec3 up,double seconds)const{
-        if(!axis || !(seconds>0) || !FreeFlight())return {};
+        if(!axis || !(seconds>0) || !CanManeuver())return {};
         return up*(SuitPack::acceleration*axis*seconds);
     }
 

@@ -4,6 +4,8 @@
 #include <stdexcept>
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
+#include "ShipDocking.h"
+#include "ExplorerInteraction.h"
 #include "SurfaceFleet.h"
 #include "Astronomy.h"
 
@@ -87,9 +89,81 @@ void run(bool dedicated){
         a.PublishVehicles({});p=before;q=other;settle();
         std::cout<<"Spawned slots, blackjack and private five-card draw passed"<<std::endl;
     }
+    {
+        // An off-ship owner still gets the popup. Only their receiving
+        // hull gets the additional rows when they approach a door panel.
+        const auto prior=p;
+        auto from=hull,to=hull;
+        from.owner=ShipId(a.Self(),12);from.variant=RangerHull;from.pilot=a.Self();from.powered=1;
+        to.owner=ShipId(b.Self(),13);to.variant=EnduranceHull;to.position.z+=80.;
+        p.walking=from.owner+1;p.crew={0,-.17f,PilotSeat::stand};
+        p.position=(from.position+V(p.crew))/Astronomy::metresPerAu;
+        a.PublishShip(from);b.PublishShip(to);settle();
+        auto request=[&](){
+            check(a.RequestDock(from.owner,to.owner)!=0,"send dock request");
+            settle();
+            const auto offer=b.IncomingDock();
+            check(offer.token && offer.target==to.owner && offer.source==from.owner &&
+                  !host.IncomingDock().token && !a.IncomingDock().token,"owner-only notification");
+            return offer;
+        };
+        const auto first=request();
+        check(!a.AnswerDock(first,true) && !host.AnswerDock(first,true),"non-owner accepted request");
+        ExplorerCabin cabin;
+        cabin.walking=true;cabin.feet={0,-4.f};cabin.StandOn(ExplorerCabin::deck);
+        ExplorerInteraction menu;
+        menu.Layout(cabin,false,false,false,false,{0,0,-1},68,{1280,720});
+        check(!menu.AddDockReply(cabin,to.owner,a.Self(),first) &&
+              !menu.AddDockReply(cabin,ShipId(b.Self(),14),b.Self(),first),"wrong door offered clearance");
+        const int doors=menu.count;
+        check(menu.AddDockReply(cabin,to.owner,b.Self(),first) && menu.count==doors+2 &&
+              menu.targets[doors].action==ExplorerInteraction::Action::AcceptDock &&
+              menu.targets[doors+1].action==ExplorerInteraction::Action::DeclineDock &&
+              menu.Quick({1280,720})==ExplorerInteraction::Action::Hatch,"door reply or quick tap");
+        check(b.AnswerDock(first,false) && !b.IncomingDock().token,"decline popup");
+        settle();
+        check(host.Docking(to.owner).phase==DockPhase::Idle && !host.ShipById(to.owner)->open,"decline opened port");
+        const auto second=request();
+        check(!b.AnswerDock(first,true) && b.IncomingDock().token==second.token,"stale popup accepted replacement");
+        check(b.AnswerDock(second,true) && !b.AnswerDock(second,false),"door response duplicated");
+        settle();
+        check(!b.IncomingDock().token && host.Docking(to.owner).phase==DockPhase::Approved &&
+              host.ShipById(to.owner)->open && !a.CanAccess(to.owner,a.Self()),"approval must wait for lock");
+        to=*b.ShipById(to.owner);
+        to.hatch=to.ramp=1;
+        b.PublishShip(to);
+        ShipDocking path;
+        path.Begin(from,to,b.ShipGeneration(to.owner),false);
+        glm::dmat3 axes;
+        path.Pose(to,path.duration,from.position,axes);
+        from.axes=glm::mat3(axes);from.floorDock=1;
+        p.position=(from.position+axes*V(p.crew))/Astronomy::metresPerAu;
+        a.PublishShip(from);settle();
+        for(auto* peer:{&host,&a,&b})
+            check(peer->Docking(to.owner).phase==DockPhase::Linked && peer->CanAccess(to.owner,a.Self()) &&
+                  peer->CanAccess(from.owner,b.Self()),"approved dock did not share both owners' clearance");
+        a.CancelDock(from.owner,to.owner,second.request);settle();
+        check(!a.CanAccess(to.owner,a.Self()) && !b.CanAccess(from.owner,b.Self()) &&
+              !b.IncomingDock().token,"undocking retained access or revived an invitation");
+        a.RequestPilot(MaxShips);a.DismissShip(from.owner);b.DismissShip(to.owner);p=prior;settle();
+        std::cout<<"Owner popup, door controls, decline, stale response and approval passed"<<std::endl;
+    }
     hull.owner=ShipId(a.Self(),0);a.PublishShip(hull);settle();
     auto ship=[&](Session& peer){
         auto list=peer.Ships();check(list.size()==1 && list[0].owner==hull.owner,"ship replication");return list[0];
+    };
+    auto guest=[&](const ShipState& deck,V point,bool admitted){
+        q.walking=deck.owner+1;q.crew=glm::vec3(point);
+        q.position=(deck.position+glm::dmat3(deck.axes)*point)/Astronomy::metresPerAu;
+        settle();
+        for(auto* viewer:{&host,&a}){
+            bool seen=false;
+            for(const auto& visitor:viewer->Visitors())if(visitor.id==b.Self()){
+                check(visitor.pose.walking==(admitted?deck.owner+1:0),"wrong guest attachment");
+                seen=true;
+            }
+            check(seen && !viewer->CanAccess(deck.owner,b.Self()),"guest missing or granted controls");
+        }
     };
     auto observe=[&](V point,bool aboard){
         for(auto* viewer:{&host,&b}){
@@ -116,6 +190,7 @@ void run(bool dedicated){
     check(!ship(host).open && !ship(host).rampEnabled,"roof operated airlock");
     b.SetHatch(hull.owner,true);b.SetRamp(hull.owner,true);settle();
     check(!ship(host).open && !ship(host).rampEnabled,"unauthorized guest operated airlock");
+    guest(hull,{0,-.17,-3},false);
     V ramp(0,-.2,-6.);
     at(p,ramp);settle();observe(ramp,false);
     check(FleetCollision::AtAirlock(ramp) && !FleetCollision::OnBridge(ship(a),ramp),"closed airlock");
@@ -124,8 +199,13 @@ void run(bool dedicated){
     hull.open=1;hull.hatch=.5f;a.PublishShip(hull);settle();
     check(std::abs(ship(b).hatch-.5f)<.01f,"partial hatch not replicated");
     check(!FleetCollision::OnBridge(ship(b),ramp),"early attachment");
+    guest(hull,{0,-.17,-3},false);
     hull.hatch=1;a.PublishShip(hull);settle();
     check(!FleetCollision::OnBridge(ship(b),ramp),"open doors created a platform");
+    guest(hull,{0,-.17,PilotSeat::stand},true);
+    b.RequestPilot(hull.owner);b.RequestSeat(hull.owner,HelmSeat);b.SetGravity(hull.owner,true);settle();
+    check(ship(host).pilot==MaxPlayers && host.SeatOf(b.Self())<0 && !ship(host).gravity,"guest took controls");
+    b.RequestPilot(MaxShips);
     a.SetRamp(hull.owner,true);settle();
     hull.rampEnabled=1;hull.ramp=.5f;a.PublishShip(hull);settle();
     check(std::abs(ship(b).ramp-.5f)<.01f && ship(b).hatch==1 && !FleetCollision::OnBridge(ship(b),ramp),
@@ -136,6 +216,8 @@ void run(bool dedicated){
     a.SetHatch(hull.owner,false);a.SetRamp(hull.owner,false);settle();
     auto stale=hull;stale.open=stale.rampEnabled=0;stale.hatch=stale.ramp=0;
     a.PublishShip(stale);settle();
+    guest(hull,{0,-.17,-3},true); // Sealing the hatch does not evict anyone.
+    at(q,ramp);settle();
     for(auto* view:{&host,&a,&b}){
         auto current=ship(*view);
         check(!current.open && !current.hatch && current.rampEnabled && current.ramp==1,
@@ -165,7 +247,8 @@ void run(bool dedicated){
         for(auto* view:{&host,&a,&b}){
             bool found=false;
             for(auto& remote:view->Ships())if(remote.owner==station.owner){
-                check(bool(remote.rotor.off)==expected,"centrifuge state mismatch");found=true;
+                check(bool(remote.rotor.off)==expected && bool(remote.gravity)!=expected,
+                      "gravity and centrifuge state mismatch");found=true;
             }
             check(found,"station missing");
         }
@@ -173,12 +256,21 @@ void run(bool dedicated){
     p.walking=station.owner+1;p.crew={26.12f,RingDrive::axisHeight,0};
     p.position=(station.position+V(p.crew))/Astronomy::metresPerAu;
     settle();
-    b.SetCentrifuge(station.owner,false);settle();stopped(false);
+    stopped(true);
+    b.SetCentrifuge(station.owner,true);settle();stopped(true);
+    a.SetCentrifuge(station.owner,true);settle();stopped(false);
     a.SetCentrifuge(station.owner,false);settle();stopped(true);
     auto ranger=station;
     ranger.variant=RangerHull;ranger.owner=ShipId(a.Self(),2);
-    ranger.position.z+=2.*ExplorerCabin::edge;
-    ranger.axes[0]*=-1;ranger.axes[2]*=-1;
+    ranger.hatch=ranger.ramp=0;ranger.open=ranger.rampEnabled=0;
+    ranger.floorDock=1;
+    ranger.position.z-=80;
+    ShipDocking link;
+    link.Begin(ranger,station,a.ShipGeneration(station.owner));
+    glm::dmat3 aligned;
+    link.Pose(station,link.duration,ranger.position,aligned);
+    ranger.axes=glm::mat3(aligned);
+    check(ShipDocking::Joined(ranger,station),"port alignment");
     a.PublishShip(ranger);
     p.walking=ranger.owner+1;p.crew={0,-.17f,-2};
     p.position=(ranger.position+glm::dmat3(ranger.axes)*V(p.crew))/Astronomy::metresPerAu;
@@ -189,13 +281,22 @@ void run(bool dedicated){
     p.crew.z=PilotSeat::stand;
     p.position=(ranger.position+glm::dmat3(ranger.axes)*V(p.crew))/Astronomy::metresPerAu;
     a.RequestPilot(ranger.owner);settle();
+    guest(station,{0,-.17,-8},true);
+    ranger.pilot=a.Self();ranger.floorDock=0;a.PublishShip(ranger);a.SetDockPort(station.owner,false);
+    settle();
+    for(auto id:{station.owner,ranger.owner}){
+        auto port=host.ShipById(id);
+        check(port && ShipDocking::Deployed(*port),"closed occupied bridge");
+    }
+    guest(station,{0,-.17,-2},true);
     for(bool open:{false,true}){
-        a.SetHatch(ranger.owner,open);a.SetRamp(ranger.owner,open);a.SetDockPort(station.owner,open);
+        ranger.floorDock=open;a.PublishShip(ranger);a.SetDockPort(station.owner,open);
         settle();
         for(auto* view:{&host,&a,&b}){
             int count=0;
             for(auto& s:view->Ships())if(s.owner==ranger.owner || s.owner==station.owner){
-                check(bool(s.open)==open && bool(s.rampEnabled)==open,"paired dock controls");
+                check(ShipDocking::Deployed(s)==open,"paired dock controls");
+                if(s.owner==ranger.owner)check(!s.open && !s.rampEnabled,"floor port opened aft hatch");
                 ++count;
             }
             check(count==2,"missing dock endpoint");
@@ -208,7 +309,14 @@ void run(bool dedicated){
     auto yacht=station;
     yacht.position.z=520;yacht.owner=ShipId(a.Self(),3);yacht.carrier=1;
     yacht.variant=MeridianHull;
+    yacht.open=yacht.rampEnabled=0;yacht.hatch=yacht.ramp=0;yacht.cargoOpen=1;
     a.PublishShip(yacht);settle();
+    guest(yacht,{0,-1,CargoDeck::rear-2},true);
+    yacht.cargoOpen=0;a.PublishShip(yacht);settle();
+    check(host.ShipById(yacht.owner)->cargoOpen,"closed occupied loading gate");
+    guest(yacht,{0,-.77,-22},true);
+    a.PublishShip(yacht);settle();
+    check(!host.ShipById(yacht.owner)->cargoOpen,"clear loading gate blocked");
     p.walking=yacht.owner+1;p.variant=yacht.variant;p.carrier=1;
     p.crew=GrandDeck::Stand(0)+glm::vec3(0,.88f,0);
     p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;

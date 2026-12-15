@@ -41,10 +41,19 @@ void WindowManager::SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)
             ships[cursor].owner=id;
         }
     }
+    // The receiving pilot's view can be newer than its last broadcast.
+    if(pilot.Active() && !replica){
+        const auto link=session.Docking(ShipOwner());
+        if(link.target==ShipOwner() && link.phase==Multiplayer::DockPhase::Linked)
+            for(auto& other:ships)if(other.owner==link.source)ShipDocking::Follow(other,ShipSnapshot());
+    }
 }
 
 void WindowManager::ForgetShip(unsigned slot){
     if(!fleetSlots.IsShip(slot))return;
+    // Offline slots have no generation counter and can be reused before
+    // the next simulation tick. Keep the suit at its release position.
+    if(fallingSuit.boots.owner==int(LocalShipId(slot)))fallingSuit.boots.Release();
     visitingDocks[slot]={};
     if(dock.Active() && LocalShipId(slot)==dock.partner)dock={};
     if(surfaceVehicles[cargoSlot].cabinProp && surfaceVehicles[cargoSlot].deck.owner==LocalShipId(slot))
@@ -85,7 +94,7 @@ void WindowManager::DismissOldest(){
 // The picker can deploy another ship without deleting an occupied hull.
 // Deploy alongside the current hull. Everyone stays at their station.
 void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
-    if(dock.Active()){ShowStatusToast("Alt+D   Release the dock first");return;}
+    if(DockEngaged()){ShowStatusToast("Alt+D   Release the dock first");return;}
     if(pilot.passage.Active()){ShowStatusToast("Wait for wormhole exit before deploying ships");return;}
     const bool fromSuit=fallingSuit.Active();
     if(!pilot.Active() && !fromSuit){ToggleShip(fighter,carrier,variant);return;}
@@ -110,8 +119,9 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     next.pilot=Multiplayer::MaxPlayers;
     next.health=1;next.wear=0;
     next.fuel=Multiplayer::ShipState{}.fuel;
-    next.open=0;next.hatch=0;next.rampEnabled=0;next.ramp=0;next.gravity=1;
+    next.open=0;next.hatch=0;next.rampEnabled=0;next.ramp=0;next.gravity=0;next.rotor={};
     next.assist=0;next.stabilizing=next.landingMode=0;
+    next.gearUp=!next.grounded;
     next.thrust={};next.throttle=0;
     next.angularVelocity={};
     const bool mouth=next.body==WormholeTransit::MouthBody;
@@ -156,6 +166,7 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     if(!clear){ShowStatusToast("No clear deployment space beside the ship");return;}
     fleetSlots.Add(slot,true);
     next.powered=!next.grounded;
+    if(ring)AttachRanger(next,visitingDocks[slot]);
     unattended[slot]=next;
     session.PublishShip(next);
     sceneCacheValid=false;

@@ -25,6 +25,7 @@ public:
                       bool firstPerson=false,float elevation=0);
     void Jump();
     Pose Bones(float swim,float phase,float effort,float divePitch) const;
+    static Pose EvaPose(float thrust=0);
     static void AimHead(Pose& pose,glm::vec3 look);
     const Foot& Boot(int side) const {return feet[side];}
     // Per-step events are reset once per Advance, outside the 120 Hz substeps.
@@ -34,6 +35,30 @@ public:
     void SetDescent(float density,bool enabled){airDensity=density;packEnabled=enabled;}
     float BrakeOutput() const {return brakeOutput;}
     bool Airborne() const {return airborne;}
+    // A moving support translates both stance contacts and the swing origin.
+    // Takeoff offsets are already relative to the pelvis.
+    void TranslateSupport(float dy){
+        pelvis+=dy;
+        for(auto& boot:feet)boot.height+=dy;
+        liftOff.height+=dy;
+    }
+    // Opposing ramps differ by half a turn. Keep stance and swing contacts
+    // fixed in space when switching the local frame in the middle of a step.
+    void ReverseDeck(float dy){
+        heading=-heading;
+        velocity=-velocity;
+        auto reverse=[](Foot& foot){
+            foot.offset=-foot.offset;
+            foot.forward=-foot.forward;
+            foot.normal.x=-foot.normal.x;
+            foot.normal.z=-foot.normal.z;
+        };
+        for(auto& foot:feet)reverse(foot);
+        for(auto& foot:takeoff)reverse(foot);
+        reverse(liftOff);
+        TranslateSupport(dy);
+    }
+    bool Stepping()const{return jumpRequested || airborne || swing>=0 || glm::length(velocity)>.001f;}
     float Height() const {return pelvis;}
     void ConstrainHeight(float acceptedHeight){
         if((pelvis-acceptedHeight)*verticalSpeed>0)verticalSpeed=0;

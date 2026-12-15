@@ -197,7 +197,11 @@ def bake():
 
 exec(Path(__file__).with_name("FleetButterfly.py").read_text())
 exec((Path(__file__).with_name("FleetFittings.py")).read_text())
-if sys.argv[-1]=="seams":
+if sys.argv[-1] in ("airlock-seams","airlocks","habitat","lift-clearance"):
+    work=work/"airlocks"
+if sys.argv[-1]=="lift-clearance":
+    exec(Path(__file__).with_name("LiftClearance.py").read_text())
+elif sys.argv[-1] in ("seams","airlock-seams"):
     exec(Path(__file__).with_name("FleetSeams.py").read_text())
 elif sys.argv[-1]=="butterfly":
     bake_butterfly()

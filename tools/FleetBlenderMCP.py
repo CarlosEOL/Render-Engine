@@ -8,6 +8,10 @@ import subprocess
 import sys
 
 TOOLS = {"ride": "Render the Wayfarer lift route",
+         "habitat": "Inspect the Endurance pressure spoke, crew quarters and yacht lifts",
+         "lift-clearance": "Check the moving elevator meshes against the flight deck, hub and cabins",
+         "airlock-seams": "Test the exported pressure boundaries including the floor hatches",
+         "airlocks": "Render the flight line and pressure door study from the current C++ meshes",
          "wayfarer": "Render the parking transfer and stern blast door",
          "yachts": "Render the three-deck fleet and salons",
          "ring": "Render the rotating deck from the transfer bay",

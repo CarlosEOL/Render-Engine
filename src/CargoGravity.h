@@ -25,8 +25,9 @@ inline BayPhysics::Bounds Bounds(const Multiplayer::ShipState& parent,V centre){
 inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
                  V half,V centreOffset,VehiclePhysics::Condition& condition,
                  const Multiplayer::ShipState& parent,double seconds,
-                 const BayPhysics::Bounds* room=nullptr){
-    if(parent.gravity && !motion.loose)return true;
+                 const BayPhysics::Bounds* room=nullptr,double parkedGravity=0.){
+    const bool supported=parent.gravity || (parent.grounded && parkedGravity>0);
+    if(supported && !motion.loose)return true;
     if(seconds<=0)return true;
     BayPhysics::State body;
     body.axes=axes;
@@ -35,7 +36,8 @@ inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
     body.angularVelocity=motion.spin;
     const auto frame=glm::normalize(glm::quat_cast(Axes(parent.axes)));
     const Axes inverse=glm::mat3_cast(glm::conjugate(frame));
-    const V acceleration=parent.grounded?V(0):
+    // Landing gear holds the carrier up against the local planet's pull.
+    const V acceleration=parent.grounded?V(0,parent.gravity?0.:parkedGravity,0):
         V(parent.thrust)*(double(parent.throttle)*ExplorerFlight::thrustN/(ExplorerFlight::dryKg+parent.fuel));
     const V spin=parent.grounded?V(0):inverse*parent.angularVelocity;
     // Steering changes the replicated axes directly. Transport the free
@@ -70,7 +72,7 @@ inline bool Step(V& base,Axes& axes,VehiclePhysics::DeckMotion& motion,
     motion.body=parent.body;
     motion.system=parent.system;
     const auto extent=body.Extent(half);
-    motion.loose=!parent.gravity || body.position.y-extent.y>bounds.low.y+.005 ||
+    motion.loose=!supported || body.position.y-extent.y>bounds.low.y+.005 ||
         glm::length(motion.velocity)>.04 || glm::length(motion.spin)>.03;
     if(!motion.loose)motion={};
     if(room)return true;

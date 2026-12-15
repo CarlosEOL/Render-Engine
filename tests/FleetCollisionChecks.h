@@ -1,8 +1,10 @@
 #pragma once
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
+#include "HullWalk.h"
 #include "CargoVehicles.h"
 #include "CargoFlight.h"
+#include "CabinProps.h"
 #include <stdexcept>
 
 inline void CheckFleetCollision(){
@@ -17,6 +19,131 @@ inline void CheckFleetCollision(){
         s.body=0;s.owner=0;s.system=1;s.position={1200.,6371600.,33000.};s.axes=axes;
         s.fighter=kind==5;s.carrier=kind==6;s.variant=kind<=4?kind:kind==7?Multiplayer::RangerHull:kind==8?Multiplayer::EnduranceHull:0;
         if(kind>=9){s.variant=kind-2;s.carrier=1;}
+        check(!s.gravity && s.rotor.off && !s.rotor.rate,"Spawned with artificial gravity");
+        if(kind==8)s.rotor={0,65535,0};
+        if(kind==0 || kind==6 || kind==8){
+            // Reach a roof, a side and a rotating exterior from outside
+            // through the same capsule sweep used during free flight.
+            Ship ship=s;
+            ship.position={0,6771000,0};ship.velocity={7600,0,0};ship.gearUp=1;
+            const bool rotor=kind==8;
+            const V vertical=kind==0?up:V(1,0,0);
+            const V start=rotor?V(28.5,RingDrive::axisHeight,0):kind==6?V(24.2,4.,-22.):V(.32,3.32,.3);
+            SurfaceCollision approach(start,-vertical*.64,SurfaceCollision::Shape::Flying,{},0,vertical);
+            Geometry(ship).Collect(approach,ship,Frame(1),{});
+            const V foot=start+approach.Sweep(-vertical*.64);
+            ExplorerDrop drop;
+            drop.body=ship.body;drop.mu=3.986e14;drop.radius=6371000;drop.density=1.225;
+            if(kind==0){
+                auto target=ship;
+                target.angularVelocity={0,1,0};
+                drop.position=target.position+V(0,0,10);
+                drop.velocity=target.velocity;
+                const auto burn=HullWalk::MatchVelocity(drop,{target},ship.system,.25);
+                check(burn==V(.25,0,0),"Velocity matching ignored spin or exceeded thrust");
+                drop.velocity.x+=9.96;
+                drop.velocity+=HullWalk::MatchVelocity(drop,{target},ship.system,.25);
+                check(drop.velocity==target.velocity+V(10,0,0),"Velocity match overshot the hull");
+                drop.velocity={};
+                check(HullWalk::MatchVelocity(drop,{target},ship.system+1,1)==V(0),"Matched another system");
+                drop.position.z+=151;
+                check(HullWalk::MatchVelocity(drop,{target},ship.system,1)==V(0),"Matched a distant ship");
+            }
+            const V local=axes*foot;
+            drop.position=ship.position+local;
+            const V speed=HullWalk::Velocity(ship,rotor,local);
+            drop.velocity=speed;
+            glm::vec3 front(axes[2]),normal(axes*vertical);
+            auto attach=[&](bool pack){
+                return HullWalk::Attach(drop,ship,4,ship.system,pack,Frame(1),front,normal,AstronautMesh::Style::Man);
+            };
+            check(!attach(true),"Boots locked with flight pack enabled");
+            const auto orbit=ship.position;
+            const auto cruise=ship.velocity;
+            ship.velocity={};
+            drop.velocity=HullWalk::Velocity(ship,rotor,local);
+            drop.density=0;
+            check(!attach(false),"Vacuum enabled magnetic boots in strong gravity");
+            ship.position.y=drop.radius+2.25;
+            drop.position=ship.position+local;
+            ship.grounded=true;
+            drop.density=1.225;
+            check(!attach(false),"Boots locked on a parked Earth ship");
+            const double earthMu=drop.mu;
+            drop.mu=earthMu*.3;
+            check(!drop.FreeFlight() && !attach(true) && attach(false),"Weak gravity inside air did not permit hull contact");
+            drop.boots.Release();
+            drop.mu=earthMu;
+            ship.grounded=false;
+            ship.position=orbit;
+            ship.velocity=cruise;
+            drop.position=ship.position+local;
+            drop.velocity=speed+axes*vertical*1.5;
+            check(!attach(false),"Boots stopped push-off");
+            drop.velocity=speed;
+            check(attach(false) && drop.boots.rotor==rotor,"No hull contact");
+            auto step=[&](glm::vec2 input,unsigned generation,bool pack){
+                drop.boots.Animate(1.f/60);
+                return HullWalk::Step(drop,ship,generation,ship.system,pack,Frame(1),front,normal,input,
+                                      false,true,1.f/60,{ship},1);
+            };
+            if(kind==0){
+                // The ship updates first. Loss of orbital support should release
+                // the suit before a stale contact can change its momentum.
+                ship.velocity={};
+                const auto before=drop.position;
+                check(!step({0,1},4,false) && !drop.boots.Locked() && drop.position==before &&
+                      drop.velocity==speed,"Magnetic boots stayed locked in strong gravity");
+                ship.velocity=cruise;
+                check(attach(false),"Boots failed to rearm in orbit");
+            }
+            bool stride=false;
+            for(int i=0;i<72;++i){
+                ship.position+=ship.velocity/60.;
+                ship.rotor.Advance(1.f/60);
+                check(step({0,i<20?0.f:1.f},4,false) && drop.boots.Locked(),"Suit slipped off hull");
+                if(i==5){
+                    const auto& boots=drop.boots;
+                    check(boots.Weight()>.45f && boots.Weight()<.55f,"Magnetic contact pose snapped");
+                    for(const auto& joint:boots.Pose(boots.view,0))
+                        check(std::abs(glm::determinant(glm::mat3(joint))-1)<.001f,"Distorted magnetic boot stride");
+                }
+                const auto offset=drop.position-ship.position;
+                check(glm::distance(offset,HullWalk::Support(ship,rotor)*drop.boots.pelvis)<1.e-5,
+                      "Suit did not follow moving surface");
+                stride|=drop.boots.suit.Footfall()>=0;
+            }
+            check(stride && drop.boots.pelvis.z>foot.z+.7,"No stride on hull");
+            const auto kept=drop.velocity;
+            check(!step({},rotor?5:4,!rotor) && !drop.boots.Locked() && drop.velocity==kept,
+                  "Pack release or ship replacement lost momentum");
+            drop.boots.Animate(.21f);
+            check(drop.boots.Weight()==0,"Release left boots in the walking pose");
+        }
+        // Probe just below each deployed sole. The same sweep must be
+        // unobstructed once the leg or cargo skid has folded away.
+        const auto landingPad=[&](double x,double z){
+            const V from(x,-ExplorerCabin::belly-.65,z),motion=up*.62;
+            for(int raised:{0,1}){
+                SurfaceCollision probe(from,motion,SurfaceCollision::Shape::Camera);
+                Geometry(s).CollectGear(probe,s,Frame(1),{},float(raised));
+                check((glm::distance(probe.Sweep(motion),motion)>.05)==!raised,"Incorrect landing gear contact");
+            }
+        };
+        for(float t:{.2f,.5f,.8f}){
+            const auto foot=ShipLandingGear::Transform(ShipLandingGear::FrontFoot,t,true,s.variant,s.fighter,s.carrier);
+            const V from=V(foot[3])+V(1.99,-ExplorerCabin::belly-.65,ShipLandingGear::frontZ);
+            const auto motion=up*.62;
+            SurfaceCollision probe(from,motion,SurfaceCollision::Shape::Camera);
+            Geometry(s).CollectGear(probe,s,Frame(1),{},t);
+            check(glm::distance(probe.Sweep(motion),motion)>.05,"Moving foot collision missed visible pad");
+        }
+        for(double side:{-1.,1.}){
+            landingPad(1.99*side,ShipLandingGear::frontZ);
+            if(s.carrier)for(double z:{-18.,-36.,-53.})landingPad(22.22*side,z);
+            else landingPad((2.95+(Multiplayer::LuxuryTier(s.variant)?LuxuryMesh::engineOffset:0.f))*side,
+                            ShipLandingGear::rearZ);
+        }
         const auto clearShaft=[&](V from,V to){
             SurfaceCollision probe(from,to-from,SurfaceCollision::Shape::Camera);
             Geometry(s).Collect(probe,s,Frame(1),{});
@@ -24,6 +151,76 @@ inline void CheckFleetCollision(){
         };
         if(s.variant==Multiplayer::EnduranceHull){
             constexpr double axis=RingDrive::axisHeight;
+            // Walk the full circumference in both directions, including
+            // the signed arc wrap and the galley opposite the transfer.
+            for(float sign:{-1.f,1.f}){
+                RingDeck ring;
+                ring.aboard=true;
+                bool galley=false;
+                for(int i=0;i<2048;++i){
+                    const float step=sign*RingDeck::circumference/2048;
+                    check(ring.Move({0,step}).y==step,"Crew fixtures blocked the central aisle");
+                    galley|=ring.AtGalley();
+                }
+                check(galley && ring.AtTransfer(),"No route from galley to lift");
+            }
+            for(int m=0;m<12;++m)RingDeck::Furnish(m,[&](RingDeck::Bay f){
+                RingDeck rider;
+                rider.arc=RingDeck::Along(f.arc,0);
+                for(int k=0;k<36;++k)rider.Move({f.lane*.026f,0});
+                check(std::abs(rider.lane-f.lane)>=f.width+.47f,"Suit passed through ring furniture");
+            });
+            {
+                ExplorerCabin c;
+                c.endurance=c.ring.aboard=true;
+                c.ring.arc=13;
+                VehiclePhysics::State item;
+                item.fixed=false;item.half={.63,.43,.46};
+                auto& d=item.deck;
+                const auto place=[&](float arc){
+                    d.axes=Frame(RingDeck::Basis(arc/RingDrive::radius));
+                    d.position=V(0,axis,0)-d.axes[1]*CabinProps::RestRadius(Frame(1),item.half);
+                    return CabinProps::Fits(c,d.position,d.axes,item.half);
+                };
+                check(place(11.f),"Clear patch rejected on the ring");
+                auto moving=s;
+                for(int j=0;j<120;++j){
+                    moving.rotor.Advance(.1f);
+                    CabinProps::Advance(item,moving,.1);
+                    const Frame basis=Frame(moving.axes)*Frame(moving.rotor.Rotation());
+                    check(glm::distance(item.position-moving.position,basis*d.position)<.0001 &&
+                          glm::distance(item.axes[1],basis*d.axes[1])<.0001,"Rotor prop drifted");
+                }
+                c.ring.arc=3.4f;
+                check(!place(.8f),"Cargo blocked the ring lift");
+                c.ring.arc=RingDeck::BayArc(1)+2.2f;
+                c.ring.lane=.22f;
+                place(RingDeck::BayArc(1));d.position.y+=.5;
+                check(!CabinProps::Fits(c,d.position,d.axes,item.half),"Cargo overlapped the galley");
+            }
+            {
+                ExplorerCabin c;
+                c.walking=c.chairs=true;
+                c.feet={0,RingDeck::padZ};c.StandOn(c.deck);
+                check(c.CallRingLift(),"Could not board moving sled");
+                bool air=false,walk=false;
+                for(int frame=0;c.RingRide() && frame<1430;++frame){
+                    const float time=c.RingTime();
+                    if(frame==540 || frame==850)c.suit.Jump();
+                    c.ring.drive.Advance(1.f/60);
+                    const bool move=time>RingDeck::coupled+1 && time<RingDeck::coupled+3;
+                    c.RideLift(1.f/60,move?glm::vec2(0,1):glm::vec2(0));
+                    air|=c.suit.Airborne();
+                    walk|=std::abs(c.ring.offset.y)>.2f;
+                    if(!c.RingRide())break;
+                    const auto sig=c.LiftSignal();
+                    const auto car=RingDeck::CarTransform(sig.y*RingDeck::duration,c.deck,(sig.x-c.ringCar)*RingDrive::turn);
+                    const auto local=glm::vec3(glm::inverse(car)*glm::vec4(c.Pelvis(),1));
+                    check(std::abs(local.z-c.ring.offset.y)<.001f && std::abs(local.y+RingDeck::hip-c.suit.Height())<.001f,
+                          "Walking or jumping displaced the car");
+                }
+                check(air && walk && c.ring.aboard && std::abs(c.ring.arc)>.2f,"Sled lost rider offset");
+            }
             clearShaft({0,.55,0},{0,axis,0});
             clearShaft({0,axis,0},{25,axis,0});
             for(double side:{-.45,.45})for(double end:{-.55,.55}){
@@ -35,12 +232,13 @@ inline void CheckFleetCollision(){
                 c.walking=true;c.feet={.27f,RingDeck::padZ-.5f};c.StandOn(c.deck);
                 auto& ring=c.ring;
                 ring.drive.phase=62000;
-                if(stopped){ring.drive.rate=0;ring.drive.off=1;}
+                if(!stopped){ring.drive.rate=65535;ring.drive.off=0;}
                 for(bool returning:{false,true}){
                     if(returning){ring.arc=-1.48f;ring.lane=.89f;}
                     const auto start=c.Eye();
                     check(c.CallRingLift() && !c.CallRingLift() && c.Eye()==start && ring.aboard==returning,
                           "Ring transfer skipped boarding");
+                    check(std::abs(c.LiftSignal().x-c.ringCar)<=.5f,"Ring lift not reserved while boarding");
                     for(int j=0;j<1450 && c.RingRide();++j){
                         const auto eye=c.Eye(),upBefore=ring.Frame()[1];
                         ring.drive.Advance(1.f/60);
@@ -49,20 +247,55 @@ inline void CheckFleetCollision(){
                               "Ring elevator jumped or flipped");
                         if(ring.riding){
                             const auto signal=c.LiftSignal();
-                            const auto frame=RingDeck::CarAxes((signal.x-c.ringCar)*RingDrive::turn,signal.y);
-                            check(glm::distance(frame[1],ring.Frame()[1])<.0001f,"Remote elevator lost alignment");
+                            const auto track=RingDeck::CarTransform(signal.y*RingDeck::duration,c.deck,(signal.x-c.ringCar)*RingDrive::turn);
+                            check(glm::distance(glm::vec3(track[1]),ring.Frame()[1])<.0001f &&
+                                  glm::distance(glm::vec3(track[3]),ring.car)<.0001f,"Remote elevator lost alignment");
                         }
                     }
                     check(c.liftTime==0 && !ring.riding && ring.aboard!=returning &&
                           (returning?c.Inside() && c.RingLift():RingDrive::InRing(c.Pelvis())),
                           "Ring elevator missed landing");
+                    if(!returning && !stopped){
+                        for(int i=0;i<60;++i)c.suit.Advance(1.f/60,{},glm::vec2(0,1),false,
+                            ring.drive.Gravity(c.suit.Height()),0,[](glm::vec2){return 0.f;});
+                        check(!c.suit.Airborne() && std::abs(c.suit.Boot(0).height)<.002f &&
+                              std::abs(c.suit.Boot(1).height)<.002f,"Boots still resting on ring sled");
+                    }
                 }
             }
         }
         if(s.carrier){
+            for(bool sky:{false,true}){
+                if(sky && kind<9)continue;
+                ExplorerCabin rider;
+                rider.carrier=rider.walking=true;
+                rider.upper=sky;rider.grand=kind>=9;
+                const float z=sky?GrandDeck::origin:-2.5f;
+                rider.feet={0,z};rider.StandOn(sky?rider.upperDeck:rider.deck);
+                auto call=[&](){return sky?rider.SkyLift():rider.CallLift();};
+                check(call(),"Failed to board for early exit");
+                rider.suit.Jump();
+                for(int i=0;i<39 && rider.liftTime>0;++i)rider.RideLift(1.f/60,{0,1});
+                check(rider.liftTime==0 && !rider.sky && rider.upper==sky && rider.feet.y>z+.11f &&
+                      rider.suit.Airborne() && rider.suit.Velocity().y>.45f,
+                      "Could not hop off at departure");
+                rider.feet={0,z};rider.StandOn(sky?rider.upperDeck:rider.deck);
+                check(call(),"Lift could not be recalled");
+                bool jumped=false;
+                for(int i=0;i<360 && rider.liftTime>0;++i){
+                    if(i==115)rider.suit.Jump();
+                    rider.RideLift(1.f/60,i>80?glm::vec2(0,1):glm::vec2(0));
+                    if(rider.liftTime>0){
+                        check(std::abs(rider.feet.y-z)<(sky?.30f:.48f),"Walked through shaft");
+                        jumped|=rider.suit.Airborne() && rider.Pelvis().y>rider.LiftFloor()+.98f;
+                    }
+                }
+                check(jumped && rider.upper && rider.sky==sky && rider.feet.y>z+.25f,"Lift missed moving dismount");
+            }
             ExplorerCabin c;
             c.walking=c.carrier=true;
             c.feet={0,CargoDeck::landing};
+            c.StandOn(CargoDeck::Passage(c.feet.y));
             check(!c.CallTram(false),"Lift crossed a sealed pressure door");
             c.open=true;
             check(c.CallTram(false),"Missing transfer from parking");
@@ -77,7 +310,11 @@ inline void CheckFleetCollision(){
                 }
                 check(c.liftTime==0,"Transfer stalled");
             };
-            ride();check(c.AtLift() && c.CallLift(),"Missing flight deck");
+            ride();
+            for(int i=0;i<60;++i)c.Walk(1.f/60,{},glm::vec2(0,1),false,9.81f,[](glm::vec2){return -3.f;});
+            check(!c.suit.Airborne() && std::abs(c.suit.Boot(0).height-c.deck)<.002f &&
+                  std::abs(c.suit.Boot(1).height-c.deck)<.002f,"Boots still resting on tram");
+            check(c.AtLift() && c.CallLift(),"Missing flight deck");
             ride();check(c.upper && c.CallLift(),"Crew lift inaccessible");
             ride();check(!c.upper && c.CallTram(true),"Return to hangar unavailable");
             ride();check(c.AtParkingLift(),"Missed the hangar landing");
@@ -118,7 +355,9 @@ inline void CheckFleetCollision(){
                 clearShaft({side,9.8,GrandDeck::origin+end},{side,GrandDeck::floor+1.66,GrandDeck::origin+end});
             ExplorerCabin c;
             c.walking=c.carrier=c.grand=c.upper=true;
-            c.feet={-.47f,GrandDeck::origin+.68f};c.StandOn(c.upperDeck);
+            c.feet={-.28f,GrandDeck::origin+.68f};c.StandOn(c.upperDeck);
+            check(!c.CanStand({-.47f,GrandDeck::origin+.68f}) && c.CanStand(c.feet),
+                  "Sky lift guide rail did not protect helmet clearance");
             for(bool descending:{false,true}){
                 const auto start=c.Eye();
                 check(c.SkyLift() && c.Eye()==start && !c.SkyLift() && !c.CallLift() && !c.Tram(),
@@ -224,24 +463,49 @@ inline void CheckFleetCollision(){
             return Sweep(s,previous.position+axes*V(0,-.08,-6.2),position,velocity,axes*up,.05,&previous);
         };
         check(through(),"Closed airlock leaked");
+        check(!ThroughHatch(s,{0,-.08,-4.71}),"Sealed pressure door allowed boarding");
+        if(ShipDocking::Bottom(s)){
+            for(float t:{0.f,.1f,.25f,1.f}){
+                const V start(0,.01,ShipDocking::floorZ),move(0,-4.9,0);
+                SurfaceCollision well(start,move,SurfaceCollision::Shape::Camera);
+                Geometry(s).Collect(well,s,Frame(1),{},true,true,t);
+                check((glm::distance(well.Sweep(move),move)<.001)==(t>=.25f),"Lift well and door state disagree");
+            }
+        }
         check(!OnBridge(s,{0,-.35,-6.}),"Boarded through a sealed door");
         s.open=1;s.hatch=1;
         check(!OnBridge(s,{0,-.35,-6.}),"Boarded without the ramp");
+        check(ThroughHatch(s,{0,-.08,-4.71}) && !ThroughHatch(s,{.75,-.08,-4.71}) &&
+              !ThroughHatch(s,{0,.35,-4.71}),"Open airlock must admit EVA only inside the frame");
         s.rampEnabled=1;s.ramp=1;
         check(!through(),"Open airlock blocked");
         check(OnBridge(s,{0,-.35,-6.}) && !OnBridge(s,{0,3.,-6.}),"EVA boarding height is wrong");
-        if(kind==7 || kind==8){
+        if(kind==7 || kind==8 || s.carrier){
             Ship mate=s;
-            mate.owner=1;
-            mate.rampFoot=s.rampFoot=ExplorerCabin::deck;
+            mate.owner=1;mate.carrier=0;
+            s.cargoOpen=s.carrier;
             mate.variant=kind==7?Multiplayer::EnduranceHull:Multiplayer::RangerHull;
-            mate.axes[0]*=-1;mate.axes[2]*=-1;
-            mate.position+=axes*V(0,0,2.*ExplorerCabin::edge);
+            for(auto* port:{&s,&mate}){
+                if(ShipDocking::Bottom(*port)){
+                    port->open=port->rampEnabled=0;
+                    port->hatch=port->ramp=0;
+                }
+                ShipDocking::SetPort(*port,true);
+            }
+            ShipDocking link;
+            link.Begin(mate,s,1);
+            Frame facing;
+            link.Pose(s,link.duration,mate.position,facing);
+            mate.axes=glm::mat3(facing);
+            mate.rampFoot=s.rampFoot=link.bridge;
             check(Enclosed(s,{s,mate}),"Joined hallway missing");
-            for(const V side:{V(1,0,0),V(-1,0,0),up}){
-                const V centre(0,0,-8);
+            const V normal=ShipDocking::Socket(s)[1];
+            const V centre=ShipDocking::Bottom(s)?
+                V(0,(ShipDocking::floorLip+ShipDocking::floorTip)*.5,ShipDocking::floorZ):
+                V(ExplorerCabin::HallTransform(s.carrier!=0,s.rampFoot)*glm::vec4(0,0,-8,1));
+            for(const V side:{V(1,0,0),V(-1,0,0),normal}){
                 auto end=s.position+axes*centre,v=s.velocity-axes*side*100.;
-                check(Sweep(s,previous.position+axes*(centre+side*5.),end,v,axes*up,.05,&previous,nullptr,true),
+                check(Sweep(s,previous.position+axes*(centre+side*5.),end,v,axes*normal,.05,&previous,nullptr,true),
                       "Suit passed through docked hallway");
                 check(glm::dot(end-s.position-axes*centre,axes*side)>1.3,"Suit clipped into hallway");
             }

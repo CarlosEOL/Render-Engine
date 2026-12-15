@@ -20,7 +20,7 @@ bool WindowManager::CarryShip(Multiplayer::ShipState& s,float dt){
                 return false;
         }else if(!CargoFlight::Latch(s,parent,mount,generation))return false;
         if(generation)mount.generation=generation;
-        if(!freight.Advance(s,parent,dt))return false;
+        if(!freight.Advance(s,parent,dt,ParkedGravity(parent)))return false;
         freight.Place(s,parent);
         return true;
     };

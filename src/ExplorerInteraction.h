@@ -1,5 +1,6 @@
 #pragma once
 #include "ExplorerCabin.h"
+#include "Multiplayer.h"
 #include <array>
 
 // All targets live in the hull frame, in metres. Project before adding the
@@ -8,8 +9,19 @@ struct ExplorerInteraction {
     enum class Action { None, Hatch, Ramp, Sit, FlightControl, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
                         GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard, Table,
-                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename };
+                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename, Dock, Gear,
+                        AcceptDock, DeclineDock };
     static bool Amenity(Action action){return action>=Action::Champagne && action<=Action::Sleep;}
+    // Losing clearance must not strand a visitor in a seat, bed or upper deck.
+    // At the inside pad they can still open the way out, never close it.
+    static bool GuestAction(Action action,const ExplorerCabin& cabin){
+        if(action==Action::Markers || action==Action::Leave)return true;
+        if(!cabin.walking)return false;
+        if(action==Action::Sleep)return cabin.amenities.Sleeping();
+        if(action==Action::Lift)return cabin.upper;
+        return cabin.Inside() && cabin.AtDoor() &&
+               ((action==Action::Hatch && !cabin.open) || (action==Action::Ramp && !cabin.rampEnabled));
+    }
     static int ServingIndex(Action action){return int(action)-int(Action::Champagne);}
     static_assert(int(Action::Sleep)-int(Action::Champagne)==LuxuryAmenities::bed);
     struct Target {
@@ -19,7 +31,8 @@ struct ExplorerInteraction {
         bool enabled;
         int panel=-1,row=0;
     };
-    static constexpr int maxTargets=12;
+    static constexpr std::array panelRows{4,4,4};
+    static constexpr int maxTargets=panelRows[0]+panelRows[1]+panelRows[2]+2; // plus both stick grips
     std::array<Target,maxTargets> targets{};
     int count=0;
     // A stationary cursor must not override the wheel on the next frame.
@@ -64,6 +77,15 @@ struct ExplorerInteraction {
         targets[0]={Action::Hatch,anchor,DoorLabel(doors),canDoors};
         targets[1]={Action::Ramp,anchor,RampLabel(ramp),canRamp};
         count=2;
+    }
+    bool AddDockReply(const ExplorerCabin& cabin,unsigned ship,unsigned player,const Multiplayer::DockStatus& offer){
+        if(!offer.OfferedTo(player) || offer.target!=ship || !cabin.walking || !cabin.Inside() ||
+           !cabin.AtDoor() || cabin.downed || cabin.passenger>=0 || cabin.liftTime>0 ||
+           count<2 || count+2>maxTargets || targets[0].action!=Action::Hatch || targets[1].action!=Action::Ramp)return false;
+        const auto pad=targets[0].pixel;
+        targets[count++]={Action::AcceptDock,pad,"Accept docking",true};
+        targets[count++]={Action::DeclineDock,pad,"Decline docking",true};
+        return true;
     }
     static glm::vec3 CockpitEye(){return PilotSeat::eye;}
     static glm::vec3 CockpitLook(){return glm::normalize(glm::vec3(0,-.105f,1));}
@@ -117,7 +139,7 @@ struct ExplorerInteraction {
             return d.x>=0 && d.y>=0 && d.x<size.x && d.y<size.y;
         }
         Glass Button(int panel,int row)const{
-            const float pitch=size.y*.80f/(panel==0?4.f:3.f);
+            const float pitch=size.y*.80f/panelRows[panel];
             return {origin+glm::vec2(size.x*.025f,size.y*.18f+row*pitch),
                     {size.x*.95f,pitch*.94f}};
         }
@@ -149,14 +171,14 @@ struct ExplorerInteraction {
         if(cabin.helmSeated){
             if(!cabin.CanTakeControl())return;
             key(1,1,Action::FlightControl,"Flight control");
-            key(1,2,Action::Leave,"Stand up");
+            key(1,3,Action::Leave,"Stand up");
             key(0,1,Action::Gravity,gravity);
             if(canRename)key(0,3,Action::Rename,"Rename ship");
             return;
         }
         key(0,0,grounded?Action::Power:Action::Mode,
             grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
-        key(1,2,Action::Leave,cabin.consolePilot?"Release control":"Exit seat");
+        key(1,3,Action::Leave,cabin.consolePilot?"Release control":"Exit seat");
         if(!grounded)key(1,1,Action::Land,landing?"Cancel landing":"Auto land");
         key(2,0,Action::Hatch,grounded && powered?"Power off first":DoorLabel(cabin.open),!grounded || !powered);
         key(0,1,Action::Gravity,gravity);
@@ -170,11 +192,13 @@ struct ExplorerInteraction {
         key(2,1,Action::Ramp,RampLabel(cabin.rampEnabled),!grounded || !powered);
         if(showFtl)key(1,0,Action::FlightNav,"FTL");
         if(canRename)key(0,3,Action::Rename,"Rename ship");
+        if(!grounded)key(2,3,Action::Dock,"Dock nearest");
+        if(!grounded)key(1,2,Action::Gear,"Extend gear");
     }
 
     void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
                 glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,
-                bool showFtl=false,bool canRename=false,glm::vec4 sticks={}){
+                bool showFtl=false,bool canRename=false,glm::vec4 sticks={},glm::vec3 viewUp={0,1,0}){
         count=0;
         if(size.x<=0 || size.y<=0 || cabin.liftTime>0 || cabin.seatTime>0)return;
         if(!cabin.walking || cabin.helmSeated){
@@ -186,7 +210,7 @@ struct ExplorerInteraction {
             return;
         }
         const auto eye=cabin.Eye();
-        const auto right=glm::cross(look,glm::vec3(0,1,0));
+        const auto right=glm::cross(look,viewUp);
         if(glm::length(right)<.001f)return;
         const auto x=glm::normalize(right),y=glm::cross(x,look);
         const float focal=.5f*size.y/std::tan(glm::radians(fov*.5f));
@@ -261,6 +285,11 @@ struct ExplorerInteraction {
                 if(count){
                     const bool second=count==2 && glm::distance(targets[1].pixel,.5f*size)<glm::distance(targets[0].pixel,.5f*size);
                     Airlock(targets[second?1:0].pixel,cabin.open,cabin.rampEnabled,
+                            cabin.CanToggleDoor(grounded),cabin.CanToggleRamp(grounded));
+                }else if(cabin.CanReachPad(grounded) && std::abs(eye.x)<ExplorerCabin::halfDoor &&
+                         std::abs(eye.z-ExplorerCabin::sill)<1.65f && (inside?-look.z:look.z)>.35f){
+                    // At arm's length both jamb controls can be off screen.
+                    Airlock(.5f*size,cabin.open,cabin.rampEnabled,
                             cabin.CanToggleDoor(grounded),cabin.CanToggleRamp(grounded));
                 }
             }

@@ -68,8 +68,28 @@ inline int CutShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int end,
 }
 
 inline void OpenShaft(std::vector<AstronautMesh::Vertex>& batch,int first,int& doors,int& ramp){
-    const int change=CutShaft(batch,first,doors,{-.98f,1.25f,-3.48f},{.98f,3.f,-1.52f});
+    int change=CutShaft(batch,first,doors,{-.98f,1.25f,-3.48f},{.98f,3.f,-1.52f});
+    constexpr float deck=ExplorerCabin::deck;
+    change+=CutShaft(batch,first,doors+change,{-.98f,deck-.24f,-3.48f},{.98f,deck+.11f,-1.52f});
     doors+=change;ramp+=change;
+}
+
+// A sealed pocket under each lower landing takes the full thickness of
+// the platform. A separate shutter covers it after the car clears the lip.
+inline void Well(Fleet::Builder& b,float floor,float z,float half){
+    constexpr glm::vec3 steel(.093f,.14f,.18f);
+    b.box({0,floor-.26f,z},{half+.036f,.023f,half+.036f},steel,Fleet::Metal);
+    for(float s:{-1.f,1.f}){
+        b.box({s*(half+.018f),floor-.12f,z},{.018f,.12f,half+.036f},steel,Fleet::Metal);
+        b.box({0,floor-.12f,z+s*(half+.018f)},{half,.12f,.018f},steel,Fleet::Metal);
+    }
+}
+
+inline glm::mat4 TramTransform(float z){
+    const float pitch=std::atan2(CargoDeck::Passage(z+.74f)-CargoDeck::Passage(z-.74f),1.48f);
+    const auto base=glm::translate(glm::mat4(1),{0,CargoDeck::Passage(z)+ExplorerCabin::tramRise,z});
+    const auto sled=glm::scale(glm::rotate(base,-pitch,{1,0,0}),{.78f,.18f,.74f});
+    return glm::translate(sled,{0,-ExplorerCabin::upperDeck,2.5f});
 }
 
 namespace LiftDetail {
@@ -134,10 +154,9 @@ inline void Shaft(Fleet::Builder& b){
     }
 
     constexpr float floor=ExplorerCabin::deck;
-    b.box({0,floor+.014f,z0},{.978f,.012f,.978f},teal,Cabin);
+    Well(b,floor,z0,.98f);
     Rim(b,floor+.021f,ice);
     Rim(b,8.205f,warm);
-    Chevrons(b,floor+.029f,z0,1.f,ice);
     // Flush landing markers remain visible while the car is below deck.
     for(float s:{-1.f,1.f}){
         Chevrons(b,8.218f,z0+s*1.57f,-s,warm);
@@ -149,10 +168,6 @@ inline void Shaft(Fleet::Builder& b){
         for(float arm:{-1.f,1.f}){
             const V a(1.358f*s,.35f,z0),c(1.358f*s,.277f,z0+.087f*arm),v(0,.025f,0);
             b.quad(a,c,c-v,a-v,warm,Lamp);
-        }
-        if(b.detail)for(float t:{-1.f,1.f}){
-            b.box({s*.809f,floor+.029f,z0+t*.718f},{.022f,.002f,.124f},gold,Metal);
-            b.box({s*.701f,floor+.029f,z0+t*.821f},{.092f,.002f,.021f},gold,Metal);
         }
     }
 }

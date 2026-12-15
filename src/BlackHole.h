@@ -12,6 +12,8 @@
 #include <vector>
 #include <string>
 #include "OrbitalMechanics.h"
+#include "RangerBerth.h"
+#include "RingDeck.h"
 #include "Atmosphere.h"
 #include "StellarActivity.h"
 #include "GalaxyBackground.h"
@@ -131,6 +133,8 @@ public:
         return boosterFiring;
     }
     void ResetSpacecraft(double seconds);
+    void SetCentrifuge(bool enabled);
+    bool CentrifugeEnabled() const {return !spinHistory.empty() && spinHistory.back().enabled;}
     void RegenerateTerrain() { terrainSeed = (terrainSeed + 1) % 10000; }
     glm::dvec3 SpacecraftPosition() const { return spacecraft.position; }
     glm::dvec3 SpacecraftVelocity() const { return spacecraft.velocity; }
@@ -139,6 +143,7 @@ public:
     double SpacecraftEnergy() const;
     double SpacecraftProperTime() const { return spacecraftProperTime; }
     bool RangersDetached() const { return rangersDetached; }
+    std::array<RangerBerth,2> berths{};
     double ObserverClockRate(const glm::dvec3& camera,double seconds,const glm::dvec3& velocity=glm::dvec3(0)) const;
     const char* SpacecraftStatus() const;
     double SpacecraftLightAge(const glm::dvec3& camera, double seconds) const;
@@ -276,6 +281,13 @@ private:
     bool manualBoost = false;
     bool spacecraftCaptured = false;
     double spacecraftProperTime=0;
+    struct SpinChange {
+        double properTime;
+        RingDrive::Motion motion;
+        bool enabled;
+    };
+    std::vector<SpinChange> spinHistory;
+    RingDrive::Motion SpinAt(double properTime) const;
     bool rangersDetached=false;
     double rangerSeparationTime=0;
     std::array<OrbitalMechanics::ParticleState,2> rangers={};

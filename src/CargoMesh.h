@@ -313,7 +313,7 @@ inline void Propulsion(Builder& b,float s)
     b.box(tip+.049f*Y,{.094f,.053f,.456f},s<0?red:cyan,Lamp,.035f);
 }
 
-inline void Structure(Builder& b,float s)
+inline void Structure(Builder& b,float s,ShipLandingGear::Parts* movingGear)
 {
     constexpr float w=CargoDeck::halfWidth, f=CargoDeck::front, r=CargoDeck::rear;
     constexpr float mid=(f+r)*.5f, span=(f-r)*.5f;
@@ -389,12 +389,14 @@ inline void Structure(Builder& b,float s)
         }
     }
     // The skid soles and the bottom of the platform share the land datum.
+    const auto firstSkid=b.vertices.size();
     for(float z : {-18.f,-36.f,-53.f}){
         b.box({s*22.22f,-1.817f,z},{1.071f,.332f,2.137f},steel,Metal,.208f);
         b.box({s*22.22f,-2.103f,z},{1.232f,.147f,2.376f},tile,Thermal,.102f);
         if(b.detail) for(int j=-4;j<=4;++j)
             b.box({s*22.22f,-1.97f,z+j*.47f},{1.249f,.063f,.054f},ash,Metal);
     }
+    ShipLandingGear::Take(movingGear,s<0?ShipLandingGear::LeftSkids:ShipLandingGear::RightSkids,b.vertices,firstSkid);
     // Fixed hinge bearings sit outside the swept rectangle of the cargo gate.
     const float x=CargoDeck::rampWidth*.5f;
     b.box({s*(x+.578f),-1.661f,r+.152f},{.489f,.454f,.724f},red,Enamel,.144f);
@@ -405,13 +407,14 @@ inline void Structure(Builder& b,float s)
 } // namespace detail
 
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,
-                   int& cargoRamp,bool detailed=true,unsigned variant=0,int* chairs=nullptr,int* chairEnd=nullptr)
+                   int& cargoRamp,bool detailed=true,unsigned variant=0,int* chairs=nullptr,int* chairEnd=nullptr,
+                   ShipLandingGear::Parts* movingGear=nullptr)
 {
     Fleet::Builder b{batch,detailed};
     const auto start=batch.size();
     detail::Flatbed(b);
     for(float s : {-1.f,1.f}) {
-        detail::Structure(b,s);
+        detail::Structure(b,s,movingGear);
         detail::Propulsion(b,s);
     }
     Wayfarer::Hangar(b);
@@ -432,22 +435,35 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         GrandDeck::Append(batch,midnight,detailed,&seats);
         constexpr float z=GrandDeck::origin;
         seats+=Wayfarer::CutShaft(batch,residence,seats,{-.82f,11.3f,z-.82f},{.82f,12.75f,z+.82f});
+        seats+=Wayfarer::CutShaft(batch,residence,seats,{-.82f,7.96f,z-.82f},{.82f,8.31f,z+.82f});
         if(chairs)*chairs=seats;
         if(chairEnd)*chairEnd=int(batch.size());
+        Wayfarer::Well(b,ExplorerCabin::upperDeck,z,.82f);
         using namespace detail;
         for(float s:{-1.f,1.f}){
-            b.box({s*.85f,12.f,z},{.03f,.46f,.82f},steel,Metal);
-            b.box({0,12.f,z+s*.85f},{.88f,.46f,.03f},graphite,Metal);
-            b.box({s*.83f,12.64f,z},{.02f,.022f,.82f},amber,Lamp);
+            const auto rim=midnight?Fleet::V(.86f,.34f,.167f):Fleet::V(.94f,.65f,.27f);
+            const auto glow=midnight?Fleet::V(.66f,.51f,1.16f):Fleet::V(1.12f,.83f,.48f);
+            b.box({s*.85f,12.f,z},{.03f,.64f,.82f},steel,Metal);
+            b.box({0,12.f,z+s*.85f},{.88f,.64f,.03f},graphite,Metal);
+            for(float y:{8.224f,12.676f}){
+                b.box({s*.839f,y,z},{.025f,.006f,.864f},rim,19);
+                b.box({0,y,z+s*.839f},{.813f,.006f,.025f},rim,19);
+                b.box({s*.831f,y+.008f,z},{.009f,.002f,.671f},glow,Lamp);
+                b.box({0,y+.008f,z+s*.831f},{.671f,.002f,.009f},glow,Lamp);
+            }
             for(float t:{-1.f,1.f}){
-                b.box({s*.86f,10.46f,z+t*.86f},{.035f,2.26f,.035f},steel,Metal);
-                b.box({s*.821f,10.46f,z+t*.86f},{.006f,2.24f,.016f},cyan,Lamp);
+                b.box({s*.86f,10.46f,z+t*.86f},{.035f,2.26f,.035f},graphite,Metal);
+                b.box({s*.821f,10.46f,z+t*.86f},{.006f,2.24f,.016f},glow,Lamp);
+                if(detailed)for(int k=0;k<9;++k){
+                    const float y=8.45f+k*.46f;
+                    b.box({s*.86f,y,z+t*.86f},{.046f,.029f,.046f},rim,19,.008f);
+                }
             }
         }
     }
     const int cockpit=int(batch.size());
     ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Carrier,
-                         ExplorerMesh::Airframe::CarrierDeck);
+                         ExplorerMesh::Airframe::CarrierDeck,movingGear);
     Wayfarer::OpenShaft(batch,cockpit,doors,ramp);
     cargoRamp=int(batch.size());
     detail::LoadingRamp(b);

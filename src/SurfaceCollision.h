@@ -53,13 +53,16 @@ public:
     }
     // Highest walkable surface within stepping distance of the boots. Passing
     // below an elevated roadway must never teleport the walker onto its deck.
-    double Floor(V offset,double terrain)const{
+    double Floor(V offset,double terrain,V* normal=nullptr)const{
         offset-=up*glm::dot(offset,up);
         for(const auto& f:faces){
             const double slope=glm::dot(f.n,up);
             if(std::abs(slope)<.67)continue;
             const double h=glm::dot(f.a-offset,f.n)/slope;
-            if(h>terrain && h<=lookUp-.42 && f.Contains(offset+up*h))terrain=h;
+            if(h>terrain && h<=lookUp-.42 && f.Contains(offset+up*h)){
+                terrain=h;
+                if(normal)*normal=slope<0?-f.n:f.n;
+            }
         }
         return terrain;
     }

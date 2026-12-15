@@ -3,6 +3,8 @@
 #include "CardScannerMesh.h"
 #include "HatchDisplay.h"
 #include "ShipReaders.h"
+#include "ExplorerCabin.h"
+#include "MagneticBoots.h"
 #include "AstronautMesh.h"
 #include "ExplorerMesh.h"
 #include "PlanetTerrain.h"
@@ -16,6 +18,7 @@
 #include "LuxuryAmenities.h"
 #include "MiningMesh.h"
 #include "MissionMesh.h"
+#include "DockingPort.h"
 #include "MineField.h"
 #include "SurfaceFleet.h"
 #include "GearArt.h"
@@ -33,6 +36,7 @@
 #include "dx12/ShipEmitters.h"
 #endif
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -263,6 +267,114 @@ void Astronaut::PoseSocial(const Multiplayer::SocialState& state,unsigned self,g
     }
 }
 
+void EvaMotion::Advance(float seconds,glm::vec3 input,float thrust,float rollRate){
+    dt=glm::clamp(seconds,0.f,.1f);
+    // Seats, lifts and ragdolls supply their own starting poses.
+    if(!sampled){remaining=0;weight=1;source=Source::None;}
+    sampled=false;
+    phase=std::fmod(phase+dt*1.32f,glm::two_pi<float>());
+    // In the +Z-facing suit rig the wearer's right is -X. Pack output
+    // without a stick command is the automatic descent brake.
+    input.x=-input.x;
+    const float magnitude=glm::length(input);
+    const auto direction=magnitude>.001f?input/magnitude:glm::vec3(0,1,0);
+    const float response=1.f-std::exp(-10.f*dt);
+    drive=glm::mix(drive,direction*glm::clamp(thrust,0.f,1.f),response);
+    bank=glm::mix(bank,glm::clamp(rollRate/1.5f,-1.f,1.f),response);
+}
+
+EvaMotion::Pose EvaMotion::Flight()const{
+    using namespace AstronautMesh;
+    using CabinMotion::Around;
+    using V=glm::vec3;
+    constexpr V x(1,0,0),z(0,0,1),neck(0,1.59f,0);
+    const float power=glm::length(drive);
+    const float breath=std::sin(phase),drift=std::cos(phase)*(1.f-.7f*power);
+    // Lean into thrust about the pelvis. Keep the lenses on the sightline
+    // while the pack, shoulders and hips bank underneath the helmet.
+    const float pitch=.16f*drive.z+.038f*drive.y+.012f*breath;
+    const float roll=-.12f*drive.x-.08f*bank+.012f*drift;
+    const auto tilt=glm::rotate(glm::rotate(glm::mat4(1),roll,z),pitch,x);
+    const auto torso=glm::translate(tilt,V(0,-.91f,0));
+    Pose bones;
+    bones[Body]=torso;
+    bones[Head]=glm::translate(glm::mat4(1),CabinMotion::Point(torso,neck)-neck);
+    for(int i=0;i<2;++i){
+        const float s=i?-1.f:1.f;
+        const float brace=s*(.65f*drive.x+.35f*bank);
+        const V shoulder(.29f*s,1.48f,0),elbow(.34f*s,1.16f,0);
+        const auto raised=Around(torso,shoulder,x,-.24f-.15f*power-.08f*drive.z+.045f*s*drift);
+        auto& arm=bones[ArmX+2*i];
+        arm=Around(raised,shoulder,z,s*(.095f+.078f*brace+.024f*breath));
+        bones[ForearmX+2*i]=Around(arm,elbow,x,-.72f-.23f*power-.12f*brace-.05f*s*breath);
+
+        // Relax into a staggered, bent-knee float. Draw the knees up on
+        // braking and let the boots trail when accelerating forward.
+        const float tuck=s*(.083f+.037f*drift)+.08f*drive.y-.07f*drive.z;
+        const float flex=1.f+1.38f*tuck+.13f*power;
+        const V hip(.145f*s,.91f,0),knee(.145f*s,.49f,0),ankle(.145f*s,.13f,0);
+        auto& thigh=bones[ThighX+2*i];
+        thigh=Around(Around(torso,hip,z,s*.054f-.055f*drive.x),hip,x,-.48f-tuck);
+        auto& shin=bones[ShinX+2*i];
+        shin=Around(thigh,knee,x,flex);
+        // Counter the chest pitch to keep both heel and toe clear at hover height.
+        const float anklePitch=-.47f-.22f*tuck+.027f*s*breath-.11f*power-.7f*pitch;
+        bones[BootX+i]=Around(shin,ankle,x,anklePitch);
+    }
+    return bones;
+}
+
+EvaMotion::Pose EvaMotion::Exterior(const MagneticBoots& boots,glm::mat3 axes){
+    previous=boots.BlendPose(axes,[&]{return Flight();});
+    previousAxes=axes;
+    weight=boots.Weight();
+    remaining=0;
+    source=Source::Exterior;
+    sampled=true;
+    return previous;
+}
+
+void EvaMotion::Transition(Pose& target,bool floating,glm::mat3 axes){
+    constexpr float duration=.22f;
+    const float goal=floating?0.f:1.f;
+    const auto mode=floating?Source::Flight:Source::Deck;
+    if(source==Source::None)weight=goal;
+    else if(source==Source::Exterior?weight!=goal:source!=mode)remaining=duration;
+    if(remaining>0){
+        // Use the last displayed pose, including a partially completed
+        // transfer if the pack was toggled again. Account for both a moving
+        // deck and a rolling visor before interpolating each rigid joint.
+        const auto relative=glm::mat4(glm::transpose(axes)*previousAxes);
+        for(auto& bone:previous)bone=relative*bone;
+        const float before=glm::smoothstep(0.f,duration,remaining);
+        remaining=std::max(0.f,remaining-dt);
+        const float t=1.f-glm::smoothstep(0.f,duration,remaining)/before;
+        CabinMotion::Blend(target,previous,t);
+        weight=glm::mix(weight,goal,t);
+    }
+    previous=target;
+    previousAxes=axes;
+    source=mode;
+    sampled=true;
+}
+
+EvaMotion::Pose EvaMotion::Cabin(const ExplorerCabin& cabin,bool floating,glm::mat3 axes,glm::vec3 look){
+    if(!floating && !cabin.FreeToFly()){
+        weight=1;
+        return cabin.WalkingPose(look);
+    }
+    // The incoming free-flight rig is view-relative, even as the airlock
+    // changes the coordinate system used to send the pose to other players.
+    if(source==Source::Exterior)previousAxes=axes;
+    auto bones=floating?Flight():cabin.WalkingPose(look);
+    Transition(bones,floating,floating?axes:glm::mat3(1));
+    if(floating){
+        SuitPhysics::AimHead(bones,glm::transpose(axes)*look);
+        for(auto& bone:bones)bone=glm::mat4(axes)*bone;
+    }
+    return bones;
+}
+
 bool Astronaut::Begin(glm::vec3 front,glm::vec3 up,double water,double initialDepth,double radiusAu){
     if(!Prepare())return false;
     const auto z=Tangent(front,up);
@@ -465,11 +577,35 @@ const char* Astronaut::Activity() const {
 
 glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                              double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
-                             bool placementView){
+                             bool placementView,bool drifting){
     heldMotion.BeginFrame(dt);
     upAxis=up;
+    constexpr float walkFocus=.11f,driftFocus=.32f;
+    if(drifting && !limp){
+        // Deck height remains station-relative even when the suit is inverted.
+        const auto pivot=glm::dvec3(frame[2])*double(Height());
+        const auto forward=Tangent(front,up);
+        const glm::mat3 axes(glm::cross(up,forward),up,forward);
+        pose=evaMotion.Flight();
+        evaMotion.Transition(pose,true,glm::transpose(frame)*axes);
+        SuitPhysics::AimHead(pose,glm::transpose(axes)*front);
+        const auto deckUp=glm::transpose(axes)*frame[2];
+        const float support=evaMotion.DeckWeight();
+        SuitPhysics::SizePose(pose,style,deckUp*(-.91f*support));
+        auto offset=-front*range*(1.f+.14f*sprint*support)+glm::mix(up*driftFocus,frame[2]*walkFocus,support);
+        const float limit=float(sweep(pivot,offset));
+        boomFraction=std::min(limit,glm::mix(boomFraction,limit,1.f-std::exp(-10.f*dt)));
+        offset*=boomFraction;
+        helmetView=firstPerson || glm::length(offset)<.85f;
+        if(helmetView){
+            offset=axes*glm::vec3(pose[AstronautMesh::Head]*glm::vec4(0,1.75f,.1f,1));
+            offset*=float(sweep(pivot,offset));
+        }
+        root=glm::translate(glm::mat4(1),-offset)*glm::mat4(axes);
+        return pivot+glm::dvec3(offset);
+    }
     float elevation=float((anchorRadiusAu-datumAu)*Astronomy::metresPerAu+descent-Astronomy::observerLengthMetres*.5);
-    const float focus=limp?.38f:.11f;
+    const float focus=limp?.38f:walkFocus;
     const float surface=1.f-glm::smoothstep(0.f,.8f,float(depth));
     const float scale=AstronautMesh::Scale(style);
     constexpr float surfaceFocus=.38f,shoulderClearance=.09f;
@@ -479,10 +615,14 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
     // Ease into treading water before upward velocity stops at the surface.
     const float divePitch=glm::smoothstep(.1f,1.2f,float(depth))*.29f+
         glm::mix(.24f*vertical,-.30f*(1.f-effort),surface);
+    const bool landing=swim==0 && (datumAu==0 || evaMotion.Landing());
     if(Carried())pose=SuitRagdoll::Carried(carried==2);
     else if(limp || recovering)pose=ragdoll.Bones();
     else{
         pose=physics.Bones(swim,phase,effort,divePitch);
+        // Endurance uses its rotating deck as the datum. A planetary landing
+        // picks up the exterior suit's world orientation for the last few frames.
+        if(landing)evaMotion.Transition(pose,false,datumAu==0?basis:frame*basis);
         if(swim>0 && surface>0){
             // Float by the animated shoulder line. Keep the hips submerged
             // and the shoulder joints just above the local wave.
@@ -512,7 +652,8 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
     else{
         // Water never steers the view. The collision sweep can still shorten
         // the boom against the seabed or a solid object along the sightline.
-        const float boom=range*(1.f+.14f*sprint*(1.f-swim));
+        const float deck=datumAu==0 && !limp?evaMotion.DeckWeight():1.f;
+        const float boom=range*(1.f+.14f*sprint*(1.f-swim)*deck);
         const auto horizontal=Tangent(front,up);
         if(swim>.5f)offset=-front*boom;
         else{
@@ -522,6 +663,8 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         }
         // Clear the centre ray for placement without rotating the player's aim.
         const auto look=-glm::normalize(offset);
+        // Lower the chase camera as the boots take weight on the EVA deck.
+        offset+=up*((driftFocus-walkFocus)*(1.f-deck));
         if(placementView)offset+=glm::cross(horizontal,up)*std::clamp(.34f*boom,.8f,1.65f);
         // Retract immediately. Only smooth the return to the user's zoom.
         const float limit=float(sweep(pivot,offset));
@@ -533,7 +676,8 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
     if(helmetView || pickupView.item>=0)SuitPhysics::AimHead(pose,glm::transpose(glm::mat3(axes))*front);
     if(panelGesture.Active() && !limp && !recovering && !Carried() && !carrying && pickupView.item<0)
         panelGesture.Apply(pose,{},AstronautMesh::Scale(style),{0,-.91f,0});
-    SuitPhysics::SizePose(pose,style,{0,Carried() || limp?0.f:-.91f*(1-swim),0});
+    const float support=landing?evaMotion.DeckWeight():1.f-swim;
+    SuitPhysics::SizePose(pose,style,{0,Carried() || limp?0.f:-.91f*support,0});
     if(helmetView){
         // When backed against a wall use the visor instead of filming
         // through the backpack. Preserve the selected view and aim.
@@ -1751,19 +1895,41 @@ void main(){
             // Include closed doors. Moving parts get their own transforms.
             hull.fixedBounds=Bounds::Fit({batch.data()+hull.shipStart,size_t(hull.ramp-hull.shipStart)});
         };
-        auto append=[&](ModelRanges::Hull& hull,auto generate){
+        ShipLandingGear::Parts gear;
+        const auto storeGear=[&](ModelRanges::Hull& hull){
+            // Keep the rigid moving ranges outside the indexed yacht batch.
+            for(int i=0;i<ShipLandingGear::Count;++i){
+                hull.gear[i]=int(batch.size());
+                batch.insert(batch.end(),gear[i].begin(),gear[i].end());
+                gear[i].clear();
+            }
+            hull.gear.back()=int(batch.size());
+            hull.gearBounds=Bounds::Fit({batch.data()+hull.gear.front(),size_t(hull.gear.back()-hull.gear.front())});
+            // All legs swing inboard, rising at most 1.4 m above deployment.
+            hull.gearBounds.center.y+=.7f;
+            hull.gearBounds.extent.y+=.7f;
+        };
+        auto append=[&](ModelRanges::Hull& hull,auto generate,unsigned variant=0){
             hull.shipStart=int(batch.size());
             generate(batch,hull.doors,hull.ramp,detailed);
+            if(ShipDocking::Bottom(false,variant))
+                DockingPort::Cut(batch,hull.shipStart,hull.doors,hull.ramp);
             hull.shipEnd=int(batch.size());
             fitHull(hull);
+            if(detailed && Multiplayer::LuxuryTier(variant))hull.PrepareYacht(batch,indices);
+            storeGear(hull);
         };
-        append(model->explorer,[](auto& v,int& d,int& r,bool high){ExplorerMesh::Append(v,d,r,high);});
-        append(model->fighter,[](auto& v,int& d,int& r,bool high){FighterMesh::Append(v,d,r,high);});
+        append(model->explorer,[&](auto& v,int& d,int& r,bool high){
+            ExplorerMesh::Append(v,d,r,high,false,true,false,FleetArt::Service::Expedition,
+                                 ExplorerMesh::Airframe::Standard,&gear);
+        });
+        append(model->fighter,[&](auto& v,int& d,int& r,bool high){FighterMesh::Append(v,d,r,high,&gear);});
         auto& carrier=model->carrier;
         carrier.shipStart=int(batch.size());
-        CargoMesh::Append(batch,carrier.doors,carrier.ramp,carrier.shipEnd,detailed);
+        CargoMesh::Append(batch,carrier.doors,carrier.ramp,carrier.shipEnd,detailed,0,nullptr,nullptr,&gear);
         carrier.cargoEnd=int(batch.size());
         fitHull(carrier);
+        storeGear(carrier);
         Fleet::Builder fixtures{batch,detailed};
         model->platform=int(batch.size());
         Wayfarer::Platform(fixtures);
@@ -1781,22 +1947,31 @@ void main(){
         model->hallEnd=int(batch.size());
         MissionMesh::LiftCar(fixtures);
         model->carEnd=int(batch.size());
+        model->collar=int(batch.size());
+        DockingPort::Frame(batch,detailed);
+        model->shutter=int(batch.size());
+        DockingPort::Panel(batch,detailed);
+        model->sleeve=int(batch.size());
+        DockingPort::Sleeve(batch,detailed);
+        model->cradle=int(batch.size());
+        DockingPort::Cradle(batch,detailed);
+        model->cradleEnd=int(batch.size());
         for(unsigned i=0;i<model->variants.size();++i){
             if(Multiplayer::GrandYacht(i+1)){
                 auto& yacht=model->variants[i];
                 yacht.shipStart=int(batch.size());
-                CargoMesh::Append(batch,yacht.doors,yacht.ramp,yacht.shipEnd,detailed,i+1,&yacht.chairs,&yacht.chairEnd);
+                CargoMesh::Append(batch,yacht.doors,yacht.ramp,yacht.shipEnd,detailed,i+1,&yacht.chairs,&yacht.chairEnd,&gear);
                 yacht.cargoEnd=int(batch.size());
                 fitHull(yacht);
                 if(detailed)yacht.PrepareYacht(batch,indices);
+                storeGear(yacht);
                 continue;
             }
-            append(model->variants[i],[i,model](auto& v,int& d,int& r,bool high){
-                if(i<2)LuxuryMesh::Append(v,d,r,high,i==1);
-                else if(i<4)MiningMesh::Append(v,d,r,high,i==3);
-                else MissionMesh::Append(v,d,r,high,i+1==Multiplayer::EnduranceHull,&model->variants[i].rotorEnd);
-            });
-            if(detailed && Multiplayer::LuxuryTier(i+1))model->variants[i].PrepareYacht(batch,indices);
+            append(model->variants[i],[i,model,&gear](auto& v,int& d,int& r,bool high){
+                if(i<2)LuxuryMesh::Append(v,d,r,high,i==1,&gear);
+                else if(i<4)MiningMesh::Append(v,d,r,high,i==3,&gear);
+                else MissionMesh::Append(v,d,r,high,i+1==Multiplayer::EnduranceHull,&model->variants[i].rotorEnd,&gear);
+            },i+1);
         }
         for(int i=0;i<3;++i){
             auto& ore=model->deposits[i];
@@ -1874,30 +2049,33 @@ void Astronaut::Export(Multiplayer::Pose& target)const {
 
 void ShipLifts::Sample(glm::vec3 pelvis,glm::vec2 signal){
     using C=ExplorerCabin;
-    const float floor=pelvis.y-RingDeck::hip;
-    if(signal.x==C::crewCar)crewOffset=glm::clamp(floor,C::deck,C::upperDeck)-C::upperDeck;
-    else if(signal.x==C::skyCar)skyOffset=glm::clamp(floor,C::upperDeck,GrandDeck::floor)-GrandDeck::floor;
-    else if(signal.x==C::tramCar)tramZ=glm::clamp(pelvis.z,CargoDeck::landing,-2.5f);
-    else if(std::abs(signal.x-C::ringCar)<=.5f && signal.y>=0 && signal.y<=1 && glm::length(pelvis)<32.f){
+    if(signal.x==ShipDocking::Lift::signal || signal.x==ShipDocking::Lift::signal+1){
+        arriving=signal.x>ShipDocking::Lift::signal;
+        floorCycle=glm::clamp(signal.y,0.f,1.f);
+        cradle=pelvis;
+        return;
+    }
+    if(!(signal.y>=0 && signal.y<=1))return;
+    if(signal.x==C::crewCar)crewOffset=(C::deck-C::upperDeck)*(1.f-signal.y);
+    else if(signal.x==C::skyCar)skyOffset=(C::upperDeck-GrandDeck::floor)*(1.f-signal.y);
+    else if(signal.x==C::tramCar)tramZ=glm::mix(CargoDeck::landing,-2.5f,signal.y);
+    else if(std::abs(signal.x-C::ringCar)<=.5f && glm::length(pelvis)<32.f){
         ringActive=true;
-        // On the spoke use the interpolated rider's azimuth. The latest
-        // packet's rotation can be a network frame ahead of the rider.
-        const float angle=signal.y==1 && glm::length(glm::vec2(pelvis.x,pelvis.z))>.1f?
-            std::atan2(pelvis.z,pelvis.x):(signal.x-C::ringCar)*RingDrive::turn;
-        car=glm::mat4(RingDeck::CarAxes(angle,signal.y));
-        car[3]=glm::vec4(pelvis,1);
+        car=RingDeck::CarTransform(signal.y*RingDeck::duration,C::deck,(signal.x-C::ringCar)*RingDrive::turn);
     }
 }
 
 void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self,
                            glm::vec3 thrust,float density,float groundDistance,float cargoRamp,
-                           glm::vec4 sticks,bool holographic,ShipLifts lifts,bool access,float spin,bool tunnel,glm::vec4 swivel,unsigned video){
+                           glm::vec4 sticks,bool holographic,ShipLifts lifts,bool access,float spin,bool tunnel,
+                           glm::vec4 swivel,unsigned video,float gearUp,bool dockRequest){
     if(visitor.mode!=Multiplayer::Pose::Suit && visitor.mode!=Multiplayer::Pose::Ship)return;
     if(!Prepare())return;
     auto transform=glm::translate(glm::mat4(1),relative)*glm::mat4(visitor.axes);
     const auto serving=[&](const glm::mat4& occupant){
         const int item=(visitor.propMotion&15)-1;
-        if(!visitor.walking || (!Multiplayer::LuxuryTier(visitor.variant) && !Multiplayer::GrandYacht(visitor.variant)) || visitor.ragdoll ||
+        if(!visitor.walking || (!Multiplayer::LuxuryTier(visitor.variant) && !Multiplayer::GrandYacht(visitor.variant) &&
+           visitor.variant!=Multiplayer::EnduranceHull) || visitor.ragdoll ||
            visitor.prop.driver<Multiplayer::MaxPlayers || item<0 || item>=LuxuryAmenities::bed)return;
         QueueMesh(firstServing+item,occupant*LuxuryAmenities::InHand(visitor.bones,visitor.propMotion),0,1);
     };
@@ -1923,7 +2101,7 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
                 const auto center=ExplorerCabin::HatchPad(side,inside);
                 auto panel=ShipReaders::Aft(center);
                 if(inside){panel.normal=-panel.normal;panel.right=-panel.right;}
-                display(panel,HatchDisplay::Action(visitor.hatch,access,inside),inside?.76f:1.f);
+                display(panel,HatchDisplay::Action(visitor.hatch,access,inside,dockRequest),inside?.76f:1.f);
             }
             if(visitor.carrier){
                 addReader(ShipReaders::Cargo());
@@ -1934,7 +2112,7 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
             }
         }
         ships.push_back({transform,visitor.radial,visitor.throttle,visitor.hatch,visitor.ramp,visitor.rampFoot,
-                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,lifts,spin,tunnel,swivel,video});
+                         thrust,density,groundDistance,visitor.fighter!=0,visitor.carrier!=0,cargoRamp,visitor.variant,sticks,holographic,lifts,spin,tunnel,swivel,video,gearUp});
         if(!self && visitor.walking){
             const auto occupant=glm::translate(transform,visitor.crew);
             visitors.push_back({occupant,visitor.bones,false,{},false,visitor.style});
@@ -2321,10 +2499,34 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) c
             part(ship.transform,model.rotorEnd,batchDoors?ramp:doors);
         }else if(!outsideView(model.fixedBounds,ship.transform))
             fixed(model.shipStart,batchDoors?ramp:doors);
-        if(ship.tunnel){
-            auto hall=glm::mat4(1);
-            hall[2][1]=(ExplorerCabin::deck-ship.rampFoot)/(ExplorerCabin::sill-ExplorerCabin::edge);
-            hall[3][1]=-ExplorerCabin::sill*hall[2][1];
+        if(!outsideView(model.gearBounds,ship.transform)){
+            if(ship.gearUp<=0.f)part(ship.transform,model.gear.front(),model.gear.back());
+            else for(int i=0;i<ShipLandingGear::Count;++i)if(model.gear[i]!=model.gear[i+1]){
+            const auto motion=ShipLandingGear::Transform(i,ship.gearUp,&lod==&closeModel,
+                                                         ship.variant,ship.fighter,ship.carrier);
+                part(ship.transform*motion,model.gear[i],model.gear[i+1]);
+            }
+        }
+        if(ShipDocking::Bottom(ship.carrier,ship.variant)){
+            part(ship.transform,lod.collar,lod.shutter);
+            const auto& lift=ship.lifts;
+            const float opening=ShipDocking::Lift::Door(lift.floorCycle);
+            const float slide=DockingPort::Slide(opening);
+            for(float side:{-1.f,1.f}){
+                auto panel=glm::translate(ship.transform,{side*slide,DockingPort::Drop(opening),0});
+                if(side<0)panel=glm::rotate(glm::translate(panel,{0,0,2*DockingPort::z}),
+                                          glm::pi<float>(),glm::vec3(0,1,0));
+                part(panel,lod.shutter,lod.sleeve);
+            }
+            if(ship.tunnel){
+                part(ship.transform,lod.sleeve,lod.cradle);
+                if(lift.floorCycle>=.24f){
+                    const auto frame=ShipDocking::Lift::Basis(lift.floorCycle,lift.arriving);
+                    part(glm::translate(ship.transform,lift.cradle)*glm::mat4(frame),lod.cradle,lod.cradleEnd);
+                }
+            }
+        }else if(ship.tunnel){
+            const auto hall=ExplorerCabin::HallTransform(ship.carrier,ship.rampFoot);
             part(ship.transform*hall,lod.hall,lod.hallEnd);
         }
         // Share a single pair of articulated controls across every hull.
@@ -2345,26 +2547,26 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) c
         if(model.rotorEnd && lifts.ringActive)
             part(ship.transform*lifts.car,lod.hallEnd,lod.carEnd);
         if(ship.carrier){
-            const auto elevator=[&](float floor,float z,float half,float offset){
+            const auto elevator=[&](float lower,float floor,float z,float half,float offset){
                 const auto plate=[&](float height,float width){
                     const auto base=glm::translate(ship.transform,{half*(1-width),height,z});
                     const auto car=glm::scale(base,{half*width/.98f,1,half/.98f});
                     part(glm::translate(car,{0,-ExplorerCabin::upperDeck,2.5f}),lod.platform,lod.console);
                 };
-                plate(floor+offset,1);
+                const float height=floor+offset;
+                plate(height,1);
                 // Close the landing behind the car once the helmet clears
                 // the hatch. The closed cover stays visible at the lower stop.
-                const float cover=glm::smoothstep(2.35f,4.1f,-offset);
+                const float cover=glm::smoothstep(2.58f,4.1f,-offset);
                 if(cover>.001f)plate(floor,cover);
+                const float closed=glm::smoothstep(.24f,.96f,height-lower);
+                if(closed>.001f)plate(lower,closed);
             };
-            elevator(ExplorerCabin::upperDeck,-2.5f,.98f,lifts.crewOffset);
+            elevator(ExplorerCabin::deck,ExplorerCabin::upperDeck,-2.5f,.962f,lifts.crewOffset);
             if(Multiplayer::GrandYacht(ship.variant))
-                elevator(GrandDeck::floor,GrandDeck::origin,.80f,lifts.skyOffset);
-            if(lifts.tramZ<0){
-                const auto base=glm::translate(ship.transform,{0,CargoDeck::Passage(lifts.tramZ)+.045f,lifts.tramZ});
-                const auto car=glm::scale(base,{.78f,.54f,.74f});
-                part(glm::translate(car,{0,-ExplorerCabin::upperDeck,2.5f}),lod.platform,lod.console);
-            }
+                elevator(ExplorerCabin::upperDeck,GrandDeck::floor,GrandDeck::origin,.80f,lifts.skyOffset);
+            if(lifts.tramZ<0)
+                part(ship.transform*Wayfarer::TramTransform(lifts.tramZ),lod.platform,lod.console);
             auto hinge=glm::translate(ship.transform,{0,CargoDeck::floor,CargoDeck::rear});
             const float angle=CargoDeck::GateAngle(ship.cargoRamp);
             const auto gate=glm::rotate(hinge,angle,glm::vec3(1,0,0));

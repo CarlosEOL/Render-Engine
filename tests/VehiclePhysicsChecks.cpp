@@ -22,6 +22,10 @@ void CheckVehiclePhysics(){
         rover.Spawn(1,hull.position+ownDeck,Axes(1),{1.,1.,1.8});
         rover.grounded=true;
         check(CargoVehicles::Secure(rover,hull,12),"Could not load rover");
+        check(!hull.gravity,"Carrier spawned with artificial gravity");
+        CargoVehicles::Advance(rover,hull,.1,1.62);
+        check(rover.grounded && !rover.deck.motion.loose,"Parked carrier released rover under lunar gravity");
+        hull.gravity=1;
         hull.grounded=0;hull.thrust={0,-1,0};hull.throttle=.05f;
         CargoVehicles::Advance(rover,hull,.1);
         check(glm::distance(rover.deck.position,ownDeck)<1.e-5,"Secured rover drifted");

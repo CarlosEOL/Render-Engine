@@ -20,9 +20,9 @@ inline V Local(const Ship& s,V point){
 inline void Follow(Vehicle& v,const Ship& s){
     v.FollowDeck(s.position,Axes(s.axes),s.grounded?V(0):s.velocity,s.grounded?V(0):s.angularVelocity);
 }
-inline void Advance(Vehicle& v,const Ship& s,double seconds){
+inline void Advance(Vehicle& v,const Ship& s,double seconds,double parkedGravity=0.){
     const bool inside=CargoGravity::Step(v.deck.position,v.deck.axes,v.deck.motion,
-        v.half,V(0,v.half.y,0),v.condition,s,seconds);
+        v.half,V(0,v.half.y,0),v.condition,s,seconds,nullptr,parkedGravity);
     Follow(v,s);
     if(!inside)v.ReleaseDeck();
 }

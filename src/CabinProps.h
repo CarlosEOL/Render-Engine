@@ -8,10 +8,59 @@ namespace CabinProps {
 using V=glm::dvec3;
 using Axes=glm::dmat3;
 
+// Fasten a ring prop in rotor space. The packed position stays within
+// +/-27 m, including at the arc wrap, and needs no per-tick network update.
+inline bool OnRotor(V p){
+    const double r=std::hypot(p.x,p.z);
+    return r>RingDrive::radius-3.15 && r<=RingDrive::radius+.003 && std::abs(p.y-RingDrive::axisHeight)<1.66;
+}
+inline Axes Mount(const Multiplayer::ShipState& ship,V p){
+    return ship.variant==Multiplayer::EnduranceHull && OnRotor(p)?Axes(ship.rotor.Rotation()):Axes(1);
+}
+inline Axes Tangent(V p){return Axes(RingDeck::Basis(float(std::atan2(p.z,p.x))));}
+inline double RestRadius(Axes relative,V half){
+    // Raise the centre enough for the long corners to clear even the
+    // shallowest chord of the faceted floor and its raised tread.
+    const double edge=std::abs(relative[0].z)*half.x+std::abs(relative[2].z)*half.z;
+    constexpr double inner=RingDrive::radius-.036;
+    return std::sqrt(std::max(0.,inner*inner-edge*edge));
+}
+inline bool RingFits(const ExplorerCabin& cabin,V p,Axes axes,V half,bool initial){
+    if(!OnRotor(p) || !cabin.ring.aboard || cabin.ring.riding)return false;
+    const Axes local=glm::transpose(Tangent(p))*axes;
+    if(glm::length(local[1]-V(0,1,0))>.001 ||
+       std::abs(std::hypot(p.x,p.z)-RestRadius(local,half))>.003)return false;
+    const V extent=glm::abs(local[0])*half.x+glm::abs(local[2])*half.z;
+    if(2*half.y+.12>3.15 || std::abs(p.y-RingDrive::axisHeight)+extent.x>1.51)return false;
+    const auto target=RingDeck::Address(glm::vec3(p));
+    const float reach=float(extent.z*RingDrive::radius/(std::hypot(p.x,p.z)-2*half.y));
+    if(std::abs(target.y)<reach+1.98f)return false;
+    const int n=std::max(1,int(std::ceil(reach/.08f)));
+    for(int j=-n;j<=n;++j)for(float sign:{-1.f,1.f})
+        if(!RingDeck::Clear(target.x+sign*float(extent.x),target.y+reach*j/n,.065f))return false;
+    if(!initial)return true;
+    const auto& ring=cabin.ring;
+    const glm::dvec2 delta(ring.lane-target.x,RingDeck::Along(ring.arc,target.y));
+    const double distance=glm::length(delta);
+    if(distance>4.5)return false;
+    const V suit=glm::transpose(local)*V(delta.x,0,delta.y);
+    if(std::hypot(std::max(0.,std::abs(suit.x)-half.x),std::max(0.,std::abs(suit.z)-half.z))<.52)return false;
+    for(double d=.1;d<distance;d+=.1)
+        if(!RingDeck::Clear(target.x+float(delta.x*d/distance),target.y+float(delta.y*d/distance),.04f))return false;
+    return true;
+}
+
 inline ExplorerCabin Layout(const Multiplayer::ShipState& ship,glm::vec3 crew){
     ExplorerCabin cabin;
     cabin.feet={crew.x,crew.z};
     cabin.carrier=ship.carrier!=0;
+    cabin.endurance=ship.variant==Multiplayer::EnduranceHull;
+    if(cabin.endurance && OnRotor(V(crew))){
+        cabin.ring.drive=ship.rotor;
+        cabin.ring.aboard=true;
+        const auto address=RingDeck::Address(glm::transpose(ship.rotor.Rotation())*crew);
+        cabin.ring.arc=address.y;cabin.ring.lane=address.x;
+    }
     // A floating item can reach the cargo ceiling below the upper deck.
     cabin.upper=cabin.carrier && crew.y>CargoGravity::ceiling+.05;
     cabin.luxury=Multiplayer::LuxuryTier(ship.variant);
@@ -28,6 +77,7 @@ inline ExplorerCabin Layout(const Multiplayer::ShipState& ship,glm::vec3 crew){
 }
 
 inline bool Inside(const ExplorerCabin& cabin){
+    if(cabin.ring.aboard)return !cabin.ring.riding && RingDeck::Clear(cabin.ring.lane,cabin.ring.arc,.02f);
     if(cabin.upper)return cabin.carrier && cabin.CanStand(cabin.feet);
     if(cabin.Inside())return true;
     // CargoFloor also covers the exposed bridge and lowered stern gate.
@@ -43,6 +93,7 @@ inline double Floor(const ExplorerCabin& cabin,glm::dvec2 p){
 // A surface prop cannot bypass clearance by being placed inside a wall,
 // furniture or a different storey from the player.
 inline bool Contains(const ExplorerCabin& cabin,glm::dvec3 p){
+    if(cabin.endurance && OnRotor(p))return true;
     if(p.y>=ExplorerCabin::deck-.05 && p.y<=ExplorerCabin::ceiling &&
        std::abs(p.x)<(cabin.luxury?LuxuryMesh::wall:1.65f) &&
        p.z>ExplorerCabin::sill && p.z<3.)return true;
@@ -96,7 +147,9 @@ inline bool Footprint(const ExplorerCabin& cabin,V centre,Axes axes,V half){
         for(int x=-nx;x<=nx;++x)for(int z=-nz;z<=nz;++z){
             const auto p=face+axes[j]*(half[j]*x/nx)+axes[k]*(half[k]*z/nz);
             if(!Clear(cabin,{p.x,p.z}))return false;
-            if(cabin.carrier && std::abs(p.x)<.82 && std::abs(p.z+2.5)<.85)return false;
+            if(cabin.carrier && !cabin.sky && std::abs(p.x)<1.16 && std::abs(p.z+2.5)<1.16)return false;
+            if(cabin.grand && cabin.upper && std::abs(p.x)<1.02 && std::abs(p.z-GrandDeck::origin)<1.02)return false;
+            if(cabin.endurance && std::abs(p.x)<.78 && p.z>RingDeck::padZ-1.f && p.z<.84)return false;
         }
     }
     return true;
@@ -105,8 +158,10 @@ inline bool Footprint(const ExplorerCabin& cabin,V centre,Axes axes,V half){
 // The original placement identifies the room. Moving props may rotate
 // and leave arm's reach, but cannot enter a different room or deck.
 inline bool Contained(const ExplorerCabin& cabin,V position,Axes axes,V half){
-    if(!Inside(cabin) || !Rigid(axes) || !glm::all(glm::greaterThan(half,V(0))) ||
+    if(!Rigid(axes) || !glm::all(glm::greaterThan(half,V(0))) ||
        !glm::all(glm::lessThanEqual(half,V(10.01))))return false;
+    if(cabin.ring.aboard)return RingFits(cabin,position,axes,half,false);
+    if(!Inside(cabin))return false;
     const V centre=position+axes[1]*half.y;
     BayPhysics::State body;
     body.axes=axes;
@@ -118,7 +173,9 @@ inline bool Contained(const ExplorerCabin& cabin,V position,Axes axes,V half){
 }
 
 inline bool Fits(const ExplorerCabin& cabin,V position,Axes axes,V half){
-    if(!Contained(cabin,position,axes,half) || glm::length(axes[1]-V(0,1,0))>=.001)return false;
+    if(!Contained(cabin,position,axes,half))return false;
+    if(cabin.ring.aboard)return RingFits(cabin,position,axes,half,true);
+    if(glm::length(axes[1]-V(0,1,0))>=.001)return false;
     const glm::dvec2 start(cabin.feet),target(position.x,position.z);
     const double reach=glm::distance(start,target);
     if(!(reach<=4.5 && std::abs(position.y-Floor(cabin,target))<=.015))return false;
@@ -139,11 +196,17 @@ inline bool Fits(const ExplorerCabin& cabin,V position,Axes axes,V half){
     return true;
 }
 
-inline void Advance(VehiclePhysics::State& item,const Multiplayer::ShipState& ship,double seconds){
+inline void Advance(VehiclePhysics::State& item,const Multiplayer::ShipState& ship,double seconds,double parkedGravity=0.){
     auto& deck=item.deck;
     if(!Rigid(Axes(ship.axes)) || !Rigid(deck.axes) || !std::isfinite(glm::length(deck.position)) ||
        !std::isfinite(glm::length(ship.position)) || !std::isfinite(glm::length(ship.velocity)) ||
        !std::isfinite(glm::length(ship.angularVelocity)))return;
+    if(ship.variant==Multiplayer::EnduranceHull && OnRotor(deck.position)){
+        const Axes body(ship.axes),frame=body*Axes(ship.rotor.Rotation());
+        const V spin=ship.angularVelocity-body[1]*double(ship.rotor.Speed());
+        item.FollowDeck(ship.position,frame,ship.velocity,spin);
+        return;
+    }
     if(seconds>0 && !item.condition.Destroyed()){
         BayPhysics::State before;
         before.axes=deck.axes;
@@ -162,7 +225,7 @@ inline void Advance(VehiclePhysics::State& item,const Multiplayer::ShipState& sh
         }
         const auto prior=deck;
         CargoGravity::Step(deck.position,deck.axes,deck.motion,item.half,V(0,item.half.y,0),
-                           item.condition,ship,seconds,&bounds);
+                           item.condition,ship,seconds,&bounds,parkedGravity);
         const V centre=deck.position+deck.axes[1]*item.half.y;
         if(!Rigid(deck.axes) || !std::isfinite(glm::length(centre)) ||
            !std::isfinite(glm::length(deck.motion.velocity)) || !std::isfinite(glm::length(deck.motion.spin))){

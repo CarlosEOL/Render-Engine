@@ -15,7 +15,11 @@ inline constexpr float bankEdge=2.26f;
 inline constexpr glm::vec3 Screen(int panel,glm::vec2 p,float depth=0){
     return {panel*.625f+p.x,.216f+p.y,2.566f+.44f*p.y-panel*.16f*p.x-depth};
 }
-inline bool InReach(glm::vec3 p){
+inline bool InReach(glm::vec3 p,bool naturalGravity=false){
+    // A drifting suit can slide up against either cockpit bank or stop
+    // just short of the seat back. Keep the approach ahead of the front row.
+    if(naturalGravity && p.z>=.12f && p.z<=rearClearance && std::abs(p.y)<.7f)
+        return std::abs(p.x)<=1.2f;
     return std::abs(p.x)<.83f && std::abs(p.y)<2.f && p.z>.29f && p.z<2.2f;
 }
 inline constexpr glm::vec3 Pivot(float side){return {side*.47f,.096f,2.06f};}

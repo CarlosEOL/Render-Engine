@@ -100,14 +100,37 @@ Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufa
 
 ### Docking
 
-Search for **Ranger** or **Endurance** in the **Tab** menu. These are independently flyable versions of the mission craft with four passenger seats and a shared cabin layout. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
+Hold **Tab** and search **#dock** for all 11 flyable spacecraft. Any two can dock, including two of the same model. The practice target cannot dock.
 
-1. Press **E** beside the pilot chair. Once seated, hold **F** and click **Flight control** on the centre display. Power up and fly above 55 m with the doors closed and all ramps fully retracted. Both ships must be airborne near the same body.
-2. Approach to within 19–180 m and match velocity within 12 m/s. To dock with another player's ship, get access and ask them to select **Open doors** and **Enable ramp**. A receiving carrier also needs its pilot to press **I** to lower the cargo ramp.
-3. Press **Alt+D** to align with the nearest eligible ship. A clear path is required. Wait for the ramps to finish extending, then hold **Y** to release control and walk across.
-4. Clear the bridge, take flight control and press **Alt+D** to undock. The same shortcut cancels an approach.
+1. Take flight control. Both ships must be airborne near the same body. Fly at least 55 m above the surface with your doors closed and all ramps retracted.
+2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Dock nearest** on the right display, or press **Alt+D**.
+3. Ships with the same owner skip the request. The receiving owner has 30 seconds to respond. Click **Accept** or **Decline** in the popup, press **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel and select **Accept docking** or **Decline docking**. The receiving owner can also use **Alt+D** at the helm or type `/dock accept` or `/dock decline` in chat. A keycard alone cannot approve docking.
+4. Wait for **Docked**, then hold **Y** to leave the controls. Use the passage for your ship pair below.
+5. Select **Cancel docking** during approach or **Undock** at either helm once the passage is clear. **Alt+D** performs the same action.
+
+| Ship pair | How to cross |
+| --- | --- |
+| Either ship is Explorer, Vesper or Ranger | Stand on the floor hatch in one of these ships, or at the end of the other ship's rear ramp. Press **F** or **E** to ride the docking lift. One rider at a time. |
+| Two carriers (Wayfarer, Meridian or Vespera) | Walk through the full-width cargo opening. |
+| All other pairs | Walk through the enclosed passage at the rear. |
+
+Ranger and Endurance fly independently and each has four passenger seats. Spawning Endurance in flight also spawns a docked Ranger if a fleet slot is free and the shuttle fits clear of other ships at least 40 m above the terrain. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
+
+![Docking request with both ships and the clearance terms](models/DockPopup.png)
+
+Both interior door panels on the receiving ship show an [amber DOCK REQUEST indicator](models/DockRequest.png) to the owner. Hold **F** at either panel and click a response. A quick tap still operates the hatch.
+
+### Endurance crew quarters
+
+Press **E** at the amber bay to ride through the swivel and [illuminated spoke](models/Endurance-Spoke.png). All twelve modules share one continuous aisle. Four [observation lounges](models/Endurance-Observation.png) alternate with galleys, hydroponic shelves and [bunks with medical cabinets](models/Endurance-Crew.png). At a galley, cleared crew can press **E** for juice or **Shift+E** for fruit.
+
+![Endurance galley and hydroponic shelves](models/Endurance-Galley.png)
+
+On the Endurance sled, crew elevator, vehicle bay tram and [sky lift](models/Meridian-Lift.png), use **WASD** to move and **Space** or **J** to jump. Steer toward an open landing to hop off. The separate docking cradle keeps the suit restrained while it passes between ships.
 
 ### Airlocks and card readers
+
+The [Ranger and Endurance connection](models/Ranger-Endurance.png) joins the [Ranger floor port](models/Ranger-Port.png) to the [Endurance aft airlock](models/Endurance-Airlock.png). On small ships the [closed deck panels](models/Explorer-Closed.png) slide apart for the [docking lift](models/Vesper-Open.png). Connecting the floor port leaves the rear EVA doors and ramp alone.
 
 ![Closed airlock with separate controls and a reader](models/Airlock.png)
 
@@ -115,7 +138,7 @@ With the ship parked and powered down, hold **F** beside the large panel on the 
 
 [Open airlock](models/AirlockOpen.png) | [Outside](models/HatchControl.png) | [Inside](models/HatchInside.png) | [Locked](models/HatchLocked.png) | [In motion](models/HatchMoving.png)
 
-All spawnable ships have card readers. Crew, Science and Command cards can request [multiplayer access](SERVER_SETUP.md#board-and-fly-a-shared-ship). Wayfarer, Meridian and Vespera have a separate cargo reader and a status panel for the pilot-controlled cargo ramp. Spawned Rangers and Endurances use the same access rules as the other player-owned ships. The original mission craft keep public access.
+Anyone can enter through open doors and leave from inside. Use a Crew, Science or Command card to [request access](SERVER_SETUP.md#board-and-fly-a-shared-ship) to seats, amenities, controls and prop placement. Docking also gives the two owners access to each other's ship until undocking. Wayfarer, Meridian and Vespera have a separate cargo reader and a status panel for the pilot-controlled cargo ramp. The original mission craft keep public access.
 
 [Reader details](models/ShipScanners.png) | [Fleet installations](models/HullReaders.png) | [Public craft](models/PublicReaders.png)
 

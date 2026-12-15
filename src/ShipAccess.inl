@@ -147,6 +147,14 @@ void WindowManager::ScanReader(unsigned id){
     sceneCacheValid=false;
 }
 
+enum class ReaderEntrance { Closed, Hatch, Cargo };
+static ReaderEntrance OpenReaderEntrance(const Multiplayer::ShipState& ship,glm::dvec3 pelvis){
+    const auto local=glm::transpose(ship.axes)*glm::vec3(pelvis-ship.position);
+    if(ship.carrier && ShipReaders::WithinReach(local,ShipReaders::Cargo()))
+        return ship.cargoOpen?ReaderEntrance::Cargo:ReaderEntrance::Closed;
+    return ship.open && ship.hatch>=.999f?ReaderEntrance::Hatch:ReaderEntrance::Closed;
+}
+
 bool WindowManager::ReaderKey(int key,int mods){
     using namespace Multiplayer;
     if(!session.Connected() || mainMenu.Visible() || EditingText() || engineMenu.Open())return false;
@@ -169,8 +177,16 @@ bool WindowManager::ReaderKey(int key,int mods){
         return true;
     }
     if(!ShipAllowed(id)){
-        // An unauthorised walker must still be able to leave the cabin.
-        if(pilot.Active() && cabin.Inside() && !(mods&GLFW_MOD_SHIFT))return false;
+        // Plain E is for passage. Shift+E still requests crew privileges.
+        if(!(mods&GLFW_MOD_SHIFT)){
+            if(pilot.Active() && (cabin.Inside() || cabin.open || cabin.loading))return false;
+            if(!pilot.Active()){
+                const auto ship=session.ShipById(id);
+                const auto point=fallingSuit.Active()?fallingSuit.position:SuitInteractionPoint();
+                if(ship && OpenReaderEntrance(*ship,point)!=ReaderEntrance::Closed)
+                    return !fallingSuit.Active() && BoardNearby(true);
+            }
+        }
         ScanReader(id);
         return true;
     }
@@ -227,8 +243,21 @@ std::string WindowManager::ReaderMessage()const{
     if(id>=MaxShips)return {};
     if(ShipPlayer(id)==session.Self())return "Owner   Shift + E   Revoke guest access";
     if(ShipAllowed(id))return pilot.Active()?"Ship access granted":"Access granted   E   Board at the crew ramp";
+    if(pilot.Active() && (cabin.Inside() || cabin.open || cabin.loading))
+        return HasCrewCard()?"Visitor   Shift + E   Request crew access":"Visitor   Keycard required for crew access";
+    if(!pilot.Active()){
+        const auto ship=session.ShipById(id);
+        const auto point=fallingSuit.Active()?fallingSuit.position:SuitInteractionPoint();
+        const auto entry=ship?OpenReaderEntrance(*ship,point):ReaderEntrance::Closed;
+        if(entry!=ReaderEntrance::Closed){
+            std::string hint=fallingSuit.Active()?"Fly through the opening":
+                entry==ReaderEntrance::Cargo?"Walk through the cargo gate":"E   Board";
+            if(HasCrewCard())hint+="    Shift + E   Request crew access";
+            return hint;
+        }
+    }
     if(!HasCrewCard())return "Locked    Tab / Gear    Equip or wear a keycard";
-    return pilot.Active() && cabin.Inside()?"Shift + E   Request access    E   Exit":"E   Scan keycard    Hold F   Reader";
+    return "E   Scan keycard    Hold F   Reader";
 }
 
 void WindowManager::DrawReaderMessage(const std::string& text,float width,float height){

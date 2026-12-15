@@ -6,6 +6,21 @@ void CheckExplorerDrop(){
     const auto check=[](bool ok,const char* message){if(!ok)throw std::runtime_error(message);};
     constexpr double earth=6371000;
     const auto sea=[](glm::dvec3){return earth;};
+    {
+        ExplorerCabin visitor;
+        visitor.open=visitor.walking=true;visitor.door=1;
+        glm::vec3 previous(.94f,-1.37f,-6.22f);
+        visitor.StartClimb(previous);
+        for(int i=0;i<120 && visitor.Climbing();++i){
+            visitor.RideLift(1.f/60);
+            const auto point=visitor.Pelvis();
+            check(glm::distance(point,previous)<.065f,"Climb skipped part of the approach");
+            if(visitor.OnThreshold())check(std::abs(point.x)<.01f && point.y>=ExplorerCabin::deck+.875f,
+                                          "Suit entered the sill before clearing the floor");
+            previous=point;
+        }
+        check(!visitor.Climbing() && visitor.Inside() && !visitor.rampEnabled,"Climb moved the ramp");
+    }
     for(int i=0;i<LuxuryMesh::berthSpots;++i){
         ExplorerCabin guest;
         guest.walking=true;
@@ -30,6 +45,74 @@ void CheckExplorerDrop(){
           "A disabled action or idle pointer intercepted wheel choice");
     ExplorerFlight ship;
     check(ship.Spawn(2,1,1,1,{0,earth+1000.,0},earth) && !ship.grounded,"Airborne ship");
+    {
+        auto orbit=ship;
+        orbit.grounded=true;
+        const double g=orbit.mu/glm::dot(orbit.position,orbit.position);
+        check(glm::distance(orbit.CabinAcceleration(),glm::dvec3(0,-g,0))<1e-9,"Parked ship lost local gravity");
+        orbit.mu*=.2;
+        check(std::abs(orbit.CabinAcceleration().y+.2*g)<1e-9,"Parked ship used Earth gravity on a moon");
+        orbit=ship;
+        check(orbit.CabinAcceleration()==glm::dvec3(0),"Free fall applied the planet's pull twice");
+        orbit.stabilizing=true;
+        orbit.Advance(.05,{},sea);
+        check(std::abs(orbit.CabinAcceleration().y+g)<.001,"Hovering ship had a weightless cabin");
+        orbit=ship;
+        auto allowed=[&]{return MagneticBoots::Allowed(orbit,orbit,orbit.grounded);};
+        check(!allowed(),"Boots enabled in strong surface gravity");
+        for(double altitude:{ExplorerFlight::atmosphereTop-1.,ExplorerFlight::atmosphereTop+1.,400000.}){
+            orbit.position.y=earth+altitude;
+            orbit.velocity={};
+            check(!allowed(),"Altitude alone enabled magnetic boots");
+            const double speed=std::sqrt(orbit.mu/orbit.position.y);
+            orbit.velocity={0,speed,0};
+            check(!allowed(),"Radial speed mistaken for orbit");
+            orbit.velocity={speed,0,0};
+            check(allowed(),"Boots unavailable in orbital free fall");
+        }
+        orbit.grounded=true;
+        check(!allowed(),"Grounded hull received orbital weightlessness");
+        orbit.grounded=false;
+        check(glm::length(orbit.CabinAcceleration())<1e-7,"Coasting in orbit added weight");
+        const double r=orbit.position.y;
+        const auto tidal=orbit.CabinAcceleration({orbit.position,orbit.mu},{0,10,0},{},{});
+        check(std::abs(tidal.y-orbit.mu*(1/(r*r)-1/((r+10)*(r+10))))<1e-10,
+              "Gravity gradient across the cabin lost its inverse-square falloff");
+        const auto rotating=orbit.CabinAcceleration({},{2,0,0},{1,0,0},{0,1,0});
+        check(glm::distance(rotating,glm::dvec3(2,0,2))<1e-9,"Rotating deck lost centrifugal or Coriolis acceleration");
+        auto drifting=orbit;
+        drifting.angularVelocity={0,.75,0};
+        auto substep=drifting;
+        glm::dmat3 deck(1),splitDeck(1);
+        drifting.RotateDeck(.1,deck);
+        for(int i=0;i<10;++i)substep.RotateDeck(.01,splitDeck);
+        check(deck[2].x>0 && glm::distance(deck[2],splitDeck[2])<1e-12 &&
+              std::abs(glm::determinant(deck)-1)<1e-12,"Unattended hull spin depended on frame rate");
+        check(MagneticBoots::LowGravity(MagneticBoots::maxGravity) &&
+              !MagneticBoots::LowGravity(MagneticBoots::maxGravity+.001),"Boot gravity cutoff");
+        RingDrive ring;
+        check(ring.off && ring.Gravity()==0,"Centrifuge started enabled");
+        ring.off=0;ring.Advance(8);
+        check(!MagneticBoots::LowGravity(ring.Gravity()),"Boots enabled at full spin");
+        ring.rate=32768;
+        check(MagneticBoots::LowGravity(ring.Gravity()),"Boots unavailable at quarter gravity");
+        ExplorerCabin crew;
+        crew.walking=true;crew.gravity=false;
+        crew.feet={0,-2.5f};crew.StandOn(crew.deck);
+        auto boots=[&](bool pack=false){return MagneticBoots::OnDeck(crew.suit,crew.deck,pack,allowed());};
+        check(boots() && !boots(true) && !MagneticBoots::OnDeck(crew.suit,crew.deck,false,
+              MagneticBoots::Allowed(ship,ship,ship.grounded)),"Boot lock ignored pack or gravity");
+        crew.suit.SetAirborneMotion(crew.deck+1.4f,{});
+        check(!boots(),"Deck attracted a drifting suit from across the room");
+        crew.suit.SetAirborneMotion(crew.deck+.94f,{0,.7f,0});
+        check(!boots(),"Reattached during push-off");
+        crew.suit.SetAirborneMotion(crew.deck+.94f,{0,-.12f,0});
+        for(int i=0;i<90;++i){
+            check(boots(),"Lost magnetic contact mid-stride");
+            crew.Walk(1.f/60,{0,1},{0,1},false,MagneticBoots::traction,[](glm::vec2){return -2.25f;});
+        }
+        check(crew.feet.y> -1.2f && !crew.gravity && !crew.suit.Airborne(),"Boots failed to walk in zero g");
+    }
     ExplorerCabin cabin;
     cabin.walking=true;
     cabin.feet={0,-2.4f};
@@ -144,8 +227,7 @@ void CheckExplorerDrop(){
     }
     {
         ExplorerCabin crew=cabin;
-        check(crew.gravity,"Cabin begins with gravity");
-        crew.SetGravity(false);
+        check(!crew.gravity,"New cabin started with artificial gravity");
         auto drift=[&](glm::vec3 command,int frames){
             for(int i=0;i<frames;++i)crew.Float(1.f/60,command,{0,0,-1},false);
         };
@@ -183,6 +265,24 @@ void CheckExplorerDrop(){
         check(!crew.rampEnabled && crew.feet.y>crew.sill-.2f &&
               release.Begin(ship,crew,glm::dmat3(1)) && release.velocity.z<-1.,
               "Floating passenger can drift out of the cabin and carry momentum");
+    }
+    {
+        ExplorerCabin crew=cabin;
+        crew.Float(.1f,{0,1,0},{0,0,1},false,{}, {1,0,0});
+        check(crew.Velocity().x>.24f && crew.Velocity().y==0,"Rolled EVA used the deck's vertical axis");
+        crew.feet={.98f,.53f};
+        crew.suit.SetAirborneMotion(crew.HeightLimit(crew.feet),{.4f,0,.1f});
+        check(crew.FreeToFly() && crew.CanStand(crew.feet) && crew.CanSitAtHelm(),"Drifting beside the helm could not sit");
+        ExplorerInteraction menu;
+        menu.Layout(crew,false,true,false,true,{0,1,0},68,{1280,720},false,true,false,false,{}, {0,0,1});
+        check(menu.count==1 && menu.targets[0].action==ExplorerInteraction::Action::Sit,"Vertical EVA lost helm interaction");
+        check(crew.SitAtHelm({0,1,0}) && !crew.FreeToFly() && crew.Velocity()==glm::vec3(0) &&
+              !crew.TakeControl(),"EVA did not stop during helm transfer");
+        crew.Animate(2);
+        check(crew.TakeControl() && !crew.gravity,"Zero-g helm handoff failed");
+        crew.ReleaseControl();
+        crew.feet={0,-.24f};
+        check(!crew.CanSitAtHelm(),"Out-of-reach helm interaction");
     }
     ExplorerInteraction controls;
     const glm::vec2 screen{1600,900};
@@ -243,7 +343,18 @@ void CheckExplorerDrop(){
           glm::distance(drop.position,ship.position+offset)<1e-6 && glm::distance(drop.velocity,launch)<1e-6,
           "Release inherits hull, spin and suit motion");
     check(!drop.Begin(ship,cabin,heading),"Do not reattach a falling suit");
-    check(drop.LiftImpulse(1,{0,1,0},.1)==glm::dvec3(0),"Suit lift must not change an atmospheric drop");
+    check(!drop.FreeFlight() && drop.CanManeuver() && drop.LiftImpulse(1,{0,1,0},.1)==glm::dvec3(0,.25,0),
+          "EVA unavailable during atmospheric free fall");
+    {
+        auto flying=drop;
+        flying.velocity={0,-60,0};
+        flying.velocity+=flying.LiftImpulse(1,{1,0,0},.1);
+        flying.Advance(.1,sea,true);
+        check(flying.velocity.x>0 && flying.velocity.y<0 && flying.brakeOutput>0,
+              "EVA lost steering or descent braking during free fall");
+        flying.downed=true;
+        check(!flying.CanManeuver() && flying.LiftImpulse(1,{1,0,0},.1)==glm::dvec3(0),"Ragdoll still had thrust");
+    }
     const auto start=drop.position;
     check(!drop.Advance(.1,sea) && drop.position.x>start.x+5 && drop.velocity.y<launch.y,
           "Motion remains continuous on release");

@@ -1,6 +1,7 @@
 #pragma once
 #include "RingDeck.h"
 #include "VehicleBuilder.h"
+#include "RingHabitat.h"
 
 namespace RingInterior {
 using V=glm::vec3;

@@ -57,7 +57,7 @@ void WindowManager::ToggleDeckRagdoll(const glm::vec3* incoming){
         cabin.suit={};
         WalkShip(0,{},false);
         // Replant the boots on a solid deck, but keep drifting in zero G.
-        if(!cabin.gravity || deckRagdoll.Airborne()){
+        if(DeckAcceleration().y>-.04f || deckRagdoll.Airborne()){
             const float height=std::max(cabin.suit.Height(),deckRagdoll.Height());
             cabin.suit.SetAirborneMotion(height,deckRagdoll.Velocity());
         }
@@ -78,7 +78,7 @@ void WindowManager::StepDeckRagdoll(float seconds){
         return;
     }
     const auto floor=[&](glm::vec2 delta){return cabin.Floor(cabin.feet+delta,cabin.rampFoot);};
-    const auto motion=deckRagdoll.Advance(seconds,cabin.gravity?9.81f:0.f,floor);
+    const auto motion=deckRagdoll.Advance(seconds,std::max(0.f,-DeckAcceleration().y),floor);
     auto step=motion;
     if(!cabin.HatchStep(cabin.feet+glm::vec2(step.x,0)))step.x=0;
     if(!cabin.HatchStep(cabin.feet+step))step.y=0;

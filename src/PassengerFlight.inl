@@ -55,6 +55,8 @@ void WindowManager::MoveToChair(int seat){
         EndPilotLook();
         pilotLook={};
         flightSticks={};
+        evaTurn={};
+        packThrust=0;
         cockpitView=true;
         cameraUp=shipAxes[1];cameraFront=shipAxes*ExplorerInteraction::CockpitLook();
         SyncCameraAngles();nextFlightStatus=0;
@@ -125,6 +127,12 @@ void WindowManager::UpdatePassenger(){
         return;
     }
     if(cabin.pendingSeat<0 && cabin.passenger<0)return;
+    if(!ShipAllowed(ShipOwner())){
+        // Dock clearance can expire before the host's seat update arrives.
+        session.RequestSeat(Multiplayer::MaxShips,0);
+        MoveToChair(-1);
+        return;
+    }
     if(!cabin.walking || (!cabin.chairs && !(carrierHull && cabin.upper))){
         session.RequestSeat(Multiplayer::MaxShips,0);
         cabin.pendingSeat=cabin.passenger=-1;
@@ -148,10 +156,10 @@ void WindowManager::ToggleCargoRamp(){
     if(!pilot.Active() || !carrierHull)return;
     nextFlightStatus=glfwGetTime()+1.6;
     if(replica || cabin.walking){
-        ShowStatusToast("Take flight control to operate the Wayfarer ramp");
+        ShowStatusToast("Take flight control to operate the cargo ramp");
         return;
     }
-    if(dock.Active()){ShowStatusToast("Alt+D   Release the dock first");return;}
+    if(DockEngaged()){ShowStatusToast("Alt+D   Release the dock first");return;}
     if(!pilot.grounded && !cargoOpen && (!cabin.open || !cabin.rampEnabled)){
         ShowStatusToast("Open crew doors and enable the ramp to receive a docking ship");return;
     }

@@ -22,6 +22,7 @@
 #include "SurfaceCollision.h"
 #include "SurfaceFleet.h"
 #include "FleetCollision.h"
+#include "HullWalk.h"
 #include "FighterGame.h"
 #include "GameAction.h"
 #include "WorldClock.h"
@@ -446,10 +447,20 @@ int WindowManager::SuitLift(bool swimming) const {
         (down(GLFW_KEY_LEFT_CONTROL) || down(GLFW_KEY_RIGHT_CONTROL));
 }
 
+void WindowManager::RotateEva(float dt){
+    if(!suitFlight || !isFocused || EditingText() || engineMenu.Open() || mainMenu.Visible() ||
+       shipFocus || contextSearch.held || spawnMenu.open || inventoryOpen){evaTurn={};return;}
+    const auto held=[&](int key){return glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
+    // Leave E available for seats, lifts and doors in cabin EVA.
+    const int bankRight=pilot.Active() || stationMode==StationMode::Walking?GLFW_KEY_R:GLFW_KEY_E;
+    evaTurn.Turn(cameraFront,cameraUp,held(bankRight)-held(GLFW_KEY_Q),dt);
+}
+
 glm::vec3 WindowManager::PackInput(glm::vec2 motion,bool fast){
     if(!suitFlight || !isFocused || EditingText() || engineMenu.Open() || mainMenu.Visible() ||
        shipFocus || contextSearch.held || spawnMenu.open || inventoryOpen)return {};
     const glm::vec3 input(motion.x,float(SuitLift()),motion.y);
+    packDrive=input;
     packThrust=glm::min(1.f,glm::length(input))*(fast?1.f:.64f);
     return input;
 }
@@ -583,6 +594,12 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
     }
     if(action!=GLFW_PRESS)return;
+    if(mods==GLFW_MOD_ALT && (key==GLFW_KEY_Y || key==GLFW_KEY_N) &&
+       manager.dockNotice.displayed.token && manager.DockNoticeVisible()){
+        manager.EndShipFocus();
+        manager.ReplyToDock(manager.dockNotice.displayed,key==GLFW_KEY_Y);
+        return;
+    }
     // Don't drop a pending sale by changing vehicle or leaving the suit
     // between the request and its receipt. Movement and chat stay live.
     if(manager.MarketLocked() && (key==GLFW_KEY_E || key==GLFW_KEY_P || key==1447 ||
@@ -706,6 +723,12 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
             if(manager.pilotLookGrabbed)manager.SetMouseCaptured(true);
         }
         manager.pilotLooking|=alt;
+        return;
+    }
+    if(key==ShipGearCommand || (key==GLFW_KEY_G && mods==GLFW_MOD_SHIFT && manager.pilot.Active())){
+        if(!manager.pilot.Active() || manager.cabin.walking || manager.replica)
+            manager.ShowStatusToast("Take flight control to operate the landing gear");
+        else manager.UseShipControl(ShipAction::Gear);
         return;
     }
     if(manager.flight.Piloted()){
@@ -918,18 +941,33 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         return;
     }
     const bool onFoot=manager.astronaut.active || manager.fallingSuit.Active() ||
-        (manager.pilot.Active() && manager.cabin.walking && manager.cabin.passenger<0) ||
+        (manager.pilot.Active() && manager.cabin.FreeToFly()) ||
         manager.stationMode==StationMode::Walking;
     const bool switchView=key==GLFW_KEY_V && !(mods&GLFW_MOD_SHIFT);
-    if(manager.pilot.Active() && manager.cabin.liftTime>0 && !switchView)return;
+    if(manager.pilot.Active() && manager.cabin.liftTime>0 && !switchView){
+        if(!manager.cabin.Climbing() && (key==GLFW_KEY_SPACE || key==GLFW_KEY_J))manager.cabin.suit.Jump();
+        return;
+    }
     if(manager.pilot.Active() && key==GLFW_KEY_C && mods==GLFW_MOD_ALT){
         manager.ToggleCentrifuge();return;
     }
     if(manager.pilot.Active() && manager.shipVariant==Multiplayer::EnduranceHull){
         if(key==GLFW_KEY_E && manager.cabin.RingLift()){manager.TransferRing();return;}
         if(manager.cabin.ring.aboard){
+            if(key==GLFW_KEY_F && manager.NearbyGame()>=0){
+                if(!manager.zoomDragging)manager.BeginShipFocus();
+                return;
+            }
+            if(key==GLFW_KEY_E && manager.cabin.ring.AtGalley()){
+                if(!manager.ShipAllowed(manager.ShipOwner()))manager.ShowStatusToast("Crew clearance required");
+                else if(!manager.cabin.amenities.Busy() && !manager.RescueBusy() && !manager.surfaceVehicles[cargoSlot].held){
+                    manager.cabin.amenities.active=(mods&GLFW_MOD_SHIFT)?LuxuryMesh::Strawberry:LuxuryMesh::Orange;
+                    manager.nextFlightStatus=0;
+                }
+                return;
+            }
             if(key==GLFW_KEY_SPACE || key==GLFW_KEY_J){
-                if(manager.cabin.ring.drive.Gravity()>.04f)manager.cabin.suit.Jump();
+                if(manager.DeckAcceleration().y<=-.04f)manager.cabin.suit.Jump();
                 return;
             }
             if(key==GLFW_KEY_E || key==GLFW_KEY_F || key==GLFW_KEY_X || key==GLFW_KEY_P ||
@@ -941,13 +979,21 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
     if(key==1461 || (key==GLFW_KEY_C && onFoot)){
         if(!onFoot || manager.driving){manager.ShowStatusToast("Leave the seat to use the backpack");return;}
         manager.suitFlight=!manager.suitFlight;
+        if(manager.suitFlight)manager.fallingSuit.boots.Release();
+        manager.evaTurn={};
         manager.packThrust=0;
         manager.nextFlightStatus=glfwGetTime()+1.8;
 #ifdef _WIN32
         manager.engineMenu.Check(1461,manager.suitFlight);
 #endif
+        const bool bootsAvailable=manager.EvaBootsAllowed() || manager.eva.active ||
+            (manager.stationMode==StationMode::Walking && !manager.stationCabin.gravity) ||
+            manager.CabinBootsAllowed();
         manager.ShowStatusToast(manager.suitFlight?
-            "Flight pack on   Zero G  WASD + Space / Ctrl   Auto brake on fast falls":"Flight pack off   C to enable");
+            manager.CabinEva() || manager.StationEva()?"EVA   WASD + Space / Ctrl   Q / R roll   E interact":
+            manager.fallingSuit.Active() || manager.eva.active?"EVA   WASD + Space / Ctrl   Mouse turn   Q / E roll":
+            "Pack armed   EVA in free fall   Automatic descent brake":
+            bootsAvailable?"Pack off   Magnetic boots armed   Approach feet first":"Flight pack off   C to enable");
         return;
     }
     if(manager.eva.active || manager.stationMode!=StationMode::Off){
@@ -985,6 +1031,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
             manager.BeginShipFocus();
             return;
         }
+        if(manager.suitFlight && manager.eva.Drifting() && (key==GLFW_KEY_Q || key==GLFW_KEY_E))return;
         if(key==GLFW_KEY_F || key==GLFW_KEY_E || key==1450 ||
            (!manager.eva.active && (key==GLFW_KEY_Y || key==GLFW_KEY_V || key==1453))){
             if(walking && (key==1453 || (key==GLFW_KEY_V && (mods&GLFW_MOD_SHIFT))))
@@ -1012,11 +1059,25 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.ShowStatusToast("Select an object first");
         return;
     }
+    if(manager.interiorVehicle>=2){
+        auto& berth=manager.blackHole.berths[manager.interiorVehicle-2];
+        if(key==GLFW_KEY_D && mods==GLFW_MOD_ALT){
+            if(manager.blackHole.RangersDetached() && !berth.controlled)
+                manager.ShowStatusToast("Ranger is on its orbital departure trajectory");
+            else if(!berth.Toggle())
+                manager.ShowStatusToast("Return within 16 m of the collar at under 2.5 m/s");
+            else manager.ShowStatusToast(berth.phase==RangerBerth::Releasing?"Ranger   Releasing clamps":"Ranger   Automatic capture");
+            manager.nextFlightStatus=glfwGetTime()+1.6;
+            return;
+        }
+        if(berth.controlled && (key==GLFW_KEY_SPACE || control))return;
+    }
+    if(manager.pilot.Active() && manager.cabin.inPortLift)return;
     if(manager.pilot.Active() && key==GLFW_KEY_D && mods==GLFW_MOD_ALT){
         manager.ToggleDock();return;
     }
-    if(manager.dock.Active() && (key==GLFW_KEY_G || key==GLFW_KEY_O || key==GLFW_KEY_X ||
-       key==1448 || key==1449) && !manager.cabin.walking){
+    if((key==GLFW_KEY_G || key==GLFW_KEY_O || key==GLFW_KEY_X || key==1448 || key==1449) &&
+       !manager.cabin.walking && manager.DockEngaged()){
         manager.ShowStatusToast("Alt+D   Release the dock before manoeuvring");return;
     }
     if(key==GLFW_KEY_G && manager.pilot.Active()){
@@ -1098,6 +1159,15 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
                 return;
             }
         }
+        if(manager.suitFlight && manager.fallingSuit.CanManeuver() && (key==GLFW_KEY_Q || key==GLFW_KEY_E))return;
+        if((key==GLFW_KEY_SPACE || key==GLFW_KEY_J) && manager.fallingSuit.boots.Locked()){
+            auto& drop=manager.fallingSuit;
+            const auto frame=manager.ShipFrame(drop.body,manager.simulationTime);
+            drop.velocity+=glm::transpose(frame)*glm::dvec3(cameraUp)*1.5;
+            drop.boots.Release();
+            manager.nextFlightStatus=0;
+            return;
+        }
         if(key==GLFW_KEY_F || key==GLFW_KEY_E){
             if(!manager.BoardFromSpace(true))manager.ShowStatusToast("Approach the aft hatch to board");
             return;
@@ -1158,13 +1228,22 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         return;
     }
     if(manager.pilot.Active()){
-        if(manager.cabin.walking && !manager.ShipAllowed(manager.ShipOwner()) &&
-           (key==GLFW_KEY_I || (key==GLFW_KEY_E && manager.cabin.AtLift() && !manager.cabin.upper))){
-            manager.ShowStatusToast("Access required   Scan a keycard at the hatch");return;
+        if(manager.cabin.walking && !manager.ShipAllowed(manager.ShipOwner())){
+            // The lift and rear seats overlap the inside pad's reach. Give
+            // the exit priority for a visitor standing by a closed hatch.
+            const auto& cabin=manager.cabin;
+            if(key==GLFW_KEY_E && cabin.passenger<0 && cabin.pendingSeat<0 && !cabin.helmSeated &&
+               !cabin.downed && cabin.liftTime<=0 && ExplorerInteraction::GuestAction(ShipAction::Hatch,cabin)){
+                manager.UseShipControl(ShipAction::Hatch);return;
+            }
+            if(key==GLFW_KEY_I || (key==GLFW_KEY_E && (cabin.BarServing()>=0 || (cabin.AtLift() && !cabin.upper)))){
+                manager.ShowStatusToast("Access required   Scan a keycard at the hatch");return;
+            }
         }
+        if((key==GLFW_KEY_E || key==GLFW_KEY_F) && manager.CallPortLift())return;
         if(key==GLFW_KEY_E && manager.cabin.BarServing()>=0){
             if(!manager.RescueBusy() && !manager.cabin.amenities.Busy() &&
-               !manager.surfaceVehicles[cargoSlot].held && manager.ShipAllowed(manager.ShipOwner())){
+               !manager.surfaceVehicles[cargoSlot].held){
                 manager.cabin.amenities.active=manager.cabin.BarServing();
                 manager.nextFlightStatus=0;
             }
@@ -1208,7 +1287,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
         if(key==GLFW_KEY_SPACE || key==GLFW_KEY_J){
             if(key==GLFW_KEY_J && manager.CanFire())manager.fighterView.queued=true;
-            if(manager.cabin.walking && !manager.cabin.helmSeated && manager.cabin.passenger<0 && manager.cabin.gravity)manager.cabin.suit.Jump();
+            if(manager.cabin.FreeToFly() && manager.DeckAcceleration().y<=-.04f)manager.cabin.suit.Jump();
             return;
         }
         if(key==GLFW_KEY_R && (mods&GLFW_MOD_ALT) && !manager.cabin.walking){
@@ -1405,6 +1484,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         manager.blackHole.BoostSpacecraft();
     } else if ((key == 703 || (key == GLFW_KEY_R && (mods&GLFW_MOD_CONTROL))) && manager.blackHoleReady) {
         manager.blackHole.ResetSpacecraft(manager.simulationTime);
+        manager.stationCabin.gravity=false;
     } else if (key == GLFW_KEY_N && manager.blackHoleReady) {
         manager.blackHole.RegenerateTerrain();
     } else if (key == GLFW_KEY_L && manager.blackHoleReady) {
@@ -1529,7 +1609,7 @@ void WindowManager::SetVehicleView(int vehicle){
         cameraSpeed=static_cast<float>(10/Astronomy::metresPerAu);
     }
     sceneCacheValid=false;SyncCameraAngles();RefreshPanel();UpdateTitle();
-    ShowStatusToast(interiorVehicle==1?"Endurance interior":interiorVehicle==2?"Ranger 1 interior":interiorVehicle==3?"Ranger 2 interior":"Free flight");
+    ShowStatusToast(interiorVehicle==1?"Endurance interior":interiorVehicle==2?"Ranger 1   Alt+D docking clamps":interiorVehicle==3?"Ranger 2   Alt+D docking clamps":"Free flight");
 }
 
 void WindowManager::LookAtPlanet(){
@@ -1600,6 +1680,7 @@ double WindowManager::LandingWater() const {
 #include "RingWalk.inl"
 
 bool WindowManager::WorldClockLocked() const{
+    if(interiorVehicle>=2 && blackHole.berths[interiorVehicle-2].controlled)return true;
     return astronaut.active || driving || fallingSuit.Active() || stationMode==StationMode::Walking || (pilot.Active() && cabin.walking) || session.Connected();
 }
 
@@ -1816,6 +1897,7 @@ void WindowManager::ToggleShip(bool fighter,bool carrier,unsigned variant){
     shipAxes=glm::mat3(frame*heading);
     cameraUp=shipAxes[1];cameraFront=keepLook?priorLook:shipAxes[2];
     cabin={};
+    cabin.endurance=ring;
     cabin.walking=onFoot;
     cabin.thirdPerson=onFoot && thirdPerson;
     if(onFoot && isFocused && !mouseCaptured)SetMouseCaptured(true);
@@ -1830,12 +1912,21 @@ void WindowManager::ToggleShip(bool fighter,bool carrier,unsigned variant){
     SyncCameraAngles();
     sceneCacheValid=false;
     nextFlightStatus=0;
+    if(shipVariant==Multiplayer::EnduranceHull && !pilot.grounded){
+        auto ringState=ShipSnapshot();
+        if(AttachRanger(ringState,dock)){
+            cabin.open=cabin.rampEnabled=true;
+            cabin.door=cabin.ramp=1;
+            cabin.rampFoot=ExplorerCabin::deck;
+        }
+    }
     FlyShip(0);
     PublishShip();
 }
 
 void WindowManager::BeginShipFocus(){
     shipFocus=true;
+    dockNotice.door={};
     interactionChoice={};
     interactionChoice.moved=!mouseCaptured;
     shipFocusStart=glfwGetTime();
@@ -1881,12 +1972,24 @@ void WindowManager::UseShipControl(ShipAction action){
     if(AtStationConsole() && action==ShipAction::Gravity){
         stationGesture.Wrist();
         stationCabin.gravity=!stationCabin.gravity;
-        ShowStatusToast(stationCabin.gravity?"Cabin gravity on":suitFlight?
-            "Zero G   Space rise   Ctrl descend":"Zero G   C to enable flight pack");
+        blackHole.SetCentrifuge(stationCabin.gravity);
+        ShowStatusToast(EnduranceGravityStatus(stationCabin.gravity));
         sceneCacheValid=false;
         return;
     }
     if(!pilot.Active() || action==ShipAction::None)return;
+    if(action==ShipAction::AcceptDock || action==ShipAction::DeclineDock){
+        if(dockNotice.door.target==ShipOwner() && cabin.walking && cabin.Inside() &&
+           cabin.AtDoor() && !cabin.downed && cabin.liftTime<=0){
+            cabin.AirlockSwitch(false);
+            ReplyToDock(dockNotice.door,action==ShipAction::AcceptDock);
+        }
+        return;
+    }
+    if(!ShipAllowed(ShipOwner()) && !ExplorerInteraction::GuestAction(action,cabin)){
+        ShowStatusToast("Access required   Scan a keycard at the hatch");return;
+    }
+    if(action==ShipAction::Dock){ToggleDock();return;}
     if(action==ShipAction::Sit){
         if(cabin.CanSitAtHelm())UseChair();
         return;
@@ -1909,15 +2012,11 @@ void WindowManager::UseShipControl(ShipAction action){
     }
     if(UseAmenity(action))return;
     if(action==ShipAction::Lift && cabin.AtLift()){
-        if(!cabin.upper && !ShipAllowed(ShipOwner())){
-            ShowStatusToast("Access required   Scan a keycard at the hatch");
-            return;
-        }
         if(!RescueBusy() && LiftAvailable(ExplorerCabin::crewCar) && cabin.CallLift())nextFlightStatus=0;
         return;
     }
     const bool airlock=action==ShipAction::Hatch || action==ShipAction::Ramp;
-    if(dock.Active() && (action==ShipAction::Land || airlock)){
+    if((action==ShipAction::Land || airlock) && DockEngaged()){
         ShowStatusToast("Alt+D   Release dock from the helm first");return;
     }
     nextFlightStatus=0;
@@ -1929,15 +2028,15 @@ void WindowManager::UseShipControl(ShipAction action){
         else SetAirlock(!cabin.open,cabin.rampEnabled);
         return;
     }
-    if(action!=ShipAction::Leave && !ShipAllowed(ShipOwner())){
-        ShowStatusToast("Access required   Scan a keycard at the hatch");return;
-    }
     if(action==ShipAction::Gravity && (!cabin.walking || cabin.AtControls())){
         cabin.ConsoleSwitch();
         cabin.SetGravity(!cabin.gravity);
         if(session.Active())session.SetGravity(ShipOwner(),cabin.gravity);
-        ShowStatusToast(cabin.gravity?"Cabin gravity on":suitFlight?
-            "Zero G   Space rise   Ctrl descend":"Zero G   C to enable flight pack");
+        ShowStatusToast(cabin.endurance?EnduranceGravityStatus(cabin.gravity):
+            cabin.gravity?"Artificial gravity on":DeckAcceleration().y<=-.04f?
+            "Artificial gravity off   Natural gravity":suitFlight?
+            "Zero G   Space rise   Ctrl descend":CabinBootsAllowed()?
+            "Zero G   Magnetic boots armed   C flight pack":"Zero G   C to enable flight pack");
         nextFlightStatus=glfwGetTime()+1.6;
         return;
     }
@@ -1981,6 +2080,15 @@ void WindowManager::UseShipControl(ShipAction action){
         cabin.ConsoleSwitch();
         break;
     case ShipAction::Leave: InteractShip();break;
+    case ShipAction::Gear:
+        if(replica)return;
+        if(pilot.ToggleGear()){
+            cabin.ConsoleSwitch();
+            ShowStatusToast(pilot.gearUp?"Retracting landing gear":"Extending landing gear");
+            sceneCacheValid=false;
+        }else ShowStatusToast("Landing gear locked down until lift-off");
+        nextFlightStatus=glfwGetTime()+1.4;
+        return;
     case ShipAction::Land:
         if(!pilot.grounded && pilot.body!=WormholeTransit::MouthBody){
             cabin.ConsoleSwitch();
@@ -1997,6 +2105,15 @@ void WindowManager::UseShipControl(ShipAction action){
 
 void WindowManager::InteractShip(){
     if(!cabin.walking || cabin.helmSeated){
+        if(dock.Active() && (dock.releaseToken || !dock.Locked() || (dock.request &&
+           session.Docking(ShipOwner()).phase==Multiplayer::DockPhase::Approved)) && ShipAllowed(ShipOwner())){
+            // The host needs the current helm to authorize both airlocks.
+            leaveSeatStart=-1;
+            ShowStatusToast(dock.releaseToken?"Waiting for undocking clearance":
+                            "Finish docking or press Alt+D to cancel before leaving the helm");
+            nextFlightStatus=glfwGetTime()+1.5;
+            return;
+        }
         EndPilotLook();
         pilotLook={};
         session.RequestPilot(Multiplayer::MaxShips);
@@ -2029,10 +2146,11 @@ void WindowManager::InteractShip(){
         cameraUp=shipAxes[1];
         if(!waitingAtHelm)cameraFront=shipAxes[2];
     }else if(cabin.AtControls()){
+        if(!ShipAllowed(ShipOwner())){ShowStatusToast("Access required   Scan a keycard at the hatch");return;}
         ShowStatusToast(cabin.GrandSalon()?"Hold F   Select Flight control":"E   Sit at helm");
         nextFlightStatus=glfwGetTime()+1.4;
         return;
-    }else if(dock.Active() && cabin.AtDoor()){
+    }else if(cabin.AtDoor() && DockEngaged()){
         ShowStatusToast("Alt+D   Release the dock from the helm first");
         return;
     }else if(pilot.grounded && cabin.AtDoor() && !cabin.Inside() && (!cabin.open || !cabin.rampEnabled)){
@@ -2068,19 +2186,19 @@ bool WindowManager::LiftAvailable(float car){
 void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
     if(cabin.helmSeated || cabin.pendingSeat==Multiplayer::HelmSeat)return;
     if(dt>0 && cabin.seatTime>0)return;
-    if(cabin.RingRide()){
+    if(cabin.liftTime>0){
         const auto look=glm::transpose(shipAxes*cabin.ring.Frame())*cameraFront;
-        cabin.RideLift(glm::clamp(dt,0.f,.1f));
+        glm::vec2 forward(look.x,look.z);
+        forward=glm::length(forward)>.001f?glm::normalize(forward):glm::vec2(0,1);
+        cabin.RideLift(glm::clamp(dt,0.f,.1f),input,forward);
         const auto frame=shipAxes*cabin.ring.Frame();
         cameraUp=frame[1];cameraFront=glm::normalize(frame*look);
-        if(!cabin.RingRide()){SyncCameraAngles();nextFlightStatus=0;}
+        if(cabin.liftTime<=0){SyncCameraAngles();nextFlightStatus=0;}
         return;
     }
     if(cabin.ring.aboard){WalkRing(dt,input,run);return;}
-    cabin.enclosedBridge=false;
-    if(cabin.open && (shipVariant==Multiplayer::EnduranceHull || shipVariant==Multiplayer::RangerHull)){
-        cabin.enclosedBridge=FleetCollision::Enclosed(ShipSnapshot(),WorldShips());
-    }
+    cabin.enclosedBridge=(cabin.floorDock || (cabin.open && cabin.rampEnabled)) && !pilot.grounded && (!carrierHull || cabin.loading) &&
+        FleetCollision::Enclosed(ShipSnapshot(),WorldShips());
     dt=glm::clamp(dt,0.f,.1f);
     cabin.suit.style=astronaut.style;
     ResolveBedSpot();
@@ -2089,14 +2207,14 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
         return;
     }
     if(cabin.amenities.Advance(dt,cabin.walking && (cabin.luxury || cabin.GrandSalon()) && !cabin.downed &&
-                               cabin.passenger<0 && !RescueBusy() && socialStatus==Multiplayer::SocialStatus::None,input))return;
+                               cabin.passenger<0 && !RescueBusy() && socialStatus==Multiplayer::SocialStatus::None &&
+                               ShipAllowed(ShipOwner()),input))return;
     if(cabin.downed){
         if(rescue.carrier==Multiplayer::MaxPlayers)StepDeckRagdoll(dt);
         return;
     }
     if(dt>0)input=SocialWalk(input,run);
     if(rescue.passenger<Multiplayer::MaxPlayers){run=false;input*=.72f;}
-    if(cabin.liftTime>0){cabin.RideLift(dt);return;}
     if(cabin.passenger>=0){
         if(cabin.GrandSalon() && cabin.passenger<GrandDeck::officeSeats && input.x!=0){
             const float angle=-input.x*dt*1.86f;
@@ -2106,13 +2224,17 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
         }
         return;
     }
+    if(CabinEva())RotateEva(dt);
+    else evaTurn={};
     auto look=glm::transpose(shipAxes)*cameraFront;
-    auto forward=glm::normalize(glm::vec2(look.x,look.z));
+    auto forward=glm::vec2(look.x,look.z);
+    forward=glm::length(forward)>.001f?glm::normalize(forward):glm::vec2(0,1);
     auto ground=[&](glm::vec2 p){
         const auto point=pilot.position+heading*glm::dvec3(p.x,0,p.y);
         return float(FlightSurface(pilot.body,shipFrame*glm::normalize(point))-glm::length(point));
     };
-    float gravity=pilot.grounded?float(pilot.mu/(pilot.radius*pilot.radius)):9.81f;
+    const auto acceleration=DeckAcceleration();
+    float gravity=std::max(0.f,-acceleration.y);
     // Sample the local ground once per step. The suit does many foot probes.
     const auto h=(!pilot.grounded || cabin.Inside())?cabin.rampFoot:ground(cabin.feet);
     // The pilot keeps the ship frame while walking outside a parked
@@ -2125,8 +2247,12 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
     if(outside && inStarSystem)starSystem.GatherSuitContacts(pilot.body,contacts,false);
     if(outside)CollectVehicles(contacts,pilot.body);
     // Interior cargo lives in deck metres, even when the parent is in orbit.
-    SurfaceCollision deckContacts(glm::dvec3(pelvis),{},cabin.gravity?SurfaceCollision::Shape::Standing:
-        SurfaceCollision::Shape::Flying,{},0,{0,1,0});
+    const bool onDeck=cabin.Inside() || cabin.OnRamp() || cabin.CargoFloor(cabin.feet);
+    const bool zeroG=gravity<.04f && (cabin.Inside() || (!pilot.grounded && onDeck));
+    const bool magnetic=zeroG && MagneticBoots::OnDeck(cabin.suit,cabin.Floor(cabin.feet,h),suitFlight,CabinBootsAllowed());
+    const bool floating=zeroG && !magnetic;
+    SurfaceCollision deckContacts(glm::dvec3(pelvis),{},floating?SurfaceCollision::Shape::Flying:
+        SurfaceCollision::Shape::Standing,{},0,{0,1,0});
     const auto aboard=ShipOwner();
     const auto collectCargo=[&](const ParkedVehicle& item){
         if(!item.deck.Active() || item.deck.owner!=aboard || item.held || !Fleet::Known(item.model) ||
@@ -2135,7 +2261,7 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
     };
     for(const auto& item:surfaceVehicles)collectCargo(item);
     for(const auto& item:remoteVehicles)collectCargo(item);
-    if(outside)FleetCollision::Collect(contacts,ShipSnapshot());
+    if(outside)FleetCollision::Collect(contacts,ShipSnapshot(),false,GearPosition(ShipOwner()));
     auto footing=[&](glm::vec2 p){
         if(!outside)return h;
         const glm::vec2 delta=p-cabin.feet;
@@ -2165,8 +2291,9 @@ void WindowManager::WalkShip(float dt,glm::vec2 input,bool run){
         return move;
     };
     const auto before=cabin.feet;
-    const bool floating=!cabin.gravity && (cabin.Inside() || (!pilot.grounded && cabin.OnRamp()));
-    const auto hit=floating?cabin.Float(dt,PackInput(input,run),look,run,constrain):
+    if(magnetic)gravity=MagneticBoots::traction;
+    const auto hit=floating?cabin.Float(dt,PackInput(input,run),look,run,constrain,
+                                        glm::transpose(shipAxes)*cameraUp,acceleration):
         cabin.Walk(dt,input,forward,run,gravity,footing,constrain,std::asin(glm::clamp(look.y,-1.f,1.f)));
     contact.Record(hit.speed,hit.velocity);
     if(dt>0 && contact.Hard() && RescueDeck()){
@@ -2229,7 +2356,8 @@ void WindowManager::FlyShip(float dt){
     UpdatePassenger();
     auto front=glm::transpose(shipFrame)*glm::dvec3(cameraFront);
     auto viewUp=glm::transpose(shipFrame)*glm::dvec3(cameraUp);
-    const auto ringLook=glm::transpose(shipAxes*cabin.ring.Frame())*cameraFront;
+    const auto deckInverse=glm::transpose(shipAxes*cabin.ring.Frame());
+    const auto deckLook=deckInverse*cameraFront,deckUp=deckInverse*cameraUp;
     if(!replica && shipVariant==Multiplayer::EnduranceHull)cabin.ring.drive.Advance(dt);
     const auto collisionAxes=glm::transpose(shipFrame)*glm::dmat3(shipAxes);
     shipFrame=frame;
@@ -2243,6 +2371,7 @@ void WindowManager::FlyShip(float dt){
     cabin.chairs=!fighterHull && !carrierHull && Multiplayer::StandardCabin(shipVariant);
     cabin.luxury=Multiplayer::LuxuryTier(shipVariant);cabin.grand=Multiplayer::GrandYacht(shipVariant);
     cabin.carrier=carrierHull;
+    cabin.endurance=shipVariant==Multiplayer::EnduranceHull;
     if(carrierHull){
         if(!pilot.grounded && !replica && !dock.Locked() && !cabin.open)cargoOpen=false;
         cargoRamp=glm::clamp(cargoRamp+dt*(cargoOpen?.72f:-.72f),0.f,1.f);
@@ -2318,7 +2447,11 @@ void WindowManager::FlyShip(float dt){
         shipPowered=false;pilot.assist=ExplorerFlight::Assist::Manual;
         pilot.stabilizing=pilot.boost=pilot.braking=false;pilot.CutThrust();
     }
-    if(!attached && !replica)pilot.RotateFromContact(dt,front,viewUp);
+    if(!attached && !replica){
+        if(cabin.walking && !pilot.grounded){
+            if(pilot.RotateDeck(dt,heading))front=heading*glm::dvec3(deckLook);
+        }else pilot.RotateFromContact(dt,front,viewUp);
+    }
     auto up=glm::normalize(pilot.position);
     // Parallel transport the view and deck as the local vertical turns in orbit.
     auto transport=[&](glm::dvec3 v){return v-(up+oldUp)*(glm::dot(v,up)/(1.+glm::dot(oldUp,up)));};
@@ -2349,8 +2482,35 @@ void WindowManager::FlyShip(float dt){
         cabin.rampFoot=float(glm::clamp(FlightSurface(body,frame*glm::normalize(foot))-glm::length(foot),-9.,9.));
     }
     if(!pilot.grounded && !attached && !replica)cabin.rampFoot=-ExplorerCabin::belly;
+    RefreshGravitySource();
     if(cabin.walking){
-        if(cabin.ring.aboard || cabin.RingRide())cameraFront=shipAxes*cabin.ring.Frame()*ringLook;
+        if(cabin.inPortLift){
+            RidePortLift(dt);
+            auto& eye=inStarSystem?starSystem.camera:cameraPos;
+            eye=ShipCenter(pilot.body,simulationTime)+shipFrame*(pilot.position+heading*glm::dvec3(cabin.Eye()))/Astronomy::metresPerAu;
+            sceneCacheValid=false;
+            return;
+        }
+        const auto basis=shipAxes*cabin.ring.Frame();
+        if(CabinFloating()){
+            deckAlignTime=.38f;
+            cameraFront=glm::normalize(basis*deckLook);
+            cameraUp=glm::normalize(basis*deckUp);
+        }else if(deckAlignTime>0 && cabin.FreeToFly()){
+            // Settle onto the deck over the remaining blend, rotating the
+            // entire view together even when entering the hatch upside down.
+            const auto up=glm::normalize(basis*deckUp);
+            const auto align=glm::slerp(glm::quat(1,0,0,0),glm::quat(up,basis[1]),
+                                         std::min(1.f,dt/deckAlignTime));
+            deckAlignTime=std::max(0.f,deckAlignTime-dt);
+            cameraFront=glm::normalize(align*(basis*deckLook));
+            cameraUp=glm::normalize(align*up);
+        }else{
+            deckAlignTime=0;
+            evaTurn={};
+            if(cabin.ring.aboard || cabin.RingRide())cameraFront=basis*deckLook;
+            if(std::abs(glm::dot(cameraFront,basis[1]))>.999f)cameraFront=basis[2];
+        }
         WalkShip(dt,{right,ahead},fast);
         if(CrossDock())return;
         if(rescue.carrier==Multiplayer::MaxPlayers && (cabin.SteppedOffRamp(pilot.grounded) ||
@@ -2373,26 +2533,32 @@ void WindowManager::FlyShip(float dt){
         ShowStatusToast(message.str());
     }else if(cabin.RingRide()){
         const float t=cabin.ring.aboard?cabin.liftTime:RingDeck::duration-cabin.liftTime;
-        const char* stage=t<RingDeck::approach?"Flight deck":t<RingDeck::hub?"Axial shaft":
+        const char* stage=t>RingDeck::duration?"Ring boarding":t<RingDeck::approach?"Flight deck":t<RingDeck::hub?"Axial shaft":
             t<RingDeck::coupled?"Rotating hub":"Radial shaft";
         ShowStatusToast(std::string("Endurance elevator   /   ")+stage+"   /   "+
-                        std::to_string(int(std::ceil(cabin.liftTime)))+" s");
+                        std::to_string(int(std::ceil(cabin.liftTime)))+" s   WASD  Move   Space  Jump");
+    }else if(cabin.Climbing()){
+        ShowStatusToast("Climbing through the airlock");
     }else if(cabin.SkyRide()){
-        ShowStatusToast(cabin.sky?"Elevator   /   Residences":"Elevator   /   Sky lounge");
+        ShowStatusToast(std::string(cabin.sky?"Elevator   /   Residences":"Elevator   /   Sky lounge")+"   WASD  Move   Space  Jump");
     }else if(cabin.ring.aboard){
         std::ostringstream info;
-        info<<"Endurance   "<<std::fixed<<std::setprecision(2)<<cabin.ring.drive.Gravity()/RingDrive::earthG
-            <<" g   Alt+C  Centrifuge   ";
-        if(cabin.ring.AtTransfer())info<<"E  Elevator to flight deck";
+        info<<"Endurance   "<<std::fixed<<std::setprecision(2)<<cabin.ring.drive.Gravity()/RingDrive::earthG<<" g   ";
+        if(ShipAllowed(ShipOwner()))info<<(cabin.gravity?"Alt+C  Disable gravity   ":"Alt+C  Enable gravity   ");
+        if(const int game=NearbyGame();game>=0)info<<Lounge::names[game]<<"   Hold F to play";
+        else if(cabin.ring.AtGalley())info<<"Galley   E  Juice   Shift+E  Fruit";
+        else if(cabin.ring.AtTransfer())info<<"E  Elevator to flight deck";
         else info<<std::setprecision(1)<<std::abs(cabin.ring.arc)<<" m to amber transfer bay";
-        if(cabin.ring.drive.rate==0)info<<"   C  Flight pack";
+        if(MagneticBoots::OnDeck(cabin.suit,0,suitFlight,CabinBootsAllowed()))
+            info<<"   Magnetic boots   WASD walk   C pack";
+        else if(DeckAcceleration().y>-.04f)info<<"   C  Flight pack";
         ShowStatusToast(info.str());
-    }else if(shipVariant==Multiplayer::EnduranceHull && cabin.RingLift()){
+    }else if(PortLiftAvailable()){
+        ShowStatusToast("F   Ride docking lift to connected ship");
+    }else if(shipVariant==Multiplayer::EnduranceHull && cabin.RingLift() && ShipAllowed(ShipOwner())){
         ShowStatusToast("Amber pad   E  Elevator to the rotating ring");
-    }else if(shipVariant==Multiplayer::RangerHull && !shipFocus && FleetCollision::Enclosed(ShipSnapshot(),WorldShips())){
-        ShowStatusToast("Docked   Alt+C  Endurance centrifuge   Hold Y  Walk   Alt+D  Release");
-    }else if(attached && !cabin.walking && leaveSeatStart<0){
-        ShowStatusToast(dock.Locked()?"Docked   Hold Y to walk   Alt+D to release":"Aligning airlocks   Alt+D to cancel");
+    }else if(!shipFocus && !cabin.walking && leaveSeatStart<0 && ShowDockStatus()){
+        return;
     }else if(leaveSeatStart>=0){
         ShowStatusToast(cabin.consolePilot?"Hold Y to release flight control":"Hold Y to leave the pilot seat");
     }else if(const int table=NearbyGame();table>=0){
@@ -2406,6 +2572,11 @@ void WindowManager::FlyShip(float dt){
         return;
     }else if(cabin.downed){
         ShowStatusToast(rescue.carrier<Multiplayer::MaxPlayers?"X   Ask to be set down":"Ragdoll   X to get up");
+    }else if(cabin.walking && cabin.liftTime<=0 && !ShipAllowed(ShipOwner())){
+        ShowStatusToast(cabin.upper?"Visitor   E at the lift to return downstairs":
+            ExplorerInteraction::GuestAction(ShipAction::Hatch,cabin)?"Visitor   E to open the exit":
+            ExplorerInteraction::GuestAction(ShipAction::Ramp,cabin)?"Visitor   Hold F at the hatch to extend the exit ramp":
+            "Visitor   Scan a keycard at the hatch for controls and prop placement");
     }else if(cabin.GrandSalon() && cabin.passenger>=0 && cabin.passenger<GrandDeck::officeSeats){
         ShowStatusToast("Boardroom   A / D  Swivel   E  Stand up   V  Change view");
     }else if(cabin.BarServing()>=0){
@@ -2437,7 +2608,7 @@ void WindowManager::FlyShip(float dt){
     }else if(cabin.AtParkingLift()){
         ShowStatusToast("E   Transfer to the flight deck and crew elevator");
     }else if(cabin.liftTime>0){
-        ShowStatusToast(cabin.upper?"Lift    /    Flight deck":"Lift    /    Observation deck");
+        ShowStatusToast(std::string(cabin.upper?"Lift    /    Flight deck":"Lift    /    Observation deck")+"   WASD  Move   Space  Jump");
     }else if(cabin.AtLift()){
         ShowStatusToast(cabin.upper?"E or hold F   Lift to flight deck":"E   Crew elevator   /   Shift+E   Vehicle bay");
     }else if(cabin.walking && NearbyChair()>=0){
@@ -2449,8 +2620,10 @@ void WindowManager::FlyShip(float dt){
         ShowStatusToast(aim==ShipAction::Hatch?
             (cabin.open?"F   Close doors   /   Hold F   Ramp":"F   Open doors   /   Hold F   Ramp"):
             cabin.OnThreshold()?"WASD   Clear the doors before closing":cabin.OnRamp()?"WASD   Clear the ramp before retracting":cabin.Inside()?
-            (cabin.gravity?"E   Sit at helm     Hold F   Console or rear hatch":suitFlight?
-             "Zero G   C pack off   Space rise   Ctrl descend":"Zero G   C flight pack on   Hold F   Console"):
+            (DeckAcceleration().y<=-.04f?"E   Sit at helm     Hold F   Console or rear hatch":suitFlight?
+             "EVA   WASD   Space / Ctrl   Q / R roll   E interact":
+             MagneticBoots::OnDeck(cabin.suit,cabin.Floor(cabin.feet,cabin.rampFoot),suitFlight,CabinBootsAllowed())?
+             "Magnetic boots   WASD walk   C flight pack   Hold F console":"Zero G   C flight pack on   Hold F   Console"):
             "Hold F   Face the rear hatch   /   P   Leave ship");
     }else if(hullCondition.Broken()){
         ShowStatusToast("Hull disabled   Hold Y to leave seat");
@@ -2543,6 +2716,7 @@ void WindowManager::InteractEndurance(){
         eva.active=astronaut.active=false;
         SetVehicleView(1);
         stationMode=StationMode::Walking;
+        stationCabin.gravity=blackHole.CentrifugeEnabled();
         stationCabin.Place({0,1.63f});
         ShowStatusToast("Endurance   Hold F at the console   /   F at the hatch");
     }else if(AtStationHelm()){
@@ -2564,19 +2738,30 @@ void WindowManager::WalkEndurance(glm::vec2 input,float dt,bool run){
     dt=glm::clamp(dt,0.f,.1f);
     if(eva.active){
         const auto frame=blackHole.TargetRotation(9,simulationTime);
-        const auto front=glm::transpose(evaFrame)*cameraFront;
-        cameraFront=glm::normalize(frame*front);
-        cameraUp=frame*EnduranceEva::Up();
+        const auto transport=frame*glm::transpose(evaFrame);
+        cameraFront=glm::normalize(transport*cameraFront);
+        if(eva.Drifting() && !astronaut.Ragdoll()){
+            cameraUp=glm::normalize(transport*cameraUp);
+            RotateEva(dt);
+        }else{
+            cameraUp=frame*EnduranceEva::Up();
+            evaTurn={};
+        }
+        const auto front=glm::transpose(frame)*cameraFront;
+        const auto suitUp=glm::transpose(frame)*cameraUp;
         evaFrame=frame;
         const bool nearHatch=eva.AtHatch();
         const auto before=eva.Feet();
         SuitImpact::Contact hit;
-        const auto drive=astronaut.Ragdoll()?glm::vec3(0):SuitPack::Direction(PackInput(input,run),front,EnduranceEva::Up());
-        if(eva.Drifting() || glm::dot(drive,drive)>.0001f){
-            eva.Fly(drive,run,dt,astronaut.Height(),astronaut.EvaVelocity(),&hit);
+        const auto drive=astronaut.Ragdoll()?glm::vec3(0):SuitPack::Direction(PackInput(input,run),front,suitUp);
+        if(eva.Drifting() || (suitFlight && !astronaut.Ragdoll())){
+            eva.Fly(drive,run,dt,astronaut.Height(),astronaut.EvaVelocity(),&hit,suitUp,!suitFlight && !astronaut.Ragdoll());
             if(eva.Drifting())astronaut.FloatEva(eva.Height(),eva.Velocity(),front,dt);
             else{
                 packThrust=0;
+                const auto normal=frame*EnduranceEva::Up();
+                cameraFront=glm::normalize(glm::quat(cameraUp,normal)*cameraFront);
+                cameraUp=normal;
                 astronaut.PlantEvaBoots();
                 astronaut.Step({},false,0,front,EnduranceEva::Up(),0,4.f,[&](glm::vec3 p){return eva.Floor(p);});
             }
@@ -2614,16 +2799,22 @@ void WindowManager::WalkEndurance(glm::vec2 input,float dt,bool run){
             StepDeckRagdoll(dt);
             return;
         }
-        auto aim=glm::transpose(glm::mat3(lastCabinRotation))*cameraFront;
+        if(StationEva())RotateEva(dt);
+        else evaTurn={};
+        const auto inverse=glm::transpose(glm::mat3(lastCabinRotation));
+        auto aim=inverse*cameraFront;
         const glm::vec2 flat(aim.x,aim.z);
         const auto forward=glm::length(flat)>.001f?glm::normalize(flat):glm::vec2(0,-1);
         auto motion=forward*input.y+glm::vec2(-forward.y,forward.x)*input.x;
         const bool helm=stationCabin.AtControls(),hatch=stationCabin.AtHatch();
         const auto before=stationCabin.feet;
-        const auto drive=stationCabin.gravity?glm::vec3(motion.x,0,motion.y):PackInput(motion,run);
-        stationCabin.Advance({drive.x,drive.z},drive.y,dt,run);
+        const bool magnetic=!stationCabin.gravity && !suitFlight &&
+            stationCabin.lift<=MagneticBoots::reach && stationCabin.velocity.y<=.05f;
+        const auto drive=stationCabin.gravity || magnetic?glm::vec3(motion.x,0,motion.y):
+            SuitPack::Direction(PackInput(input,run),aim,inverse*cameraUp);
+        stationCabin.Advance({drive.x,drive.z},drive.y,dt,run,magnetic);
         // This small first-person cabin has no skeletal walking solver.
-        if(stationCabin.gravity && stationCabin.lift<=0){
+        if((stationCabin.gravity || magnetic) && stationCabin.lift<=0){
             const float distance=glm::distance(before,stationCabin.feet);
             stationCabin.stepDistance+=distance;
             const float stride=run?.68f:.51f;
@@ -4520,6 +4711,16 @@ void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int acti
     // A menu may have opened between the press and the release.
     if(button==GLFW_MOUSE_BUTTON_RIGHT && action==GLFW_RELEASE)manager.astronaut.pickupView.pressed=-1;
     if (manager.mainMenu.Visible()) return;
+    if(action==GLFW_PRESS && button==GLFW_MOUSE_BUTTON_LEFT && !manager.mouseCaptured &&
+       !manager.shipFocus && manager.dockNotice.displayed.token && manager.DockNoticeVisible()){
+        double x,y;
+        glfwGetCursorPos(window,&x,&y);
+        const int hit=manager.dockNotice.Hit({x,y});
+        if(hit>=0){
+            manager.ReplyToDock(manager.dockNotice.displayed,hit==0);
+            return;
+        }
+    }
     if(manager.placement.Active()){
         if(action==GLFW_PRESS && button==GLFW_MOUSE_BUTTON_LEFT)manager.ConfirmPlacement();
         if(action==GLFW_PRESS && button==GLFW_MOUSE_BUTTON_RIGHT)manager.CancelPlacement();
@@ -4781,6 +4982,13 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
     xoffset *= sensitivity;
     yoffset *= sensitivity;
 
+    if(manager.CabinEva() || manager.StationEva() || (manager.suitFlight && (manager.fallingSuit.CanManeuver() ||
+       (manager.eva.active && manager.eva.Drifting() && !manager.astronaut.Ragdoll())))){
+        auto& aim=manager.evaTurn.aim;
+        aim+=glm::radians(glm::vec2(-xoffset,yoffset));
+        aim/=std::max(1.f,glm::length(aim)/3.14f);
+        return;
+    }
     if(manager.pilotLooking){
         auto& look=manager.pilotLook;
         look.x=std::remainder(look.x-glm::radians(xoffset),glm::radians(360.f));
@@ -4816,7 +5024,7 @@ void WindowManager::MouseCallback(GLFWwindow* window, double xpos, double ypos) 
 void WindowManager::WindowFocusCallback(GLFWwindow* window, int focused) {
     isFocused = focused;
     auto& manager = *static_cast<WindowManager*>(glfwGetWindowUserPointer(window));
-    if(!focused){manager.cameraLift={};manager.pilotLook={};manager.CancelPlacement();manager.CloseSpawnMenu();}
+    if(!focused){manager.cameraLift={};manager.pilotLook={};manager.evaTurn={};manager.CancelPlacement();manager.CloseSpawnMenu();}
     manager.EndShipFocus();
     manager.inventoryHud.pressed=-1;
     manager.modPanel.pressed=GearPanel::none;
@@ -5160,6 +5368,8 @@ void WindowManager::ReleaseOverlay() {
     socialPrompt={};
     if(cardPrompt.texture)glDeleteTextures(1,&cardPrompt.texture);
     cardPrompt={};
+    if(dockNotice.panel.texture)glDeleteTextures(1,&dockNotice.panel.texture);
+    dockNotice={};
     if(companionPrompt.texture)glDeleteTextures(1,&companionPrompt.texture);
     companionPrompt={};
     for(auto& texture:hybridLayers)if(texture){glDeleteTextures(1,&texture);texture=0;}
@@ -5374,6 +5584,7 @@ bool WindowManager::DrawChat(int availableW,int availableH){
 #include "FlightNavigation.inl"
 #include "CompanionPanel.inl"
 #include "PlayerSocialPanel.inl"
+#include "DockNotice.inl"
 #include "LoungePanel.inl"
 
 bool WindowManager::ShipNameEditorValid()const{
@@ -5452,8 +5663,36 @@ WindowManager::ShipAction WindowManager::ShipControls(bool draw,bool quick){
         const float fov=cabin.walking?fieldOfView:ExplorerInteraction::PanelFov(size.x/size.y);
         view.Layout(cabin,pilot.grounded,shipPowered,pilot.assist==ExplorerFlight::Assist::Landing,
             pilot.inertial,glm::transpose(shipAxes)*cameraFront,fov,size,holographicSticks,showShipMarkers,
-            flightNav.targets.empty() && CanUseFlightNav(),flightNav.targets.empty() && CanRenameShip(),flightSticks);
+            flightNav.targets.empty() && CanUseFlightNav(),flightNav.targets.empty() && CanRenameShip(),flightSticks,
+            glm::transpose(shipAxes)*cameraUp);
+        if(!quick && cabin.walking){
+            const auto offer=session.IncomingDock();
+            const bool shown=view.AddDockReply(cabin,ShipOwner(),session.Self(),offer);
+            // If the menu changed since the last frame, a click on the old
+            // row must not operate the hatch or accept a different request.
+            if(!draw && dockNotice.door.token!=(shown?offer.token:0u))return ShipAction::None;
+            if(draw)dockNotice.door=shown?offer:Multiplayer::DockStatus{};
+        }
+        // Restrict only the ship's own panel. Rescue, scanning and personal
+        // inventory actions must remain available to everyone on the deck.
+        if(!ShipAllowed(ShipOwner())){
+            const bool panel=!cabin.walking || cabin.helmSeated;
+            int keep=0;
+            glm::vec2 anchor{};
+            for(int i=0;i<view.count;++i){
+                auto& t=view.targets[i];
+                if(!ExplorerInteraction::GuestAction(t.action,cabin)){
+                    anchor=t.pixel;
+                    if(!panel)continue;
+                    t.enabled=false;
+                }
+                view.targets[keep++]=t;
+            }
+            if(keep<view.count)view.targets[keep++]={ShipAction::None,anchor,"Keycard required",false};
+            view.count=keep;
+        }
     }
+    const bool docking=!surfacePad.focused && pilot.Active() && DockEngaged();
     for(int i=0;i<view.count;++i){
         auto& target=view.targets[i];
         if(target.action==ShipAction::Sleep && !cabin.amenities.Sleeping()){
@@ -5461,10 +5700,6 @@ WindowManager::ShipAction WindowManager::ShipControls(bool draw,bool quick){
             const int free=BedSpots(session,ShipOwner(),cabin).Free();
             target.label=labels[free];
             target.enabled=free>0;
-        }
-        if(target.action==ShipAction::Lift && !cabin.upper && !ShipAllowed(ShipOwner())){
-            target.label="Keycard required";
-            target.enabled=false;
         }
         if((target.action==ShipAction::FlightControl || target.action==ShipAction::Sit) && pilot.Active()){
             if(pilotPending){target.label="Requesting control";target.enabled=false;}
@@ -5476,6 +5711,19 @@ WindowManager::ShipAction WindowManager::ShipControls(bool draw,bool quick){
         }
         if(target.action==ShipAction::Land && pilot.body==WormholeTransit::MouthBody){
             target.label="No surface";target.enabled=false;
+        }
+        if(target.action==ShipAction::Gear && !pilot.gearUp)target.label="Retract gear";
+        if(docking || (target.action==ShipAction::Dock && session.Docking(ShipOwner()).phase==Multiplayer::DockPhase::Requested)){
+            if(target.action==ShipAction::Dock){
+                const auto link=session.Docking(ShipOwner());
+                if(link.phase==Multiplayer::DockPhase::Requested && link.target==ShipOwner()){
+                    target.enabled=target.enabled && Multiplayer::ShipPlayer(link.target)==session.Self();
+                    target.label=target.enabled?"Accept docking":"Owner approval pending";
+                }else target.label=(dock.Active() && !dock.Locked()) || link.phase==Multiplayer::DockPhase::Approved?
+                    "Cancel docking":"Undock";
+            }
+            else if(target.action==ShipAction::Land || target.action==ShipAction::FlightNav ||
+                    target.action==ShipAction::Hatch || target.action==ShipAction::Ramp)target.enabled=false;
         }
     }
     if(quick)return cabin.walking?view.Quick(size):ShipAction::None;
@@ -5633,7 +5881,9 @@ void WindowManager::RenderSpeedToast() {
     const bool markShips=showShipMarkers && !spawnMenu.open && !pilot.passage.Active() &&
         (!shipContacts.empty() || (InChaseView() && !inStarSystem));
     const auto readerText=ReaderMessage();
-    if(!performanceGraph.visible && !hybridFeedback && readerText.empty() && remaining<=0 && kind<0 && !showChat && !shipFocus && !fighterView.visible && !markShips)return;
+    const auto offer=DockNoticeVisible()?session.IncomingDock():Multiplayer::DockStatus{};
+    dockNotice.displayed={};
+    if(!offer.token && !performanceGraph.visible && !hybridFeedback && readerText.empty() && remaining<=0 && kind<0 && !showChat && !shipFocus && !fighterView.visible && !markShips)return;
     const float opacity = static_cast<float>(glm::clamp(remaining / 0.2, 0.0, 1.0));
     int viewport[4] = {};
     glGetIntegerv(GL_VIEWPORT, viewport);
@@ -5660,6 +5910,7 @@ void WindowManager::RenderSpeedToast() {
     if(markShips)DrawShipMarkers(viewport[2],viewport[3]);
     if(hybridFeedback)DrawHybridFeedback({viewport[2],viewport[3]},elapsed);
     if(!readerText.empty())DrawReaderMessage(readerText,float(viewport[2]),float(viewport[3]));
+    if(offer.token)DrawDockNotice(offer);
     if(shipNameEditor.Open())DrawShipNameEditor({viewport[2],viewport[3]});
     else if(propImport.model)DrawPropImport();
     else if(spawnMenu.open)DrawSpawnMenu();
@@ -5986,6 +6237,8 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
     auto& visitors=renderVisitors;
     session.SampleVisitors(visitors,ships.size());
     const auto sampledPlayers=visitors.size();
+    const auto incomingDock=session.IncomingDock();
+    const double gearNow=glfwGetTime();
     auto addShip=[&](const Multiplayer::Pose& pose,const glm::dvec3& center,glm::vec3 relative,
                      bool self,glm::vec3 thrust,float ramp,unsigned id){
         float density=0,groundDistance=1.e6f;
@@ -6002,25 +6255,40 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
         const bool aboard=&pose==&localPlayer;
         const auto sticks=aboard?flightSticks:glm::vec4(thrust.x,thrust.z,0,0)*pose.throttle;
         ShipLifts lifts;
-        if(pose.carrier || pose.variant==Multiplayer::EnduranceHull){
+        if(pose.carrier || pose.variant==Multiplayer::EnduranceHull || ShipDocking::Bottom(pose.carrier,pose.variant)){
             for(size_t i=0;i<std::min(sampledPlayers,visitors.size());++i){
                 const auto& rider=visitors[i].pose;
                 if(rider.mode==Multiplayer::Pose::Suit && rider.walking==id+1)
                     lifts.Sample(rider.crew,{rider.rampFoot,rider.hatch});
             }
-            if(aboard)lifts.Sample(pose.crew,cabin.LiftSignal());
+            if(aboard)lifts.Sample(pose.crew,cabin.inPortLift?
+                glm::vec2(ShipDocking::Lift::signal+float(portLift.arriving),portLift.t):cabin.LiftSignal());
         }
         float spin=0;
         bool tunnel=false;
-        if(pose.variant==Multiplayer::EnduranceHull || pose.variant==Multiplayer::RangerHull){
-            const auto* hull=aboard?&ownHull:nullptr;
-            if(!hull)for(const auto& s:ships)if(s.owner==id){hull=&s;break;}
+        const auto* hull=aboard?&ownHull:nullptr;
+        if(!hull)for(const auto& s:ships)if(s.owner==id){hull=&s;break;}
+        float gear=0;
+        if(hull && id<landingGear.size()){
+            // One local animation per hull, including remote and unoccupied ships.
+            auto& motion=landingGear[id];
+            const float goal=hull->gearUp && !hull->grounded?1.f:0.f;
+            const auto generation=session.ShipGeneration(id);
+            const float step=float(gearNow-motion.sampled)/ShipLandingGear::Duration(hull->variant,hull->fighter,hull->carrier);
+            if(motion.sampled<0 || motion.generation!=generation || step>=1 || step<0)
+                motion.retraction=goal;
+            else motion.retraction+=glm::clamp(goal-motion.retraction,-step,step);
+            motion.sampled=gearNow;motion.generation=generation;
+            gear=motion.retraction; // Each actuator eases over its own phase window.
+        }
+        if(pose.variant==Multiplayer::EnduranceHull || (hull && hull->floorDock) || (pose.hatch>=.999f && pose.ramp>=.999f)){
             if(hull){
                 spin=hull->rotor.Angle();
-                auto joined=[&](const auto& peer){
-                    return ShipDocking::RingPair(*hull,peer);
-                };
-                tunnel=joined(ownHull) || std::any_of(ships.begin(),ships.end(),joined);
+                // Prefer the live local transform to its older network echo.
+                tunnel=(!hull->carrier || ramp>=.999f) &&
+                    (ShipDocking::Enclosed(*hull,ownHull) || std::any_of(ships.begin(),ships.end(),[&](const auto& peer){
+                        return peer.owner!=ownHull.owner && ShipDocking::Enclosed(*hull,peer);
+                    }));
             }
         }
         glm::vec4 swivel{};
@@ -6039,13 +6307,13 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
         }
         astronaut.AddVisitor(pose,relative,self,thrust,density,groundDistance,ramp,sticks,
                              aboard && holographicSticks,lifts,ShipAllowed(id),spin,tunnel,swivel,
-                             aboard?spaTv.Texture():0);
+                             aboard?spaTv.Texture():0,gear,incomingDock.token && incomingDock.target==id);
     };
     VisitorFrame frame;
     if(pilot.Active()){
         localPlayer.mode=Multiplayer::Pose::Ship;
         localPlayer.fighter=fighterHull;localPlayer.carrier=carrierHull;localPlayer.variant=shipVariant;
-        if(cabin.walking && (cabin.luxury || cabin.GrandSalon()) && !surfaceVehicles[cargoSlot].held)
+        if(cabin.walking && (cabin.luxury || cabin.GrandSalon() || cabin.ring.aboard) && !surfaceVehicles[cargoSlot].held)
             localPlayer.propMotion=cabin.amenities.Serving();
         localPlayer.body=pilot.body;
         localPlayer.axes=shipAxes;
@@ -6069,14 +6337,23 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
                 localPlayer.bones=rescue.carrier<Multiplayer::MaxPlayers?rescue.deckPose:deckRagdoll.Bones();
             }else if(cabin.passenger>=0){
                 localPlayer.bones=cabin.ChairPose();
-            }else localPlayer.bones=cabin.WalkingPose(glm::transpose(shipAxes*cabin.ring.Frame())*cameraFront);
+            }else{
+                const auto inverse=glm::transpose(shipAxes*cabin.ring.Frame());
+                localPlayer.bones=astronaut.evaMotion.Cabin(cabin,CabinFloating(),
+                    inverse*ExplorerDrop::ViewAxes(cameraUp,cameraFront),inverse*cameraFront);
+            }
             if(rescue.passenger<Multiplayer::MaxPlayers)astronaut.SupportCarry(localPlayer.bones);
         }
         auto anchor=seated?glm::vec3(0,.79f,.42f):
-            cabin.passenger>=0?cabin.ChairAnchor():glm::vec3(0,(cabin.downed || cabin.amenities.Sleeping())?0.f:-.91f,0);
+            cabin.passenger>=0?cabin.ChairAnchor():glm::vec3(0,(cabin.downed || cabin.amenities.Sleeping())?
+                0.f:-.91f*astronaut.evaMotion.DeckWeight(),0);
         if(!cabin.downed && !RescueBusy())cabin.AnimateCrew(localPlayer.bones,localPlayer.crew,anchor,flightSticks);
         SuitPhysics::SizePose(localPlayer.bones,astronaut.style,anchor);
-        if(cabin.ring.aboard || cabin.ring.riding){
+        if(cabin.inPortLift){
+            localPlayer.bones=astronaut.evaMotion.Flight();
+            SuitPhysics::SizePose(localPlayer.bones,astronaut.style,{0,-.91f,0});
+            for(auto& bone:localPlayer.bones)bone=glm::mat4(cabin.portAxes)*bone;
+        }else if(cabin.ring.aboard || cabin.ring.riding){
             for(auto& bone:localPlayer.bones)bone=glm::mat4(cabin.ring.Frame())*bone;
         }else if(RescueDeck())ApplySocialPose(&localPlayer.bones);
         const auto center=ShipCenter(pilot.body,simulationTime);
@@ -6091,7 +6368,7 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
         addShip(localPlayer,center,-seatOffset,!showCrew,thrust,cargoRamp,ShipOwner());
         // Publish the occupant separately, even when piloting another player's ship.
         localPlayer.mode=Multiplayer::Pose::Suit;
-        const auto lift=cabin.LiftSignal();
+        const auto lift=cabin.inPortLift?glm::vec2(ShipDocking::Lift::signal+float(portLift.arriving),portLift.t):cabin.LiftSignal();
         localPlayer.rampFoot=lift.x;
         localPlayer.hatch=lift.y;
         localPlayer.SetPilotSticks(cabin.walking?glm::vec4(0):flightSticks);
@@ -6112,13 +6389,14 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             localPlayer.axes=glm::mat3(frame.rotation)*fallingSuit.ragdollAxes;
             localPlayer.bones=fallingSuit.ragdoll.Bones();
         }else{
-            localPlayer.axes=ExplorerDrop::ViewAxes(cameraUp,cameraFront);
-            localPlayer.bones=cabin.suit.Bones(0,cabin.gait,0,0);
+            const auto& boots=fallingSuit.boots;
+            localPlayer.axes=boots.Locked()?boots.view:ExplorerDrop::ViewAxes(cameraUp,cameraFront);
+            localPlayer.bones=astronaut.evaMotion.Exterior(boots,localPlayer.axes);
             SuitPhysics::AimHead(localPlayer.bones,glm::transpose(localPlayer.axes)*cameraFront);
         }
-        SuitPhysics::SizePose(localPlayer.bones,astronaut.style,{});
+        SuitPhysics::SizePose(localPlayer.bones,astronaut.style,{0,fallingSuit.downed?0.f:-.91f*fallingSuit.boots.Weight(),0});
         localPlayer.position=frame.center+frame.rotation*fallingSuit.position/Astronomy::metresPerAu;
-        if(cabin.thirdPerson)astronaut.AddVisitor(localPlayer,glm::vec3((localPlayer.position-eye)*Astronomy::metresPerAu));
+        if(cabin.thirdPerson && !visorOnly)astronaut.AddVisitor(localPlayer,glm::vec3((localPlayer.position-eye)*Astronomy::metresPerAu));
     }else if(astronaut.active){
         astronaut.Export(localPlayer);
         localPlayer.ragdoll=astronaut.Ragdoll();
@@ -6351,6 +6629,8 @@ void WindowManager::Update(float& dT) {
 
 void WindowManager::RenderFrame(float dT) {
     packThrust=0;
+    packDrive={};
+    boardingBlend=std::max(0.f,boardingBlend-dT/.38f);
     if (isClosed()) return;
     if(shipNameEditor.Open() && (!ShipNameEditorValid() || propImport.model || spawnMenu.open))shipNameEditor={};
     performanceGraph.Sample(dT,performanceGraph.visible && session.Client()?session.PingMs(session.Self()):-1);
@@ -6374,7 +6654,8 @@ void WindowManager::RenderFrame(float dT) {
         }
     }
     if(spaTv.Active()){
-        const bool onYacht=pilot.Active() && Multiplayer::GrandYacht(shipVariant) && !mainMenu.Visible() && !quantumMode &&
+        const bool onYacht=pilot.Active() && Multiplayer::GrandYacht(shipVariant) && ShipAllowed(ShipOwner()) &&
+            !mainMenu.Visible() && !quantumMode &&
             (!cabin.walking || cabin.Inside() || (cabin.CargoFloor(cabin.feet) && cabin.feet.y>=CargoDeck::rear));
         bool visible=onYacht && cabin.GrandSalon() && GrandDeck::InSpa(cabin.feet);
         if(visible && !cabin.thirdPerson && cabin.seatTime<=0){
@@ -6442,11 +6723,35 @@ void WindowManager::RenderFrame(float dT) {
             thrustAxis=cameraFront*(held(GLFW_KEY_W)-held(GLFW_KEY_S))+right*(held(GLFW_KEY_D)-held(GLFW_KEY_A));
         }
         blackHole.Update(simulationTime,thrustAxis);
+        for(int i=0;i<2;++i){
+            auto& berth=blackHole.berths[i];
+            if(!berth.controlled)continue;
+            glm::dvec3 translation{};
+            const bool here=interiorVehicle==i+2;
+            if(here && isFocused && !EditingText() && !engineMenu.Open() && !mainMenu.Visible()){
+                auto held=[&](int key){return glfwGetKey(window,key)==GLFW_PRESS?1.:0.;};
+                translation={held(GLFW_KEY_A)-(held(GLFW_KEY_LEFT_ALT)||held(GLFW_KEY_RIGHT_ALT)?0.:held(GLFW_KEY_D)),
+                             double(SuitLift()),held(GLFW_KEY_W)-held(GLFW_KEY_S)};
+            }
+            berth.Advance(translation,dT);
+            if(here && glfwGetTime()>=nextFlightStatus){
+                nextFlightStatus=glfwGetTime()+.25;
+                std::ostringstream info;
+                info<<"Ranger "<<i+1<<"   "<<std::fixed<<std::setprecision(1)<<glm::length(berth.offset)<<" m   "
+                    <<glm::length(berth.speed)<<" m/s   "<<(berth.phase==RangerBerth::Latched?"Alt+D release":
+                    berth.phase==RangerBerth::Releasing?"Clearing ring":berth.phase==RangerBerth::Capturing?
+                    "Aligning with collar":"WASD   Space / Ctrl   Alt+D dock within 16 m");
+                ShowStatusToast(info.str());
+            }
+        }
     }
     if(interiorVehicle){
         const auto pose=blackHole.CockpitPose(interiorVehicle,simulationTime);
         cameraFront=glm::normalize(glm::vec3(pose.rotation*glm::transpose(lastCabinRotation)*glm::dvec3(cameraFront)));
-        cameraUp=glm::vec3(pose.rotation[1]);cameraPos=pose.position;lastCabinRotation=pose.rotation;
+        cameraUp=StationEva()?glm::normalize(glm::vec3(pose.rotation*glm::transpose(lastCabinRotation)*glm::dvec3(cameraUp))):
+            glm::vec3(pose.rotation[1]);
+        if(!StationEva() && std::abs(glm::dot(cameraFront,cameraUp))>.999f)cameraFront=-glm::vec3(pose.rotation[2]);
+        cameraPos=pose.position;lastCabinRotation=pose.rotation;
         if(stationMode==StationMode::Chase)
             cameraPos=blackHole.SpacecraftPosition()-glm::dvec3(cameraFront)*(92./Astronomy::metresPerAu);
     }
@@ -6499,9 +6804,23 @@ void WindowManager::RenderFrame(float dT) {
     astronaut.pickupView.zoom=PickupMesh::Wardrobe::Supports(handModel) &&
         GearMods::Kit(handModel,surfaceVehicles[cargoSlot].modMask).glass>=2;
     if(starSystem.HoldingAnimal() && !CanHoldAnimal())starSystem.AnimalGrip(-1,{});
-    const auto previousShips=fallingSuit.Active() && HasUnattended()?WorldShips():std::vector<Multiplayer::ShipState>{};
+    // Remote hulls already carry their velocities. Only locally simulated
+    // ships need a pre-step pose for the suit's swept collision test.
+    previousEvaShips.clear();
+    if(fallingSuit.Active() && physicalStep>0){
+        for(unsigned slot=0;slot<unattended.size();++slot){
+            const auto& hull=unattended[slot];
+            if(hull.body!=fallingSuit.body || hull.pilot!=Multiplayer::MaxPlayers)continue;
+            previousEvaShips.push_back(hull);
+            previousEvaShips.back().owner=LocalShipId(slot);
+        }
+    }
     AdvanceUnattended(physicalStep);
-    if(travelling)AdvanceSystemFlight(dT);
+    if(travelling){
+        if(flight.Piloted() && pilot.Active() && !replica && shipVariant==Multiplayer::EnduranceHull)
+            cabin.ring.drive.Advance(physicalStep);
+        AdvanceSystemFlight(dT);
+    }
     else if(pilot.Active()){
         const auto before=pilot.position;
         FlyShip(physicalStep);
@@ -6513,7 +6832,7 @@ void WindowManager::RenderFrame(float dT) {
             UpdateFighter();
         }
     }
-    else if(fallingSuit.Active())AdvanceDrop(physicalStep,previousShips);
+    else if(fallingSuit.Active())AdvanceDrop(physicalStep,previousEvaShips);
     else if(driving){ /* The chase camera follows the vehicle in UpdateVehicles. */ }
     else if(eva.active || stationMode==StationMode::Walking){
         auto held=[&](int key){return isFocused && !shipFocus && !EditingText() && !engineMenu.Open() && glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
@@ -6530,6 +6849,7 @@ void WindowManager::RenderFrame(float dT) {
         UpdateWormholeTransit(previousFlightCamera,previousTime,dT);
         UpdateNearbySystem();
     }
+    astronaut.evaMotion.Advance(dT,packDrive,packThrust,evaTurn.rollRate);
     UpdateNavigationAnchor();
     // Advance deck-relative physics exactly once, after the hull's movement.
     UpdateCargoTransforms(physicalStep);
@@ -6591,20 +6911,22 @@ void WindowManager::RenderFrame(float dT) {
     auto& eye=inStarSystem?starSystem.camera:cameraPos;
     RestoreView restore{eye,cameraFront,eye,cameraFront,cameraUp,fieldOfView,fieldOfView};
     float millerDepth=inStarSystem?0.f:static_cast<float>(DepthBelowWater());
+    visorOnly=false;
     if(fallingSuit.Active() && cabin.thirdPerson){
         const auto frame=ShipFrame(fallingSuit.body,simulationTime);
         const auto boom=-glm::dvec3(cameraFront)*4.+glm::dvec3(cameraUp)*.45;
         const auto inverse=glm::transpose(frame);
         const auto fraction=SuitCameraFraction(fallingSuit.body,fallingSuit.position+
             inverse*glm::dvec3(cameraUp)*.78,inverse*boom);
-        eye+=boom*fraction/Astronomy::metresPerAu;
+        visorOnly=glm::length(boom)*fraction<.85;
+        if(!visorOnly)eye+=boom*fraction/Astronomy::metresPerAu;
     }else if(eva.active){
         const auto inverse=glm::transpose(glm::dmat3(evaFrame));
         const glm::dvec3 deck(glm::vec2(eva.Feet()),0);
         eye+=astronaut.Follow(cameraFront,cameraUp,evaFrame,0,0,0,dT,
             [&](glm::dvec3 pivot,glm::dvec3 motion){
                 return SuitCameraFraction(-1,deck+inverse*pivot,inverse*motion);
-            })/Astronomy::metresPerAu;
+            },false,eva.Drifting())/Astronomy::metresPerAu;
     }else if(astronaut.active){
         const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
         const auto frame=LandingFrame();
@@ -6686,6 +7008,10 @@ void WindowManager::RenderFrame(float dT) {
             return motion*float(fraction);
         };
         auto offset=cabin.Eye();
+        const float entry=!shipFocus && cabin.FreeToFly()?glm::smoothstep(0.f,1.f,boardingBlend):0.f;
+        if(entry>0)fieldOfView=glm::mix(fieldOfView,boardingFov,entry);
+        if(cabin.FreeToFly() && (deckAlignTime>0 || CabinFloating()))
+            offset=cabin.Pelvis()+glm::transpose(shipAxes)*cameraUp*.78f;
         if(cabin.seatTime>0 && !shipFocus){
             auto look=glm::transpose(shipAxes)*cameraFront;
             cabin.BlendSeat(offset,look);
@@ -6698,7 +7024,7 @@ void WindowManager::RenderFrame(float dT) {
                 const glm::dvec3 start(offset),delta(boom);
                 SurfaceCollision contacts(start,delta,SurfaceCollision::Shape::Camera);
                 const auto ship=ShipSnapshot();
-                FleetCollision::Geometry(ship).rotor.Collect(contacts,glm::dmat3(ship.rotor.Rotation()),{});
+                FleetCollision::Geometry(ship).Collect(contacts,ship,glm::dmat3(1),{},false,true);
                 const auto free=glm::vec3(contacts.Sweep(delta));
                 showCrew=glm::length(free)>.7f;
                 if(showCrew)offset+=free;
@@ -6715,7 +7041,7 @@ void WindowManager::RenderFrame(float dT) {
             const auto boom=view.spa?view.boom:-gaze*glm::length(view.boom);
             const auto ship=ShipSnapshot();
             SurfaceCollision camera(glm::dvec3(view.pivot),glm::dvec3(boom),SurfaceCollision::Shape::Camera);
-            FleetCollision::Geometry(ship).Collect(camera,ship,glm::dmat3(1),{});
+            FleetCollision::Geometry(ship).Collect(camera,ship,glm::dmat3(1),{},false,true,0,GearPosition(ship.owner));
             const auto travel=glm::vec3(camera.Sweep(glm::dvec3(boom)));
             showCrew=glm::length(travel)>.62f;
             if(showCrew){
@@ -6725,8 +7051,9 @@ void WindowManager::RenderFrame(float dT) {
                     fieldOfView=glm::clamp(glm::degrees(2.f*std::atan(1.03f/aspect)),60.f,105.f);
                 }
             }
-        }else if(!cabin.ring.aboard && cabin.thirdPerson && !shipFocus && cabin.seatTime<=0){
-            auto boom=cabin.ChaseOffset(glm::transpose(shipAxes)*cameraFront);
+        }else if(!cabin.ring.aboard && !cabin.RingRide() && !cabin.inPortLift && cabin.thirdPerson && !shipFocus && cabin.seatTime<=0){
+            auto boom=cabin.ChaseOffset(glm::transpose(shipAxes)*cameraFront,offset);
+            if(entry>0)boom=glm::mix(boom,glm::transpose(shipAxes)*(-cameraFront*4.f+cameraUp*.45f),entry);
             if(!cabin.upper && glm::length(boom)>.01f){
                 boom*=float(BodyPhysics::CameraFraction(offset,boom,SurfaceCollision::cameraRadius,true,true));
                 if(!cabin.Inside() || offset.z+boom.z<ExplorerCabin::sill)boom=clip(offset,boom);
@@ -6734,13 +7061,14 @@ void WindowManager::RenderFrame(float dT) {
             if(glm::length(boom)>.01f){
                 const auto ship=ShipSnapshot();
                 SurfaceCollision camera(glm::dvec3(offset),glm::dvec3(boom),SurfaceCollision::Shape::Camera);
-                FleetCollision::Geometry(ship).Collect(camera,ship,glm::dmat3(1),{},cabin.enclosedBridge);
+                FleetCollision::Geometry(ship).Collect(camera,ship,glm::dmat3(1),{},cabin.enclosedBridge,true,0,GearPosition(ship.owner));
                 boom=glm::vec3(camera.Sweep(glm::dvec3(boom)));
             }
-            showCrew=glm::length(boom)>=.68f;
+            showCrew=glm::length(boom)>=glm::mix(.68f,.85f,entry);
             if(showCrew){
                 offset+=boom;
-                cameraFront=glm::normalize(-shipAxes*boom-cameraUp*.39f);
+                const auto aim=glm::normalize(-shipAxes*boom-cameraUp*.39f);
+                cameraFront=glm::normalize(glm::mix(aim,cameraFront,entry));
             }
         }
         if(cabin.passenger>=0 && !shipFocus)cameraFront=PilotView(cameraFront,cameraUp);
@@ -7402,6 +7730,7 @@ void WindowManager::MakeNewWindow(bool visible) {
     navigationMenu->Add(1447,L"Spawn / dismiss explorer ship (P)");
     navigationMenu->Add(1450,L"Ship / hatch or flight controls (E to sit, hold F to operate, hold Y to leave)");
     navigationMenu->Add(1451,L"Ship / landing assist (L)");
+    navigationMenu->Add(ShipGearCommand,L"Ship / landing gear (Shift+G)");
     navigationMenu->Add(1452,L"Ship / toggle inertial flight (C)");
     navigationMenu->Add(1448,L"Ship / circular orbit assist (O)");
     navigationMenu->Add(1449,L"Ship / escape assist (X)");

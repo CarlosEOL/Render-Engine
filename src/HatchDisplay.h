@@ -6,10 +6,11 @@
 // Fixed jamb module, with +Z facing the user. The luminous controls float
 // above the glass. Text is geometry so it works in both rendering backends.
 namespace HatchDisplay {
-enum class State {Open,Close,Locked,Cycling,Enter,Exit,Cargo,Count};
-inline State Action(float travel,bool access,bool inside){
+enum class State {Open,Close,Locked,Cycling,Enter,Exit,Cargo,Dock,Count};
+inline State Action(float travel,bool access,bool inside,bool request=false){
     if(!access && !(inside && travel<1.f))return State::Locked;
     if(travel>0.f && travel<1.f)return State::Cycling;
+    if(inside && access && request)return State::Dock;
     return travel>=1.f?State::Close:State::Open;
 }
 
@@ -19,7 +20,7 @@ inline void Append(Fleet::Builder& b,State state){
     const bool locked=state==State::Locked,wait=state==State::Cycling;
     const bool inward=state==State::Close || state==State::Enter;
     const V rubber(.008f,.013f,.021f),alloy(.23f,.29f,.34f),ceramic(.61f,.66f,.68f);
-    const V tint=locked?V(.97f,.236f,.027f):wait?V(1,.56f,.085f):
+    const V tint=locked?V(.97f,.236f,.027f):(wait || state==State::Dock)?V(1,.56f,.085f):
                  inward?V(.095f,.46f,1):V(.024f,.73f,.91f);
     const V white(.73f,.94f,1),ink(.006f,.019f,.036f);
     const auto p=[](P v,float z){return V(v,z)*.001f;};
@@ -69,6 +70,14 @@ inline void Append(Fleet::Builder& b,State state){
             line(arc(i),arc(i+1),7.f,16,tint);
         }
         rect(0,29,8,19,17,ink,Matte);
+    }else if(state==State::Dock){
+        // Two opposed docking collars and a dashed alignment axis.
+        for(float side:{-1.f,1.f}){
+            rect(side*38,41,10,74,16,tint);
+            for(float edge:{-1.f,1.f})rect(side*61,41+edge*21,36,6,16,tint);
+            rect(side*21,41,12,5,16,white);
+        }
+        rect(0,41,8,5,16,white);
     }else if(wait || state==State::Cargo){
         for(int j=-1;j<=1;++j)rect(j*32.f,39,17,j?36.f:57.f,16,tint);
     }else{
@@ -93,9 +102,11 @@ inline void Append(Fleet::Builder& b,State state){
         case 'N':return {17,25,25,21,19,19,17};
         case 'O':return {14,17,17,17,17,17,14};
         case 'P':return {30,17,17,30,16,16,16};
+        case 'Q':return {14,17,17,17,21,18,13};
         case 'R':return {30,17,17,30,20,18,17};
         case 'S':return {15,16,16,14,1,1,30};
         case 'T':return {31,4,4,4,4,4,4};
+        case 'U':return {17,17,17,17,17,17,14};
         case 'W':return {17,17,17,21,21,21,10};
         case 'X':return {17,17,10,4,10,17,17};
         default:return {};
@@ -114,9 +125,10 @@ inline void Append(Fleet::Builder& b,State state){
             x+=6*pitch;
         }
     };
-    constexpr std::string_view labels[]={"OPEN","CLOSE","LOCKED","WAIT","ENTER","EXIT","CARGO"};
+    constexpr std::string_view labels[]={"OPEN","CLOSE","LOCKED","WAIT","ENTER","EXIT","CARGO","REQUEST"};
+    static_assert(std::size(labels)==int(State::Count));
     const auto text=labels[int(state)];
     label(text,-51,glm::min(8.2f,202.f/(6*text.size()-1)),white);
-    if(b.detail)label(state==State::Cargo?"PILOT":"HATCH",149,3.6f,tint);
+    if(b.detail)label(state==State::Dock?"DOCK":state==State::Cargo?"PILOT":"HATCH",149,3.6f,tint);
 }
 }

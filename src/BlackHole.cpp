@@ -1091,11 +1091,32 @@ void BlackHole::ResetSpacecraft(double seconds) {
     manualBoost = false;
     spacecraftCaptured = false;
     spacecraftProperTime=0;rangersDetached=false;rangerSeparationTime=0;rangerHistory.clear();
+    spinHistory.clear();
+    berths={};
     rangers=InterstellarWorlds::SeparateRangers(spacecraft);
     trailSampleTime = seconds;
     trail.assign(1, spacecraft.position);
     missionStart = seconds;
     flightHistory = {{seconds, spacecraft, false, false}};
+}
+
+void BlackHole::SetCentrifuge(bool enabled){
+    if(enabled==CentrifugeEnabled())return;
+    const auto motion=SpinAt(spacecraftProperTime);
+    if(!spinHistory.empty() && spinHistory.back().properTime==spacecraftProperTime)
+        spinHistory.pop_back();
+    spinHistory.push_back({spacecraftProperTime,motion,enabled});
+}
+
+RingDrive::Motion BlackHole::SpinAt(double properTime) const {
+    // A distant observer sees the command in effect when the light left
+    // the ring. Preserve both phase and speed across mid-ramp reversals.
+    const auto next=std::upper_bound(spinHistory.begin(),spinHistory.end(),properTime,
+        [](double t,const SpinChange& change){return t<change.properTime;});
+    if(next==spinHistory.begin())return {};
+    const auto& start=*(next-1);
+    const double fullSpeed=std::sqrt(double(RingDrive::earthG)/EnduranceModel::moduleRadiusMetres);
+    return start.motion.After(properTime-start.properTime,start.enabled,fullSpeed);
 }
 
 void BlackHole::BoostSpacecraft() {
@@ -1131,7 +1152,7 @@ void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
         const double radius = glm::length(spacecraft.position);
         if (radius <= horizonRadius * 1.05) {
             spacecraftCaptured = true;
-            flightHistory.push_back({spacecraftTime, spacecraft, false, true});
+            flightHistory.push_back({spacecraftTime, spacecraft, false, true,spacecraftProperTime});
             break;
         }
         const double fuelBefore=fuelSeconds;
@@ -1221,13 +1242,16 @@ BlackHole::FlightSample BlackHole::ObservedFlight(const glm::dvec3& camera, doub
 }
 
 OrbitalMechanics::ParticleState BlackHole::RangerAt(double seconds,int index) const {
-    if(!rangersDetached || seconds<rangerSeparationTime){
+    const auto& berth=berths[index];
+    if(berth.controlled || !rangersDetached || seconds<rangerSeparationTime){
         const auto flight=FlightAt(seconds);
         const auto rotation=glm::dmat3(TargetRotation(9,seconds));
         const double sign=index==0?-1:1;
-        const auto offset=rotation*glm::dvec3(sign*25/Astronomy::metresPerAu,0,0);
+        const auto offset=rotation*(glm::dvec3(sign*EnduranceModel::moduleRadiusMetres,0,0)+berth.offset)/Astronomy::metresPerAu;
         const double rate=OrbitalMechanics::SchwarzschildClockRate(flight.state,horizonRadius,Astronomy::lightSpeedAu);
-        return {flight.state.position+offset,flight.state.velocity+glm::cross(rotation*glm::dvec3(0,0,.4*rate),offset)};
+        const double spinRate=SpinAt(flight.properTime).speed*rate;
+        return {flight.state.position+offset,flight.state.velocity+glm::cross(rotation*glm::dvec3(0,0,spinRate),offset)+
+                rotation*berth.speed/Astronomy::metresPerAu};
     }
     if(seconds>=spacecraftTime-1){
         const auto& current=rangers[index];const double dt=spacecraftTime-seconds;
@@ -1288,7 +1312,8 @@ BlackHole::VehiclePose BlackHole::CockpitPose(int vehicle,double seconds) const 
         return {seat,flight.state.velocity,rotation};
     }
     const auto state=RangerAt(seconds,glm::clamp(vehicle-2,0,1));
-    if(rangersDetached && seconds>=rangerSeparationTime)rotation=glm::dmat3(AttitudeAlong(glm::vec3(state.velocity)));
+    if(rangersDetached && !berths[glm::clamp(vehicle-2,0,1)].controlled && seconds>=rangerSeparationTime)
+        rotation=glm::dmat3(AttitudeAlong(glm::vec3(state.velocity)));
     const auto seat=state.position+rotation*glm::dvec3(RangerModel::pilot)/Astronomy::metresPerAu;
     // The cabin camera looks down -Z while AttitudeAlong maps +Z to velocity.
     rotation[0]=-rotation[0];
@@ -1341,7 +1366,7 @@ glm::mat3 BlackHole::TargetRotation(int id,double seconds) const {
     if (id==9) {
         const auto flight=FlightAt(seconds);
         return glm::mat3(AttitudeAlong(glm::vec3(flight.state.position))
-            *glm::rotate(glm::mat4(1),static_cast<float>(std::remainder(flight.properTime*.4,glm::two_pi<double>())),glm::vec3(0,0,1)));
+            *glm::rotate(glm::mat4(1),float(SpinAt(flight.properTime).angle),glm::vec3(0,0,1)));
     }
     if (id>=4) return glm::mat3(glm::rotate(glm::mat4(1),
         static_cast<float>(std::remainder(seconds*glm::two_pi<double>()/(25.38*Astronomy::secondsPerDay),glm::two_pi<double>())),glm::vec3(0,1,0)));
@@ -1688,8 +1713,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     glUniform2f(bodyUniform.craftDisk,DiskAppearance().y,diskBrightness);
     const float focalScale=glm::length(glm::vec3(viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
     const auto ringFrame=AttitudeAlong(glm::vec3(observed.state.position))*
-        glm::rotate(identity,static_cast<float>(std::remainder(observed.properTime*.4,glm::two_pi<double>())),
-                    glm::vec3(0,0,1));
+        glm::rotate(identity,float(SpinAt(observed.properTime).angle),glm::vec3(0,0,1));
     if (!observed.captured) {
         glUniform1i(surfaceLocation, 4);
         glUniform3f(colorLocation, 0.22f, 0.65f, 0.82f);
@@ -1747,19 +1771,22 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         if(interiorVehicle==ranger+2)continue;
         // The +X berth at 25 m overlaps the Endurance cockpit at 23 m.
         // Hide its exterior with the ring while the Ranger is docked.
-        if(interiorVehicle==1 && !detached && ranger==1)continue;
+        const auto& berth=berths[ranger];
+        const bool coasting=detached && !berth.controlled;
+        if(interiorVehicle==1 && !coasting && berth.offset.z<2. && ranger==1)continue;
         // Use one emission time and one frame for the whole docked assembly.
         // Independent light-time solutions can visibly pull a berth apart.
         auto frame=ringFrame;
         auto relative=observed.state.position-cameraPosition;
-        if(detached){
+        if(coasting){
             const auto state=ObservedRanger(cameraPosition,seconds,ranger);
             relative=state.position-cameraPosition;
             frame=AttitudeAlong(glm::vec3(state.velocity));
             if(craftOffsets)(*craftOffsets)[ranger+1]=relative;
         }else{
             const double dock=(ranger==0?-1.:1.)*EnduranceModel::moduleRadiusMetres;
-            relative+=glm::dvec3(frame[0])*(dock/Astronomy::metresPerAu);
+            relative+=glm::dmat3(frame)*(glm::dvec3(dock,0,0)+berth.offset)/Astronomy::metresPerAu;
+            if(berth.controlled && craftOffsets)(*craftOffsets)[ranger+1]=relative;
         }
         const double range=glm::length(relative)*Astronomy::metresPerAu;
         const auto& meshes=range<glm::max(25.f,105.f*focalScale)?rangerNear:rangerFar;

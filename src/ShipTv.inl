@@ -50,7 +50,7 @@ unsigned Session::State::TvShip(unsigned slot,double now)const{
     const auto& record=ships[id];
     const auto& ship=record.current.ship;
     if(!record.current.generation || !ship.health || !GrandYacht(ship.variant) ||
-       !record.cards.Allows(id,slot) || ship.system!=p.system || ship.body!=p.body)return MaxShips;
+       !record.Allows(slot) || ship.system!=p.system || ship.body!=p.body)return MaxShips;
     // A grounded ship retains the walking frame for suits outside the ramp.
     // Allow the enclosed decks, lift and hold, including seated passengers.
     const auto c=p.crew;

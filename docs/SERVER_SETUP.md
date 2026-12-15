@@ -26,7 +26,7 @@ Owners can hold **F** at the helm and select **Rename ship**. The name appears f
 
 The first guest joining starts a paused clock and caps faster speeds at 1,000×. The world keeps running even when the host opens the main menu. Guests follow the host's speed. A dedicated server runs at 1×.
 
-Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. Press **C** on foot to toggle the flight pack. In zero gravity, use **WASD** for thrust and hold **Space** to rise or **Ctrl** to descend. Under gravity, the armed pack brakes a fast fall automatically without lifting you. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
+Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. Press **C** on foot to toggle the flight pack. In free fall and zero gravity, use **WASD** for thrust and hold **Space** to rise or **Ctrl** to descend. Under gravity, the armed pack brakes a fast fall automatically. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
 
 ## Graphics on each computer
 
@@ -107,13 +107,13 @@ Balances and moderator roles last for the current connection. Changing your disp
 
 Use **G** to travel to a landable planet, moon or surface site. On arrival the camera follows the object's motion and rotation. Move toward the surface as usual, or press **Shift+R** to release the camera.
 
-On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Press **X** again to get up. With cabin gravity on, you fall to the deck. With gravity off, you drift. At the helm of a spawned ship, **X** still starts a powered escape.
+On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Press **X** again to get up. The suit falls to the deck when parked or hovering and drifts in free fall unless artificial gravity is on. At the helm of a spawned ship, **X** still starts a powered escape.
 
 You can carry another player on the surface or aboard the same spawned ship. Player rescue is unavailable aboard Endurance. Approach within 2.5 metres, face the fallen player and hold **F**. Click **Carry on back** or **Carry over shoulder**. Release **F** without clicking to cancel.
 
 The carrier can hold **F** again to switch positions or choose **Set down**. Either player can press **X** to end the carry. The passenger stays down until they press **X** to stand. The host prevents competing pickups and releases the passenger if the carrier disconnects.
 
-To carry someone onto a landed ship, ask the pilot to power down, approach the rear hatch and press **E** to open the doors and extend the crew ramp together. Wait for both to finish moving before walking up. Inside the cabin, use **X** or hold **F** and click **Set down** before taking a seat. The passenger stays aboard and moves with the ship.
+To carry someone onto a landed ship, ask the pilot to power down and open the doors and crew ramp. Wait for both to finish moving before walking up. Inside the cabin, use **X** or hold **F** and click **Set down**. The passenger stays aboard and moves with the ship.
 
 Each player can have one [companion](../README.md#companions). Hold **Tab**, search for `baby` and select a human baby boy or girl to adopt an NPC. Adult astronauts can press **N** with empty hands to scan wildlife. The pod closes when incubation starts and opens after 60 real seconds. **N** also checks companion status. **Shift+N** cancels incubation or releases your companion.
 
@@ -137,7 +137,13 @@ Use matching builds for multiplayer damage. The host resolves hits on players, s
 
 ### Board and fly a shared ship
 
-All eleven spawnable spacecraft are private in multiplayer. Use matching builds on the host and clients. Protocol RPLA synchronizes the Endurance centrifuge, pressure doors and independent crew ramps.
+Use matching builds on the host and clients. Anyone can walk through open doors on any of the 11 flyable ships. Visitors can press **E** at the inside hatch to open the way out and hold **F** to extend the ramp. Seats, amenities, ship controls and prop placement require clearance.
+
+- **Visitor** — Hold or wear a Crew, Science or Command card and press **Shift+E** at the [small reader](models/HatchControl.png). From outside a closed hatch, **E** also scans the card. At an open hatch, **E** lets you board. The owner has 30 seconds to respond.
+- **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Approval expires when the ship is replaced or the guest disconnects.
+- **Docking** - Hold **F** at the helm and choose **Dock nearest**, or press **Alt+D**. Ships with the same owner skip the request. The receiving owner has 30 seconds to respond. Click **Accept** or **Decline** in the popup, press **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel and select **Accept docking** or **Decline docking**. The owner can also press **Alt+D** at the receiving helm or type `/dock accept` or `/dock decline` in chat. The two owners have clearance on each other's ship from lock to release. Other visitors still need individual approval to use ship features.
+
+See the [docking guide](MODELS.md#docking) for approach distances, port controls and passage locations. Both players must be off their ships to use `/tp` or **Ctrl+J**.
 
 On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. Park vehicles fully inside the marked bays, then press **I** again to seal the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
 
@@ -145,16 +151,12 @@ Meridian and Vespera each have three decks. On the middle deck, walk aft to the 
 
 Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving. On either yacht's upper bridge, stand at a forward console, hold **F** and click **Flight control**. Hold **Y** to release control. You stay at the same console.
 
-When a Ranger docks with Endurance, walk through the connecting hallway and press **E** on the amber pad. The elevator ascends the central shaft, turns in the hub and rides along the spoke to the ring. Allow about 20 seconds. Press **E** at the marked bay to return. The elevator works with the ring spinning or stopped. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to stop or restart the centrifuge. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
+When a Ranger docks with Endurance, press **F** at the Ranger's floor port to ride the docking lift. On Endurance, press **E** on the amber pad. The elevator ascends the central shaft, turns in the hub and rides along the spoke to the ring. Allow about 20 seconds. Press **E** at the marked bay to return. The elevator works with the ring spinning or stopped. The centrifuge starts stopped. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to start or stop it. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
 
-- **Guest** — Hold or wear a Crew, Science or Command card, stand next to the [small reader](models/HatchControl.png) and press **E**. The owner has 30 seconds to respond.
-- **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Guests already inside can still leave.
-- **Approved crew** — Use doors, seats, the helm and onboard controls. Board through the ramp, airlock or a docked passage. Both players must be off their ships to use `/tp` or **Ctrl+J**. Approval applies only to that ship and expires when the ship is replaced or the guest disconnects.
-
-1. Press **P** near a solid planet or moon to spawn the ship. To reboard your ship or board another player's landed ship, enter Astronaut mode with **V** on the surface. With power off, press **E** beside the rear hatch to open the doors and extend the crew ramp together. For independent controls, face the large panel, hold **F**, scroll to **Open doors** or **Enable ramp** and left-click. Wait for both to finish before boarding.
+1. Press **P** near a solid planet or moon to spawn the ship. Enter Astronaut mode with **V** on the surface. With power off, the owner or approved crew can press **E** beside the rear hatch to open the doors and extend the crew ramp together. For independent controls, face the large panel, hold **F**, scroll to **Open doors** or **Enable ramp** and left-click. Wait for both to finish before boarding.
 2. At the pilot chair on the lower flight deck, press **E** or hold **F** and choose **Sit at helm**. The host reserves the chair for one player at a time. Once seated, hold **F** and click **Flight control** on the centre display. Press **E** to cancel the seat request or stand up before taking control.
 3. Press **U** on the ground to toggle power. Keep the threshold and ramp clear. Powering up closes the doors and retracts the crew ramp. Raise any cargo ramp with **I** before liftoff. Press **Space** to lift off, **WASD** to move, **Ctrl** to descend and **Backspace** to brake. **V** switches between cockpit and chase views. You cannot switch off power in flight.
-4. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. The gravity setting applies to everyone aboard. With gravity off, enable your pack with **C** while on foot, then use **Space** to rise and **Ctrl** to descend.
+4. While piloting, press **Shift+G** to extend or retract the landing gear. Hold **F** at the helm to toggle cabin gravity, open or close the doors, or enable or disable the crew ramp in flight. The gravity setting applies to everyone aboard. In free fall or orbit, enable your pack with **C** while on foot, then use **Space** to rise and **Ctrl** to descend.
 
 To hand over control, hold **Y** or hold **F** and click **Exit seat**. Another approved player can then sit down and take control, even in flight.
 
@@ -166,7 +168,9 @@ In chase view (**V**), a diamond marks each other spacecraft in view. Its label 
 
 ### Switch cabin gravity
 
-From the Explorer's pilot chair, hold **F** and click **Disable gravity** on the left panel. The whole crew shares this setting. On foot, press **C** to enable the flight pack. **WASD** controls movement, **Space** lifts you and **Ctrl** lowers you. Release the keys to drift. Back at the helm, hold **F** and click **Enable gravity** to settle the crew back onto the deck.
+Every spacecraft starts with artificial gravity off. Parked ships use the planet’s local gravity. Hover thrust keeps the crew on the deck. In free fall or orbit, occupants float unless their boots are attached. Hold **F** at the helm and click **Enable gravity** or **Disable gravity** on the left panel. The whole crew shares this setting.
+
+Press **C** to fly in zero gravity. Use **WASD** for thrust, **Space** to rise and **Ctrl** to descend. Roll with **Q/R** inside the cabin or **Q/E** outside. Release the keys to coast. Float up to the pilot chair and press **E** with the pack still on. After sitting down, hold **F** and choose **Flight control**.
 
 In the separate [Endurance mission](ENDURANCE_MODEL.md), hold **F** at the forward console to switch gravity or select **Flight control** while standing. The gravity setting is local to that mission.
 
@@ -174,9 +178,9 @@ In the separate [Endurance mission](ENDURANCE_MODEL.md), hold **F** at the forwa
 
 Search for `Wayfarer` or `#cargo` in **Tab**. With the carrier landed, the owner can press **I** at the helm to lower or raise the loading ramp. Drive a rover fully past the hinge, stop, and press **E** to get out. Raise the ramp before takeoff.
 
-On foot inside a ship, hold **Tab** and select a prop. Left-click to place it nearby or right-click to aim a preview at the deck. Owners have automatic access. Guests need approval at the hatch keycard reader. The host checks clearance for each new placement. Each prop uses its player's cargo slot and follows cabin gravity. **Shift+M** packs your prop aboard that ship.
+On foot inside a ship, hold **Tab** and select a prop. Left-click to place it nearby or right-click to aim a preview at the deck. The host checks [ship clearance](#board-and-fly-a-shared-ship) for each new placement. Each player has one cargo slot. Loose props follow cabin gravity. Endurance's ring secures placed objects to the curved deck, including during spin-up and shutdown. Keep elevator pads and the transfer bay clear. **Shift+M** packs your prop aboard that ship.
 
-The cabin gravity switch also releases the cargo deck's automatic restraints. A parked rover or smaller spacecraft keeps its momentum as the carrier accelerates or turns. Switching gravity off while both are at rest leaves them at rest. Restore gravity to bring loose cargo down and secure it once it settles.
+Enable artificial gravity before takeoff to secure cargo on the deck. A parked rover or smaller spacecraft keeps its momentum as the carrier accelerates or turns. Switching gravity off while both are at rest leaves them at rest. Restore gravity to bring loose cargo down and secure it once it settles.
 
 ### Cross the wormhole
 

@@ -7,7 +7,8 @@ int WindowManager::NearbyGame(unsigned* source)const{
     const bool online=session.Active();
     const auto self=online?session.Self():0;
     if(self>=MaxPlayers)return -1;
-    const auto point=aboard?glm::dvec3(cabin.Pelvis()):SuitInteractionPoint();
+    const auto point=aboard?glm::dvec3(cabin.ring.aboard?glm::transpose(cabin.ring.drive.Rotation())*cabin.Pelvis():
+                                        cabin.Pelvis()):SuitInteractionPoint();
     const int body=aboard?pilot.body:inStarSystem?starSystem.LandingBody():landedPlanet;
     double reach=1.45;
     int index=-1;

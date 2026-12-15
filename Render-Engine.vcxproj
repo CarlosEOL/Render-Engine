@@ -219,6 +219,13 @@
     <ClInclude Include="src\MissionMesh.h" />
     <ClInclude Include="src\ShipDeployment.h" />
     <ClInclude Include="src\ShipDocking.h" />
+    <ClInclude Include="src\DockNotice.inl" />
+    <ClInclude Include="src\DockingPort.h" />
+    <ClInclude Include="src\PortLift.inl" />
+    <ClInclude Include="src\RangerBerth.h" />
+    <ClInclude Include="src\RingHabitat.h" />
+    <ClInclude Include="src\ServerDocking.inl" />
+    <ClInclude Include="src\ShipLandingGear.h" />
     <ClInclude Include="src\ShipDocking.inl" />
     <ClInclude Include="src\FleetCollision.h" />
     <ClInclude Include="src\CabinProps.h" />
@@ -256,6 +263,8 @@
     <ClInclude Include="src\FlightMarkers.inl" />
     <ClInclude Include="src\ExplorerTransit.inl" />
     <ClInclude Include="src\ExplorerDrop.h" />
+    <ClInclude Include="src\HullWalk.h" />
+    <ClInclude Include="src\MagneticBoots.h" />
     <ClInclude Include="src\KeplerCoast.h" />
     <ClInclude Include="src\SpawnCatalog.h" />
     <ClInclude Include="src\SpawnPanel.h" />

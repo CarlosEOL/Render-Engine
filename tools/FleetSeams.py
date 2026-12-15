@@ -5,10 +5,18 @@ def inspect(index):
     data=(work/f"ship{index}.raw").read_bytes()
     _,end=struct.unpack_from("<II",data)
     points=list(struct.iter_unpack("<3f32x",data[8:8+end*44]))
+    bottom=sys.argv[-1]=="airlock-seams" and index in (0,1,7)
+    if bottom:
+        points.extend(struct.iter_unpack("<3f32x",(work/"frame.raw").read_bytes()))
+        leaf=list(struct.iter_unpack("<3f32x",(work/"panel.raw").read_bytes()))
+        points.extend(leaf)
+        points.extend((-x,y,-3.08-z) for x,y,z in leaf)
     if index==6 or index>=9:
         points.extend(struct.iter_unpack("<3f",(work/f"gate{index}.raw").read_bytes()))
     tree=BVHTree.FromPolygons(points,[(i,i+1,i+2) for i in range(0,len(points),3)],all_triangles=True)
     eyes=[(0,.68,-4),(0,.65,-1),(.52,.58,.6),(0,.69,1.8),(-.75,.46,-3)]
+    if bottom:
+        eyes.extend([(0,-.72,-1.54),(.61,-.84,-2.21),(-.61,-.84,-.86)])
     if index in (2,3):
         eyes+=[(x,.64,z) for x in (-2.48,2.48) for z in (-3.5,1)]
     if index==6:
@@ -20,18 +28,32 @@ def inspect(index):
                (2,14.28,-9.8),(6.09,14.28,-12.68),(-3,14.28,-11.7),(4,14.28,-7),
                (0,.02,-26),(14,.02,-47),(-14,.02,-47)]
     if index==8:
+        # Sample from inside both liners, the swivel and the spoke mouth.
+        eyes.extend([(0,3.2,0),(0,6.9,0),(0,9.1,0),(2,9.1,0),
+                     (12,9.1,0),(23.4,9.1,0),(25.4,9.1,0)])
         # Check every pressure deck segment, including the inter-module joins.
         for k in range(192):
             angle=math.tau*k/192
             n=Vector((math.cos(angle),0,math.sin(angle)))
             t=Vector((-n.z,0,n.x))
             eye=Vector((0,9.1,0))+n*25.37
-            for lane in (-1.0,0.,1.0):
+            # Sample the full suit corridor including shoulder clearance
+            # at every station. Outer lanes are furnished in crew bays.
+            module=((-k-1)//16)%12
+            bay=abs(k%16-8)
+            width=.39 if bay<=(7 if module%3==0 else 4) else 1.
+            for lane in (-width,0.,width):
                 p=eye+Vector((0,lane,0))
                 assert tree.ray_cast(p,t,1.5)[0] is None,("blocked ring",k,lane)
                 for d in (n,-n,Vector((0,1,0)),Vector((0,-1,0))):
+                    # At the centre of the lift entrance the inward ray
+                    # travels down the entire spoke to the hub's rear wall.
+                    if k in (191,0,1) and d==-n:
+                        hit,_,_,travel=tree.ray_cast(p,d,27.1)
+                        assert hit and abs(hit.x+1.54)<.06,("open hub",travel)
+                        continue
                     _,_,face,dist=tree.ray_cast(p,d,5.51)
-                    assert dist is not None and dist>.48,("ring seam",k,lane,dist)
+                    assert dist is not None and dist>.48,("ring seam",k,lane,dist,tuple(d))
                     if dist>3.1:  # The centreline hits the mullion just before the glass.
                         assert abs(abs((p+d*dist).y-9.1)-4.48)<.10,("missing window",k,lane,dist,tuple(d),tuple(p+d*dist),face)
         panes=0
@@ -72,5 +94,38 @@ for i in range(32768):
     a=i*2.399963229728653
     r=math.sqrt(1-z*z)
     rays.append(Vector((r*math.cos(a),r*math.sin(a),z)))
-for index in range(11):
+def inspect_link():
+    """Check the open Ranger well against the extended Endurance hall."""
+    import numpy as np
+    def fitting(name):
+        return np.fromfile(work/(name+'.raw'),dtype='<f4').reshape(-1,11)[:,:3]
+    def ship(index):
+        with (work/f"ship{index}.raw").open("rb") as stream:
+            start,end=struct.unpack("<II",stream.read(8))
+            vertices=np.fromfile(stream,dtype='<f4').reshape(-1,11)[:,:3]
+        return vertices[:start],np.split(vertices[start:end],4),vertices[end:]
+    def opened(index):
+        hull,leaves,ramp=ship(index)
+        for panel,x in zip(leaves,(-.96,-.49,.96,.49)):
+            panel[:,0]+=x
+        return [hull,*leaves,ramp+[0,-1.05,-4.8]]
+    station=opened(8)+[fitting("hall")]
+    # Match the underside port normal and tangent to the Endurance port.
+    # Only the underside opens. Keep the independent aft pressure doors
+    # closed and retract the exterior ramp just like the docking controller.
+    hull,leaves,_=ship(7)
+    shuttle=np.vstack([hull,*leaves,fitting("frame"),fitting("sleeve")])
+    shuttle=-shuttle[:,[0,2,1]]+[0,-1.51,-16.4]
+    points=np.vstack([*station,shuttle])
+    tree=BVHTree.FromPolygons(points.tolist(),np.arange(len(points)).reshape(-1,3).tolist(),all_triangles=True)
+    for z in (-5.2,-8.6,-10.7,-10.9,-12.5,-14.78,-15.67):
+        eye=(0,.03,z)
+        gaps=[v for v in rays if tree.ray_cast(eye,v)[0] is None]
+        if gaps:
+            raise RuntimeError(("open dock",eye,len(gaps),tuple(gaps[0])))
+    print("checked mated Ranger and Endurance",7*len(rays),flush=True)
+
+if sys.argv[-1]=="airlock-seams":
+    inspect_link()
+for index in [8,9,10,*range(8)]:
     inspect(index)

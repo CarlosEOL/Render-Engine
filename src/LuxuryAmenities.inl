@@ -1,5 +1,4 @@
-// Included by WindowManager.cpp. The bed and galley are available to
-// passengers. They never grant authority over the helm or the ship.
+// Included by WindowManager.cpp. The bed and galley need ship clearance.
 namespace {
 struct BedSpots {
     std::array<unsigned,LuxuryMesh::berthSpots> occupants;
@@ -49,7 +48,7 @@ bool WindowManager::UseAmenity(ShipAction action){
         return true;
     }
     const int item=ExplorerInteraction::ServingIndex(action);
-    if(!RescueDeck() || !cabin.Inside() || cabin.seatTime>0 || service.Busy() ||
+    if(!RescueDeck() || !ShipAllowed(ShipOwner()) || !cabin.Inside() || cabin.seatTime>0 || service.Busy() ||
        !cabin.CanReachAmenity(item))return true;
     if(RescueBusy() || socialStatus!=Multiplayer::SocialStatus::None){
         ShowStatusToast("Finish the current interaction first");

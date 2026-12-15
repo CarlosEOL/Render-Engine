@@ -1,10 +1,32 @@
 #pragma once
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cmath>
 
 namespace SuitPack {
 inline constexpr double acceleration=2.5;
+// Body-relative angular commands. A fast mouse flick queues a turn, and the
+// attitude jets bleed off the last few degrees without a polar singularity.
+struct Attitude {
+    glm::vec2 aim{};
+    float rollRate=0;
+    void Turn(glm::vec3& front,glm::vec3& up,float bank,float dt){
+        if(dt<=0)return;
+        const auto right=glm::normalize(glm::cross(front,up));
+        up=glm::normalize(glm::cross(right,front));
+        const float angle=glm::length(aim);
+        if(angle>1.e-6f){
+            const float step=glm::min(angle*(1.f-std::exp(-14.f*dt)),2.7f*dt);
+            const auto spin=glm::angleAxis(step,(up*aim.x+right*aim.y)/angle);
+            front=glm::normalize(spin*front);
+            up=glm::normalize(spin*up);
+            aim*=1.f-step/angle;
+        }
+        rollRate+=glm::clamp(bank*1.5f-rollRate,-7.f*dt,7.f*dt);
+        up=glm::normalize(glm::angleAxis(rollRate*dt,front)*up);
+    }
+};
 // Drag per metre for the existing 125 kg suit with 0.75 m² effective area.
 inline constexpr double drag(double density){return (.5*.75/125.)*density;}
 

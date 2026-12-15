@@ -48,7 +48,7 @@ struct Bindings {
             mount.released=true;
         }
     }
-    bool Advance(Ship& ship,const Ship& carrier,double dt){
+    bool Advance(Ship& ship,const Ship& carrier,double dt,double parkedGravity=0.){
         auto& mount=mounting[ship.owner];
         if(carrier.gravity && !mount.motion.loose)return true;
         VehiclePhysics::Condition condition;
@@ -57,7 +57,7 @@ struct Bindings {
         const V half(shape.width,gear,shape.length);
         const V centre(0,0,shape.z);
         const bool inside=CargoGravity::Step(mount.offset,mount.rotation,mount.motion,
-            half,centre,condition,carrier,dt);
+            half,centre,condition,carrier,dt,nullptr,parkedGravity);
         ship.health=float(condition.Health());ship.wear=float(condition.wear);
         if(!inside){
             Place(ship,carrier);

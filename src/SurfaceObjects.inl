@@ -63,8 +63,7 @@ void WindowManager::UpdateCargoTransforms(float dt){
             else item={};
             return;
         }
-        if(local)CabinProps::Advance(item,*ship,dt);
-        else CargoVehicles::Follow(item,*ship);
+        CabinProps::Advance(item,*ship,local?dt:0.,local?ParkedGravity(*ship):0.);
         item.body=ship->body;
         item.system=ship->system;
     };
@@ -79,7 +78,7 @@ void WindowManager::UpdateCargoTransforms(float dt){
             car.ReleaseDeck();
             continue;
         }
-        CargoVehicles::Advance(car,*carrier,dt);
+        CargoVehicles::Advance(car,*carrier,dt,ParkedGravity(*carrier));
         car.body=carrier->body;
         car.system=carrier->system;
         if(inStarSystem && car.system==activeSystemTarget && car.body>=0 && car.body<int(starSystem.Planets().size()))
@@ -106,7 +105,7 @@ void WindowManager::CollectVehicles(SurfaceCollision& contacts,int body,const Pa
     for(const auto& ship:ships){
         if(pilot.Active() && ship.owner==ShipOwner())continue;
         if(FleetCollision::Present(ship,inStarSystem?activeSystemTarget:0,body))
-            FleetCollision::Collect(contacts,ship,FleetCollision::Enclosed(ship,ships));
+            FleetCollision::Collect(contacts,ship,FleetCollision::Enclosed(ship,ships),GearPosition(ship.owner));
     }
 }
 
@@ -169,7 +168,7 @@ double WindowManager::VehicleImpact(int body,glm::dvec3 start,glm::dvec3 travel,
         previous.position-=ship.velocity*dt;
         previous.axes=glm::mat3(glm::transpose(turn(ship.angularVelocity))*glm::dmat3(ship.axes));
         V position=start+travel,speed=velocity;
-        FleetCollision::Sweep(ship,start,position,speed,up,dt,&previous,&impact);
+            FleetCollision::Sweep(ship,start,position,speed,up,dt,&previous,&impact,false,GearPosition(ship.owner));
     }
     return impact;
 }
@@ -229,7 +228,7 @@ void WindowManager::DismissVehicle(unsigned slot){
 
 const char* WindowManager::CabinPropBlock(int id)const{
     if(!Fleet::Known(id) || (!Fleet::Game(id) && Fleet::Get(id).kind!=Fleet::Kind::Prop))return "Select a prop";
-    if(!RescueDeck() || RescueBusy() || pilot.passage.Active() || !CabinProps::Inside(cabin))
+    if(!RescueDeck() || RescueBusy() || cabin.inPortLift || pilot.passage.Active() || !CabinProps::Inside(cabin))
         return "Stand inside the ship to place a prop";
     if(!ShipAllowed(ShipOwner()))return "Security clearance required   Scan your keycard at the hatch";
     if(session.Active() && !session.ShipGeneration(ShipOwner()))return "Waiting for the ship to synchronize";
@@ -241,7 +240,7 @@ bool WindowManager::ClearCabinProp(const SpawnPlacement& p)const{
     const glm::dvec3 half(Fleet::Get(p.id).halfSize);
     if(!CabinProps::Fits(cabin,p.position,p.axes,half))return false;
     const auto inverse=glm::transpose(p.axes);
-    const auto centre=p.position+glm::dvec3(0,half.y,0);
+    const auto centre=p.position+p.axes[1]*half.y;
     for(const auto& other:remoteVehicles){
         if(!other.cabinProp || other.deck.owner!=p.hull || other.deck.generation!=p.generation)continue;
         const auto axes=inverse*other.deck.axes;
@@ -249,24 +248,36 @@ bool WindowManager::ClearCabinProp(const SpawnPlacement& p)const{
         const auto delta=inverse*(other.deck.position+other.deck.axes[1]*other.half.y-centre);
         if(glm::all(glm::lessThan(glm::abs(delta),half+extent+.02)))return false;
     }
+    const auto deck=cabin.ring.aboard?glm::transpose(glm::dmat3(cabin.ring.drive.Rotation())):glm::dmat3(1);
     if(session.Active())for(const auto& v:session.Visitors()){
         if(v.id==session.Self() || v.pose.walking!=p.hull+1)continue;
-        const auto delta=inverse*(glm::dvec3(v.pose.crew)-centre);
+        const auto delta=inverse*(deck*glm::dvec3(v.pose.crew)-centre);
         if(glm::all(glm::lessThan(glm::abs(delta),half+glm::dvec3(.42,1.,.42))))return false;
     }
     return true;
 }
 
 bool WindowManager::FitCabinProp(SpawnPlacement& p,bool aimed,glm::vec3 seatOffset)const{
-    const auto inverse=glm::transpose(glm::dmat3(shipAxes));
+    const bool ring=cabin.ring.aboard;
+    const auto inverse=glm::transpose(glm::dmat3(ring?shipAxes*cabin.ring.Frame():shipAxes));
     const auto ray=inverse*glm::dvec3(cameraFront);
-    const glm::dvec2 start(cabin.feet);
+    const glm::dvec2 start=ring?glm::dvec2(cabin.ring.lane,cabin.ring.arc):glm::dvec2(cabin.feet);
     glm::dvec2 gaze(ray.x,ray.z);
     gaze=glm::length(gaze)>.001?glm::normalize(gaze):glm::dvec2(0,1);
     const glm::dvec2 right(gaze.y,-gaze.x);
     const glm::dmat3 facing(glm::dvec3(right.x,0,right.y),glm::dvec3(0,1,0),glm::dvec3(gaze.x,0,gaze.y));
     const auto half=Fleet::Get(p.id).halfSize;
     auto tryPoint=[&](glm::dvec2 point){
+        if(ring){
+            const glm::dmat3 frame(RingDeck::Basis(float(point.y/RingDrive::radius)));
+            auto tryYaw=[&](glm::dmat3 yaw){
+                p.axes=frame*yaw;
+                p.position=glm::dvec3(0,RingDrive::axisHeight+point.x,0)-
+                           frame[1]*CabinProps::RestRadius(yaw,glm::dvec3(half));
+                return ClearCabinProp(p);
+            };
+            return tryYaw(facing) || tryYaw(glm::dmat3(1));
+        }
         // Centre wide boxes down the narrow aisle between the seats.
         if(cabin.chairs && !cabin.upper && half.x>.4f && std::abs(point.x)<.45)point.x=0;
         p.position={point.x,CabinProps::Floor(cabin,point),point.y};
@@ -277,6 +288,16 @@ bool WindowManager::FitCabinProp(SpawnPlacement& p,bool aimed,glm::vec3 seatOffs
     };
     if(aimed){
         const auto eye=inverse*glm::dvec3(seatOffset);
+        if(ring){
+            // In this frame the cylinder is centred at y=z=0. Intersect
+            // the actual floor so the preview follows the reticle on bends.
+            const double a=ray.y*ray.y+ray.z*ray.z,b=eye.y*ray.y+eye.z*ray.z;
+            const double c=eye.y*eye.y+eye.z*eye.z-RingDrive::radius*RingDrive::radius;
+            const double t=a>.00001?(-b+std::sqrt(std::max(0.,b*b-a*c)))/a:-1.;
+            const auto hit=eye+ray*std::clamp(t,0.,10.);
+            return tryPoint({hit.x-RingDrive::axisHeight,start.y+RingDrive::radius*std::atan2(hit.z,-hit.y)})
+                   && t>0 && t<=10.;
+        }
         const double t=ray.y<-.001?(CabinProps::Floor(cabin,start)-eye.y)/ray.y:-1.;
         const auto hit=eye+ray*std::clamp(t,0.,10.);
         return tryPoint(t>0?glm::dvec2(hit.x,hit.z):start+gaze*2.) && t>0 && t<=10.;
@@ -298,12 +319,14 @@ void WindowManager::SpawnCabinProp(const SpawnPlacement& p){
     item.modMask=GearMods::Default(p.id);
     item.system=inStarSystem?activeSystemTarget:0;
     item.body=pilot.body;
-    SpawnObject(item,p.id,pilot.position+heading*p.position,heading*p.axes);
+    const auto mount=CabinProps::Mount(ShipSnapshot(),p.position);
+    SpawnObject(item,p.id,pilot.position+heading*mount*p.position,heading*mount*p.axes);
     item.fixed=false;
     item.cabinProp=true;
     item.deck={p.hull,p.generation,p.position,p.axes};
     item.deckSpawn=glm::vec3(p.position);
-    item.deckYaw=float(std::atan2(p.axes[2].x,p.axes[2].z));
+    const auto basis=cabin.ring.aboard?glm::transpose(CabinProps::Tangent(p.position))*p.axes:p.axes;
+    item.deckYaw=float(std::atan2(basis[2].x,basis[2].z));
     cabinSpawnSerial=cabinSpawnSerial%0xffffffu+1;
     item.deckSerial=cabinSpawnSerial;
     cabin.gesture.Wrist();
@@ -573,8 +596,9 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
         const int body=object.body;
         glm::mat4 transform(1);
         if(object.cabinProp && pilot.Active() && object.deck.owner==ShipOwner()){
-            transform=glm::mat4(shipAxes*glm::mat3(object.deck.axes));
-            transform[3]=glm::vec4(shipAxes*glm::vec3(object.deck.position)-seatOffset,1.f);
+            const auto frame=shipAxes*glm::mat3(CabinProps::Mount(ShipSnapshot(),object.deck.position));
+            transform=glm::mat4(frame*glm::mat3(object.deck.axes));
+            transform[3]=glm::vec4(frame*glm::vec3(object.deck.position)-seatOffset,1.f);
         }else{
             if(object.cabinProp){
                 if(!ValidShipBody(body) || object.system!=(inStarSystem?activeSystemTarget:0) ||

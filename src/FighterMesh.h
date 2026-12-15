@@ -8,7 +8,8 @@ namespace FighterMesh {
 using V=glm::vec3;
 inline constexpr V Glow(float side){return {side*4.68f,-.26f,2.62f};}
 
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true){
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
+                   ShipLandingGear::Parts* movingGear=nullptr){
     using namespace ExplorerMesh;
     using namespace AstronautMesh;
     Fleet::Builder b{batch,detailed};
@@ -261,6 +262,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         b.quad(paint(.13f,2.80f),paint(.55f,.04f),paint(.91f,-.50f),paint(.22f,2.80f),pearl,Matte);
         b.quad(paint(.28f,2.70f),paint(1.01f,-.51f),paint(1.08f,-.51f),paint(.31f,2.70f),aqua,Matte);
     }
-    ExplorerMesh::Append(batch,doors,ramp,detailed,true);
+    ExplorerMesh::Append(batch,doors,ramp,detailed,true,true,false,FleetArt::Service::Expedition,
+                         ExplorerMesh::Airframe::Standard,movingGear);
 }
 }
