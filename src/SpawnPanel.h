@@ -16,7 +16,7 @@ using SuitPanel::sub;
 using SuitPanel::quiet;
 using Catalog=SpawnCatalog;
 inline const Color line(48,69,88),gold(255,197,105),ink(7,29,37);
-inline constexpr const wchar_t* labels[]={L"All models",L"Spacecraft",L"Vehicles",L"Props",L"Equipment",L"Companions",L"Favorites"};
+inline constexpr const wchar_t* labels[]={L"All models",L"Spacecraft",L"Stations",L"Vehicles",L"Props",L"Equipment",L"Companions",L"Favorites"};
 static_assert(std::size(labels)==Catalog::GroupCount);
 
 // Tile hits are indices into the filtered list. Controls occupy a separate range.
@@ -37,7 +37,7 @@ struct Layout {
         x=(availableW-w)/2;y=(availableH-h)/2;
     }
     RectF Tile(int slot)const{return {202.f+200*(slot%columns),128.f+134*(slot/columns),190,124};}
-    RectF Category(int i)const{return {13,126.f+(rows==2?37.f:43.f)*i,161,rows==2?35.f:38.f};}
+    RectF Category(int i)const{return {13,126.f+(rows==2?33.f:40.f)*i,161,rows==2?32.f:38.f};}
     RectF Button(int action)const{
         switch(action){
         case Close:return {width-56,19,34,34};
@@ -83,6 +83,10 @@ inline void Icon(Graphics& g,int group,float x,float y,Color color,bool filled=f
     }else if(group==Catalog::Ships){
         const Point p[]={{10,1},{19,17},{10,13},{1,17}};
         g.DrawPolygon(&pen,p,4);g.DrawLine(&pen,10,13,10,7);
+    }else if(group==Catalog::Stations){
+        g.DrawEllipse(&pen,3,3,14,14);g.DrawEllipse(&pen,7,7,6,6);
+        g.DrawLine(&pen,1,10,7,10);g.DrawLine(&pen,13,10,19,10);
+        g.DrawLine(&pen,10,1,10,7);g.DrawLine(&pen,10,13,10,19);
     }else if(group==Catalog::Vehicles){
         const Point p[]={{1,13},{1,9},{5,8},{8,4},{14,4},{17,9},{19,10},{19,13}};
         g.DrawLines(&pen,p,8);g.DrawLine(&pen,7,14,13,14);
@@ -106,7 +110,7 @@ inline void Icon(Graphics& g,int group,float x,float y,Color color,bool filled=f
 }
 
 inline void Paint(Graphics& g,const Layout& l,const Catalog& catalog,int hot,int pressed,
-                  int ground,int space,bool held){
+                  int ground,int space,int stations,bool held){
     const float w=l.width,h=l.height;
     const int n=int(catalog.hits.size()),first=catalog.topRow*l.columns;
     const int end=std::min(n,first+l.columns*l.rows);
@@ -164,6 +168,7 @@ inline void Paint(Graphics& g,const Layout& l,const Catalog& catalog,int hot,int
         };
         count(L"GROUND SHIPS",ground,Multiplayer::GroundShipLimit,h-158);
         count(L"SPACE SHIPS",space,Multiplayer::SpaceShipLimit,h-137);
+        count(L"STATION PARTS",stations,Multiplayer::StationLimit,h-116);
     }
     for(int id:{Maker,Role}){
         const auto r=button(id);

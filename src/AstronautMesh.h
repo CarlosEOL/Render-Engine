@@ -40,5 +40,13 @@ struct HandRig {
 };
 Mesh BuildCompactGloves(bool detailed);
 Mesh Build(bool detailed=true,Style style=Style::Man);
+Mesh BuildCrew(bool detailed=true,Style style=Style::Man);
+Mesh BuildUnderlayer(Style style,int* baseIndexCount=nullptr);
+
+// Independent indexed sections let the crew swap equipment without rebuilding
+// the body mesh or duplicating a full rig for each possible outfit.
+enum class Part { UnderHelmet, Glazing, Survey, Elite, ScoutX, ScoutNegX,
+                  HeavyX, HeavyNegX, Insignia, Count };
+Mesh Wearable(bool detailed,Style style,Part part);
 
 }

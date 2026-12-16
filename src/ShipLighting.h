@@ -62,11 +62,45 @@ uniform mat4 fixtureFrame;
 uniform int fixtureType;
 uniform vec2 fixtureThrust;
 uniform float fixtureGain;
+bool inConcourse(vec3 position,out vec3 p){
+    p=vec3(0.);
+    if(fixtureType!=6)return false;
+    p=transpose(mat3(fixtureFrame))*(position-fixtureFrame[3].xyz);
+    return p.y>=-.25 && p.y<11.5 && dot(p.xz,p.xz)<1600.;
+}
+// The twelve stalls share the same floor plan. Resolve one angular sector
+// and the closest point on each diffuser rather than lighting every booth.
+vec3 concourseLighting(vec3 p,vec3 n,vec3 v,vec3 base,vec3 f){
+    float r=length(p.xz);
+    vec2 radial=p.xz/max(.0001,r);
+    float a=r<.0001?0.:atan(p.x,p.z);
+    float sector=floor(a*1.909859317+.5);
+    vec3 axis=vec3(sin(sector*.523598776),0.,cos(sector*.523598776));
+    vec3 warm=vec3(1.,.79,.54),cool=vec3(.57,.83,1.);
+    vec3 dome=vec3(radial.x*min(5.6,r),10.6,radial.y*min(5.6,r));
+    vec3 rail=vec3(radial.x*12.,7.55,radial.y*12.);
+    vec3 gate=axis*38.4+vec3(0,5.1,0);
+    vec3 booth=axis*10.8+vec3(0,2.1,0);
+    float under=1.-smoothstep(.2,2.8,p.y);
+    float shade=under*(1.-smoothstep(.87,2.75,length(p.xz-12.*axis.xz)));
+    vec3 sum=shipLamp(dome-p,warm*113.,4.75,21.,base,f,n,v);
+    sum+=shipLamp(rail-p,mix(cool,vec3(.69,.87,1.),.5+.5*cos(6.*a))*62.,2.18,16.,base,f,n,v);
+    vec3 halo=vec3(radial.x*25.16,8.05,radial.y*25.16);
+    sum+=shipLamp(halo-p,warm*42.,2.3,13.,base,f,n,v);
+    sum+=shipLamp(gate-p,cool*23.,1.9,12.,base,f,n,v);
+    sum*=1.-shade*.75;
+    sum+=shipLamp(booth-p,warm*5.1,.91,4.,base,f,n,v);
+    return sum*fixtureGain;
+}
 vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
     if(fixtureType==0)return vec3(0.);
     mat3 invHull=transpose(mat3(fixtureFrame));
     vec3 p=invHull*(position-fixtureFrame[3].xyz);
     vec3 n=invHull*normal,v=invHull*viewDir;
+    if(fixtureType==6){
+        if(p.y<-.25 || p.y>=11.5 || dot(p.xz,p.xz)>=1600.)return vec3(0.);
+        return concourseLighting(p,n,v,base,f);
+    }
     float side=p.x<0.?-1.:1.;
     float x=abs(p.x);
     bool yacht=fixtureType==3 || fixtureType==4;

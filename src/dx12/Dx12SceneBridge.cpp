@@ -2460,6 +2460,9 @@ void APIENTRY dglGetIntegerv(GLenum query, GLint *value) {
   case GL_VERTEX_ARRAY_BINDING:
     *value = c.boundVao;
     break;
+  case GL_ARRAY_BUFFER_BINDING:
+    *value = c.boundBuffer;
+    break;
   case GL_FRAMEBUFFER_BINDING:
   case GL_READ_FRAMEBUFFER_BINDING:
     *value = c.boundFbo;

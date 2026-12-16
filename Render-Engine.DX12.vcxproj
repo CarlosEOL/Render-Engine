@@ -25,7 +25,7 @@
       <OutputFile>$(OutDir)$(TargetName).exe</OutputFile>
       <LinkTimeCodeGeneration Condition="'$(Configuration)'=='Release'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <AdditionalLibraryDirectories>$(ProjectDir)..\External_Lib\lib;$(ProjectDir)..\External_Lib\build\ShaderTranslator\Release</AdditionalLibraryDirectories>
-      <AdditionalDependencies>$(CoreLibraryDependencies);d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;ShaderTranslator.lib;glfw3.lib;$(AssimpLibrary);comctl32.lib</AdditionalDependencies>
+      <AdditionalDependencies>$(CoreLibraryDependencies);d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;ShaderTranslator.lib;glfw3.lib;$(AssimpLibrary);comctl32.lib;$(NvClothLibraries)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

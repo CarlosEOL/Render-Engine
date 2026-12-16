@@ -9,10 +9,10 @@
 namespace Multiplayer {
 // These are game balance values shared by the host and solo sessions.
 inline constexpr double ActionReach(int model){
-    return PickupView::Supported(model)?80.:PickupMesh::Melee(model)?2.5:0.;
+    return PickupView::Supported(model)?80.:PickupMesh::Burst(model)?14.:PickupMesh::Melee(model)?2.5:0.;
 }
 inline constexpr float ActionCost(int model){
-    return PickupView::Supported(model)?.25f:PickupMesh::Melee(model)?.2f:0.f;
+    return PickupView::Supported(model)?.25f:PickupMesh::Burst(model)?.4f:PickupMesh::Melee(model)?.2f:0.f;
 }
 inline constexpr float RemainingHealth(float health,int model){
     const float remaining=health-ActionCost(model);
@@ -24,6 +24,7 @@ inline constexpr float RemainingHealth(float health,int model){
 inline GameHit EvaluateAction(const GameAction& action,std::span<const Visitor> visitors,
                               std::span<const ShipState> ships,std::span<const Visitor> vehicles){
     const double length=glm::length(action.direction);
+    if(action.model==PickupMesh::Id(PickupMesh::Kind::Flash))return {};
     if(!(action.reach>0 && action.reach<=ActionReach(action.model) &&
          length>.999 && length<1.001 && std::isfinite(glm::length(action.origin))))return {};
     const auto travel=action.direction*(action.reach/length);

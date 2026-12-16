@@ -13,7 +13,7 @@ std::wstring CreditPrice(Economy::Money price){
 
 bool WindowManager::MarketLocked()const{
     const auto* sale=session.PendingSale();
-    return sale && sale->action==Economy::Action::Held;
+    return sale && (sale->action==Economy::Action::Held || sale->action==Economy::Action::Buy);
 }
 
 bool WindowManager::MarketLocked(unsigned slot)const{
@@ -195,6 +195,7 @@ void WindowManager::ApplySales(){
 
 void WindowManager::ApplySale(const Economy::Receipt& receipt){
     using namespace Economy;
+    if(receipt.order.action==Action::Buy){StationReceipt(receipt);return;}
     if(receipt.result!=Result::Accepted || !receipt.paid)return;
     const auto& order=receipt.order;
     if(order.action==Action::Held){

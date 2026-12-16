@@ -44,6 +44,7 @@ struct ShipDocking {
     // Game hull ratings for coupled flight. Dry kilograms and rated engine
     // force are independent of the visual mesh and collision radius.
     struct Rating { double dryKg, newtons; };
+    static constexpr double jetFraction=.16; // Opposing jets, combined force as a fraction of main thrust.
     static Rating Drive(const Ship& s){
         if(s.carrier)return {480000,24000000};
         if(s.fighter)return {12000,2100000};
@@ -58,33 +59,89 @@ struct ShipDocking {
     static double DryAndCargo(const Ship& s){
         return Drive(s).dryKg+s.minerals[0]+s.minerals[1]+s.minerals[2];
     }
+    static glm::dmat3 Inertia(const Ship& s,double mass){
+        // Thin ring or uniform box about the local origin, in kg m^2.
+        const auto footprint=CargoFlight::Dimensions(s.fighter,s.variant);
+        const auto size=s.carrier?glm::dvec3(33,9.5,40):glm::dvec3(footprint.width,3.,footprint.length);
+        const auto moments=Ring(s)?glm::dvec3(.5,1.,.5)*(mass*32.*32.):
+            (glm::dvec3(glm::dot(size,size))-size*size)*(mass/3.);
+        return {{moments.x,0,0},{0,moments.y,0},{0,0,moments.z}};
+    }
+    static ExplorerFlight::Load::Jets Jets(const Ship& s){
+        return {s.carrier?33.:CargoFlight::Dimensions(s.fighter,s.variant).width,
+            s.powered && s.health>.25f?Drive(s).newtons*jetFraction:0.};
+    }
     static ExplorerFlight::Load TowLoad(const Ship& helm,const Ship& tow){
         const auto own=DryAndCargo(helm),other=DryAndCargo(tow)+tow.fuel;
         // Bound the normal turn rate by the share of mass under power.
         const double authority=std::sqrt((own+helm.fuel)/(own+helm.fuel+other));
-        const auto arm=Tip(helm,helm.rampFoot)-MatingFrame(tow,helm)*Tip(tow,tow.rampFoot);
-        return {own+other,Drive(helm).newtons,authority,arm*(other/(own+helm.fuel+other))};
+        const auto frame=MatingFrame(tow,helm);
+        const auto arm=Tip(helm,helm.rampFoot)-frame*Tip(tow,tow.rampFoot);
+        const auto mass=own+helm.fuel,share=other/(mass+other);
+        ExplorerFlight::Load result{own+other,Drive(helm).newtons,authority,arm*share};
+        result.inertia=Inertia(helm,mass)+frame*Inertia(tow,other)*glm::transpose(frame)+
+            (glm::dmat3(glm::dot(arm,arm))-glm::outerProduct(arm,arm))*(mass*share);
+        result.helm=Jets(helm);
+        if(!tow.inertial)result.mate=Jets(tow);
+        result.mateFuel=tow.fuel;
+        return result;
     }
     // The integrator and engine forces act on the combined centre of mass.
     // Return to the controlling ship's origin for collision, cabin and network
     // consumers. Velocity at the mate then follows from the same angular rate.
     template<class Surface>
-    static void AdvancePair(ExplorerFlight& flight,const glm::dmat3& previous,
-                            const glm::dmat3& next,double dt,glm::dvec3 thrust,Surface surface){
-        if(dt<=0)return;
-        const auto before=previous*flight.load.centre;
+    static glm::dmat3 AdvancePair(ExplorerFlight& flight,const glm::dmat3& previous,
+                            const glm::dmat3& command,double dt,glm::dvec3 thrust,Surface surface){
+        if(dt<=0)return previous;
+        auto& load=flight.load;
+        const auto before=previous*load.centre;
         flight.position+=before;
         flight.velocity+=glm::cross(flight.angularVelocity,before);
-        flight.Advance(dt,thrust,surface);
-        auto delta=glm::normalize(glm::quat_cast(next*glm::transpose(previous)));
+        glm::dvec3 impulse{};
+        flight.Advance(dt,thrust,surface,&impulse);
+        auto delta=glm::normalize(glm::quat_cast(command*glm::transpose(previous)));
         if(delta.w<0)delta=-delta;
         const auto spin=glm::dvec3(delta.x,delta.y,delta.z);
         const auto sine=glm::length(spin);
-        flight.angularVelocity=sine>1.e-10 && !flight.grounded?
-            spin*(2.*std::atan2(sine,delta.w)/(dt*sine)):glm::dvec3(0);
+        // The camera round-trips through float axes even in unassisted drift.
+        const bool steering=sine>2.e-7;
+        const auto desired=steering?spin*(2.*std::atan2(sine,delta.w)/(dt*sine)):glm::dvec3(0);
+        const auto world=previous*load.inertia*glm::transpose(previous);
+        auto momentum=world*flight.angularVelocity+glm::cross(-before,impulse);
+        // An opposed jet pair applies a pure couple. The second pilot can
+        // enable rate correction even when the active helm is in drift.
+        auto correct=[&](ExplorerFlight::Load::Jets jets,double& fuel){
+            const auto error=world*desired-momentum;
+            const auto amount=glm::length(error);
+            if(amount<1.e-6 || jets.force<=0 || fuel<=0)return;
+            const double cost=std::min({amount/jets.arm,jets.force*dt,fuel*ExplorerFlight::exhaustMps});
+            momentum+=error*(cost*jets.arm/amount);
+            fuel=std::max(0.,fuel-cost/ExplorerFlight::exhaustMps);
+        };
+        if(!flight.grounded){
+            if(!flight.inertial || steering)correct(load.helm,flight.fuel);
+            correct(load.mate,load.mateFuel);
+        }else momentum={};
+        // Integrate in world angular momentum so a drifting asymmetric
+        // assembly can precess without gaining momentum from changes of basis.
+        const auto inverse=glm::inverse(load.inertia);
+        const auto omega=[&](const glm::dmat3& basis){
+            const auto rate=basis*(inverse*(glm::transpose(basis)*momentum));
+            // Stay inside the network's 100 rad/s validity bound.
+            return rate*(99./std::max(99.,glm::length(rate)));
+        };
+        const auto initial=glm::normalize(glm::quat_cast(previous));
+        const auto turn=[&](glm::dvec3 w,double t){
+            const auto rate=glm::length(w);
+            return glm::mat3_cast(rate<1.e-12?initial:glm::normalize(glm::angleAxis(rate*t,w/rate)*initial));
+        };
+        const auto mid=turn(omega(previous),dt*.5);
+        const auto next=turn(omega(mid),dt);
+        flight.angularVelocity=omega(next);
         const auto after=next*flight.load.centre;
         flight.position-=after;
         flight.velocity-=glm::cross(flight.angularVelocity,after);
+        return next;
     }
     static float Edge(bool carrier){
         return carrier?CargoDeck::rear-CargoDeck::rampLength:ExplorerCabin::edge;
@@ -258,7 +315,8 @@ struct ShipDocking {
         }
     };
     static bool Compatible(const Ship& a,const Ship& b){
-        return a.owner<Multiplayer::MaxShips && a.owner!=b.owner && b.owner<Multiplayer::MaxShips && a.system==b.system &&
+        return !a.Moored() && !b.Moored() && !Multiplayer::Station(a.variant) && !Multiplayer::Station(b.variant) &&
+            a.owner<Multiplayer::MaxShips && a.owner!=b.owner && b.owner<Multiplayer::MaxShips && a.system==b.system &&
             a.body==b.body && a.body>=0 && a.body!=127 && !a.grounded && !b.grounded &&
             a.health>.25f && b.health>.25f;
     }

@@ -5,6 +5,8 @@
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
 #include "ShipDocking.h"
+#include "StationDock.h"
+#include "StationShop.h"
 #include "ExplorerInteraction.h"
 #include "SurfaceFleet.h"
 #include "Astronomy.h"
@@ -16,6 +18,42 @@
 using namespace Multiplayer;
 using V=glm::dvec3;
 void check(bool pass,const char* why){if(!pass)throw std::runtime_error(why);}
+void localStation(){
+    using Economy::Result;
+    ShipState hub;
+    hub.variant=StationHub;hub.body=2;hub.position={0,6900000,0};hub.owner=ShipId(0,0);
+    Economy::Wallet wallet{250000};
+    unsigned owned=0;
+    std::uint8_t outfit=0;
+    std::vector<ShipState> fleet{hub};
+    const auto purchase=[&](unsigned item,unsigned slot){
+        const auto kiosk=StationShop::products[item].kiosk;
+        return StationShop::Purchase({Economy::Action::Buy,item,slot,0,hub.owner},wallet,owned,outfit,
+            hub,HubDeck::Lift(HubDeck::axes[kiosk]*9.5,.91),fleet,0);
+    };
+    for(unsigned i=0;i<StationShop::products.size();++i){
+        const auto& product=StationShop::products[i];
+        const auto before=wallet.credits;
+        const auto receipt=purchase(i,i+1);
+        check(receipt.result==Result::Accepted && before-wallet.credits==product.price &&
+              (outfit&product.mask)==product.bits,"offline counter");
+        if(product.kiosk)continue;
+        auto ship=StationShop::Delivery(receipt,hub,0);
+        check(ship.owner==ShipId(0,i+1) && ship.variant==product.variant && ship.stationPort==i &&
+              ship.stationParent==hub.owner,"berth allocation");
+        fleet.push_back(ship);
+    }
+    const auto before=wallet.credits;
+    check(purchase(0,4).result==Result::Limit,"space quota");
+    fleet.resize(1);
+    for(unsigned port=0;port<HubPorts;++port){
+        auto module=hub;
+        module.variant=StationLab;module.owner=ShipId(1,port);module.stationParent=hub.owner;
+        module.stationPort=std::uint8_t(port);StationDock::Follow(module,hub);
+        fleet.push_back(module);
+    }
+    check(purchase(0,1).result==Result::Occupied && wallet.credits==before,"no charge without delivery");
+}
 void run(bool dedicated){
     Session host,a,b;
     check(host.Host(0,dedicated,true),"listen");
@@ -39,6 +77,28 @@ void run(bool dedicated){
         }
     };
     settle(90);check(a.Connected() && b.Connected() && a.Self()!=b.Self(),"two clients");
+    {
+        const Pose prior=p;
+        auto expectCut=[&](unsigned expected){
+            settle();
+            for(auto* observer:{&host,&b}){
+                const auto guests=observer->Visitors();
+                auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==a.Self();});
+                check(guest!=guests.end() && guest->pose.style==p.style && guest->pose.haircut==expected &&
+                      guest->pose.controls.keys==p.controls.keys,"hair choice and vehicle controls");
+            }
+        };
+        p.controls.keys=63;
+        p.haircut=3;expectCut(3);
+        p.haircut=2;expectCut(2);
+        p.style=unsigned(AstronautMesh::Style::Woman);
+        p.haircut=1;expectCut(1);
+        p.haircut=255;expectCut(0);
+        p.style=unsigned(AstronautMesh::Style::Girl);
+        p.haircut=3;expectCut(0);
+        p=prior;
+        std::cout<<"Adult hairstyle replication, fallback and vehicle controls passed"<<std::endl;
+    }
     {
         const unsigned owner=a.Self();
         std::vector<PropPose> props(27);
@@ -240,7 +300,10 @@ void run(bool dedicated){
             }
         };
         verifyPair(MaxShips);
+        const double initial=a.ShipById(to.owner)->fuel;
+        a.BurnDockJets(from.owner,.1);
         check(a.SetDockControl(from.owner,true),"request pair flight");settle();
+        check(host.ShipById(to.owner)->fuel==initial,"pending helm spent assisting fuel");
         const auto declined=b.IncomingDock();
         check(declined.Requester()==from.owner && declined.Recipient()==to.owner &&
               !a.IncomingDock().token && !a.AnswerDock(declined,true) &&
@@ -255,6 +318,10 @@ void run(bool dedicated){
         verifyPair(from.owner);
         check(!b.SetDockControl(to.owner,true),"occupied pair control was stolen");
         from=*a.ShipById(from.owner);
+        b.BurnDockJets(from.owner,.25);
+        a.BurnDockJets(from.owner,.125);
+        a.BurnDockJets(from.owner,.25);
+        check(a.ShipById(to.owner)->fuel==initial-.375,"pending jet burns did not accumulate");
         from.position+=V(14,0,-3);
         from.velocity={3,-90,8};from.angularVelocity={0,.06,0};
         from.axes=glm::mat3_cast(glm::angleAxis(.08f,glm::vec3(0,1,0)))*from.axes;
@@ -262,6 +329,12 @@ void run(bool dedicated){
         // A stale receiver motion packet must not steer the pair or break the seal.
         to.position.x-=20;b.PublishShip(to);settle();
         verifyPair(from.owner);
+        for(auto* peer:{&host,&a,&b})
+            check(peer->ShipById(to.owner)->fuel==initial-.375 && peer->ShipById(from.owner)->fuel==from.fuel,
+                  "jet debit lost, repeated, or taken from wrong hull");
+        to.inertial=1;b.PublishShip(to);settle();
+        a.BurnDockJets(from.owner,.125);settle();
+        check(host.ShipById(to.owner)->fuel==initial-.375,"inertial hull spent assisting fuel");
         check(glm::distance(host.ShipById(from.owner)->position,from.position)<.0001 &&
               b.SetDockControl(to.owner,false),"receiver veto or source motion");settle();
         verifyPair(MaxShips);
@@ -270,8 +343,10 @@ void run(bool dedicated){
         check(reverse.Requester()==to.owner && reverse.Recipient()==from.owner && a.AnswerDock(reverse,true),
               "approve receiver helm");settle();
         verifyPair(to.owner);
+        b.BurnDockJets(to.owner,.125);
         to=*b.ShipById(to.owner);to.position+=V(2,1,0);b.PublishShip(to);settle();
         verifyPair(to.owner);
+        check(host.ShipById(from.owner)->fuel==from.fuel-.125,"reverse helm jet debit");
         check(glm::distance(host.ShipById(to.owner)->position,to.position)<.0001,"receiver motion lost");
         b.RequestPilot(MaxShips);settle();verifyPair(MaxShips);
         q=priorQ;
@@ -282,6 +357,115 @@ void run(bool dedicated){
               !ShipDocking::Deployed(*peer->ShipById(to.owner)),"undock left a deployed port");
         a.RequestPilot(MaxShips);a.DismissShip(from.owner);b.DismissShip(to.owner);p=prior;settle();
         std::cout<<"Dock responses, receiver-relative rendering, approval, paired flight and release passed"<<std::endl;
+    }
+    {
+        Session::SetBodyCheck([](int system,int body,double metres,bool){
+            return system==-2 && body==2 && metres>6500000.;
+        });
+        auto hub=hull;
+        hub.owner=ShipId(a.Self(),19);hub.variant=StationHub;
+        auto module=hub;
+        module.owner=ShipId(a.Self(),18);module.variant=StationHabitat;
+        auto low=module;
+        low.position.y=6400000;
+        a.PublishShip(low);a.PublishShip(hub);settle();
+        check(!host.ShipById(low.owner) && host.ShipById(hub.owner),"atmospheric station spawn");
+        module.stationParent=hub.owner;module.stationPort=4;
+        StationDock::Follow(module,hub);
+        a.PublishShip(module);settle();
+        const auto moored=[&](const ShipState& child,const ShipState& parent){
+            for(auto* peer:{&a,&b,&host}){
+                auto actual=peer->ShipById(child.owner);
+                check(actual && actual->stationParent==parent.owner &&
+                      actual->stationPort==child.stationPort,"station link diverged");
+                auto expected=child;StationDock::Follow(expected,parent);
+                check(glm::distance(actual->position,expected.position)<.001 &&
+                      glm::distance(actual->velocity,expected.velocity)<.001,"station rigid pose");
+            }
+        };
+        moored(module,hub);
+        {
+            const Pose prior=q;
+            auto visit=[&](unsigned kiosk){
+                const double a=glm::two_pi<double>()*kiosk/12.;
+                q.walking=std::uint8_t(hub.owner+1);
+                q.crew={float(10.*std::sin(a)),.91f,float(10.*std::cos(a))};
+                q.position=(hub.position+glm::dmat3(hub.axes)*V(q.crew))/Astronomy::metresPerAu;
+                q.outfit=255; // Remote poses must use verified equipment.
+                settle();
+            };
+            const auto buy=[&](unsigned product,Economy::Result result){
+                const Economy::Order order{Economy::Action::Buy,product,7,b.ShipGeneration(hub.owner),hub.owner};
+                check(b.Buy(order) && !b.Buy(order),"station order pending");
+                Economy::Receipt receipt;
+                for(int i=0;i<150 && !b.TakeSale(receipt);++i)settle(1);
+                check(receipt.order.serial && receipt.order.item==product && receipt.result==result &&
+                      !b.SalePending(),"station receipt");
+                return receipt;
+            };
+            visit(7);
+            buy(0,Economy::Result::Missing);
+            buy(14,Economy::Result::Accepted);
+            check(b.StationOutfit()==1,"changing pod");
+            q.style=unsigned(AstronautMesh::Style::Woman);
+            q.haircut=3;
+            visit(0);
+            const auto guests=a.Visitors();
+            auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==b.Self();});
+            check(guest!=guests.end() && guest->pose.walking==hub.owner+1 && guest->pose.outfit==1 &&
+                  guest->pose.haircut==3,
+                  "public station visitor and verified outfit");
+            buy(0,Economy::Result::Denied);
+            if(!dedicated){
+                unsigned move=0;
+                check(host.SubmitChat("/addcurrency credits "+std::to_string(b.Self()+1)+" 15000",move),
+                      "fund station buyer");
+                settle();
+                const auto paid=buy(0,Economy::Result::Accepted);
+                const auto ship=StationShop::Delivery(paid,hub,b.Self());
+                check(paid.delivery && b.ShipGeneration(ship.owner)==paid.delivery &&
+                      b.Balance().credits==1000,"delivery charge and generation");
+                b.PublishShip(ship);settle();moored(ship,hub);
+                b.PublishShip(ship);settle();moored(ship,hub);
+                visit(5);buy(9,Economy::Result::Accepted);
+                check(b.StationOutfit()==3 && b.Balance().credits==680,"purchase helmet");
+                visit(8);buy(17,Economy::Result::Accepted);
+                check(b.StationOutfit()==1,"reset gear retains body");
+                buy(9,Economy::Result::Accepted);
+                check(b.StationOutfit()==3 && b.Balance().credits==680 &&
+                      StationShop::Owned(9,b.StationOwned()),"free re-equip");
+                b.DismissShip(ship.owner);
+            }
+            q=prior;settle();
+            std::cout<<"Public station access, outfit sync and purchase checks passed"<<std::endl;
+        }
+        auto cycle=hub;
+        cycle.stationParent=module.owner;cycle.stationPort=1;
+        auto duplicate=module;
+        duplicate.owner=ShipId(b.Self(),0);
+        a.PublishShip(cycle);b.PublishShip(duplicate);a.RequestPilot(hub.owner);settle();
+        check(!host.ShipById(duplicate.owner) && !host.ShipById(hub.owner)->Moored() &&
+              host.ShipById(hub.owner)->pilot==MaxPlayers,"station cycle, pilot or occupied socket");
+        a.RequestPilot(MaxShips);b.DismissShip(duplicate.owner);
+        auto visitor=hull;
+        visitor.owner=ShipId(b.Self(),1);visitor.stationParent=module.owner;visitor.stationPort=1;
+        StationDock::Follow(visitor,module);
+        auto free=visitor;
+        free.stationParent=MaxShips;free.stationPort=0;b.PublishShip(free);settle();
+        b.PublishShip(visitor);settle();moored(visitor,module);
+        hub.position.x+=64.;hub.angularVelocity={0,.02,0};
+        hub.axes=glm::mat3_cast(glm::angleAxis(.18f,glm::vec3(0,1,0)));
+        a.PublishShip(hub);settle();
+        StationDock::Follow(module,hub);
+        moored(module,hub);moored(visitor,module);
+        StationDock::Release(module);a.PublishShip(module);settle();
+        check(!host.ShipById(module.owner)->Moored(),"module release");
+        moored(visitor,module);
+        a.DismissShip(module.owner);settle();
+        for(auto* peer:{&a,&b,&host})check(!peer->ShipById(visitor.owner)->Moored(),"orphaned station child");
+        a.DismissShip(hub.owner);b.DismissShip(visitor.owner);settle();
+        Session::SetBodyCheck(nullptr);
+        std::cout<<"Orbital station validation, nested mooring and release passed"<<std::endl;
     }
     hull.owner=ShipId(a.Self(),0);a.PublishShip(hull);settle();
     auto ship=[&](Session& peer){
@@ -375,7 +559,7 @@ void run(bool dedicated){
     // and geometry checks independently from local switch prediction.
     ShipState station=hull;
     station.variant=EnduranceHull;station.owner=ShipId(a.Self(),1);
-    station.position.z=200;
+    station.position.z=200;station.powered=1;station.inertial=0;
     station.hatch=station.ramp=1;station.open=station.rampEnabled=1;station.rampFoot=ExplorerCabin::deck;
     a.PublishShip(station);settle();
     auto stopped=[&](bool expected){
@@ -418,6 +602,9 @@ void run(bool dedicated){
     a.RequestPilot(ranger.owner);settle();
     check(host.Docking(ranger.owner).phase==DockPhase::Linked && a.SetDockControl(ranger.owner,true),
           "premounted Ranger did not register");settle();
+    a.BurnDockJets(ranger.owner,.25);a.PublishShip(station);settle();
+    check(host.ShipById(station.owner)->fuel==station.fuel-.25 &&
+          b.ShipById(station.owner)->fuel==station.fuel-.25,"same-owner jet debit");
     check(host.Docking(station.owner).Controller()==ranger.owner && !a.IncomingDock().token &&
           a.SetDockControl(ranger.owner,false),"same-owner helm needs no approval");settle();
     guest(station,{0,-.17,-8},true);
@@ -492,5 +679,5 @@ void run(bool dedicated){
     std::cout<<(dedicated?"Dedicated":"Player hosted")<<" two clients: permission, hatch, ramp, cabin, close passed"<<std::endl;
 }
 int main(){try{
-    check(FleetArt::Load("assets/fleet/finish.bin"),"fleet");run(false);run(true);
+    check(FleetArt::Load("assets/fleet/finish.bin"),"fleet");localStation();run(false);run(true);
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}}

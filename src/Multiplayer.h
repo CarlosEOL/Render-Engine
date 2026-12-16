@@ -42,7 +42,12 @@ constexpr double FtlCostKg(int fromSystem,int toSystem){
 }
 // Variant 0 retains the Explorer, fighter and carrier flags. The two
 // passenger yachts are 1/2, Prospector and Borealis are 3/4.
-constexpr unsigned RangerHull=5, EnduranceHull=6, MeridianHull=7, VesperaHull=8, LastHull=VesperaHull;
+constexpr unsigned RangerHull=5, EnduranceHull=6, MeridianHull=7, VesperaHull=8;
+constexpr unsigned StationHub=9, StationHabitat=10, StationSolar=11, StationLab=12, LastHull=StationLab;
+constexpr unsigned StationLimit=13;
+constexpr double HubRadius=360.,ModuleReach=40.;
+constexpr unsigned HubPorts=12;
+constexpr bool Station(unsigned v){return v>=StationHub && v<=StationLab;}
 constexpr bool GrandYacht(unsigned v){return v==MeridianHull || v==VesperaHull;}
 constexpr unsigned LuxuryTier(unsigned v){return v<=2?v:0;}
 constexpr bool StandardCabin(unsigned variant){
@@ -169,9 +174,9 @@ struct Pose {
     std::uint8_t carrier:5=0;
     std::uint8_t style:3=0;
     std::uint8_t companion=0;
-    // Hull variants use values 0..6. Keep the original four-byte slot
-    // and send cosmetic displacement with the same hand pose.
-    std::uint16_t variant=0;
+    // Hull variants fit one byte, leaving a byte for the equipped suit
+    // without increasing the 1200-byte player snapshot.
+    std::uint8_t variant=0,outfit=0;
     std::uint8_t propMotion=0,sleepSlot=0; // Former padding. Zero when awake, otherwise the berth position + 1.
     SuitInventory inventory{};
     // Placement stays fixed as the simulated prop moves. deckYaw is in
@@ -179,6 +184,7 @@ struct Pose {
     glm::vec3 deckSpawn{};
     float deckYaw=0;
     float ramp=0; // Ship animation fraction. WirePose reuses the suit-only sleep slot.
+    std::uint8_t haircut=0; // Cosmetic choice per avatar, packed separately by WirePose.
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
     // Attached suits reuse the ship-only fields so seats need no extra
@@ -214,7 +220,10 @@ struct ShipState {
     std::uint8_t landingMode=0,gravity=0;
     RingDrive rotor;
     float health=1,wear=0;
-    unsigned fighter=0,carrier=0,cargoOpen=0,variant=0;
+    unsigned fighter=0,carrier=0,cargoOpen=0;
+    std::uint16_t variant=0;
+    std::uint8_t stationParent=MaxShips,stationPort=0;
+    bool Moored()const{return stationParent<MaxShips;}
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
     void SetGravity(bool enabled){
         gravity=enabled;
@@ -369,6 +378,7 @@ public:
     void SetDockPort(unsigned owner,bool enabled);
     DockStatus Docking(unsigned ship)const;
     bool SetDockControl(unsigned ship,bool whole);
+    void BurnDockJets(unsigned drivingShip,double kilograms);
     unsigned RequestDock(unsigned from,unsigned to,bool automatic=false);
     void CancelDock(unsigned from,unsigned to,unsigned request);
     DockStatus IncomingDock()const;
@@ -380,6 +390,9 @@ public:
     std::vector<ModeratorCandidate> Moderators() const;
     bool SetModerator(unsigned slot,unsigned ticket,bool enabled);
     Economy::Wallet Balance() const;
+    std::uint8_t StationOutfit() const;
+    unsigned StationOwned() const;
+    bool Buy(Economy::Order order);
     Lounge::View TableView() const;
     bool PlayTable(unsigned ship,unsigned station,Lounge::Move move,unsigned discard=0);
     bool SandboxMarket() const;

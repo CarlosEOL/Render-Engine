@@ -89,7 +89,17 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
         if(b.system!=here || !ValidShipBody(b.body))continue;
         const auto offset=ShipFrame(b.body,simulationTime)*b.position-
                           (eye-ShipCenter(b.body,simulationTime))*Astronomy::metresPerAu;
-        if(glm::length(offset)<10000.)astronaut.AddExplosion(glm::vec3(offset),float(now-b.started),b.radius);
+        if(glm::length(offset)>=10000.)continue;
+        float age=float(now-b.started);
+        if(b.effect==PickupMesh::Id(PickupMesh::Kind::Flash)){
+            if(age>=.28f)continue;
+            age*=3.8f;
+        }else if(b.effect==PickupMesh::Id(PickupMesh::Kind::Cling) && age<.48f){
+            // A small pulse remains on the contact point before the bloom.
+            astronaut.AddExplosion(glm::vec3(offset),.025f,.055f+.02f*std::sin(age*27.f));
+            continue;
+        }else if(b.effect==PickupMesh::Id(PickupMesh::Kind::Cling))age-=.48f;
+        astronaut.AddExplosion(glm::vec3(offset),age,b.radius);
     }
     auto render=[&](const Multiplayer::Pulse& p){
         if(p.system!=here || !ValidShipBody(p.body) || p.age>=Multiplayer::PulseLifetime)return;

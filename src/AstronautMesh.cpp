@@ -869,6 +869,8 @@ void Suit::finish(){
 }
 }
 
+#include "CrewEquipment.inl"
+
 Mesh BuildCompactGloves(bool detailed){
     // One rigid pair below the wrist seals. The inner edges leave a channel
     // through the palms for both compact skins, even as the sleeves turn.

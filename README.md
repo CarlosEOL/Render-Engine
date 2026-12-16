@@ -6,20 +6,23 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.29.39 Beta
+### In 1.30.41 Beta
 
-On a spacewalk, hold **Backspace** with the flight pack on to match a nearby ship’s motion. Switch the pack off with **C** near the hull to walk on it, or coast through the open airlock. Your view and momentum carry through the hatch.
+Build a [modular station](#modular-space-stations) in orbit. Start with a 12-port hub, attach a solar array or lab, then head inside. You can buy a ship at the shipyard and follow the gold lights to its berth.
 
-Endurance’s gravity switch now drives its rotating crew quarters. Use the port lift to transfer from a docked Ranger while the ring is stopped.
+| Station in orbit | Public concourse |
+| :---: | :---: |
+| [![The ring station and its solar arrays above a planet](docs/models/station-orbit.png)](docs/models/station-orbit.png) | [![Galley, shipyard and navigation counters in front of the numbered ports](docs/models/station-concourse.png)](docs/models/station-concourse.png) |
 
-Play blackjack, five-card draw and slots in the lounge on Meridian and Vespera. To set up your own game, hold **Tab**, search for **Blackjack Table**, **Poker Table** or **Slot Machine**, then place it and hold **F** nearby. Practice uses points. Update the host and all clients together to play online.
+Choose **Player > Astronaut Mode** in space to start a spacewalk. Press **M** to see your orbit. Visit the [changing pod](#visiting-the-concourse) to try on new gear and hairstyles.
 
+**Multiplayer requires matching versions.** Update the host and every client before joining.
 
 ### Explore the fleet and worlds
 
 Tour the [new Solenne yacht interiors](#inside-the-solenne-yachts). Meridian and Vespera each have a redesigned bridge, a private bedroom and a walk-in spa. In Astronaut mode, hold **Tab** and search **Solenne** to find them. Press **V** at the helm to switch between the cockpit and chase camera.
 
-Search **NYC** or **SF** with **F3** to fly over either city. The renderer skips more offscreen buildings, and multiplayer sessions reuse shared crew updates. Choose a graphics preset, adjust render resolution or show live frame statistics under **Menu → Performance**.
+Search **NYC** or **SF** with **F3** to fly over either city. The renderer skips more offscreen buildings, and multiplayer sessions reuse shared crew updates. Choose a graphics preset, adjust render resolution or show live frame statistics under **Settings > Performance**.
 
 Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or **Monza** with **F3**. In Astronaut mode, hold **Tab** to browse vehicles. Left-click to spawn immediately or right-click to position a holographic preview.
 
@@ -30,6 +33,10 @@ Move the mouse to look around while seated or resting in bed. **V** switches bet
 In multiplayer, the host tracks damage to suits, vehicles and ships. If a crewmate goes down, [carry them to safety](#rescue-a-crewmate) before taking off.
 
 ## Render gallery
+
+| Orbital map during EVA | Paired flight at the helm |
+| :---: | :---: |
+| [![An astronaut's orbital plot over the planet, with altitude and speed readouts](docs/models/suit-orbit.png)](docs/models/suit-orbit.png) | [![The cockpit orbit display above the controls for flying a docked pair](docs/models/helm-paired-flight.png)](docs/models/helm-paired-flight.png) |
 
 | Gargantua | Sagittarius A* |
 | :---: | :---: |
@@ -111,7 +118,7 @@ Search **Solenne** in the **Tab** catalogue to tour the four passenger ships. In
 
 ![The red Veloce F1-01 with a suited driver, seen from the side, overhead and at a three-quarter angle](docs/models/Veloce.png)
 
-1. Open **F3**, search for `F1` and select **Circuit Gilles Villeneuve**. Go to the grid, land with **L** and press **V** to step onto the track.
+1. Open **F3**, search for `F1` and select **Circuit Gilles Villeneuve**. Go to the grid, land with **L** and choose **Player > Astronaut Mode** to step onto the track.
 2. Hold **Tab**, search for `F1` under **Vehicles** and spawn the **Veloce F1-01** on the straight.
 3. Walk up to the car and press **E** to get in. Drive with **WASD**, brake with **Space** and press **E** to get out.
 
@@ -122,7 +129,7 @@ Search **Solenne** in the **Tab** catalogue to tour the four passenger ships. In
 | Topic | Guides |
 | --- | --- |
 | Multiplayer | [Create a server](docs/SERVER_SETUP.md) · [Host or join from the menu](#host-or-join-from-the-menu) · [Chat and teleport commands](#meet-players-and-chat) · [Steam invites](#steam-friends) |
-| Space exploration | [Existing star systems](docs/STAR_SYSTEMS.md) · [Travel through wormholes](docs/PAIRED_WORMHOLES.md) · [How stars are generated](docs/SEEDED_STAR_STREAMING.md) |
+| Space exploration | [Assemble a space station](#modular-space-stations) · [Existing star systems](docs/STAR_SYSTEMS.md) · [Travel through wormholes](docs/PAIRED_WORMHOLES.md) · [How stars are generated](docs/SEEDED_STAR_STREAMING.md) |
 | Planets | [Surfaces and wildlife](#planet-surfaces-and-wildlife) · [Weather and auroras](docs/PLANET_WEATHER_AND_ACCRETION.md) · [Vegetation](docs/PLANET_VEGETATION.md) |
 | Graphics | [OpenGL and DX12 builds](#native-dx12-and-opengl-builds) · [DLSS](docs/DLSS_2026-11-12.md) · [Adaptive volume quality](docs/ADAPTIVE_VOLUME_QUALITY.md) |
 | Miscellaneous | [Quantum simulations](docs/SIMULATION_CHANGES.md) · [Endurance model](docs/ENDURANCE_MODEL.md) · [Galaxy texture credits](assets/README.md) · [All documentation](docs/) |
@@ -146,6 +153,8 @@ To build from source, install Git, CMake, Visual Studio 2022 with the x64 C++ to
 | `../External_Lib/build/assimp-5.4.3/` | Matching x64 Assimp files `lib/Release/assimp-vc143-mt.lib` and `bin/Release/assimp-vc143-mt.dll`. Keep the source license at `../External_Lib/src/assimp-5.4.3/LICENSE` for packaging. |
 
 From the repository root, run `powershell -NoProfile -File tools/GetWebView2.ps1` once to install the pinned WebView2 SDK into those include and library folders. The Windows release includes the loader.
+
+To enable simulated astronaut hair, run `powershell -NoProfile -File tools/BuildNvCloth.ps1` once before building. The script fetches [NVIDIA NvCloth 1.1.6](https://github.com/NVIDIAGameWorks/NvCloth/tree/6e86b1838ae185c527744d475d34777ff69c1b8a) and builds it with the Windows SDK shader compiler. Both x64 Release launchers link the solver statically. They use DirectCompute on a compatible NVIDIA GPU and the NvCloth CPU solver otherwise. Builds without the library keep the styled hair at rest. Run `tests\RunCrewHairChecks.cmd --require-gpu` to verify both backends on an NVIDIA machine.
 
 Run `Build-Release.cmd` to fetch the pinned DX12 dependencies, build the shader tools and compile both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
 
@@ -234,13 +243,15 @@ On dry ground or the same ship deck, face a standing player within **2.5 metres*
 
 ## Playable astronaut
 
-See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. For the separate [Endurance mission](docs/ENDURANCE_MODEL.md) in Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. Press **F** to board. Stand at the forward console, hold **F** and click **Flight control**.
+Choose **Player > Astronaut Mode** to enter your suit. Press **V** to switch cameras and **Shift+V** to leave astronaut mode. If the menu is hidden, press **Esc** to release the mouse and move the pointer to the top edge.
 
-Choose **Planetorium → Solar System**, press **F3** and travel to a planet. Press **V** in space to enter an orbital spacewalk at the camera position. The suit starts with a tangential velocity for a circular orbit around the local body, or around the host star in deep space. Use **Shift+V** to return to the free camera. To explore the surface, land with **L** first, then press **V**.
+Choose **Planetorium → Solar System**, press **F3** and travel to a planet. Land with **L** before entering your suit to explore the surface. In space, entering your suit starts a spacewalk at the camera position. The suit starts with a tangential velocity for a circular orbit around the local body, or around the host star in deep space.
+
+For the separate [Endurance mission](docs/ENDURANCE_MODEL.md) in Gargantua, choose **Navigation > Endurance exterior**, enter **Player > Astronaut Mode** and walk to the marked hatch. Press **F** to board. Stand at the forward console, hold **F** and click **Flight control**. See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views.
 
 Press **M** for the suit’s orbital map. **Alt+M** switches between the nearest world and the system. The plot predicts an unpowered coast. Thrust, drag and changes in gravity can alter the path.
 
-Open **Settings → Keybinds** next to **Performance**, select an action and press the new key or shortcut. If a swap is available, **Enter** confirms it. **Esc** cancels. Bindings are saved for your next session.
+Open **Settings > Keybinds**, select an action and press the new key or shortcut. If a swap is available, **Enter** confirms it. **Esc** cancels. Bindings are saved for your next session.
 
 | Action | Controls |
 | --- | --- |
@@ -256,13 +267,15 @@ Open **Settings → Keybinds** next to **Performance**, select an action and pre
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. Look around freely while swimming. At the surface, your head and shoulders rise above the water. |
 | Find interactions | Hold **F** as you approach a player, prop or vehicle. Aim to prioritize a target. Scroll through the actions floating over it and left-click the highlighted line. Release **F** to cancel. |
 | Interact with gear | On dry ground, hold **Tab**, type `#pickup` and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |
-| Aim with equipped gear | Hold **right mouse** for the sight view on Pulse, Arc, Heritage, Nightfall, Ridge or Vector. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
+| Equipped gear | Hold **right mouse** for the close-up view on supported props. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
 | Customize gear | Search **Tab** for `#attachment` and choose an item to add it to your pouch. With compatible gear in hand, press **N**. Click a row or scroll and press **Enter** to install or remove a part. Click **On/Off** or press **Space** on a selected effect to change its power without removing it. **N** or **Esc** closes the panel. |
 | Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
 | Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
-| Leave astronaut mode | Press **Shift+V** for the surface camera or **L** to lift off into free flight. |
+| Leave astronaut mode | Press **Shift+V** to return to the surface or free camera. |
 
-Large equipment rides on the chest and backpack (**1-2**), mineral samples on the hips (**3-4**), and keycards or a sheathed utility knife on the thighs (**5-6**). Gear stays on your suit for the current session. To [request ship access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship), hold or wear a keycard and press **Shift+E** at the reader. The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the doors and crew ramp independently. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
+Under **Tab > Equipment**, search `#blaster` for Prism, Nova and Echo. Each has a distinct sound, as do Pulse, Arc, Heritage, Nightfall, Ridge and Vector. Search `#magazine` for the three matching energy magazines. They are collectible accessories. Search `#burst` for the Shock, Cling and Flashbang props. Flashbang produces a brief screen effect and leaves health unchanged.
+
+Large equipment rides on the chest and backpack (**1–2**). Mineral samples and energy magazines fit on the hips (**3–4**). Keycards, the sheathed utility knife and burst props fit on the thighs (**5–6**). Gear stays on your suit for the current session. To [request ship access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship), hold or wear a keycard and press **Shift+E** at the reader. The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the doors and crew ramp independently. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
 
 While holding gear, hold **F** and choose **Place on ground** to set it down on a clear, level patch ahead of you. **Drop** releases it from your hand. Let go of **F** without clicking to dismiss the menu after a long press.
 
@@ -286,11 +299,13 @@ Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack 
 
 Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
 
-Search **#dock** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
+Search **#dock** under **Spacecraft** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
 
 Once docked, hold **Y** to leave the helm. Walk through the rear passage into the next cabin. For a vertical connection, walk aft onto the centre of the floor hatch or out to the end of the adjoining ramp. The lift picks you up automatically. Use **Undock** or **Alt+D** at either helm once the passage is clear.
 
 To fly together, hold **F** at either helm and choose **Docked pair** on the centre display. A different owner must approve this separately with **Alt+Y** or decline with **Alt+N**. The pilot’s engines move both ships, so a heavier partner means slower acceleration. Choose **Own ship** to release shared flight and coast together while each helm manages its own systems.
+
+Thrust away from the pair’s shared centre of mass produces torque, so a sideways burn can turn both ships. Press **C** at either helm to switch that ship between assisted and inertial flight. In assisted flight, each powered ship can spend its own fuel to counter unwanted rotation. With both ships in inertial flight, the pair keeps spinning when you release the controls.
 
 While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
 
@@ -323,6 +338,51 @@ To release control in flight, hold **Y** or press **Shift+V**. The ship continue
 | Boarding ramp | Cockpit controls |
 | --- | --- |
 | ![Rear hatch open and boarding ramp deployed](assets/screenshots/player-ship-ramp.png) | ![Interactive cockpit displays](assets/screenshots/player-ship-console-controls.png) |
+
+### Modular space stations
+
+Hold **Tab** and select **Stations** in free orbit, during a spacewalk or aboard an undocked ship in space. The **Space station hub** is 720 m across with a walkable public concourse and 12 ports for ships or other station parts. The **Habitat module**, **Solar array** and **Research lab** are exterior extensions with a port at either end.
+
+1. Aim into open space and left-click the hub to deploy it. Right-click a thumbnail instead to preview a hologram. Left-click to confirm, or right-click or press **Esc** to cancel.
+2. Aim at a free port when placing another part to attach it. Aim into open space to place it separately.
+3. In free orbit or on a spacewalk, look at a hub or module you own and press **Alt+D**. This releases an attached part or connects a loose part to the closest free port within **1,200 m**.
+4. To dock a ship, bring its port within **180 m** of an open station port at a relative speed of **12 m/s or less**. Press **Alt+D** at the helm to dock and again to release.
+
+Each player can deploy up to **13 station parts**. They share the **20 vehicle slots** with ships and surface vehicles and have a separate limit from the three ships in space.
+
+#### Visiting the concourse
+
+Approach the tower or a docking arm in EVA. Hold **Backspace** to match velocity and press **Alt+E** to enter at 12 m/s or less relative to the station. From a ship docked directly to the hub, walk to the rear airlock and press **Alt+E**.
+
+| Shipyard catalogue | Suit preview with the visor open |
+| :---: | :---: |
+| [![The shipyard lists the Explorer, Ranger and Aurelia yacht with their prices](docs/models/station-dealer.png)](docs/models/station-dealer.png) | [![An astronaut in an orange pressure suit with the visor open in the changing pod](docs/models/station-hair-female-helmet.png)](docs/models/station-hair-female-helmet.png) |
+
+Walk up to a counter and press **F**. Use **W/S** or the arrow keys to browse, **Enter** to confirm and **Esc** to leave.
+
+| Counter | Service |
+| --- | --- |
+| Shipyard | Buy an Explorer, Ranger or Aurelia yacht. The station checks funds, fleet space and berth clearance before charging you. Follow the port number, direction and distance to your ship. |
+| Galley and drinks | A hot meal increases stride speed for five minutes. An electrolyte drink adds a three-minute speed boost. |
+| Boutique, livery, helmets and armour | Press **V** to preview the highlighted item on your suit before buying. Try gold trim, coloured panels and brighter helmet lights. Scout gear improves mobility. Heavy armour cushions EVA impacts and slows your stride. |
+| Changing pod and lockers | Highlight **Male** or **Female** and press **V** twice for a full-body preview. Use **A/D** to turn the model, **W/S** to compare the two fits and **Enter** to apply. You can also open your visor inside the hub. It seals on departure. Refit owned pieces for free during the session. |
+| Service | Calibrate your EVA pack for ten minutes of stronger velocity matching. |
+| Market and navigation | Check your account, sell an eligible held item if the server permits it, or set directions to any numbered port. |
+
+At the Hub changing pod, highlight **Male** or **Female** and press **H** to preview hairstyles without a helmet. Use **W/S** to browse, **A/D** to turn, **Enter** to equip the model and cut, and **Esc** to return. Each model remembers its last applied hairstyle separately.
+
+| Textured curls | Twin braids |
+| :---: | :---: |
+| [![Male astronaut previewing textured curls in the changing pod](docs/models/station-hair-male-2.png)](docs/models/station-hair-male-2.png) | [![Female astronaut previewing twin braids in the changing pod](docs/models/station-hair-female-3.png)](docs/models/station-hair-female-3.png) |
+
+| Model | Hairstyles |
+| --- | --- |
+| Male | Short crop, side part, textured curls, swept back |
+| Female | Classic bun, loose bob, high ponytail, twin braids |
+
+In a portable changing pod, press **E** to preview, **Left/Right** to switch models, **Up/Down** to change hair and **E** to equip. Helmets tuck longer hair inside. Multiplayer peers share the selected cut and simulate the strands locally.
+
+Follow the gold lights to the berth assigned by the shipyard or selected in the port directory. Each gate displays its docking status. Press **E** on a numbered pad to board a docked ship you have permission to enter. Empty pads and module berths lead outside. **Alt+E** on a pad always requests EVA. Multiplayer visitors can use the concourse without receiving control of the station. Everyone in a session needs the updated network build.
 
 ### Flight controls
 
@@ -412,7 +472,7 @@ Use direct IP only on trusted networks. It provides no account authentication or
 
 ### Meet players and chat
 
-Nearby players see your astronaut's movements, ship, hatch and ramp. Free cameras are invisible. To make yourself visible on the ground, press **V** from the surface camera. The host synchronizes nearby bird flocks, fish schools and shark hunts, including the drifting fish after a catch. Dolphins and turtles follow the shared clock. World edits stay local.
+Nearby players see your astronaut's movements, ship, hatch and ramp. Free cameras are invisible. To make yourself visible on the ground, choose **Player > Astronaut Mode** from the surface camera. The host synchronizes nearby bird flocks, fish schools and shark hunts, including the drifting fish after a catch. Dolphins and turtles follow the shared clock. World edits stay local.
 
 In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send or **Esc** to cancel. Each message can contain up to 256 bytes of UTF-8.
 
@@ -485,7 +545,7 @@ Move the free cursor to the top edge of the viewport to reveal the menu in windo
 **F5 / View > Object editor** opens a compact, modeless editor for the selected object. Select Gargantua to adjust signed spin with a live slider, a numeric value, ±0.01 buttons or Reset. Numeric edits apply with Enter/Apply; slider arrows change spin by 0.0001. The supported range is -0.98…+0.98. Horizon and disk-inner-orbit distances update alongside it. Other object types are read-only. Editing does not move the camera or restart the simulation.
 
 - **Mouse wheel** changes flight speed gradually by 15% per notch; fractional wheel input is preserved. Scroll down to slow down. Physical flight speeds display in m/s, km/s, c, AU/s and ly/s. **Ctrl+wheel** adjusts the stellar magnitude limit by 0.20; larger values admit fainter stars.
-- Tap **Space** or use **Play / Pause** to start and pause playback. Entering Astronaut mode or connecting with another player starts the world clock and disables pause. **Space** jumps on solid ground. In zero gravity, enable your flight pack with **C** and hold **Space** to rise or **Ctrl** to descend. **Shift + V** returns to the surface camera. You can pause again when you are both out of Astronaut mode and playing alone. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
+- Tap **Space** or use **Play / Pause** to start and pause playback. Entering Astronaut mode or connecting with another player starts the world clock and disables pause. **Space** jumps on solid ground. In zero gravity, enable your flight pack with **C** and hold **Space** to rise or **Ctrl** to descend. **Shift+V** leaves astronaut mode. You can pause again when you are both out of Astronaut mode and playing alone. The application starts paused. The disk, ocean waves, planet rotation, and orbits share the playback clock.
 - **< / >** (comma / period) changes the world speed. Astronaut mode and player-hosted multiplayer allow 1×, 60× and 1,000×. Only the host changes shared speed. Solo camera mode also offers hours, days, 30-day months or Julian years per real second. Use day/month rates to watch the physically scaled Mann transfer. The title distinguishes camera-local elapsed time from distant/world coordinate time.
 - **Black hole / Model** switches the legacy scenes and resets the view.
 - **Miller flyby** moves close to the ocean planet and follows its orbital translation. You can fly around it while following.
@@ -498,7 +558,7 @@ Move the free cursor to the top edge of the viewport to reveal the menu in windo
 - **F1** opens the hierarchy overview. Click to select, **Open satellites** or double-click to browse moons, and **Back** to ascend to the parent system. **Shift+F1** retains the wireframe toggle. **F9** opens the separate controls panel.
 - **N / New terrain** changes legacy procedural detail. Miller remains ocean-only; Mann uses folded ice and Edmunds uses rocky desert relief. Regular generated systems retain their catalogue seeds.
 - **L / Land / lift off** places the free camera above the selected/nearest solid planet's terrain or sea surface, or releases it back into flight. The physical observer envelope uses Hubble's 13.2 m length and 4.2 m diameter, with conservative 6.6 m center clearance. Movement and mouse-look remain available. The surface rotates and orbits under the observer. Miller flyby approaches near the day/night boundary; a wide lens helps show the giant black-hole shadow from the surface.
-- **V** enters [astronaut mode](#playable-astronaut) or switches between first-person and cinematic third-person views. **Shift+V** returns to the surface camera or leaves the pilot controls. **P** spawns your [explorer ship](#explorer-ships) or ends boarding once you walk clear of the ramp. While piloting, **L** starts a landing.
+- Choose **Player > Astronaut Mode** to [enter your suit](#playable-astronaut). **V** switches cameras. **Shift+V** leaves astronaut mode or releases the flight controls. **P** spawns your [explorer ship](#explorer-ships) or ends boarding once you walk clear of the ramp. While piloting, **L** starts a landing.
 - **Left-click** with the cursor released to select an object. Click empty space to clear the selection pointer and stop following the object. The camera stays in place.
 - **G / Go to selection** flies to the selected object, including planets in your current system. The camera accelerates, cruises and slows for arrival while distant systems load in the background. Travel works while the simulation is paused. **Esc** or manual movement stops the flight in place. Choose a new destination and press **G** to change course. For a surface destination, the camera curves around the planet before descending. Free camera control resumes on arrival.
 - **H / Gravity** toggles the observer's plunge, including while world playback is paused. Mouse-look remains available during horizon crossing. **Home** resets the view. [Observer model](docs/KERR_OBSERVER_2026-11-12.md) · [Black-hole interiors](docs/BLACK_HOLE_INTERIORS_AND_NATURE.md)
@@ -516,7 +576,7 @@ The scene contains a Gargantua-inspired black hole, an accretion disk, five comp
 
 The fictional worlds use physical AU distances and Earth-scaled radii, with explicitly assumed properties: Miller is 1 Earth radius at 23.7 AU; Mann is 0.9 Earth radii on a 50–650 AU eccentric orbit; Edmunds is 1.05 Earth radii with a 1,200 AU semimajor axis. These are model choices, not a recovered canonical film ephemeris. Miller is tidally oriented toward Gargantua and retains water over its entire surface. Its small ripples do not simulate the film's giant tidal waves.
 
-The GPU traces photon paths for gravitational lensing and applies frequency shifts to light from the disk. Adjust Gargantua's spin in the object editor and its electric charge under **Performance**. The renderer uses the Kerr–Newman model when charge is applied. [Cartesian Kerr-Schild geodesics](https://arxiv.org/abs/1706.07062) · [Interstellar's renderer](https://authors.library.caltech.edu/records/njdcq-95891)
+The GPU traces photon paths for gravitational lensing and applies frequency shifts to light from the disk. Adjust Gargantua's spin in the object editor and its electric charge under **Settings > Performance**. The renderer uses the Kerr–Newman model when charge is applied. [Cartesian Kerr-Schild geodesics](https://arxiv.org/abs/1706.07062) · [Interstellar's renderer](https://authors.library.caltech.edu/records/njdcq-95891)
 
 ### Model assumptions
 
@@ -561,11 +621,11 @@ Saturn has physically scaled D/C/B/A rings, a faint F ring, the Cassini Division
 
 Solar/generated-system camera clocks include the star's potential and the smoothly summed potentials of the planets, plus carried orbital/rotation motion when landed or following. Outside the H plunge, Gargantua uses its Schwarzschild clock factor with additional weak planetary potentials. No discrete nearest-planet clock switch occurs. Free-flight navigation is treated as position changes between local reference frames; superluminal navigation speed is not a physical spacecraft velocity. These approximate many-body clock contributions do not constitute a multi-body spacetime solution.
 
-The top bar groups commands under **Scene**, **Time**, **Navigation**, **View**, **Multiplayer** and **Performance**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
+The top bar groups commands under **Scene**, **Time**, **Navigation**, **Player**, **View**, **Multiplayer** and **Settings**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
 
 Run either launcher in `build/current/bin/` with `--render-check <output-directory>` for scene and UI checks. Run `tests/RunSimulationChecks.cmd` for CPU checks. Git ignores generated outputs. See the [validation record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration notes](docs/DX12_MIGRATION.md).
 
-Active play starts at **120 FPS**. The **Performance** menu also offers **30 FPS**, **60 FPS** and **Unlimited**. Unlimited disables the frame cap and VSync during active rendering. Selecting a fixed rate restores VSync. The launcher, unfocused windows and cached idle views stay capped at 30 FPS.
+Active play starts at **120 FPS**. **Settings > Performance** also offers **30 FPS**, **60 FPS** and **Unlimited**. Unlimited disables the frame cap and VSync during active rendering. Selecting a fixed rate restores VSync. The launcher, unfocused windows and cached idle views stay capped at 30 FPS.
 
 **Graphics preset** sets the automatic resolution, black-hole ray budget and shadow detail. Changing presets returns the resolution slider to **Auto**.
 
@@ -582,7 +642,7 @@ Active play starts at **120 FPS**. The **Performance** menu also offers **30 FPS
 
 Run either executable with `--location-performance-check --flight` for uncapped skyline, cockpit, chase and black-hole timings. Add `--sweep` to compare all four presets or `--loopback` to host a local camera client during the run. The log shows the median and range of nine 20-frame batches. Actual frame rates depend on hardware, display resolution, weather and streaming.
 
-**Performance → Shadow** saves your choice across sessions. **Low** uses boot contact shadows and fewer cloud samples. **Medium** (default) adds a simplified astronaut silhouette. **High** follows the astronaut’s pose and uses more cloud samples.
+**Settings > Performance > Shadow** saves your choice across sessions. **Low** uses boot contact shadows and fewer cloud samples. **Medium** (default) adds a simplified astronaut silhouette. **High** follows the astronaut’s pose and uses more cloud samples.
 
 On DX12, **Hardware ray tracing** forces **High** shadows, 100% black-hole resolution and a 256-step ray budget. It also keeps sky detail at full quality. Turning it off restores your previous shadow and shader settings. DLSS and the frame cap remain separate controls.
 
@@ -612,7 +672,7 @@ These are deterministic procedural plasma visuals with an enhanced emission-line
 
 ## Current engine captures
 
-Selected captures from the engine's OpenGL and DX12 renderers.
+See the latest DX12 captures of the [station in orbit](#in-13041-beta), the [flight displays](#render-gallery) and the [changing pod](#visiting-the-concourse). The views below show planetary surfaces and flight decks in OpenGL and DX12.
 
 | Earth — low Sun through the atmosphere | Miller — ocean and Gargantua |
 | --- | --- |
@@ -637,6 +697,19 @@ See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the ea
 The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.md) protect Miller's atmospheric rim from foreground lens distortion in orbital views and give the Moon neutral regolith colours while retaining its terrain relief.
 
 ## Beta update history
+
+### 1.30.41 · Modular stations and crew customization
+
+- Deploy a 720 m station hub, dock ships and attach habitat, solar and research modules. The hub has a walkable concourse with shops, a shipyard and directions to your berth.
+- Preview two updated adult crew models, eight hairstyles and wearable gear. Other players see your chosen hairstyle, with movement simulated on each computer.
+- When two ships fly together, off-centre thrust can turn the pair. The other ship can use its own fuel to counter that rotation.
+- If Windows assigns a port that works for TCP chat but blocks UDP gameplay, the server retries automatic port selection through UDP.
+
+### 1.29.40 · Orbital EVA and paired flight
+
+- Enter Astronaut mode in orbit. Press **M** for the orbital map and **Alt+M** to switch between the local planet and the star system.
+- Walk between docked ships and choose **Docked pair** at the helm to fly together. The combined mass affects acceleration.
+- Remap controls under **Settings > Keybinds**.
 
 ### 1.29.39 · Spacewalks and rotating habitats
 
@@ -671,7 +744,7 @@ The host validates ore and payouts before crediting players. A detached signatur
 
 ### 1.26.34 · Graphics presets, yachts and swimming
 
-- **Menu → Performance** gained Low, Medium, High and Ultra presets, a render slider from **0** (Auto) to **100%** (native) and a graph for FPS, frame time and multiplayer ping. The HUD stays at display resolution. Play starts on Medium with a 120 FPS cap. **Unlimited** removes the cap and turns off VSync.
+- The performance menu gained Low, Medium, High and Ultra presets, a render slider from **0** (Auto) to **100%** (native) and a graph for FPS, frame time and multiplayer ping. The HUD stays at display resolution. Play starts on Medium with a 120 FPS cap. **Unlimited** removes the cap and turns off VSync.
 - Meridian and Vespera brought three decks, a hangar and a sky lounge to the Solenne fleet. Press **V** at the helm to change views. Swimmers can look freely while treading water with their head and shoulders above the waves.
 - Vehicle updates and flock calculations are shared. Medium reduces distant detail and uses 60% resolution per dimension in cities and spacecraft.
 - An uncapped DX12 run reported a device reset after New York while testing all four presets. The cause was unresolved. The OpenGL run completed.

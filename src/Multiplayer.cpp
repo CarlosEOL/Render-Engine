@@ -7,12 +7,15 @@
 #include <natupnp.h>
 #include <wrl/client.h>
 #include "Multiplayer.h"
+#include "CrewStyles.h"
 #include "SpaMediaUrl.h"
 #include "VehicleSeats.h"
 #include "MammalRig.h"
 #include "CargoDeck.h"
 #include "ExplorerCabin.h"
 #include "ShipDocking.h"
+#include "StationDock.h"
+#include "StationShop.h"
 #include "CabinProps.h"
 #include "UniverseCatalog.h"
 #include "PassengerSeats.h"
@@ -331,6 +334,8 @@ constexpr unsigned sandboxMarketBit=tvBit<<1;
 constexpr unsigned dockBit=sandboxMarketBit<<1;
 constexpr unsigned approachBit=dockBit<<1;
 constexpr unsigned placedBit=approachBit<<1;
+constexpr unsigned hairBit=placedBit<<1;
+static_assert(hairBit && CrewStyles::Count<=4);
 enum class DockVerb : std::uint8_t { Request,Accept,Decline,Cancel,Pair,Self };
 struct DockCommand {
     // Requests have no token yet. Use that word for the selected flight
@@ -338,6 +343,12 @@ struct DockCommand {
     unsigned serial=0,fromGeneration=0,toGeneration=0,token=0;
     std::uint8_t from=MaxShips,to=MaxShips;
     DockVerb verb=DockVerb::Request;
+};
+// Resend a fuel target, not a delta. A dropped, reordered or repeated
+// datagram cannot double-charge the assisting hull.
+struct DockJets {
+    unsigned driver=MaxShips,token=0,authority=0,mateAuthority=0;
+    double remaining=0;
 };
 enum class SocialVerb : std::uint8_t { Invite,Accept,Decline,Cancel };
 struct SocialIntent {
@@ -368,6 +379,10 @@ struct CarryLink {
     Carry style=Carry::None;
 };
 using CarryLinks=std::array<CarryLink,MaxPlayers>; // indexed by passenger
+std::uint8_t Haircut(const Pose& pose,unsigned cut){
+    return pose.style==unsigned(AstronautMesh::Style::Man) || pose.style==unsigned(AstronautMesh::Style::Woman)
+        ?std::uint8_t(CrewStyles::Valid(cut)):0;
+}
 // A snapshot already fills the 1200-byte datagram. For a deck prop the
 // 24-byte planet position instead carries both its verified initial pose
 // and current local position (2 mm steps, covering the 59 m cargo hold).
@@ -382,8 +397,11 @@ struct alignas(Pose) WirePose {
     static constexpr auto offset=offsetof(Pose,prop)+offsetof(PropPose,position);
     std::array<unsigned char,offsetof(Pose,deckSpawn)> bytes{};
     WirePose()=default;
-    WirePose(const Pose& pose){
+    WirePose(const Pose& pose,bool hair=false){
         std::memcpy(bytes.data(),&pose,bytes.size());
+        // Older peers reject key masks above 63. Use the top two bits only
+        // when the receiver advertised support, preserving all six controls.
+        if(hair)bytes[offsetof(Pose,controls)+offsetof(VehicleControl,keys)]|=Haircut(pose,pose.haircut)<<6;
         if(pose.mode==Pose::Ship)
             bytes[offsetof(Pose,sleepSlot)]=std::uint8_t(std::lround(glm::clamp(pose.ramp,0.f,1.f)*255.f));
         if(pose.prop.DeckShip()==MaxShips)return;
@@ -394,9 +412,13 @@ struct alignas(Pose) WirePose {
         }
         std::memcpy(bytes.data()+offset,&point,sizeof(point));
     }
-    Pose Unpack()const{
+    Pose Unpack(bool hair=false)const{
         Pose pose{};
         std::memcpy(&pose,bytes.data(),bytes.size());
+        if(hair){
+            pose.haircut=Haircut(pose,pose.controls.keys>>6);
+            pose.controls.keys&=63;
+        }
         if(pose.mode==Pose::Ship){
             pose.ramp=pose.sleepSlot/255.f;
             pose.sleepSlot=0;
@@ -428,6 +450,7 @@ struct ShipFrame {
     int ftlOrigin=-1; // Occupies the old trailing padding. -1 is ordinary flight.
 };
 static_assert(sizeof(ShipFrame)==272);
+struct StationFrame {ShipFrame motion;unsigned parentGeneration;};
 struct MiningFrame {
     ShipFrame motion;
     MineField::SurveyPose survey;
@@ -554,9 +577,9 @@ enum Kind : unsigned { Hello=1,Challenge,Update,Snapshot,Goodbye,Observe,AnimalS
                        CompanionUpdate,CompanionSnapshot,SocialUpdate,SocialSnapshot,WheelUpdate,WheelSnapshot,
                        ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock,ShipNames,
                        TableAction,TableSnapshot,DockUpdate,DockSnapshot,ApproachUpdate,ApproachSnapshot,
-                       PlacedUpdate,PlacedSnapshot,PlacedAck };
+                       PlacedUpdate,PlacedSnapshot,PlacedAck,DockJetUpdate,StationUpdate };
 struct Message {
-    unsigned magic=0x414c5052,kind=Hello; // RPLA: independent pressure doors and crew ramp
+    unsigned magic=0x434c5052,kind=Hello; // RPLC: station commerce, outfit and mooring replication
     Token nonce=0,ticket=0;
     unsigned seq=0,slot=0;
     double seconds=0;
@@ -580,6 +603,7 @@ struct Message {
             case Update:return offsetof(Message,payload)+sizeof(PlayerUpdate);
             case Snapshot:return offsetof(Message,payload)+sizeof(PlayerSnapshot);
             case ShipUpdate:return offsetof(Message,payload)+sizeof(ShipFrame);
+            case StationUpdate:return offsetof(Message,payload)+sizeof(StationFrame);
             case MiningUpdate:return offsetof(Message,payload)+sizeof(MiningFrame);
             case MiningStock:return offsetof(Message,payload)+sizeof(MineField::Stock);
             case ShipSnapshot:return offsetof(Message,payload)+sizeof(ShipBroadcast);
@@ -587,6 +611,7 @@ struct Message {
             case ApproachUpdate:return offsetof(Message,payload)+sizeof(ApproachFrame);
             case ApproachSnapshot:return offsetof(Message,payload)+sizeof(ApproachBroadcast);
             case DockUpdate:return offsetof(Message,payload)+sizeof(DockCommand);
+            case DockJetUpdate:return offsetof(Message,payload)+sizeof(DockJets);
             case ShipNames:{
                 const auto mask=Get<unsigned>();
                 if(!mask || mask>>VehiclesPerPlayer)return 0;
@@ -644,6 +669,7 @@ bool ValidTransform(const glm::dvec3& position,const glm::mat3& axes){
 }
 bool ValidHull(unsigned fighter,unsigned carrier,unsigned variant){
     if(GrandYacht(variant))return carrier==1 && !fighter;
+    if(Station(variant))return !fighter && !carrier;
     return fighter<=1 && carrier<=1 && variant<=EnduranceHull && fighter+carrier+unsigned(variant!=0)<=1;
 }
 bool Valid(const CompanionPose& p){
@@ -656,6 +682,7 @@ bool Valid(const CompanionPose& p){
     return p.body<40 && ((p.system>=4 && p.system<=8) || Universe::IsStar(p.system));
 }
 bool SupportsSeat(const ShipState& ship,unsigned seat){
+    if(Station(ship.variant))return false;
     if(seat==HelmSeat)return ship.pilot==MaxPlayers;
     if(ship.fighter || seat>=cabinSeatCount)return false;
     return GrandYacht(ship.variant) || (seat<PassengerSeats::count && StandardCabin(ship.variant));
@@ -672,7 +699,7 @@ bool FtlReady(const ShipState& ship,bool arriving=false){
     // from a moving mouth or re-entry into an in-progress passage.
     if(ship.body==127 && !(arriving && ship.system==-2 && ship.orbitNormal==glm::dvec3(0) &&
         glm::length(ship.position)>WormholePhysics::ThroatRadiusKm*1000.))return false;
-    return ship.HasFtl() && ship.powered && !ship.inertial && !ship.grounded &&
+    return ship.HasFtl() && !ship.Moored() && ship.powered && !ship.inertial && !ship.grounded &&
            !ship.open && !ship.hatch && !ship.rampEnabled && !ship.ramp && !ship.cargoOpen && ship.health>.25f &&
            (ship.body==127 || BodyClearance(ship.system,ship.body,glm::length(ship.position)));
 }
@@ -683,6 +710,10 @@ bool ValidPassage(const ShipState& s){
         std::abs(glm::length(s.position)-WormholePhysics::ThroatRadiusKm*1000.)<1.;
 }
 bool Valid(const ShipState& s){
+    if(Station(s.variant) && (s.pilot!=MaxPlayers || s.grounded || s.body==127))return false;
+    if(s.Moored()){
+        if(s.stationParent==s.owner || s.stationPort>=HubPorts || s.grounded || s.body==127)return false;
+    }else if(s.stationParent!=MaxShips || s.stationPort)return false;
     const auto mass=std::uint64_t(s.minerals[0])+s.minerals[1]+s.minerals[2];
     return s.owner<MaxShips && s.pilot<=MaxPlayers && s.body>=0 && s.body<128 &&
         (s.body!=127 || ((s.system==-2 || s.system==0) && !s.grounded && ValidPassage(s))) &&
@@ -742,7 +773,7 @@ bool Valid(const Pose& p){
     if(p.style>=unsigned(AstronautMesh::Style::Count))return false;
     if(p.mode<Pose::Hidden || p.mode>Pose::Ship || p.body< -1 || p.body>=128)return false;
     if(p.ragdoll>1 || p.rescuable>1 || p.sleepSlot>LuxuryMesh::berthSpots)return false;
-    if(p.adaptiveLamp>1 || p.candela>25600 || !ValidHull(p.fighter,p.carrier,p.variant))return false;
+    if(p.adaptiveLamp>1 || p.candela>25600 || Station(p.variant) || !ValidHull(p.fighter,p.carrier,p.variant))return false;
     if(p.mode==Pose::Ship && (p.body<0 || !(p.throttle>=0 && p.throttle<=1) ||
         !(p.hatch>=0 && p.hatch<=1) || !(p.ramp>=0 && p.ramp<=1) || !(std::abs(p.rampFoot)<10) ||
         !(glm::length(p.crew)<100000) || (p.walking!=0 && p.walking!=1) ||
@@ -895,7 +926,7 @@ struct CompanionRecord {
 };
 struct Peer {
     TvLink tv;
-    bool supportsTv=false,supportsDock=false,supportsApproach=false,supportsPlaced=false;
+    bool supportsTv=false,supportsDock=false,supportsApproach=false,supportsPlaced=false,supportsHair=false;
     Address address{};
     Token nonce=0,ticket=0;
     double last=0;
@@ -931,6 +962,7 @@ struct Peer {
         supportsDock=(surfaces&dockBit)!=0;
         supportsApproach=(surfaces&approachBit)!=0;
         supportsPlaced=(surfaces&placedBit)!=0;
+        supportsHair=(surfaces&hairBit)!=0;
         if(pose.companion>Hybrid::lastForm)pose.companion=0;
         companionPresent=(surfaces&companionBit) && !pose.companion;
         if(!companionPresent)companion={};
@@ -1062,6 +1094,7 @@ struct Rescue {
         commands[slot]={};
     }
     static bool Supported(const ShipState& s,glm::vec3 p){
+        if(Station(s.variant))return s.variant==StationHub && StationShop::OnDeck(p);
         ExplorerCabin cabin;
         cabin.feet={p.x,p.z};
         cabin.walking=true;cabin.door=s.hatch;cabin.rampFoot=s.rampFoot;
@@ -1263,7 +1296,7 @@ struct ShipRecord {
     }
 };
 bool InReach(const Pose& p,const ShipState& s,bool helm){
-    if(p.mode!=Pose::Suit || p.system!=s.system || p.body!=s.body)return false;
+    if(Station(s.variant) || p.mode!=Pose::Suit || p.system!=s.system || p.body!=s.body)return false;
     const auto delta=p.position*Astronomy::metresPerAu-s.position;
     const auto local=glm::transpose(glm::dmat3(s.axes))*delta;
     const bool aboard=p.walking==s.owner+1;
@@ -1351,6 +1384,7 @@ struct Session::State {
     }
     void ClearShip(unsigned id){
         if(host && ships[id].dock.token)ReleaseDock(ships[id].dock);
+        if(Station(ships[id].current.ship.variant))ReleaseChildren(id);
         if(ships[id].current.generation)membershipChanged=true;
         ships[id]={};
     }
@@ -1359,6 +1393,7 @@ struct Session::State {
         ships[id].Update(frame,seq,now,visual);
     }
     std::array<ShipFrame,MaxShips> outgoing{};
+    std::array<unsigned,MaxShips> outgoingParent{};
     DockPose outgoingApproach{};
     unsigned miningShip=MaxShips;
     MineField::SurveyPose miningSurvey{};
@@ -1404,6 +1439,8 @@ struct Session::State {
         double minedAt=0;
         Economy::Wallet wallet{};
         Economy::Receipt last{};
+        unsigned wardrobe=0;
+        std::uint8_t outfit=0;
         bool moderator=false;
         int soldItem=-1;
         std::array<unsigned,VehiclesPerPlayer> soldHulls{};
@@ -1791,10 +1828,12 @@ struct Session::State {
         chat.Close();
         viewer={};pendingTv={};televisions.clear();
         pendingTrade={};localSale={};tradeSerial=0;
+        accounts={};
         sandboxMarket=false;miningShip=MaxShips;stockSeq=0;stock={};
         peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;nextNames=0;
         pendingPlay={};tableView={};tableSequence=tableSerial=0;
         dockCommand={};dockRepeat=0;seenDock=0;outgoingApproach={};
+        jets={};jetsUntil=0;
         rescue={};
         social={};
         seats={};
@@ -1898,6 +1937,10 @@ struct Session::State {
     }
     void FilterBoarding(unsigned slot,Pose& pose){
         auto& peer=peers[slot];
+        // Outfit bits are granted by the host. The open visor is only
+        // available on the concourse, never while in an EVA.
+        const auto outfit=accounts[slot].outfit;
+        pose.outfit=(outfit&6)==6?std::uint8_t(outfit&~6):outfit;
         if(pose.mode!=Pose::Suit || !pose.walking || pose.walking>MaxShips){
             peer.deckGeneration=0;
             return;
@@ -1906,6 +1949,20 @@ struct Session::State {
         const auto& entry=ships[id];
         const auto& frame=entry.current;
         const auto& hull=frame.ship;
+        if(Station(hull.variant)){
+            pose.sleepSlot=0;
+            // A hub is a public deck. Its visitors get no cards, seats
+            // or piloting access. Extensions remain exterior geometry.
+            if(frame.generation && hull.variant==StationHub && hull.health>.25f &&
+               hull.system==pose.system && hull.body==pose.body && StationShop::OnDeck(pose.crew)){
+                pose.outfit=outfit;
+                peer.deckGeneration=frame.generation;
+                return;
+            }
+            pose.walking=0;peer.deckGeneration=0;
+            pose.crew={};
+            return;
+        }
         if(!entry.Allows(slot)){
             // A visitor may walk through an open door without acquiring
             // privileges. Closing it or revoking a card never ejects crew.
@@ -2074,6 +2131,9 @@ struct Session::State {
         auto& prior=requests[slot];
         for(unsigned i=0;i<VehiclesPerPlayer;++i)
             if(prior.spawned[i]!=next.spawned[i]){
+                // The host reserves a paid ship before its receipt crosses
+                // TCP. Its first matching UDP presence confirms the delivery.
+                if(next.spawned[i] && next.spawned[i]==ships[ShipId(slot,i)].current.generation)continue;
                 EmptyCabin(ShipId(slot,i));
                 ClearShip(ShipId(slot,i));
             }
@@ -2224,6 +2284,8 @@ struct Session::State {
     void DisableBroken(ShipRecord& entry,double now){
         auto& ship=entry.current.ship;
         if(ship.health>.25f)return;
+        if(ship.Moored())ReleaseStation(entry);
+        if(Station(ship.variant))ReleaseChildren(ship.owner);
         ship.powered=0;ship.throttle=0;ship.thrust={};ship.assist=0;ship.stabilizing=0;
         if(!ship.health){
             if(entry.lossGeneration!=entry.current.generation){
@@ -2271,6 +2333,10 @@ struct Session::State {
         }
         for(const auto& ship:ships)if(ship.current.generation)hulls.push_back(ship.current.ship);
         ActionEvent e{slot,a.model,a.system,a.body,a.origin,EvaluateAction(a,suits,hulls,vehicles)};
+        // Replicate the resolved world effect point. The observer's copy
+        // of the actor may already have turned by the time the cue arrives.
+        if(PickupMesh::Burst(a.model))
+            e.origin+=a.direction*std::max(0.,(e.hit.kind==HitKind::None?a.reach:e.hit.distance)-.08);
         auto reduce=[&](float& health){
             health=RemainingHealth(health,a.model);
             e.health=health;
@@ -2330,16 +2396,18 @@ struct Session::State {
         const int rock=field.Aim(ship.position,glm::dvec3(ship.axes[2]));
         field.Extract(rock,ship.variant,float(elapsed),ship.minerals);
     }
-    bool ShipQuotaAvailable(unsigned player,bool grounded)const{
+    bool ShipQuotaAvailable(unsigned player,const ShipState& hull)const{
+        const bool station=Station(hull.variant);
         unsigned count=0;
         for(unsigned i=0;i<VehiclesPerPlayer;++i){
             const auto& frame=ships[ShipId(player,i)].current;
-            if(frame.generation && bool(frame.ship.grounded)==grounded)++count;
+            if(frame.generation && Station(frame.ship.variant)==station && frame.ship.grounded==hull.grounded)++count;
         }
-        return count<ShipLimit(grounded);
+        return count<(station?StationLimit:ShipLimit(hull.grounded));
     }
     void ApplyShip(unsigned slot,const ShipFrame& update,unsigned seq,double now,
-                   const MineField::SurveyPose* extraction=nullptr,const DockPose* visual=nullptr){
+                   const MineField::SurveyPose* extraction=nullptr,const DockPose* visual=nullptr,
+                   unsigned parentGeneration=0){
         const auto owner=update.ship.owner;
         const auto player=ShipPlayer(owner);
         if(!update.generation || !Valid(update.ship) || requests[player].spawned[ShipSlot(owner)]!=update.generation)return;
@@ -2351,7 +2419,7 @@ struct Session::State {
         if(spawning){
             // Charge a new hull to its owner, never its pilot. Existing
             // generations may continue to land, launch or change hands.
-            if(slot!=player || !ShipQuotaAvailable(player,update.ship.grounded))return;
+            if(slot!=player || !ShipQuotaAvailable(player,update.ship))return;
             const auto& request=requests[player];
             accepted.ship.SetGravity(update.ship.gravity!=0);
             accepted.ship.minerals={};
@@ -2364,6 +2432,9 @@ struct Session::State {
             const auto& ship=frame.ship;
             if(frame.generation!=update.generation || frame.authority!=update.authority ||
                seq<=entry.seq || slot!=(ship.pilot==MaxPlayers?player:ship.pilot))return;
+            if((ship.Moored() || update.ship.Moored() || Station(ship.variant)) &&
+               (update.ship.body!=ship.body || update.ship.system!=ship.system ||
+                update.ship.variant!=ship.variant || update.ship.grounded))return;
             if(entry.dock.phase==DockPhase::Linked &&
                (ship.system!=update.ship.system || ship.body!=update.ship.body || update.ship.grounded))return;
             const bool enteringPassage=update.ftlOrigin==-1 && ship.body!=127 &&
@@ -2415,12 +2486,14 @@ struct Session::State {
             // A later motion or handoff packet cannot refund a burn.
             accepted.ship.fuel=std::min(ship.fuel,accepted.ship.fuel);
             accepted.ship.health=std::min(ship.health,accepted.ship.health);
-            if(extraction && ship.pilot==slot && requests[slot].helm==owner &&
+            if(extraction && !ship.Moored() && !update.ship.Moored() && ship.pilot==slot && requests[slot].helm==owner &&
                requests[slot].helmGeneration==frame.generation && ship.variant==update.ship.variant &&
                ship.system==update.ship.system && ship.body==update.ship.body)
                 ExtractOre(slot,accepted.ship,*extraction,entry.received,now);
         }
         accepted.ftlOrigin=-1;
+        if((accepted.ship.Moored() || frame.ship.Moored() || Station(accepted.ship.variant)) &&
+           !ApplyStation(entry,accepted,parentGeneration))return;
         const auto& link=entry.dock;
         if(link.phase==DockPhase::Linked){
             // Preserve local engineering state, but never let a second motion
@@ -2430,8 +2503,16 @@ struct Session::State {
                 accepted.ship.thrust={};
                 accepted.ship.throttle=0;
             }
-            if(owner==link.Follower())
+            if(owner==link.Follower()){
+                // The linked pilot reports this hull's jet use separately.
+                // Even the owner may have a predicted fuel target in flight.
+                if(link.Controller()!=MaxShips){
+                    accepted.ship.fuel=frame.ship.fuel;
+                    if(frame.ship.inertial!=accepted.ship.inertial || frame.ship.powered!=accepted.ship.powered)
+                        ++accepted.authority;
+                }
                 ShipDocking::Follow(accepted.ship,ships[link.Anchor()].current.ship);
+            }
         }
         const bool track=visual && link.phase==DockPhase::Approved && owner==link.source && slot==link.pilot &&
            accepted.ship.pilot==slot && visual->token==link.token && visual->target==link.target &&
@@ -2495,7 +2576,7 @@ struct Session::State {
             Address from{};Message m{};
             int n=Read(from,m);
             if(n<0)break;
-            const auto limit=m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ShipSnapshot ||
+            const auto limit=m.kind==ShipUpdate || m.kind==StationUpdate || m.kind==MiningUpdate || m.kind==ShipSnapshot ||
                 m.kind==DockSnapshot || m.kind==ApproachUpdate || m.kind==ApproachSnapshot?MaxShips:MaxPlayers;
             if(m.magic!=Message{}.magic || !m.nonce || m.slot>=limit ||
                n!=m.Size())continue;
@@ -2528,6 +2609,10 @@ struct Session::State {
                 }
                 if(m.kind==DockUpdate){
                     if(m.slot==slot && p.seq && now-p.last<.6)ApplyDock(slot,m.Get<DockCommand>(),now);
+                    continue;
+                }
+                if(m.kind==DockJetUpdate){
+                    if(m.slot==slot && p.seq && now-p.last<.6)ApplyJets(slot,m.Get<DockJets>(),now);
                     continue;
                 }
                 if(m.kind==TableAction){
@@ -2567,7 +2652,7 @@ struct Session::State {
                 }
                 if(m.kind==Update && m.seq>p.seq){
                     auto update=m.Get<PlayerUpdate>();
-                    auto pose=update.pose.Unpack();
+                    auto pose=update.pose.Unpack((update.surfaces&hairBit)!=0);
                     if(!Valid(pose))continue;
                     FilterBoarding(slot,pose);
                     FilterPlayerProp(slot,pose,(update.surfaces&sharedPropBit)!=0);
@@ -2588,8 +2673,13 @@ struct Session::State {
                     ApplySocial(slot,m.Get<SocialIntent>(),now);
                 if(m.kind==ActionUpdate && m.slot==slot && m.seq==p.seq && p.seq && now-p.last<=.5)
                     ApplyAction(slot,m.Get<ActionIntent>(),now);
-                if((m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ApproachUpdate) && p.seq && now-p.last<.6){
-                    if(m.kind==ApproachUpdate){
+                if((m.kind==ShipUpdate || m.kind==StationUpdate || m.kind==MiningUpdate ||
+                    m.kind==ApproachUpdate) && p.seq && now-p.last<.6){
+                    if(m.kind==StationUpdate){
+                        const auto op=m.Get<StationFrame>();
+                        if(m.slot==op.motion.ship.owner && op.motion.ship.Moored())
+                            ApplyShip(slot,op.motion,m.seq,now,nullptr,nullptr,op.parentGeneration);
+                    }else if(m.kind==ApproachUpdate){
                         const auto op=m.Get<ApproachFrame>();
                         if(m.slot==op.motion.ship.owner)ApplyShip(slot,op.motion,m.seq,now,nullptr,&op.pose);
                     }else if(m.kind==MiningUpdate){
@@ -2698,7 +2788,7 @@ struct Session::State {
                 if(m.kind!=Snapshot || m.slot==self || m.seq<=peers[m.slot].seq ||
                    !(std::abs(m.seconds)<1.e15) || m.rate< -1 || m.rate>WorldClock::soloLimit)continue;
                 auto snapshot=m.Get<PlayerSnapshot>();
-                auto pose=snapshot.pose.Unpack();
+                auto pose=snapshot.pose.Unpack((snapshot.surfaces&hairBit)!=0);
                 if(!Valid(pose) || !Valid(snapshot.links))continue;
                 ResolveProp(pose.prop,m.slot,chat.Props(),(snapshot.surfaces&sharedPropBit)!=0);
                 if(m.seq>clockSeq){
@@ -2740,11 +2830,14 @@ Session::Session()=default;
 Session::~Session(){Leave();}
 bool Session::Host(unsigned short port,bool dedicated,bool loopback){
     Leave();
-    // An automatic TCP port can still be busy on UDP. Never silently
-    // change an explicit port, including a forwarded one.
+    // TCP and UDP can have different reserved ranges. Alternate which
+    // socket asks the OS for a port so a run of unusable TCP choices
+    // cannot starve the host. An explicit port still gets one attempt.
     for(int attempt=0;attempt<(port?1:16);++attempt){
         auto next=std::make_unique<State>();
-        if(!next->Open(port,loopback,true))continue;
+        const bool udpFirst=attempt%2!=0;
+        if(!next->Open(port,loopback,!udpFirst))continue;
+        if(udpFirst && !next->chat.Listen(next->port,loopback))continue;
         next->host=true;next->dedicated=dedicated;next->loopbackOnly=loopback;
         next->chat.exchange=[server=next.get()](unsigned seller,const Economy::Order& order){
             return server->Exchange(seller,order);
@@ -3083,13 +3176,17 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         auto avatar=local;
         s.peers[0].FilterMods(avatar.prop);
         ResolveProp(avatar.prop,s.self,s.chat.Props(),s.peers[0].acceptsProps);
-        PlayerUpdate inputPacket{avatar,s.input,s.rescue.commands[s.self],mask|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|dockBit|approachBit|placedBit};
+        PlayerUpdate inputPacket{WirePose(avatar,s.peers[0].supportsHair),s.input,s.rescue.commands[s.self],
+            mask|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|dockBit|approachBit|placedBit|hairBit};
         m.Set(inputPacket);
         s.Send(s.server,m);
         if(s.ticket)s.SendObjects(s.server,m,s.self,mask);
         if(s.clockSeq)s.SendPlaced(0,s.server,m,now);
         if(s.clockSeq && now<s.dockRepeat){
             m.kind=DockUpdate;m.slot=s.self;m.Set(s.dockCommand);s.Send(s.server,m);
+        }
+        if(s.clockSeq && s.PendingJets(now)){
+            m.kind=DockJetUpdate;m.slot=s.self;m.Set(s.jets);s.Send(s.server,m);
         }
         if(s.clockSeq && now<s.repeatActionUntil){
             m.kind=ActionUpdate;m.slot=s.self;m.Set(s.action);s.Send(s.server,m);
@@ -3099,7 +3196,9 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         }
         if(s.ticket)for(auto& update:s.outgoing)if(update.generation){
             m.slot=update.ship.owner;
-            if(s.miningShip==m.slot){
+            if(update.ship.Moored()){
+                m.kind=StationUpdate;m.Set(StationFrame{update,s.outgoingParent[m.slot]});
+            }else if(s.miningShip==m.slot){
                 m.kind=MiningUpdate;m.Set(MiningFrame{update,s.miningSurvey});
                 s.miningShip=MaxShips;
             }else if(s.peers[0].supportsApproach && s.outgoingApproach.token &&
@@ -3115,13 +3214,15 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     if(!s.dedicated){
         s.ApplyInput(0,s.peers[0].pose,s.input);
         if(now<s.dockRepeat)s.ApplyDock(0,s.dockCommand,now);
+        if(s.PendingJets(now))s.ApplyJets(0,s.jets,now);
         if(now<s.repeatActionUntil)s.ApplyAction(0,s.action,now);
         s.hatchAck=s.input.hatch.serial;
         s.gravityAck=s.input.gravity.serial;
         s.rampAck=s.input.ramp.serial;
         s.dockAck=s.input.dockPort.serial;
         for(auto& update:s.outgoing)if(update.generation){
-            s.ApplyShip(0,update,m.seq,now,s.miningShip==update.ship.owner?&s.miningSurvey:nullptr,&s.outgoingApproach);
+            s.ApplyShip(0,update,m.seq,now,s.miningShip==update.ship.owner?&s.miningSurvey:nullptr,
+                        &s.outgoingApproach,s.outgoingParent[update.ship.owner]);
             update={};
         }
         s.outgoingApproach={};
@@ -3130,6 +3231,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     ShipMask mask{};
     // Slot zero always sends the clock, including on a headless server.
     s.AdvanceDocks(now);
+    s.AdvanceStations();
     std::array<unsigned,MaxPlayers> occupants{s.dedicated?2u:1u};
     for(unsigned i=1;i<MaxPlayers;++i)if(s.peers[i].seq)occupants[i]=s.peers[i].occupant;
     const auto activeShips=s.ActiveShipIds();
@@ -3163,7 +3265,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         SocialFrame activities{};
         const bool active=s.social.Snapshot(activities,i,now);
         const unsigned profile=(dst.acceptsMods?cosmeticBit:0u)|(dst.acceptsDeckProps?deckPropBit:0u)|
-                               (dst.acceptsProps?sharedPropBit:0u)|(active?socialBit:0u);
+                               (dst.acceptsProps?sharedPropBit:0u)|(active?socialBit:0u)|(dst.supportsHair?hairBit:0u);
         for(unsigned j=0;j<MaxPlayers;++j){
             if(j==i || !occupants[j])continue;
             m.kind=Snapshot;m.slot=j;
@@ -3176,8 +3278,8 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
                 const bool missing=j && now-s.peers[j].last>.5;
                 if(missing){pose.mode=Pose::Hidden;ClearProp(pose.prop);}
                 objects[j]=missing?0u:s.ObjectMask(j,now);
-                snapshot={pose,mask,s.rescue.offers[j],s.rescue.links,
-                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|approachBit|placedBit|
+                snapshot={WirePose(pose,dst.supportsHair),mask,s.rescue.offers[j],s.rescue.links,
+                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|approachBit|placedBit|hairBit|
                           (s.sandboxMarket?sandboxMarketBit:0u)|(active?socialBit:0u),occupants,s.seats};
                 packedFor[j]=profile;
             }
@@ -3476,10 +3578,12 @@ ShipState Session::SampleShip(unsigned owner,double now)const{
     const auto& s=*state;
     const auto& entry=s.ships[owner];
     auto sample=entry.Sample(s.self,now);
+    if(sample.Moored())s.SampleStation(sample,now);
     const auto& link=entry.dock;
     if(link.phase==DockPhase::Linked && link.Follower()==owner && link.Anchor()<MaxShips){
         const auto& receiver=s.ships[link.Anchor()];
         if(receiver.dock.token==link.token)ShipDocking::Follow(sample,receiver.Sample(s.self,now));
+        if(link.Anchor()==s.jets.driver && s.PendingJets(now))sample.fuel=s.jets.remaining;
     }
     // Mirror unacknowledged local controls in both individual and fleet views.
     if(!entry.Allows(s.self))return sample;
@@ -3589,8 +3693,9 @@ void Session::PublishShip(const ShipState& ship,const MineField::SurveyPose* ext
     if(update.ftlOrigin!=-1 && update.ship.system==ship.system && update.ship.body==ship.body &&
        ship.pilot==self && s.input.helm==ship.owner)return;
     update={ship,player==self?generation:current.generation,current.authority};
+    if(ship.Moored())s.outgoingParent[ship.owner]=ShipGeneration(ship.stationParent);
     if(s.miningShip==ship.owner)s.miningShip=MaxShips;
-    if(extraction && MineralCapacity(ship.variant) && ship.pilot==self && s.input.helm==ship.owner){
+    if(extraction && !ship.Moored() && MineralCapacity(ship.variant) && ship.pilot==self && s.input.helm==ship.owner){
         s.miningShip=ship.owner;
         s.miningSurvey=*extraction;
     }
@@ -3673,6 +3778,24 @@ bool Session::SetDockControl(unsigned ship,bool whole){
        state->input.helm!=ship || state->ships[ship].current.ship.pilot!=Self() ||
        whole!=(link.control==DockStatus::Control::Local))return false;
     return state->SendDock(whole?DockVerb::Pair:DockVerb::Self,ship,link.Other(ship),link.token)!=0;
+}
+void Session::BurnDockJets(unsigned driver,double kilograms){
+    if(Self()>=MaxPlayers || driver>=MaxShips || !(kilograms>0))return;
+    auto& s=*state;
+    const auto& helm=s.ships[driver];
+    const auto& link=helm.dock;
+    if(link.Controller()!=driver || link.Follower()>=MaxShips || s.input.helm!=driver)return;
+    const auto& mate=s.ships[link.Follower()].current;
+    DockJets next{driver,link.token,helm.current.authority,mate.authority,mate.ship.fuel};
+    if(!s.CanJet(s.self,next) || kilograms>s.JetRate(mate.ship)*.15)return;
+    const double now=Now();
+    if(s.jets.driver==driver && s.PendingJets(now))next.remaining=s.jets.remaining;
+    // Never accumulate more unacknowledged burn than the host can accept.
+    // After a packet gap the cumulative target then makes progress again
+    // as soon as the receiver has a full time allowance.
+    next.remaining=std::max({0.,next.remaining-kilograms,mate.ship.fuel-.6*s.JetRate(mate.ship)});
+    s.jets=next;
+    s.jetsUntil=now+1.2;
 }
 unsigned Session::RequestDock(unsigned from,unsigned to,bool automatic){
     if(Self()>=MaxPlayers || from>=MaxShips)return 0;
@@ -3911,7 +4034,16 @@ int Session::Check(){
         if(spawn(1,13,true) || spawn(1,14,false) || !spawn(2,0,false) || !spawn(2,1,true))return 511;
         host->ClearShip(ShipId(1,10));
         if(!spawn(1,15,false) || spawn(1,16,true))return 512;
-        std::cout<<"Per-owner limits of ten landed and three airborne hulls passed\n";
+        ShipState station;
+        station.variant=StationHub;station.body=StellarBody;station.position.x=Astronomy::metresPerAu;
+        for(unsigned i=0;i<=StationLimit;++i){
+            station.owner=ShipId(3,i);
+            host->requests[3].spawned[i]=1;
+            host->ApplyShip(3,{station,1},1,1.);
+            if(bool(host->ships[station.owner].current.generation)!=(i<StationLimit))return 523;
+        }
+        if(!spawn(3,14,false) || !spawn(3,15,false) || !spawn(3,16,false) || spawn(3,17,false))return 524;
+        std::cout<<"Independent per-owner limits for landed ships, orbital ships and stations passed\n";
     }
     {
         // Duplicate relays must not finish a blend. A new docking attempt
@@ -4013,6 +4145,23 @@ int Session::Check(){
         if(source.dock.Controller()!=MaxShips || source.dock.Requester()!=from)return 517;
         send(receiver,DockVerb::Accept,74.2,target.dock.token);
         if(source.dock.Controller()!=from || target.dock.Anchor()!=from)return 518;
+        // A valid helm is still restricted to a powered mate, the current
+        // docking grant and the actual flow rate of that hull's jets.
+        const double fuel=b.fuel;
+        DockJets burn{from,source.dock.token,source.current.authority,target.current.authority,fuel-.25};
+        b.powered=0;
+        host->ApplyJets(pilot,burn,74.21);
+        b.powered=1;
+        host->ApplyJets(receiver,burn,74.22);
+        auto invalid=burn;
+        ++invalid.mateAuthority;
+        host->ApplyJets(pilot,invalid,74.23);
+        invalid=burn;invalid.remaining=0;
+        host->ApplyJets(pilot,invalid,74.24);
+        if(b.fuel!=fuel)return 521;
+        host->ApplyJets(pilot,burn,74.25);
+        host->ApplyJets(pilot,burn,74.26);
+        if(b.fuel!=fuel-.25)return 522;
         source.Assign(MaxPlayers);
         host->AdvanceDocks(75.);
         if(source.dock.Controller()!=MaxShips || !phase(DockPhase::Linked))return 519;
@@ -4595,9 +4744,9 @@ int Session::Check(){
             miner.carrier=pose.carrier=GrandYacht(i);
             if(SupportsSeat(miner,0)!=(StandardCabin(i) || GrandYacht(i)) ||
                SupportsSeat(miner,PassengerSeats::count)!=GrandYacht(i) ||
-               SupportsSeat(miner,cabinSeatCount) || !SupportsSeat(miner,HelmSeat))return 119;
+               SupportsSeat(miner,cabinSeatCount) || SupportsSeat(miner,HelmSeat)==Station(i))return 119;
             miner.minerals={0,0,MineralCapacity(i)};
-            if(!Valid(miner) || !Valid(pose))return 119;
+            if(!Valid(miner) || Valid(pose)==Station(i))return 119;
             ++miner.minerals[0];
             if(Valid(miner))return 120;
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PickupGeometry.h"
+#include "EnergyPickups.h"
 #include <cstddef>
 
 namespace PickupMesh {
@@ -8,6 +9,7 @@ namespace PickupMesh {
 inline constexpr V ViewMark(Kind kind){
     if(kind==Kind::Pulse)return {0,.197f,.034f};
     if(kind==Kind::Arc)return {0,.252f,.056f};
+    if(Blaster(Id(kind)))return Energy::Glyph(kind)*.001f;
     return V(0);
 }
 
@@ -208,6 +210,10 @@ struct Model {
 }
 
 inline void AppendEquipment(std::vector<AstronautMesh::Vertex>& out,Kind kind,bool detailed){
+    if(kind>=Kind::Prism){
+        Fleet::Builder b{out,detailed};
+        return Energy::Append(b,kind);
+    }
     Geometry g{out};
     equipment::Model model{g,detailed};
     switch(kind){

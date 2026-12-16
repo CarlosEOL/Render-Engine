@@ -10,6 +10,9 @@
 #include "PropImportPanel.h"
 #include "GearPanel.h"
 #include "WindowManager.h"
+#include "StationDock.h"
+#include "HubDeck.h"
+#include "StationShop.h"
 #include "SurfaceFleet.h"
 #include "FighterGame.h"
 #include "SeatedSuit.h"
@@ -582,6 +585,13 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
     captureUi("ui-nearby-systems",navigationPanel.NativeHandle());
     navigationPanel.Hide();navigationSelectionValid=false;mainMenu.Show(AppMenu::Page::Home);
     if(check==RenderCheck::UI){
+        const auto menuX=[&](const wchar_t* label,int width,int dpi){
+            const auto& tabs=engineMenu.root.items;
+            const int span=std::min(width,MulDiv(666,dpi,96));
+            for(int i=0;i<int(tabs.size());++i)
+                if(tabs[i].text==label)return (width-span)/2+span*(2*i+1)/(2*int(tabs.size()));
+            fail();return 0;
+        };
         OpenMainMenu();
         RECT windowedBounds{};
         GetWindowRect(inputWindow,&windowedBounds);
@@ -698,9 +708,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             int w,h,selected=0;
             glfwGetWindowSize(window,&w,&h);
             engineMenu.Resize(w,h,dpi);
-            engineMenu.Move(w/2+std::min(w,MulDiv(666,dpi,96))*5/12,0);
+            engineMenu.Move(menuX(L"Settings",w,dpi),0);
             engineMenu.Advance(.25f);
             if(!engineMenu.Click(selected) || !engineMenu.Open())fail();
+            engineMenu.Key(GLFW_KEY_DOWN,selected);
+            engineMenu.Key(GLFW_KEY_ENTER,selected);
             engineMenu.Key(GLFW_KEY_DOWN,selected);
             engineMenu.Key(GLFW_KEY_DOWN,selected);
             for(int key:{GLFW_KEY_END,GLFW_KEY_LEFT,GLFW_KEY_HOME,GLFW_KEY_RIGHT,GLFW_KEY_HOME}){
@@ -875,7 +887,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             int menuWidth=0,menuHeight=0,selected=0;
             glfwGetWindowSize(window,&menuWidth,&menuHeight);
             const int dpi=GetDpiForWindow(inputWindow);
-            const int multiplayerX=menuWidth/2+std::min(menuWidth,MulDiv(666,dpi,96))/4;
+            const int multiplayerX=menuX(L"Multiplayer",menuWidth,dpi);
             engineMenu.Resize(menuWidth,menuHeight,dpi);
             engineMenu.Move(multiplayerX,0);
             engineMenu.Advance(.09f);
@@ -1060,6 +1072,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             });
         };
         const V up(0,1,0),ahead(0,0,1);
+        view("station-hub",{525,442,654},{0,0,0},up,39,0,ahead,0,0,{-.45f,.8f,.3f},-1,false,nullptr,false,Multiplayer::StationHub);
         view("inventory-front",{1.7f,1.24f,2.35f},{0,1.04f,0},up,41,0,ahead,0,0,{.6f,.52f,.8f},-2);
         view("inventory-back",{-1.7f,1.24f,-2.35f},{0,1.04f,0},up,41,0,ahead,0,0,{-.6f,.52f,-.8f},-2);
         for(int id=PickupMesh::first;id<PickupMesh::end;++id){
@@ -1219,6 +1232,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             cameraFront=glm::vec3(glm::normalize(earth-entry));
             cameraUp=glm::normalize(glm::cross(glm::cross(cameraFront,glm::vec3(0,1,0)),cameraFront));
             press(GLFW_KEY_V);
+            if(astronaut.active)fail();
+            press(AstronautCommand);
             if(!fallingSuit.FreeFlight() || fallingSuit.body!=2 || starSystem.IsLanded() ||
                glm::distance(entry,starSystem.camera)*Astronomy::metresPerAu>.001 ||
                std::abs(glm::dot(glm::normalize(fallingSuit.position),fallingSuit.velocity))>.001 ||
@@ -1229,9 +1244,174 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             KeyCallback(window,GLFW_KEY_M,0,GLFW_PRESS,GLFW_MOD_ALT);
             if(!suitMap.visible || !suitMap.system)fail();
             press(GLFW_KEY_M);
-            // The preview keeps the astronaut outside and matches orbital
-            // velocity. Repeating it around the suit must stop at three.
             const auto suitFront=cameraFront;
+            // Build a station from the same orbital preview used by the player.
+            {
+                const auto startPosition=fallingSuit.position;
+                const auto suitUp=cameraUp;
+                const auto side=glm::normalize(glm::cross(suitFront,suitUp));
+                const auto aim=glm::angleAxis(.98f,side);
+                cameraFront=aim*suitFront;cameraUp=aim*suitUp;
+                const auto stationFront=cameraFront;
+                const auto core=fleetSlots.Next();
+                BeginPlacement(SpawnCatalog::StationHub,true);
+                if(!fleetSlots.IsShip(core) || unattended[core].variant!=Multiplayer::StationHub)fail();
+                else{
+                    auto& centre=unattended[core];
+                    const auto frame=ShipFrame(centre.body,simulationTime);
+                    for(unsigned i=0;i<Multiplayer::HubPorts;++i){
+                        const auto port=StationDock::Port(centre,i);
+                        cameraFront=glm::vec3(frame*glm::normalize(port-startPosition));
+                        const auto slot=fleetSlots.Next();
+                        BeginPlacement(SpawnCatalog::stationVariants[1+i%3],true);
+                        if(!fleetSlots.IsShip(slot) || unattended[slot].stationParent!=centre.owner ||
+                           unattended[slot].stationPort!=i){fail();break;}
+                    }
+                    if(fallingSuit.position!=startPosition)fail();
+                    cameraFront=stationFront;
+                    const auto oldFov=fieldOfView;
+                    fieldOfView=48.f;
+                    capture("station-orbit",false,menuFrame);
+                    fieldOfView=oldFov;
+                    if(DeployedStations()!=13 || DeployedShips(false)!=0)fail();
+                    const auto partSlot=std::find_if(unattended.begin(),unattended.end(),[&](const auto& s){
+                        return s.stationParent==centre.owner && !s.stationPort;
+                    });
+                    if(partSlot==unattended.end())fail();
+                    else{
+                        auto& part=*partSlot;
+                        if(!ChangeMooring(part,WorldShips()) || part.Moored() ||
+                           !ChangeMooring(part,WorldShips()) || !part.Moored())fail();
+                        const auto drop=fallingSuit;
+                        const auto oldStyle=astronaut.style;
+                        const auto kit=soloKit;
+                        const auto account=offlineWallet;
+                        const auto third=cabin.thirdPerson;
+                        cabin.thirdPerson=false;
+                        fallingSuit.position=centre.position+glm::dmat3(centre.axes)*glm::dvec3(0,26,332);
+                        fallingSuit.velocity=centre.velocity;
+                        auto lift=[&]{KeyCallback(window,GLFW_KEY_E,0,GLFW_PRESS,GLFW_MOD_ALT);};
+                        lift();
+                        if(!concourse.Inside())fail();
+                        capture("station-concourse",false,menuFrame);
+                        auto visit=[&](int index){
+                            fallingSuit.boots.pelvis=HubDeck::Lift(HubDeck::axes[index]*9.,.88);
+                            cameraFront=fallingSuit.boots.view*glm::vec3(HubDeck::Lift(HubDeck::axes[index],0));
+                            WalkHub(centre,0,{},false);
+                            press(GLFW_KEY_F);
+                            if(concourse.kiosk!=index)fail();
+                        };
+                        offlineWallet.credits=50000;
+                        visit(0);
+                        capture("station-dealer",false,menuFrame);
+                        press(GLFW_KEY_ENTER);
+                        if(offlineWallet.credits!=50000 || DeployedShips(false))fail();
+                        ForgetShip(Multiplayer::ShipSlot(part.owner));
+                        press(GLFW_KEY_ENTER);
+                        if(offlineWallet.credits!=36000 || concourse.route!=0 || DeployedShips(false)!=1)fail();
+                        capture("station-route",false,menuFrame);
+                        visit(1);press(GLFW_KEY_ENTER);
+                        visit(2);press(GLFW_KEY_ENTER);
+                        visit(9);press(GLFW_KEY_ENTER);
+                        if(StrideScale()<=1.f || soloKit.service<=glfwGetTime() || offlineWallet.credits!=35968)fail();
+                        visit(11);press(GLFW_KEY_ENTER);
+                        if(concourse.route!=0)fail();
+                        visit(7);
+                        if(concourse.selection==0)press(GLFW_KEY_DOWN);
+                        press(GLFW_KEY_ENTER);
+                        if(astronaut.style!=AstronautMesh::Style::Woman)fail();
+                        visit(5);press(GLFW_KEY_V);
+                        capture("station-try-on",false,menuFrame);
+                        if(offlineWallet.credits!=35968 || (StationOutfit()&6)!=0)fail();
+                        press(GLFW_KEY_V);press(GLFW_KEY_ENTER);
+                        visit(6);press(GLFW_KEY_DOWN);press(GLFW_KEY_ENTER);
+                        visit(4);press(GLFW_KEY_DOWN);press(GLFW_KEY_ENTER);
+                        visit(3);press(GLFW_KEY_ENTER);
+                        visit(7);press(GLFW_KEY_DOWN);press(GLFW_KEY_ENTER);
+                        if((StationOutfit()&6)!=6)fail();
+                        cabin.thirdPerson=true;
+                        capture("station-outfit",false,menuFrame);
+                        // Let the feet and torso turn fully toward the pod.
+                        for(int n=0;n<24;++n)WalkHub(centre,.05f,{},false);
+                        visit(7);press(GLFW_KEY_V);
+                        if(!concourse.fitting)fail();
+                        capture("station-fitting",false,menuFrame);
+                        press(GLFW_KEY_UP);
+                        if(astronaut.style!=AstronautMesh::Style::Woman)fail();
+                        press(GLFW_KEY_ENTER);
+                        if(astronaut.style!=AstronautMesh::Style::Man)fail();
+                        concourse.noticeUntil=0;
+                        capture("station-fitting-alt",false,menuFrame);
+                        const auto priorCredits=offlineWallet.credits;
+                        for(unsigned body=0;body<2;++body){
+                            if(body)press(GLFW_KEY_DOWN);
+                            press(GLFW_KEY_H);
+                            if(concourse.fitting!=Concourse::Hair || concourse.haircut!=0)fail();
+                            capture(body?"station-portrait-female":"station-portrait-male",false,menuFrame);
+                            press(GLFW_KEY_A);
+                            for(unsigned index=0;index<CrewStyles::Count;++index){
+                                if(concourse.haircut!=index || astronaut.Haircut(body)!=0)fail();
+                                const auto label=std::string(body?"station-hair-female-":"station-hair-male-")+std::to_string(index);
+                                capture(label.c_str(),false,menuFrame);
+                                press(GLFW_KEY_S);
+                            }
+                            press(GLFW_KEY_UP);
+                            if(concourse.haircut!=CrewStyles::Count-1)fail();
+                            press(GLFW_KEY_ESCAPE);
+                            if(concourse.fitting!=Concourse::CloseUp || astronaut.Haircut(body)!=0)fail();
+                            press(GLFW_KEY_H);
+                            press(GLFW_KEY_DOWN);
+                            if(body)press(GLFW_KEY_DOWN);
+                            press(GLFW_KEY_ENTER);
+                            if(astronaut.Haircut(body)!=body+1 || unsigned(astronaut.style)!=body ||
+                               priorCredits!=offlineWallet.credits)fail();
+                            press(GLFW_KEY_H);
+                            capture(body?"station-hair-female-helmet":"station-hair-male-helmet",false,menuFrame);
+                        }
+                        if(astronaut.Haircut(0)!=1 || astronaut.Haircut(1)!=2)fail();
+                        press(GLFW_KEY_UP);
+                        press(GLFW_KEY_ENTER);
+                        concourse.noticeUntil=0;
+                        press(GLFW_KEY_V);
+                        if(concourse.fitting!=Concourse::BaseLayer)fail();
+                        capture("station-underlayer",false,menuFrame);
+                        press(GLFW_KEY_DOWN);
+                        if(astronaut.style!=AstronautMesh::Style::Man || concourse.selection!=1)fail();
+                        capture("station-underlayer-alt",false,menuFrame);
+                        press(GLFW_KEY_A);
+                        if(std::abs(concourse.turn+glm::radians(45.f))>.001f)fail();
+                        capture("station-tailoring",false,menuFrame);
+                        press(GLFW_KEY_D);
+                        if(std::abs(concourse.turn)>.001f)fail();
+                        press(GLFW_KEY_DOWN);
+                        if(concourse.fitting!=Concourse::CloseUp)fail();
+                        press(GLFW_KEY_ESCAPE);
+                        if(concourse.fitting || concourse.kiosk>=0)fail();
+                        visit(8);press(GLFW_KEY_ENTER);
+                        if((StationOutfit()&128)==0 || offlineWallet.credits!=33928)fail();
+                        cabin.thirdPerson=false;
+                        fallingSuit.boots.pelvis={0,.88,33};
+                        cameraFront=fallingSuit.boots.view*glm::normalize(glm::vec3(0,.14f,1));
+                        concourse.noticeUntil=0;
+                        WalkHub(centre,0,{},false);
+                        capture("station-lift",false,menuFrame);
+                        press(GLFW_KEY_E);
+                        if(!pilot.Active() || !cabin.walking || pilot.stationParent!=centre.owner || (StationOutfit()&6)==6)fail();
+                        lift();
+                        if(!concourse.Inside() || pilot.Active())fail();
+                        fallingSuit.boots.pelvis={0,.88,33};
+                        lift();
+                        if(concourse.Inside() || !fallingSuit.Active() || fallingSuit.boots.Locked())fail();
+                        fallingSuit=drop;astronaut.style=oldStyle;soloKit=kit;offlineWallet=account;
+                        cabin.thirdPerson=third;fieldOfView=oldFov;
+                        UpdateDropView();
+                    }
+                }
+                cameraFront=suitFront;cameraUp=suitUp;
+                for(unsigned i=0;i<cargoSlot;++i)if(fleetSlots.IsShip(i))ForgetShip(i);
+            }
+            // Record the position after the station frame has advanced the
+            // orbit. Subsequent placements must not move the observer.
             const auto suitPosition=fallingSuit.position;
             for(int i=0;i<4;++i){
                 cameraFront=glm::angleAxis(float(i)*1.56f,cameraUp)*suitFront;
@@ -1271,6 +1451,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(spawnMenu.entries.data()!=entries || !spawnMenu.query.empty())fail();
             capture("spawn-menu",false,menuFrame);
             if(!spawnHud.texture || spawnHud.dirty)fail();
+            spawnMenu.Choose(SpawnCatalog::Stations);
+            spawnHud.dirty=true;
+            capture("spawn-stations",false,menuFrame);
+            spawnMenu.Choose(SpawnCatalog::All);
+            spawnHud.dirty=true;
             const auto speed=starSystem.speedAu;
             ScrollCallback(window,0,-1);
             if(starSystem.speedAu!=speed || spawnMenu.topRow!=1)fail();
@@ -2198,7 +2383,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             const auto initialFocus=isFocused;
             isFocused=false; // Drive motion directly, independent of the physical keyboard.
             const auto switchView=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,0);};
-            const auto toggle=[&](){KeyCallback(window,GLFW_KEY_V,0,GLFW_PRESS,astronaut.active?GLFW_MOD_SHIFT:0);};
+            const auto toggle=[&](){KeyCallback(window,astronaut.active?GLFW_KEY_V:AstronautCommand,0,GLFW_PRESS,astronaut.active?GLFW_MOD_SHIFT:0);};
             const auto advance=[&](glm::vec3 input,bool run,int frames){
                 for(int i=0;i<frames;++i)MoveAstronaut(input,run,1.f/60);
             };
@@ -2315,7 +2500,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             toggle();
             // Verify that the whole detailed suit reached the renderer, even
             // when the mesh builder reduces tessellation on small parts.
-            const auto suitMesh=AstronautMesh::Build(true);
+            const auto suitMesh=AstronautMesh::BuildCrew(true);
             const auto suitTriangles=astronaut.TriangleCount();
             std::array<bool,AstronautMesh::JointCount> articulated{};
             for(auto index:suitMesh.indices)articulated.at(size_t(suitMesh.vertices.at(index).joint))=true;
@@ -3031,6 +3216,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                     other[1].position=SuitInteractionPoint()-glm::dvec3(borrowed.axes[1])*.95;
                     if(!syncBike() || !InsideChangingPod()){fail();return false;}
                     astronaut.style=AstronautMesh::Style::Man;
+                    const auto oldCut=astronaut.Haircut(0);
+                    press(GLFW_KEY_E);
+                    press(GLFW_KEY_DOWN);
+                    if(podHaircut!=(oldCut+1u)%CrewStyles::Count || astronaut.Haircut(0)!=oldCut)fail();
+                    press(GLFW_KEY_ESCAPE);
+                    if(podChoice>=0 || astronaut.Haircut(0)!=oldCut)fail();
                     press(GLFW_KEY_E);
                     press(GLFW_KEY_LEFT);
                     if(podChoice!=int(AstronautMesh::Style::Aurora)){fail();return false;}
@@ -4122,7 +4313,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 return cabin.AtControls() && replica && cabin.walking && ShipAllowed(hull.owner)==approved &&
                        (CabinPropBlock(cargoCrate)==nullptr)==approved;
             };
-            for(unsigned model=0;model<=Multiplayer::LastHull+2;++model){
+            for(unsigned model=0;model<=Multiplayer::VesperaHull+2;++model){
                 const auto previousGeneration=session.ShipGeneration(hull.owner);
                 guest.DismissShip(hull.owner);
                 hull.fighter=model==1;hull.variant=model>2?model-2:0;
@@ -4192,7 +4383,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         const bool focused=isFocused;
         isFocused=false;
         const auto press=[&](int key){KeyCallback(window,key,0,GLFW_PRESS,0);};
-        press(702);press(GLFW_KEY_V);
+        press(702);press(AstronautCommand);
         if(!eva.active || !astronaut.active)fail();
         else{
             capture("endurance-eva");

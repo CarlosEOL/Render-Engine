@@ -6,10 +6,11 @@
 #include <algorithm>
 #include <cmath>
 
-void EngineMenu::AddSettings(std::wstring file){
+void EngineMenu::AddSettings(std::wstring file,Page* performance){
     settingsFile=std::move(file);
     auto* settings=NewPage();
     root.Group(settings,L"Settings");
+    if(performance)settings->Group(performance,L"Performance");
     auto* keys=NewPage();
     settings->Group(keys,L"Keybinds");
     auto layout=Keybinds::Defaults();

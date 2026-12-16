@@ -435,7 +435,9 @@ void CheckPickups(){
         "crystal amethyst","sci-fi pulse","sci-fi arc","tool miner","utility knife",
         "1911 heritage","1911 nightfall","ridge","vector",
         "stun rod","rapier","longsword","spear","iron axe","wooden stick",
-        "pink novelty","boxing gloves","boxing wraps","butterfly knife","stun gun","foam baton"
+        "pink novelty","boxing gloves","boxing wraps","butterfly knife","stun gun","foam baton",
+        "prism pistol","nova carbine","echo cannon","shock charge","cling bomb","flashbang",
+        "prism magazine","nova magazine","echo magazine"
     };
     static_assert(std::size(queries)==int(PickupMesh::Kind::Count));
     SpawnCatalog catalog;
@@ -470,8 +472,8 @@ void CheckPickups(){
         static_assert(sizeof(SuitInventory)==4);
         SuitInventory suit;
         const auto kind=PickupMesh::Kind(id-PickupMesh::first);
-        const int slot=kind==PickupMesh::Kind::Sheath || kind<=PickupMesh::Kind::Command?4:
-                       kind<=PickupMesh::Kind::Amethyst?2:0;
+        const int slot=kind==PickupMesh::Kind::Sheath || kind<=PickupMesh::Kind::Command || PickupMesh::Burst(id)?4:
+                       kind<=PickupMesh::Kind::Amethyst || PickupMesh::Magazine(id)?2:0;
         int hand=id;
         Check(!suit.Exchange((slot+2)%6,hand) && hand==id,item.label,"Wrong mount accepted");
         Check(suit.Available(hand)==slot && suit.Exchange(slot,hand) && hand==-1,item.label,"Stow failed");

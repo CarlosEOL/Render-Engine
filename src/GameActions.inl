@@ -41,9 +41,12 @@ void WindowManager::ApplyGameHit(const Multiplayer::ActionEvent& event){
         return;
     }
     const auto self=session.Active()?session.Self():0u;
-    if(event.actor!=self)
-        LocalEffect(PickupMesh::Melee(event.model)?PlanetAudio::Effect::Impact:PlanetAudio::Effect::Pulse,
-                    event.system,event.body,event.origin);
+    if(event.actor!=self){
+        LocalEffect(PlanetAudio::PickupEffect(event.model),event.system,event.body,event.origin);
+    }
+    if(PickupMesh::Burst(event.model) && session.Active())
+        ArcadeBurst({event.actor,event.model,event.system,event.body,event.origin});
+    if(event.model==PickupMesh::Id(PickupMesh::Kind::Flash))return;
     if(hit.kind==HitKind::None)return;
     if(hit.kind==HitKind::Vehicle && ShipPlayer(hit.id)==self){
         auto& object=surfaceVehicles[ShipSlot(hit.id)];
@@ -77,10 +80,14 @@ void WindowManager::ItemAction(int model){
     const auto self=session.Active()?session.Self():0u;
     GameAction action{self,model,inStarSystem?activeSystemTarget:0,body,
                       animalAimOrigin,animalAimDirection,ActionReach(model)};
-    if(environmentAudioEnabled)
-        environmentAudio.Play(PickupMesh::Melee(model)?PlanetAudio::Effect::Impact:PlanetAudio::Effect::Pulse);
+    if(environmentAudioEnabled)environmentAudio.Play(PlanetAudio::PickupEffect(model));
     const auto clear=SuitCameraFraction(body,action.origin,action.direction*action.reach,false,nullptr,true);
     action.reach*=glm::clamp(clear,0.,1.);
+    if(model==PickupMesh::Id(PickupMesh::Kind::Flash)){
+        if(session.Active())session.SubmitAction(action);
+        else ArcadeBurst(action);
+        return;
+    }
     // Local fauna use the existing joint contacts and health. Stop at solid
     // obstacles so one action cannot also damage an entity behind the animal.
     if(inStarSystem){
@@ -88,6 +95,7 @@ void WindowManager::ItemAction(int model){
             ActionCost(model)*100.f,AnimalReach(action.reach));
         if(!result.empty()){
             ShowStatusToast(result);
+            if(!session.Active() && PickupMesh::Burst(model))ArcadeBurst(action);
             action.reach=0;
         }
     }
@@ -103,6 +111,10 @@ void WindowManager::ItemAction(int model){
         }
     }
     const auto hit=EvaluateAction(action,{},WorldShips(),objects);
+    if(PickupMesh::Burst(model)){
+        if(hit.kind!=HitKind::None)action.reach=hit.distance;
+        ArcadeBurst(action);
+    }
     ActionEvent event{self,model,action.system,body,action.origin,hit};
     if(hit.kind==HitKind::Vehicle){
         const auto& object=surfaceVehicles[ShipSlot(hit.id)];

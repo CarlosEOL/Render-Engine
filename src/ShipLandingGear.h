@@ -30,7 +30,7 @@ inline float Duration(unsigned variant,bool fighter,bool carrier){
     if(fighter)return .92f;
     if(carrier && !variant)return 2.7f;
     constexpr float seconds[]={1.34f,1.78f,1.59f,1.92f,2.22f,1.17f,2.35f,2.86f,3.12f};
-    return seconds[variant<=Multiplayer::LastHull?variant:0];
+    return seconds[variant<=Multiplayer::VesperaHull?variant:0];
 }
 inline Sequence Timing(unsigned variant,bool fighter,bool carrier){
     if(fighter)return {0,.63f,.26f,1,0,1};
@@ -46,7 +46,7 @@ inline Sequence Timing(unsigned variant,bool fighter,bool carrier){
         {0,.68f,0,1,.23f,1},      // Meridian
         {.16f,.92f,0,1,0,1}       // Vespera
     };
-    return profiles[variant<=Multiplayer::LastHull?variant:0];
+    return profiles[variant<=Multiplayer::VesperaHull?variant:0];
 }
 inline glm::mat4 Transform(int part,float raised,bool detailed,unsigned variant=0,bool fighter=false,bool carrier=false){
     const auto timing=Timing(variant,fighter,carrier);

@@ -277,7 +277,7 @@ void ObjectEditor::SyncControls() {
             << "Horizon: " << KerrSpacetime::Horizon(referenceRadiusAu, spin,charge)
             << " AU\nDisk inner stable orbit: "
             << KerrSpacetime::ProgradeIsco(referenceRadiusAu, spin,charge)
-            << " AU\nCharge |Q/M|: " << charge << " (Performance menu)\nVehicle "
+            << " AU\nCharge |Q/M|: " << charge << " (Settings > Performance)\nVehicle "
                "orbits use a Schwarzschild approximation.";
   } else
     details << "Select Gargantua in the star browser to edit\nblack-hole spin. "

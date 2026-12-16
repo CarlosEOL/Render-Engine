@@ -54,6 +54,15 @@ inline constexpr Mount mount(Kind kind){
     case Kind::Butterfly: return {{0.043f,0.0145f,0.173f},{0,0.0145f,-0.025f},false};
     case Kind::Stunner: return {{0.133f,0.053f,0.154f},{-.039f,0.053f,-0.053f},true};
     case Kind::Foam: return {{0.040f,0.040f,0.089f},{0,0.040f,0.000f},false};
+    case Kind::Prism: return {{.130f,.049f,.170f},{.045f,.049f,-.070f},true};
+    case Kind::Nova: return {{.160f,.064f,.310f},{.070f,.064f,-.150f},true};
+    case Kind::Echo: return {{.180f,.084f,.310f},{.090f,.084f,-.150f},true};
+    case Kind::Shock: return {{.074f,.041f,.074f},{0,.041f,0},false};
+    case Kind::Cling: return {{.070f,.052f,.070f},{0,.052f,0},false};
+    case Kind::Flash: return {{.058f,.064f,.058f},{0,.064f,0},false};
+    case Kind::PrismCell: return {{.036f,.066f,.036f},{0,.066f,0},false};
+    case Kind::NovaCell: return {{.044f,.073f,.044f},{0,.073f,0},false};
+    case Kind::EchoCell: return {{.050f,.070f,.050f},{0,.070f,0},false};
     default:             return {{.054f,.003f,.034f},{0,.0026f,0},false};
     }
 }

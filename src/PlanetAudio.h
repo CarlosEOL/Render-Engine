@@ -7,7 +7,11 @@ namespace PlanetWeather { struct State; }
 
 namespace PlanetAudio {
 enum class Terrain { Temperate, ThinAir, Desert, Ice, DenseAir, GasGiant, IceGiant, Ocean };
-enum class Effect { Pulse, Impact, Explosion, Walk, Run };
+enum class Effect {
+    Pulse, Impact, Explosion, Walk, Run, Arc, Heritage, Nightfall, Ridge, Vector, Stunner,
+    Prism, Nova, Echo, Shock, Cling, Flash
+};
+Effect PickupEffect(int model);
 
 struct Environment {
     float air=0,wind=0,windTone=.5f,windPan=0,flight=0;

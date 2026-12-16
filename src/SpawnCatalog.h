@@ -12,16 +12,23 @@ struct SpawnCatalog {
     static constexpr int BabyBoy=Borealis-1, BabyGirl=Borealis-2;
     static constexpr int Ranger=BabyGirl-1, Endurance=BabyGirl-2;
     static constexpr int Meridian=Endurance-1, Vespera=Endurance-2;
+    static constexpr int StationHub=Vespera-1, StationHabitat=Vespera-2, StationSolar=Vespera-3, StationLab=Vespera-4;
     // Ship variants on the wire skip the two companion IDs in the catalog.
     static constexpr std::array variants{Ship,Aurelia,Nocturne,Prospector,Borealis,Ranger,Endurance,Meridian,Vespera};
+    // The non-piloted parts follow the flyable variants on the wire.
+    static constexpr std::array stationVariants{StationHub,StationHabitat,StationSolar,StationLab};
     static constexpr bool IsCarrier(int id){return id==Carrier || id==Meridian || id==Vespera;}
     static constexpr bool IsBaby(int id){return id==BabyBoy || id==BabyGirl;}
+    static constexpr bool IsStation(int id){return id<=StationHub && id>=StationLab;}
     static constexpr unsigned Variant(int id){
+        if(IsStation(id))return unsigned(variants.size())+unsigned(StationHub-id);
         for(unsigned i=1;i<variants.size();++i)if(variants[i]==id)return i;
         return 0;
     }
     static constexpr int VariantId(unsigned variant){
-        return variant<variants.size()?variants[variant]:Ship;
+        if(variant<variants.size())return variants[variant];
+        const auto index=variant-variants.size();
+        return index<stationVariants.size()?stationVariants[index]:Ship;
     }
     static constexpr bool IsShip(int id){
         return id==Ship || id==Fighter || id==Carrier || id==Practice || Variant(id)!=0;
@@ -39,11 +46,15 @@ struct SpawnCatalog {
         case Endurance:return "Endurance";
         case Meridian:return "Meridian";
         case Vespera:return "Vespera";
+        case StationHub:return "Space station hub";
+        case StationHabitat:return "Habitat module";
+        case StationSolar:return "Solar array";
+        case StationLab:return "Research lab";
         case Practice:return "Practice ship";
         default:return "Spacecraft";
         }
     }
-    enum Group { All, Ships, Vehicles, Props, Gear, Companions, Favorites, GroupCount };
+    enum Group { All, Ships, Stations, Vehicles, Props, Gear, Companions, Favorites, GroupCount };
     struct Entry {int id; std::string name,maker,role,info,search; Group group; bool favorite=false;};
     std::vector<Entry> entries;
     std::vector<int> hits;
@@ -54,14 +65,16 @@ struct SpawnCatalog {
 
     void Add(int id,std::string name,std::string tags,std::string brand={},
              std::string category={},std::string info={},Group section=Vehicles){
-        if(IsShip(id) && id!=Practice){
+        if(IsStation(id))section=Stations;
+        else if(IsShip(id))section=Ships;
+        if(section==Ships && id!=Practice){
             tags+=" dock docking";
             if(!info.empty())info+=". ";
             info+="Match speed and press Alt+D to dock.";
         }
         std::string search=name+" "+tags+" "+brand+" "+category+" "+info;
         for(auto& ch:search)ch=char(std::tolower(static_cast<unsigned char>(ch)));
-        entries.push_back({id,name,brand,category,info,search,IsShip(id)?Ships:section});
+        entries.push_back({id,name,brand,category,info,search,section});
     }
     void AddShips(bool practice){
         const std::string ship="vehicle ship spacecraft spaceship space flight ";
@@ -85,6 +98,15 @@ struct SpawnCatalog {
         Add(Meridian,ShipName(Meridian),yacht,"Solenne","Luxury","Ivory three-deck yacht with hangar, spa and sky lounge");
         Add(Vespera,ShipName(Vespera),yacht,"Solenne","Luxury","Copper three-deck flagship with private suite, boardroom and twin flight panels");
         if(practice)Add(Practice,ShipName(Practice),"target solo laser dummy explorer",{},"Training");
+    }
+    void AddStations(){
+        const std::string tags="space station orbital modular module dock docking undock ";
+        const auto info="Space only. Aim at a free port to attach, or into open space to deploy separately.";
+        Add(StationHub,ShipName(StationHub),tags+"ring core",{},"12-port hub",
+            "12 ports and a walkable concourse. Alt+E by the tower or a docking arm.");
+        Add(StationHabitat,ShipName(StationHabitat),tags+"living quarters",{},"Habitat",info);
+        Add(StationSolar,ShipName(StationSolar),tags+"power panels",{},"Solar power",info);
+        Add(StationLab,ShipName(StationLab),tags+"science laboratory",{},"Research",info);
     }
     void AddCompanions(){
         const auto tags="adopt adoption infant child npc";

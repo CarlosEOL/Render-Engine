@@ -21,7 +21,7 @@ struct Wallet {
     }
 };
 
-enum class Action:unsigned { Balance,Grant,Held,Ore,Hull };
+enum class Action:unsigned { Balance,Grant,Held,Ore,Hull,Buy };
 enum class Result:unsigned { Accepted,Denied,Invalid,Missing,Occupied,Loaded,Limit,Busy };
 // No client-provided identity, price or resulting balance. The connection
 // authenticates the seller. Hull identifiers are personal, zero-based slots.
@@ -35,10 +35,13 @@ struct Receipt {
     Order order{};
     Wallet wallet{};
     Money paid=0;
+    // Ore sales return cargo. Station purchases return outfit, ownership
+    // bits and port. Only a ship delivery allocates a fleet generation.
     std::array<unsigned,3> remaining{};
     Result result=Result::Invalid;
+    unsigned delivery=0;
 };
-static_assert(sizeof(Order)==24 && sizeof(Receipt)==64);
+static_assert(sizeof(Order)==24 && sizeof(Receipt)==72);
 
 constexpr Money Price(int model){
     using namespace PickupMesh;

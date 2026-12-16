@@ -14,14 +14,17 @@ struct ExplorerFlight {
     enum class Assist { Manual, Orbit, Escape, Landing };
     static constexpr double dryKg=22000, capacityKg=16000;
     static constexpr double thrustN=2800000, exhaustMps=100000;
-    // A rigid tow changes the mass accelerated by a burn, but only the
-    // controlling hull supplies thrust and propellant. Recomputed on link changes.
+    // Only the helm supplies translation. Both hulls may supply torque.
     struct Load {
         double fixedKg=dryKg, driveN=thrustN, steeringAuthority=1.;
         glm::dvec3 centre{}; // Helm-local arm to the combined centre of mass.
+        glm::dmat3 inertia{1.};
+        struct Jets {double arm=0,force=0;} helm,mate;
+        double mateFuel=0;
     } load;
     static constexpr double clearance=2.25,terrainBand=30000.,atmosphereTop=240000.;
     int body=-1;
+    unsigned stationParent=~0u,stationPort=0;
     double radius=0,mu=0,density=0,fuel=capacityKg;
     double impactSpeed=0; // Largest change of velocity from a surface impulse in this step, m/s.
     glm::dvec3 position{},velocity{},orbitNormal{},angularVelocity{};
@@ -319,7 +322,7 @@ struct ExplorerFlight {
     }
 
     template<class Surface>
-    void Advance(double seconds,glm::dvec3 input,Surface surface){
+    void Advance(double seconds,glm::dvec3 input,Surface surface,glm::dvec3* impulse=nullptr){
         impactSpeed=0;
         if(!Active() || !(seconds>0) || !std::isfinite(seconds))return;
         if(glm::length(input)>.001){assist=Assist::Manual;stabilizing=false;}
@@ -340,6 +343,7 @@ struct ExplorerFlight {
                 height=std::max(0.,r-surface(up)-clearance);
             const double mass=load.fixedKg+fuel;
             const auto burn=Burn(Guidance(input,up,r,limit,height),dt);
+            if(impulse)*impulse+=thrustDirection*((mass-(load.fixedKg+fuel))*exhaustMps);
             // Split gravity and quadratic drag around the drift so a long
             // burn does not lead the actual trajectory by half a tick.
             auto drag=[&](double distance,double kg){

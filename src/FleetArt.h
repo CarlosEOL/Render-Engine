@@ -9,7 +9,8 @@
 namespace FleetArt {
 using Mesh=std::vector<AstronautMesh::Vertex>;
 enum class Service { Pilot, Expedition, Industrial, Carrier, Solenne, Nocturne };
-inline constexpr size_t cabin=2+int(PickupMesh::Kind::Count);
+// The baked fleet predates the procedural arcade items.
+inline constexpr size_t cabin=2+int(PickupMesh::Kind::Prism);
 inline constexpr size_t service(Service tier){return cabin+1+size_t(tier);}
 using Parts=std::array<Mesh,service(Service::Nocturne)+1>;
 inline Parts parts;

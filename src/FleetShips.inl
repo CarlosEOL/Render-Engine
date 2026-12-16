@@ -51,6 +51,10 @@ void WindowManager::SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)
 
 void WindowManager::ForgetShip(unsigned slot){
     if(!fleetSlots.IsShip(slot))return;
+    const auto id=LocalShipId(slot);
+    mooringPending[id]=0;
+    for(auto& child:unattended)if(child.body>=0 && child.stationParent==id)StationDock::Release(child);
+    if(pilot.stationParent==id)pilot.stationParent=Multiplayer::MaxShips;
     // Offline slots have no generation counter and can be reused before
     // the next simulation tick. Keep the suit at its release position.
     if(fallingSuit.boots.owner==int(LocalShipId(slot)))fallingSuit.boots.Release();
@@ -98,15 +102,26 @@ unsigned WindowManager::DeployedShips(bool grounded)const{
     for(unsigned slot=0;slot<unattended.size();++slot){
         if(!fleetSlots.IsShip(slot))continue;
         const bool flyingThis=pilot.Active() && riding==Multiplayer::MaxShips && activeShipSlot==slot;
-        if(!flyingThis && unattended[slot].body<0)continue;
+        if(!flyingThis && (unattended[slot].body<0 || Multiplayer::Station(unattended[slot].variant)))continue;
         if((flyingThis?pilot.grounded:bool(unattended[slot].grounded))==grounded)++deployed;
     }
     return deployed;
 }
 
+unsigned WindowManager::DeployedStations()const{
+    return unsigned(std::count_if(unattended.begin(),unattended.end(),[](const auto& s){
+        return s.body>=0 && Multiplayer::Station(s.variant);
+    }));
+}
+
 // Check deployments only. A landing, launch or pilot handoff must never
 // despawn a hull, even if the destination already has a full complement.
-bool WindowManager::ShipQuotaAvailable(bool grounded,bool silent){
+bool WindowManager::ShipQuotaAvailable(bool grounded,bool silent,bool station){
+    if(station){
+        if(DeployedStations()<Multiplayer::StationLimit)return true;
+        if(!silent)ShowStatusToast(std::to_string(Multiplayer::StationLimit)+" station parts already in space");
+        return false;
+    }
     const unsigned limit=Multiplayer::ShipLimit(grounded);
     if(DeployedShips(grounded)<limit)return true;
     if(!silent)ShowStatusToast(std::to_string(limit)+(grounded?" ships already on the ground":" ships already in space"));
@@ -116,6 +131,10 @@ bool WindowManager::ShipQuotaAvailable(bool grounded,bool silent){
 // The picker can deploy another ship without deleting an occupied hull.
 // Deploy alongside the current hull. Everyone stays at their station.
 void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
+    if(Multiplayer::Station(variant)){
+        BeginPlacement(SpawnCatalog::VariantId(variant),true);
+        return;
+    }
     if(DockEngaged()){ShowStatusToast("Alt+D   Release the dock first");return;}
     if(pilot.passage.Active()){ShowStatusToast("Wait for wormhole exit before deploying ships");return;}
     const bool fromSuit=fallingSuit.Active();

@@ -33,7 +33,7 @@ public:
         {Movement,L"Roll right / use",{GLFW_KEY_E}},
         {Movement,L"Brake",{GLFW_KEY_BACKSPACE}},
         {Movement,L"Boost",{GLFW_KEY_B}},
-        {Suit,L"Astronaut / camera",{GLFW_KEY_V}},
+        {Suit,L"Switch camera",{GLFW_KEY_V}},
         {Suit,L"Exit astronaut mode",{GLFW_KEY_V,GLFW_MOD_SHIFT}},
         {Suit,L"Change suit",{GLFW_KEY_V,GLFW_MOD_CONTROL}},
         {Suit,L"Flight pack / drift",{GLFW_KEY_C}},

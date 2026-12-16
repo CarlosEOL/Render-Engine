@@ -18,6 +18,7 @@ void WindowManager::OpenSpawnMenu(bool held){
     // off-screen rows. Switching pilot or network state only changes visibility.
     if(menu.entries.empty()){
         menu.AddShips(true);
+        menu.AddStations();
         for(int i=0;i<int(Fleet::models.size());++i){
             const auto& model=Fleet::models[i];
             const bool cargo=model.kind==Fleet::Kind::Prop;
@@ -32,6 +33,9 @@ void WindowManager::OpenSpawnMenu(bool held){
                 pod?"Step inside and press E to preview and change your astronaut.":
                 i==GearMods::butterfly?"Left click to animate. Press N to select a skin.":
                 PickupMesh::Melee(i)?"Left click to animate while held.":
+                PickupMesh::Burst(i)?"Arcade effect. Left click while held.":
+                PickupMesh::Blaster(i)?"Energy prop. Hold RMB to aim.":
+                PickupMesh::Magazine(i)?"Collectible energy magazine. Fits the hip slots.":
                 PickupView::Supported(i)?"Cosmetic prop. Hold RMB to aim. Press N for attachments.":
                 cargo?"Place on dry ground or aboard a ship with clearance. No fleet slot needed.":
                 "Spawns on clear, dry ground ahead of you.",
@@ -88,31 +92,45 @@ void WindowManager::SpawnSelected(bool close){
     else CycleVehicle(false,id);
 }
 
-void WindowManager::BeginPlacement(int id){
+void WindowManager::BeginPlacement(int id,bool immediate){
     if(SpawnCatalog::IsBaby(id))return;
     const bool restore=spawnHud.restoreMouse;
     CloseSpawnMenu();
     if(const int part=GearMods::FromCatalog(id);part>=0){AcquireMod(part);return;}
+    const bool station=SpawnCatalog::IsStation(id);
     if(SpawnCatalog::IsShip(id) && id!=SpawnCatalog::Practice && !RescueSurface() &&
        !interiorVehicle && !blackHoleJourney.inside && (inStarSystem || showBlackHole) && !flight.active){
         ExplorerDrop orbit;
         const int body=fallingSuit.Active()?fallingSuit.body:pilot.Active()?
             (pilot.grounded || pilot.passage.Active() || DockEngaged()?-1:pilot.body):
             !astronaut.active && OrbitAtCamera(orbit)?orbit.body:-1;
-        if(body>=0){
-            if(!ShipQuotaAvailable(false))return;
+        const bool inSpace=fallingSuit.Active()?fallingSuit.FreeFlight():pilot.Active()?
+            ExplorerFlight::SpaceRegion(pilot.Altitude(),pilot.radius,pilot.mu,pilot.density):orbit.Active();
+        if(body>=0 && (!station || (inSpace && body!=WormholeTransit::MouthBody))){
+            if(!ShipQuotaAvailable(false,false,station))return;
             if(fleetSlots.Next()>=cargoSlot){ShowStatusToast("Vehicle slots full   Z removes the oldest");return;}
-            placement={};
-            placement.id=id;
-            placement.body=body;
-            placement.system=inStarSystem?activeSystemTarget:0;
-            placement.orbital=true;
-            placement.restoreMouse=restore;
+            SpawnPlacement target;
+            target.id=id;
+            target.body=body;
+            target.system=inStarSystem?activeSystemTarget:0;
+            target.orbital=true;
+            target.restoreMouse=restore;
+            if(immediate){
+                if(FitOrbitalShip(target))ParkShip(target);
+                else ShowStatusToast("Blocked   Aim at a free station port or into open space");
+                return;
+            }
+            placement=target;
             if(!mouseCaptured)SetMouseCaptured(true);
             sceneCacheValid=false;
-            ShowStatusToast("Aim into open space   Left click to deploy   Right click or Esc to cancel");
+            ShowStatusToast(station?"Aim at a free port or open space   Left click to deploy   Esc to cancel":
+                                    "Aim into open space   Left click to deploy   Right click or Esc to cancel");
             return;
         }
+    }
+    if(station){
+        ShowStatusToast("Deploy station parts in open space from free flight, EVA or an undocked ship");
+        return;
     }
     if(pilot.Active() && Fleet::Known(id) && (Fleet::Game(id) || Fleet::Get(id).kind==Fleet::Kind::Prop)){
         if(const auto* reason=CabinPropBlock(id)){ShowStatusToast(reason);return;}
@@ -127,7 +145,7 @@ void WindowManager::BeginPlacement(int id){
         return;
     }
     if(!RescueSurface() || RescueBusy() || LandingWater()>.08 || astronaut.SwimmingFully()){
-        ShowStatusToast("V   Stand on dry ground in astronaut mode to place a model");
+        ShowStatusToast("Player > Astronaut Mode   Stand on dry ground to place a model");
         return;
     }
     const bool prop=id>=0 && Fleet::Get(id).kind==Fleet::Kind::Prop;
@@ -169,6 +187,7 @@ bool WindowManager::PlacementContext()const{
 // An orbital preview tracks the observer in the same rotating metre frame
 // as ship physics. Its drift is inherited even while the camera turns.
 bool WindowManager::FitOrbitalShip(SpawnPlacement& p)const{
+    ExplorerDrop orbit;
     if(fallingSuit.Active()){
         p.origin=fallingSuit.position;
         p.velocity=fallingSuit.velocity;
@@ -176,7 +195,6 @@ bool WindowManager::FitOrbitalShip(SpawnPlacement& p)const{
         p.origin=pilot.position;
         p.velocity=pilot.velocity;
     }else{
-        ExplorerDrop orbit;
         if(!OrbitAtCamera(orbit) || orbit.body!=p.body)return false;
         p.origin=orbit.position;
         p.velocity=orbit.velocity;
@@ -192,16 +210,46 @@ bool WindowManager::FitOrbitalShip(SpawnPlacement& p)const{
     proposed.body=p.body;proposed.system=p.system;
     proposed.variant=SpawnCatalog::Variant(p.id);
     proposed.carrier=SpawnCatalog::IsCarrier(p.id);
+    proposed.fighter=p.id==SpawnCatalog::Fighter;
+    const bool station=Multiplayer::Station(proposed.variant);
     const bool carrier=proposed.carrier || (pilot.Active() && carrierHull);
     const bool ring=p.id==SpawnCatalog::Endurance || (pilot.Active() && shipVariant==Multiplayer::EnduranceHull);
-    p.position=p.origin+p.axes[2]*(carrier?155.:ring?95.:35.);
+    const auto ships=WorldShips();
+    p.gaze=p.axes[2];
+    p.position=p.origin+p.gaze*(p.id==SpawnCatalog::StationHub?920.:station?130.:carrier?155.:ring?95.:35.);
+    p.stationAnchor=Multiplayer::MaxShips;
+    p.stationPort=0;
+    p.angularVelocity={};
+    const bool snapped=station && SnapStation(p,ships);
+    // A new hub faces the observer at an incline so the near and far
+    // sockets are individually targetable even from the initial viewpoint.
+    if(!snapped && p.id==SpawnCatalog::StationHub)
+        p.axes=p.axes*glm::mat3_cast(glm::angleAxis(-.61,glm::dvec3(1,0,0))*
+                                     glm::angleAxis(.16,glm::dvec3(0,1,0)));
     proposed.position=p.position;
     proposed.axes=glm::mat3(p.axes);
     const double floor=p.body==WormholeTransit::MouthBody?WormholePhysics::ThroatRadiusKm*1000.:
         FlightSurface(p.body,frame*glm::normalize(p.position));
-    if(glm::length(p.position)-floor<(carrier?85.:ring?40.:14.))return false;
+    if(station){
+        const ShipDeployment::Envelope hull(proposed);
+        const double reach=p.id==SpawnCatalog::StationHub?400.:65.;
+        const auto clear=[&](const auto& observer){
+            return ExplorerFlight::SpaceRegion(glm::length(p.position)-observer.radius-reach,
+                                               observer.radius,observer.mu,observer.density);
+        };
+        if(glm::length(p.position)-floor<reach || hull.Contains(p.origin,1.) ||
+           !(fallingSuit.Active()?clear(fallingSuit):pilot.Active()?clear(pilot):clear(orbit)))return false;
+        if(session.Active())for(const auto& visitor:session.Visitors()){
+            const auto& pose=visitor.pose;
+            if(pose.system==p.system && pose.body==p.body && pose.mode==Multiplayer::Pose::Suit &&
+               !pose.walking && hull.Contains(pose.position*Astronomy::metresPerAu,1.))return false;
+        }
+    }else if(glm::length(p.position)-floor<(carrier?85.:ring?40.:14.))return false;
     if(pilot.Active() && ShipDeployment::Overlap(proposed,ShipSnapshot()))return false;
-    for(const auto& other:WorldShips())if(ShipDeployment::Overlap(proposed,other))return false;
+    for(const auto& other:ships){
+        if(snapped && other.owner==p.stationAnchor)continue;
+        if(ShipDeployment::Overlap(proposed,other))return false;
+    }
     return true;
 }
 
@@ -268,12 +316,15 @@ void WindowManager::UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset){
 void WindowManager::ConfirmPlacement(){
     if(!PlacementContext()){CancelPlacement();return;}
     if(placement.orbital){
-        if(!placement.valid || !FitOrbitalShip(placement)){
-            ShowStatusToast("Blocked   Aim into open space");
+        auto target=placement;
+        // A previously free port may become occupied between preview and click.
+        if(!placement.valid || !FitOrbitalShip(target) ||
+           target.stationAnchor!=placement.stationAnchor || target.stationPort!=placement.stationPort){
+            ShowStatusToast(SpawnCatalog::IsStation(placement.id)?"Blocked   Aim at a free station port or into open space":
+                                                                 "Blocked   Aim into open space");
             placement.valid=false;
             return;
         }
-        const auto target=placement;
         CancelPlacement();
         ParkShip(target);
         return;
@@ -309,7 +360,9 @@ void WindowManager::ConfirmPlacement(){
 
 // Placement never transfers control or moves the astronaut.
 void WindowManager::ParkShip(const SpawnPlacement& target){
-    if(!ShipQuotaAvailable(!target.orbital))return;
+    const bool station=SpawnCatalog::IsStation(target.id);
+    if(station && !target.orbital)return;
+    if(!ShipQuotaAvailable(!target.orbital,false,station))return;
     const unsigned slot=fleetSlots.Next();
     if(slot>=VehicleSlots::capacity){ShowStatusToast("Vehicle slots full   Z removes the oldest");return;}
     auto& ship=unattended[slot];
@@ -324,16 +377,20 @@ void WindowManager::ParkShip(const SpawnPlacement& target){
     ship.carrier=SpawnCatalog::IsCarrier(target.id);
     ship.cargoOpen=ship.carrier && ship.grounded;
     ship.variant=SpawnCatalog::Variant(target.id);
+    ship.stationParent=std::uint8_t(target.stationAnchor);
+    ship.stationPort=std::uint8_t(target.stationPort);
+    mooringPending[ship.owner]=glfwGetTime()+.7;
     ship.rampFoot=target.rampFoot;
     if(target.orbital){
         ship.velocity=target.velocity;
+        ship.angularVelocity=target.angularVelocity;
         ship.inertial=ship.powered=ship.gearUp=1;
     }
     fleetSlots.Add(slot,true);
     if(target.orbital && ship.variant==Multiplayer::EnduranceHull)AttachRanger(ship,visitingDocks[slot]);
     session.PublishShip(ship);
     sceneCacheValid=false;
-    ShowStatusToast(std::string(target.orbital?"Deployed ":"Parked ")+SpawnCatalog::ShipName(target.id));
+    ShowStatusToast(std::string(ship.Moored()?"Attached ":target.orbital?"Deployed ":"Parked ")+SpawnCatalog::ShipName(target.id));
 }
 
 void WindowManager::SpawnKey(int key,int action,int mods){
@@ -435,20 +492,20 @@ void WindowManager::DrawSpawnMenu(){
     const auto l=SpawnLayout(window,scenePanel.Width());
     if(l.w<1 || l.h<1)return;
     auto& hud=spawnHud;
-    const int ground=int(DeployedShips(true)),space=int(DeployedShips(false));
+    const int ground=int(DeployedShips(true)),space=int(DeployedShips(false)),stations=int(DeployedStations());
     if(hud.width!=l.w || hud.height!=l.h || hud.columns!=l.columns || hud.rows!=l.rows){
         hud.hover=hud.pressed=SpawnPanel::Nothing;
         hud.dirty=true;
     }
-    if(hud.dirty || ground!=hud.groundShips || space!=hud.spaceShips || !hud.texture){
+    if(hud.dirty || ground!=hud.groundShips || space!=hud.spaceShips || stations!=hud.stationParts || !hud.texture){
         spawnMenu.Reveal(l.columns,l.rows);
         std::vector<unsigned char> pixels;
         if(!SuitPanel::Render(l.w,l.h,pixels,[&](auto& g){
-            SpawnPanel::Paint(g,l,spawnMenu,hud.hover,hud.pressed,ground,space,hud.held);
+            SpawnPanel::Paint(g,l,spawnMenu,hud.hover,hud.pressed,ground,space,stations,hud.held);
         }))return;
         UploadPanel(hud.texture,l.w,l.h,pixels);
         hud.width=l.w;hud.height=l.h;hud.columns=l.columns;hud.rows=l.rows;
-        hud.groundShips=ground;hud.spaceShips=space;hud.dirty=false;
+        hud.groundShips=ground;hud.spaceShips=space;hud.stationParts=stations;hud.dirty=false;
     }
     int w,h;
     glfwGetWindowSize(window,&w,&h);

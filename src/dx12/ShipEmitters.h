@@ -44,6 +44,15 @@ struct ShipEmitters {
             }
         }
     }
+    void concourse() const {
+        emit({0,10.28f,0},down,gold*4.f,12.f,4.8f,21.f);
+        for(int port=0;port<12;++port){
+            const float angle=.523598776f*port;
+            const V axis(std::sin(angle),0,std::cos(angle));
+            emit(12.f*axis+V(0,7.19f,0),down,(port%2?ice:guide)*4.f,4.f,1.9f,15.f);
+            emit(38.f*axis+V(0,5.02f,0),-axis,ice*3.f,2.15f,1.2f,11.f);
+        }
+    }
     void fleet(bool carrier,bool fighter,unsigned variant,float mainPower,float liftPower) const {
         const bool yacht=variant==1 || variant==2;
         const V warm=variant==2?V(1,.51f,.23f):V(1,.74f,.47f);

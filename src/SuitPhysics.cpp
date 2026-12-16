@@ -249,7 +249,7 @@ void SuitPhysics::FaceView(float dt,vec2 forward,float elevation,bool moving){
 void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,const Floor& floor,
                             vec2 forward,bool firstPerson,float elevation){
     const float scale=glm::clamp(std::sqrt(g/9.81f),.53f,1.16f);
-    float speed=glm::mix((run?4.3f:1.55f)*scale,run?2.15f:1.15f,water);
+    float speed=glm::mix((run?4.3f:1.55f)*scale*strideScale,run?2.15f:1.15f,water);
     vec2 change=desired*speed-velocity;
     float traction=glm::mix((airborne?.14f:1.35f)*g,5.f,water);
     float response=1-std::exp(-dt*glm::mix(14.f,4.4f,water));

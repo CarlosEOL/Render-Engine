@@ -25,7 +25,12 @@ inline V MatchVelocity(const ExplorerDrop& drop,const std::vector<Ship>& ships,
     for(const auto& ship:ships){
         if(!FleetCollision::Present(ship,system,drop.body))continue;
         const auto delta=drop.position-ship.position;
-        const double distance2=glm::dot(delta,delta);
+        double distance2=glm::dot(delta,delta);
+        if(ship.variant==Multiplayer::StationHub){
+            const auto local=glm::transpose(Frame(ship.axes))*delta;
+            const double dr=std::max(0.,std::hypot(local.x,local.z)-Multiplayer::HubRadius);
+            distance2=dr*dr+local.y*local.y;
+        }
         if(distance2<best){best=distance2;target=&ship;}
     }
     if(!target || !(maxBurn>0))return {};

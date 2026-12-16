@@ -15,6 +15,9 @@
 #include "ExplorerMesh.h"
 #include "FleetCollisionChecks.h"
 #include "ShipDocking.h"
+#include "StationDock.h"
+#include "HubDeck.h"
+#include "StationMesh.h"
 #include "DockingMotionChecks.h"
 #include "RangerBerth.h"
 #include "SuitPack.h"
@@ -155,6 +158,7 @@ void CheckDockedFlight(){
     D::Ship light,heavy;
     light.owner=0;light.body=2;light.variant=Multiplayer::RangerHull;
     light.floorDock=1;light.position={0,6900000.,0};
+    light.powered=1;
     heavy.owner=1;heavy.body=2;heavy.carrier=1;
     heavy.open=heavy.cargoOpen=heavy.rampEnabled=1;heavy.hatch=heavy.ramp=1;
     D::Follow(heavy,light);
@@ -172,9 +176,8 @@ void CheckDockedFlight(){
     const double dt=1./60.;
     auto axes=glm::dmat3(1.);
     for(int i=0;i<240;++i){
-        const auto next=glm::mat3_cast(glm::angleAxis((i+1)*.003,glm::dvec3(0,1,0)));
-        D::AdvancePair(flight,axes,next,dt,{},[](auto){return 0.;});
-        axes=next;
+        const auto next=glm::mat3_cast(glm::angleAxis(.003,glm::dvec3(0,1,0)))*axes;
+        axes=D::AdvancePair(flight,axes,next,dt,{},[](auto){return 0.;});
         light.axes=axes;light.position=flight.position;light.velocity=flight.velocity;
         light.angularVelocity=flight.angularVelocity;
         D::Follow(heavy,light);
@@ -183,15 +186,130 @@ void CheckDockedFlight(){
                 glm::length(D::VelocityAt(light,axes*lightDrive.centre))<1.e-8,
                 "A steering command translated the docked centre of mass or broke the seal");
     }
-    D::AdvancePair(flight,axes,axes,dt,{0,0,1},[](auto){return 0.;});
+    Require(flight.fuel<light.fuel && glm::length(flight.angularVelocity)>.01,"Steering did not expend jet fuel");
+    flight.fuel=light.fuel;flight.velocity=flight.angularVelocity={};
+    axes=D::AdvancePair(flight,axes,axes,dt,{0,0,1},[](auto){return 0.;});
     const double burned=lightDrive.driveN*dt/ExplorerFlight::exhaustMps;
+    const auto drift=flight.velocity+glm::cross(flight.angularVelocity,axes*lightDrive.centre);
     Require(std::abs(flight.fuel-light.fuel+burned)<1.e-8 &&
-            std::abs(flight.Speed()+ExplorerFlight::exhaustMps*std::log1p(-burned/total))<1.e-8,
+            std::abs(glm::length(drift)+ExplorerFlight::exhaustMps*std::log1p(-burned/total))<1.e-8,
             "Docked burn used the partner's propellant or incorrect inertial mass");
+    auto burn=[&](int fps,bool assist,double sign){
+        auto ship=flight;
+        auto receiver=heavy;
+        receiver.powered=1;receiver.inertial=!assist;
+        ship.load=D::TowLoad(light,receiver);
+        ship.fuel=light.fuel;ship.velocity=ship.angularVelocity={};ship.boost=true;
+        glm::dmat3 frame(1.);
+        for(int i=0;i<fps;++i)
+            frame=D::AdvancePair(ship,frame,frame,1./fps,frame[2]*sign,[](auto){return 0.;});
+        const auto rate=ship.angularVelocity;
+        Require((ship.load.mateFuel<receiver.fuel)==assist,"Wrong tank charged for corrective torque");
+        const auto velocity=ship.velocity+glm::cross(rate,frame*ship.load.centre);
+        for(int i=0;i<fps*6;++i)
+            frame=D::AdvancePair(ship,frame,frame,1./fps,{},[](auto){return 0.;});
+        Require(glm::distance(velocity,ship.velocity+glm::cross(ship.angularVelocity,frame*ship.load.centre))<1.e-6,
+                "Rotation assist moved the mass centre");
+        Require(assist?glm::length(ship.angularVelocity)<1.e-6:glm::length(ship.angularVelocity)>.01,
+                "Counterjets did not respect drift mode");
+        return rate;
+    };
+    const auto torque=burn(60,false,1.);
+    Require(glm::dot(torque,burn(60,false,-1.))<0. && glm::length(burn(60,true,1.))<glm::length(torque),
+            "Off-axis boost did not respond to direction or partner counterthrust");
+    Require(glm::distance(burn(30,false,1.),burn(120,false,1.))<.002,"Booster torque depends on frame rate");
     flight.fuel=0;
     Require(flight.AvailableAcceleration(dt)==0.,"Partner fuel enabled an empty drive");
 }
+void CheckHubDeck(){
+    using namespace HubDeck;
+    for(int i=0;i<int(axes.size());++i){
+        const auto dir=axes[i],shop=shops*dir,pad=pads*dir;
+        const auto stop=Walk(Point(0),dir*20.);
+        Require(Counter(stop)==i && std::abs(glm::distance(stop,shop)-counter)<1.e-6,
+                "Counter inaccessible or long walk tunneled through it");
+        const auto aisle=glm::normalize(dir+axes[(i+1)%axes.size()])*18.;
+        const auto clear=Walk(Point(0),aisle);
+        const auto arrival=Walk(clear,pad-clear);
+        Require(glm::distance(clear,aisle)<1.e-6 && Port(arrival)==i &&
+                glm::distance(arrival,pad)<1.e-6,"No clear path to the numbered pad");
+        const auto edge=Walk(arrival,dir*20.);
+        Require(std::abs(glm::length(edge)-wall)<1.e-6,"Walked through the pressure wall");
+        auto camera=[](Point start,glm::dvec3 boom){
+            auto pelvis=Lift(start,.91);
+            return pelvis+glm::dvec3(0,.78,0)+boom*Camera(pelvis,boom);
+        };
+        Require(glm::distance(Flat(camera(stop,Lift(dir*5.,0))),shop)>=1.91 &&
+                glm::length(Flat(camera(edge,Lift(dir*5.,0))))<38. &&
+                camera(pad,{0,-7,0}).y>.21 && camera(pad,{0,7,0}).y<6.71,
+                "Third person camera crossed a kiosk, wall, floor or light rig");
+    }
+    // Test the rendered vertices, including the hidden spoke roots and
+    // the moving camera's overhead clearance, against the gameplay bounds.
+    using namespace Multiplayer;
+    std::vector<AstronautMesh::Vertex> mesh;
+    for(bool detail:{false,true})for(unsigned id=StationHub;id<=StationLab;++id){
+        ShipState hub;hub.variant=std::uint16_t(id);
+        const ShipDeployment::Envelope box(hub);
+        mesh.clear();
+        StationMesh::Append(mesh,detail,id);
+        Require(!mesh.empty() && mesh.size()%3==0,"Station mesh missing or incomplete");
+        const auto ports=StationDock::PortCount(hub);
+        std::array<unsigned,3> lanes{};
+        for(const auto& v:mesh){
+            const glm::dvec3 p(v.position);
+            Require(box.Contains(p,.001) && std::abs(glm::length(v.normal)-1.f)<.001f,
+                    "Station piece outside its deployment bounds or invalid surface normal");
+            if(id==StationHub && detail && p.y>.016 && p.y<=6.7 && glm::length(Flat(p))<38.)
+                Require(Nearest(Flat(p),shops,counter-.47)>=0,"Geometry obstructs the concourse");
+            if(id==StationHub && detail && v.material>=StationInterior::guide && v.material<=StationInterior::vacant){
+                const int port=Nearest(Flat(p),glm::length(Flat(p)),glm::length(Flat(p))*.26);
+                Require(port>=0,"Port light overlaps the adjacent terminal");
+                lanes[int(v.material)-StationInterior::guide]|=1u<<port;
+            }
+        }
+        if(id==StationHub && detail)for(unsigned group:lanes)
+            Require(group==(1u<<HubPorts)-1,"Port missing route guide or docking status");
+        for(unsigned j=0;j<ports;++j){
+            const auto axis=StationDock::Direction(hub,j);
+            double end=0;
+            for(const auto& v:mesh)end=std::max(end,glm::dot(axis,glm::dvec3(v.position)));
+            Require(std::abs(end-StationDock::Reach(hub))<.001,"Gap or protrusion at station collar");
+        }
+    }
+}
 void CheckDocking(){
+    CheckHubDeck();
+    {
+        using namespace Multiplayer;
+        ShipState hub;
+        hub.variant=StationHub;hub.owner=ShipId(3,2);hub.body=2;
+        hub.position={7.e6,22.,0};hub.velocity={0,0,7500};hub.angularVelocity={0,.01,0};
+        hub.axes=glm::mat3_cast(glm::angleAxis(.43f,glm::vec3(1,0,0)));
+        std::vector<ShipState> cluster{hub};
+        for(unsigned i=0;i<HubPorts;++i){
+            ShipState child;
+            child.owner=ShipId(1,i);child.body=2;child.variant=i==0?StationLab:i==6?StationHub:RangerHull;
+            child.stationParent=std::uint8_t(hub.owner);child.stationPort=std::uint8_t(i);
+            Require(StationDock::Free(hub,i,cluster),"Free berth reported occupied");
+            StationDock::Follow(child,hub);
+            cluster.push_back(child);
+            const auto seam=Station(child.variant)?StationDock::Port(child,0):ShipDocking::Port(child);
+            Require(!StationDock::Free(hub,i,cluster) && glm::distance(seam,StationDock::Port(hub,i))<.001 &&
+                    glm::distance(child.velocity,ShipDocking::VelocityAt(hub,child.position-hub.position))<1.e-6,
+                    "Station port gap or lost orbital motion");
+        }
+        Require(!StationDock::ValidPort(hub,12) && !StationDock::ValidPort(cluster[1],0) &&
+                StationDock::Free(cluster[1],1,cluster) && StationDock::Cycle(hub.owner,cluster[1],cluster),
+                "Invalid port or cyclic station link accepted");
+        auto ship=cluster.back();
+        std::array<ShipState,VehiclesPerPlayer> local{};
+        local[2]=hub;
+        Require(StationDock::Resolve(ship,{},local,3) && StationDock::Resolve(ship,cluster,local,1),
+                "Mooring lookup confused local and remote slots");
+        StationDock::Release(cluster.back());
+        Require(!cluster.back().Moored() && StationDock::Free(hub,11,cluster),"Station berth did not release");
+    }
     CheckDockedFlight();
     CheckManualDocking();
     using S=SpawnCatalog;
@@ -335,6 +453,76 @@ void CheckDocking(){
 void CheckCrewModels(){
     using namespace AstronautMesh;
     auto finite=[](glm::vec3 v){return std::isfinite(glm::dot(v,v));};
+    auto checkEyes=[](const Mesh& model){
+        // Corneas and eyelids meet at a duplicated edge. A mixed triangle
+        // would use a different flat material on OpenGL and DX12.
+        constexpr float eye=28.f;
+        float inner[2]={1,1},outer[2]={0,0};
+        for(size_t i=0;i<model.indices.size();i+=3){
+            const auto& a=model.vertices.at(model.indices[i]);
+            const auto& b=model.vertices.at(model.indices[i+1]);
+            const auto& c=model.vertices.at(model.indices[i+2]);
+            if(a.material!=eye && b.material!=eye && c.material!=eye)continue;
+            Require(a.material==eye && b.material==eye && c.material==eye,"Mixed eyelid material");
+            Require(glm::cross(b.position-a.position,c.position-a.position).z>0,"Folded cornea");
+            for(auto v:{&a,&b,&c}){
+                int side=v->position.x>0;
+                inner[side]=std::min(inner[side],std::abs(v->position.x));
+                outer[side]=std::max(outer[side],std::abs(v->position.x));
+            }
+        }
+        for(int i=0;i<2;++i){
+            const float width=outer[i]-inner[i],spacing=outer[i]+inner[i];
+            Require(width>.026f && width<.035f && spacing>.056f && spacing<.071f,
+                    "Eyes missing or out of scale");
+        }
+    };
+    for(auto style:{Style::Man,Style::Woman}){
+        int baseCount=0;
+        const auto body=BuildUnderlayer(style,&baseCount);
+        Require(baseCount>0 && baseCount%3==0 && size_t(baseCount)<=body.indices.size() &&
+                (style==Style::Woman)==(size_t(baseCount)<body.indices.size()),"Invalid hairstyle range");
+        for(size_t i=baseCount;i<body.indices.size();++i)
+            Require(body.vertices.at(body.indices[i]).joint==Head,"Non-hair mesh hidden when replacing bun");
+        Require(!body.indices.empty() && body.indices.size()%3==0,"Incomplete changing pod model");
+        std::array<bool,JointCount> present{};
+        float floor=2,top=0;
+        float shoulder=0,span=0,fingers=2,chin=2;
+        float neckWidth=0,chinFront=0,lipFront=0;
+        for(unsigned index:body.indices){
+            Require(index<body.vertices.size(),"Changing pod index out of range");
+            const auto& v=body.vertices[index];
+            Require(finite(v.position) && finite(v.color) && std::abs(glm::length(v.normal)-1.f)<.001f,
+                    "Invalid changing pod vertex");
+            Require(v.joint>=0 && v.joint<JointCount && v.joint==int(v.joint),"Invalid base layer joint");
+            present[int(v.joint)]=true;
+            floor=std::min(v.position.y,floor);
+            top=std::max(v.position.y,top);
+            const auto p=v.position;
+            if(int(v.joint)==ArmX || int(v.joint)==ArmNegX){
+                shoulder=std::max(shoulder,p.y);
+                if(p.y>1.39f)span=std::max(span,2.f*std::abs(p.x));
+            }
+            if(int(v.joint)==ForearmX || int(v.joint)==ForearmNegX)fingers=std::min(fingers,p.y);
+            if(int(v.joint)==Head && p.z>.077f)chin=std::min(chin,p.y);
+            if(style==Style::Woman && int(v.joint)==Head && v.material==27.f){
+                if(p.y>1.613f && p.y<1.635f)neckWidth=std::max(neckWidth,2.f*std::abs(p.x));
+                if(p.y>1.641f && p.y<1.664f)chinFront=std::max(chinFront,p.z);
+                if(p.y>1.678f && p.y<1.690f)lipFront=std::max(lipFront,p.z);
+            }
+        }
+        for(bool visible:present)Require(visible,"Changing pod model missing a joint");
+        Require(std::abs(floor)<.001f && top>1.8f && top<1.94f,"Changing pod model out of scale");
+        Require(shoulder/top>.79f && shoulder/top<.85f && span>.42f && span<.53f &&
+                fingers/top>.37f && fingers/top<.42f && top-chin>.222f && top-chin<.25f,
+                "Adult model landmarks out of proportion");
+        if(style==Style::Woman){
+            Require(neckWidth>.068f && neckWidth<.094f,"Invalid neck width above collar");
+            Require(lipFront-chinFront>.004f && lipFront-chinFront<.019f,"Invalid chin projection");
+        }
+        checkEyes(body);
+        checkEyes(Wearable(true,style,Part::UnderHelmet));
+    }
     for(unsigned id=1;id<=Hybrid::speciesCount;++id){
         Hybrid::Companion pod;
         pod.Start(id,10);
@@ -926,6 +1114,41 @@ void CheckFleet(){
         Require(!ShipDeployment::Overlap(ring,other),"Clear Endurance deployment blocked");
         Require(!ShipDeployment::ClearRim({0,1002.25,0},glm::dmat3(1),
             [](glm::dvec3 up){return up.x>.03?1010.:1000.;}),"Endurance rim intersects terrain");
+
+        static_assert(S::Variant(S::StationHub)==Multiplayer::StationHub &&
+                      S::Variant(S::StationHabitat)==Multiplayer::StationHabitat &&
+                      S::Variant(S::StationSolar)==Multiplayer::StationSolar &&
+                      S::Variant(S::StationLab)==Multiplayer::StationLab);
+        picker.AddStations();
+        picker.query="#station #docking";
+        picker.Choose(S::Stations);
+        Require(picker.hits.size()==S::stationVariants.size(),"Missing station parts");
+        for(int id:S::stationVariants){
+            Require(picker.Selected()==id && S::IsStation(id) && S::VariantId(S::Variant(id))==id,
+                    "Station catalog round trip");
+            picker.Move(1);
+        }
+        Multiplayer::ShipState hub,ship;
+        hub.variant=Multiplayer::StationHub;
+        ship.position={254,0,254};
+        Require(ShipDeployment::Overlap(hub,ship) && ShipDeployment::Overlap(ship,hub),"Diagonal station rim ignored");
+        ship.position={280,0,280};
+        Require(!ShipDeployment::Overlap(ship,hub),"Clear diagonal station approach blocked");
+        ship.position={0,155,0};
+        Require(ShipDeployment::Overlap(ship,hub),"Station tower ignored");
+        ship.position={0,190,0};
+        Require(!ShipDeployment::Overlap(ship,hub),"Clear overhead deployment blocked");
+        std::array<Multiplayer::ShipState,Multiplayer::HubPorts> modules{};
+        for(unsigned i=0;i<modules.size();++i){
+            auto& part=modules[i];
+            part.variant=Multiplayer::StationSolar;
+            part.axes=glm::mat3_cast(glm::angleAxis(glm::two_pi<float>()*i/modules.size(),glm::vec3(0,1,0)));
+            part.position=glm::dvec3(part.axes[2])*(Multiplayer::HubRadius+Multiplayer::ModuleReach);
+            for(unsigned j=0;j<i;++j)
+                Require(!ShipDeployment::Overlap(part,modules[j]),"Adjacent solar arrays block each other");
+            ship.position=part.position+glm::dvec3(part.axes[0])*45.;
+            Require(ShipDeployment::Overlap(ship,part),"Solar wing ignored");
+        }
     }
     MineField::Field field;
     const glm::dvec3 here(0,6700000,0);

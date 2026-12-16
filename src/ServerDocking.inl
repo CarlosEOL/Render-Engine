@@ -4,6 +4,13 @@ DockCommand dockCommand{};
 std::array<unsigned,MaxPlayers> lastDock{};
 unsigned nextDock=0,seenDock=0;
 double dockRepeat=0;
+DockJets jets{};
+double jetsUntil=0;
+struct JetBudget {
+    unsigned token=0,authority=0;
+    double sampled=0,seconds=0;
+};
+std::array<JetBudget,MaxPlayers> jetBudget{};
 std::array<bool,MaxShips> automaticDock{};
 struct PortSample {glm::dvec3 position,velocity;double time;};
 std::array<std::vector<PortSample>,MaxShips> portHistory;
@@ -24,7 +31,7 @@ unsigned DockToken(){
 // creation, never by proximity after an intentional undock.
 void RegisterMountedRanger(unsigned id){
     const auto& added=ships[id].current.ship;
-    if((added.variant!=RangerHull && added.variant!=EnduranceHull) || !ShipDocking::Ready(added))return;
+    if(added.Moored() || (added.variant!=RangerHull && added.variant!=EnduranceHull) || !ShipDocking::Ready(added))return;
     for(unsigned other:ActiveShipIds()){
         if(other==id || ShipPlayer(other)!=ShipPlayer(id) || ships[other].dock.token)continue;
         const auto& partner=ships[other].current.ship;
@@ -43,11 +50,155 @@ bool DockPromptBusy(unsigned player)const{
     for(unsigned id:ActiveShipIds())if(ships[id].dock.OfferedTo(player))return true;
     return false;
 }
+static void ReleaseStation(ShipRecord& record){
+    StationDock::Release(record.current.ship);
+    ++record.current.authority;
+    record.previous=record.current.ship;
+}
+void ReleaseChildren(unsigned parent){
+    // Breaking one joint does not disassemble the rest of a module chain.
+    for(unsigned id:ActiveShipIds())
+        if(ships[id].current.ship.stationParent==parent)ReleaseStation(ships[id]);
+}
+bool SocketAvailable(const ShipState& child)const{
+    for(unsigned id:ActiveShipIds()){
+        const auto& other=ships[id].current.ship;
+        if(other.stationParent==child.stationParent && other.stationPort==child.stationPort)return false;
+        // A previously independent hub may already be using its own socket zero.
+        if(other.stationParent==child.owner && !other.stationPort)return false;
+    }
+    unsigned ancestor=child.stationParent;
+    for(unsigned i=0;i<MaxShips && ancestor<MaxShips;++i){
+        if(ancestor==child.owner)return false;
+        ancestor=ships[ancestor].current.ship.stationParent;
+    }
+    return ancestor==MaxShips;
+}
+static bool InStationRange(const ShipState& child,const ShipState& parent,unsigned port){
+    if(StationDock::CanReach(child,parent,port))return true;
+    // At orbital speeds one snapshot of lag exceeds the capture radius.
+    // Check the parent's recent trajectory without broadening that radius.
+    const auto socket=StationDock::Port(parent,port);
+    const auto offset=socket-(Station(child.variant)?child.position:ShipDocking::Port(child));
+    const double age=glm::dot(offset,parent.velocity)/std::max(1.,glm::dot(parent.velocity,parent.velocity));
+    auto prior=parent;
+    prior.position-=parent.velocity*std::clamp(age,-.2,.4);
+    return StationDock::CanReach(child,prior,port);
+}
+bool ApplyStation(const ShipRecord& record,ShipFrame& next,unsigned generation)const{
+    const auto& old=record.current.ship;
+    auto& child=next.ship;
+    if(record.dock.token)return false;
+    if(!child.Moored()){
+        if(old.Moored()){
+            // A release starts at the captured pose, never a client-supplied location.
+            child.stationParent=old.stationParent;
+            child.stationPort=old.stationPort;
+            StationDock::Follow(child,ships[old.stationParent].current.ship);
+            StationDock::Release(child);
+            ++next.authority;
+        }
+        return !Station(child.variant) || BodyClearance(child.system,child.body,glm::length(child.position));
+    }
+    const auto& anchor=ships[child.stationParent];
+    const auto& parent=anchor.current.ship;
+    if(!generation || generation!=anchor.current.generation || anchor.dock.token ||
+       !StationDock::ValidPort(parent,child.stationPort) ||
+       parent.system!=child.system || parent.body!=child.body)return false;
+    if(old.Moored()){
+        if(old.stationParent!=child.stationParent || old.stationPort!=child.stationPort)return false;
+    }else{
+        if(!record.current.generation && !Station(child.variant))return false;
+        // The submitted child may already be snapped. Validate against the
+        // last free pose so a distant ship cannot claim a port by teleporting.
+        const auto& free=record.current.generation?old:child;
+        if(!InStationRange(free,parent,child.stationPort) || !SocketAvailable(child))return false;
+        ++next.authority;
+    }
+    StationDock::Follow(child,parent);
+    return true;
+}
+void AdvanceStations(){
+    // Traverse root-first once per broadcast, regardless of owner or spawn order.
+    std::array<bool,MaxShips> done{};
+    std::array<std::uint8_t,MaxShips> chain;
+    for(unsigned id:ActiveShipIds()){
+        unsigned n=0;
+        while(!done[id] && ships[id].current.ship.Moored()){
+            done[id]=true;
+            chain[n++]=std::uint8_t(id);
+            id=ships[id].current.ship.stationParent;
+        }
+        while(n){
+            auto& child=ships[chain[--n]].current.ship;
+            StationDock::Follow(child,ships[child.stationParent].current.ship);
+        }
+    }
+}
+void SampleStation(ShipState& child,double now)const{
+    // Sample the same interpolated root for every socket. Interpolating each
+    // part independently introduces visible drift when the station rotates.
+    std::array<std::uint8_t,MaxShips> chain;
+    unsigned id=child.stationParent,n=0;
+    while(id<MaxShips && n<MaxShips){
+        const auto& parent=ships[id].current;
+        if(!parent.generation || !Station(parent.ship.variant))break;
+        if(!parent.ship.Moored()){
+            auto root=ships[id].Sample(self,now);
+            while(n){
+                auto part=ships[chain[--n]].current.ship;
+                StationDock::Follow(part,root);
+                root=part;
+            }
+            StationDock::Follow(child,root);
+            return;
+        }
+        chain[n++]=std::uint8_t(id);
+        id=parent.ship.stationParent;
+    }
+    // A snapshot of a child may arrive before its parent.
+    child.stationParent=MaxShips;child.stationPort=0;
+}
 bool Piloting(unsigned player,unsigned id)const{
     if(id>=MaxShips || player>=MaxPlayers)return false;
     const auto& record=ships[id];
     return record.current.ship.pilot==player && record.Allows(player) &&
         requests[player].helm==id && requests[player].helmGeneration==record.current.generation;
+}
+static double JetRate(const ShipState& hull){
+    return ShipDocking::jetFraction*ShipDocking::Drive(hull).newtons/ExplorerFlight::exhaustMps;
+}
+bool CanJet(unsigned slot,const DockJets& use)const{
+    if(!use.token || use.driver>=MaxShips || slot>=MaxPlayers)return false;
+    const auto& helm=ships[use.driver];
+    const auto& link=helm.dock;
+    if(link.token!=use.token || link.Controller()!=use.driver || link.Follower()>=MaxShips ||
+       link.pilot!=slot || helm.current.ship.pilot!=slot || !helm.current.ship.powered ||
+       helm.current.authority!=use.authority)return false;
+    const auto& mate=ships[link.Follower()];
+    const auto& hull=mate.current.ship;
+    return mate.dock.token==use.token && mate.current.authority==use.mateAuthority &&
+        hull.powered && !hull.inertial && hull.fuel>0;
+}
+bool PendingJets(double now)const{
+    return now<jetsUntil && CanJet(self,jets) &&
+        jets.remaining<ships[ships[jets.driver].dock.Follower()].current.ship.fuel;
+}
+void ApplyJets(unsigned slot,const DockJets& use,double now){
+    if(!CanJet(slot,use) || !Piloting(slot,use.driver))return;
+    auto& mate=ships[ships[use.driver].dock.Follower()].current.ship;
+    if(!(use.remaining>=0 && use.remaining<mate.fuel))return;
+    // The assisted ship may belong to another player. Limit the burn to
+    // elapsed full jet thrust, allowing a short burst for network jitter.
+    auto& budget=jetBudget[slot];
+    if(budget.token!=use.token || budget.authority!=use.authority)
+        budget={use.token,use.authority,now,.15};
+    budget.seconds=std::clamp(budget.seconds+now-budget.sampled,0.,.6);
+    budget.sampled=now;
+    const double seconds=(mate.fuel-use.remaining)/JetRate(mate);
+    if(seconds>budget.seconds+1e-6)return;
+    budget.seconds-=seconds;
+    mate.fuel=use.remaining;
 }
 void SetPairControl(DockStatus link,DockStatus::Control next){
     auto& source=ships[link.source];

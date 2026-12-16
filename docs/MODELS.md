@@ -26,7 +26,7 @@ The suit uses 12 rigid joints. Its pressure folds taper into ribbed elbow and kn
 
 ## Formula cars and real circuits
 
-Use **F3** to search for **F1**. Choose an Earth circuit, go to its grid and use **L** to land. Enter astronaut mode with **V**. Hold **Tab**, search **F1** in Vehicles and spawn a car on the straight. Walk up to it and press **E**. Drive with **WASD**, brake with **Space** and press **E** to exit.
+Use **F3** to search for **F1**. Choose an Earth circuit, go to its grid and use **L** to land. Choose **Player > Astronaut Mode**. Hold **Tab**, search **F1** in Vehicles and spawn a car on the straight. Walk up to it and press **E**. Drive with **WASD**, brake with **Space** and press **E** to exit.
 
 ![Formula car in side, top and studio views](models/Veloce.png)
 

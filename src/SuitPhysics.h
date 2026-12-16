@@ -11,6 +11,7 @@ public:
     using Floor=std::function<float(glm::vec2)>;
     using Pose=std::array<glm::mat4,AstronautMesh::JointCount>;
     AstronautMesh::Style style=AstronautMesh::Style::Man;
+    float strideScale=1.f;
     static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor);
     struct Foot {
         glm::vec2 offset{},forward{0,1};
@@ -88,6 +89,7 @@ public:
     }
     float VerticalSpeed() const {return verticalSpeed;}
     glm::vec2 Velocity() const {return velocity;}
+    glm::vec2 Facing() const {return heading;}
     // Advance already moved the planted feet relative to the proposed
     // pelvis. Undo rejected travel and remove only speed into the wall.
     void ConstrainMotion(glm::vec2 attempted,glm::vec2 accepted){

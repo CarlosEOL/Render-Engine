@@ -243,20 +243,21 @@ private:
     void RefreshSpawnProps();
     struct SpawnHud {
         unsigned texture=0;
-        int width=0,height=0,columns=0,rows=0,hover=-1,pressed=-1,groundShips=-1,spaceShips=-1;
+        int width=0,height=0,columns=0,rows=0,hover=-1,pressed=-1,groundShips=-1,spaceShips=-1,stationParts=-1;
         bool held=false,restoreMouse=false,dirty=true;
         double wheel=0;
     } spawnHud;
     struct SpawnPlacement {
         int id=SpawnCatalog::None,body=-1,system=-1;
         unsigned hull=Multiplayer::MaxShips,generation=0;
+        unsigned stationAnchor=Multiplayer::MaxShips,stationPort=0;
         bool valid=false,restoreMouse=false,orbital=false;
-        glm::dvec3 origin{},radial{},gaze{},position{},velocity{};
+        glm::dvec3 origin{},radial{},gaze{},position{},velocity{},angularVelocity{};
         glm::dmat3 axes{1};
         float rampFoot=0;
         bool Active()const{return id!=SpawnCatalog::None;}
     } placement;
-    void BeginPlacement(int id);
+    void BeginPlacement(int id,bool immediate=false);
     void CancelPlacement();
     void UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset);
     void ConfirmPlacement();
@@ -267,6 +268,7 @@ private:
     void SpawnCabinProp(const SpawnPlacement& target);
     bool FitSpawn(SpawnPlacement& target,bool aimed);
     bool FitOrbitalShip(SpawnPlacement& target)const;
+    bool SnapStation(SpawnPlacement& target,const std::vector<Multiplayer::ShipState>& ships)const;
     void ParkShip(const SpawnPlacement& target);
     void SpawnSurfaceAt(const SpawnPlacement& target,unsigned slot,bool dropping,bool aimed);
     void OpenSpawnMenu(bool held);
@@ -311,6 +313,7 @@ private:
     struct RemoteDriver {
         glm::vec3 motion{1,1,0};
         AstronautMesh::Style style=AstronautMesh::Style::Man;
+        std::uint8_t haircut=0;
         SuitInventory inventory{};
         std::array<GearMods::Set,2> wornMods{};
     };
@@ -332,6 +335,9 @@ private:
     } vehicleFocus;
     VehicleTarget FindVehicle(bool childSeat=false,bool* occupiedAim=nullptr);
     int podChoice=-1;
+    unsigned podHaircut=0;
+    bool saveAppearance=false;
+    bool ApplyHaircut(unsigned body,unsigned cut);
     const ParkedVehicle* InsideChangingPod() const;
     bool PodKey(int key);
     bool InteractVehicle(bool childSeat=false);
@@ -348,6 +354,34 @@ private:
     ExplorerFlight pilot;
     WormholePassageRenderer passageRenderer;
     ExplorerDrop fallingSuit;
+    struct Concourse {
+        unsigned hub=Multiplayer::MaxShips,generation=0;
+        int kiosk=-1,selection=0,route=-1;
+        enum Mirror { Off, CloseUp, BaseLayer, Hair } fitting=Off,previousMirror=Off;
+        unsigned haircut=0;
+        bool Unhelmeted()const{return fitting==BaseLayer || fitting==Hair;}
+        float turn=0;
+        std::uint16_t occupied=0;
+        double noticeUntil=0;
+        std::string notice;
+        bool Inside()const{return hub<Multiplayer::MaxShips;}
+    } concourse;
+    struct SuitKit {
+        unsigned owned=0;
+        std::uint8_t outfit=0;
+        double meal=0,drink=0,service=0;
+    } soloKit,onlineKit;
+    SuitKit& Kit(){return session.Active()?onlineKit:soloKit;}
+    std::uint8_t StationOutfit()const;
+    float StrideScale();
+    bool StationKey(int key,int mods);
+    void EnterHub(const Multiplayer::ShipState& hub,int dockPort=-1);
+    void WalkHub(const Multiplayer::ShipState& hub,float dt,glm::vec2 input,bool run);
+    void TransferHub(const Multiplayer::ShipState& hub,int port,bool toSpace);
+    void StationOrder(unsigned item);
+    void StationReceipt(const Economy::Receipt& receipt);
+    void DrawConcourse(int width,int height);
+    void HubNotice(std::string text);
     std::vector<Multiplayer::ShipState> evaShips,previousEvaShips;
     glm::vec3 DeckAcceleration()const;
     void RefreshGravitySource();
@@ -376,6 +410,9 @@ private:
     unsigned activeShipSlot=0,riding=Multiplayer::MaxShips,boardedGeneration=0;
     unsigned LocalShipId(unsigned slot) const;
     ShipDocking dock;
+    std::array<double,Multiplayer::MaxShips> mooringPending{};
+    bool ChangeMooring(Multiplayer::ShipState& child,const std::vector<Multiplayer::ShipState>& ships);
+    void AdjustStation();
     ShipDocking::Lift portLift;
     bool PortLiftAvailable()const;
     bool CallPortLift();
@@ -418,7 +455,8 @@ private:
     void StoreShip();
     void DeployShip(bool fighter,bool carrier=false,unsigned variant=0);
     unsigned DeployedShips(bool grounded)const;
-    bool ShipQuotaAvailable(bool grounded,bool silent=false);
+    unsigned DeployedStations()const;
+    bool ShipQuotaAvailable(bool grounded,bool silent=false,bool station=false);
     void AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float dt,
                         const std::vector<Multiplayer::ShipState>& ships);
     bool pilotPending=false,replica=false;
@@ -594,6 +632,7 @@ private:
     void ClickFlightNav();
     static constexpr int ShipMarkersCommand=1395;
     static constexpr int ShipGearCommand=1462;
+    static constexpr int AstronautCommand=1499;
     bool showShipMarkers=true;
     void ToggleShipMarkers();
     struct ShipContact {
@@ -734,12 +773,14 @@ private:
         glm::dvec3 position;
         double started;
         float radius;
+        int effect=-1;
     };
     std::vector<ShipBurst> shipBursts;
     std::array<unsigned,Multiplayer::MaxShips> heardPulse{};
     void LocalEffect(PlanetAudio::Effect effect,int system,int body,glm::dvec3 position);
     void ShipDestroyed(const Multiplayer::ShipState& ship,unsigned generation=0);
     void ItemAction(int model);
+    void ArcadeBurst(const Multiplayer::GameAction& action);
     void ApplyGameHit(const Multiplayer::ActionEvent& event);
     bool CanFire()const;
     void PracticeShip();
@@ -773,7 +814,7 @@ private:
     } shipNameEditor;
     bool ShipNameEditorValid()const;
     void DrawShipNameEditor(glm::vec2 viewport);
-    bool EditingText()const{return typingChat || shipNameEditor.Open() || spawnMenu.open || inventoryOpen || propImport.model;}
+    bool EditingText()const{return typingChat || shipNameEditor.Open() || spawnMenu.open || inventoryOpen || propImport.model || concourse.kiosk>=0;}
     std::string chatDraft;
     unsigned chatRevision=0;
     struct ChatHud {

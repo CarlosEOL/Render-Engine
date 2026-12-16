@@ -6,6 +6,7 @@
 #include "FighterMesh.h"
 #include "MiningMesh.h"
 #include "MissionMesh.h"
+#include "StationMesh.h"
 #include "LuxuryMesh.h"
 #include "CargoMesh.h"
 #include "DockingPort.h"
@@ -41,6 +42,7 @@ inline const SurfaceWalls& Object(int id){
 }
 
 inline bool Enclosed(const Ship& s,const std::vector<Ship>& ships){
+    if(s.Moored() && !Multiplayer::Station(s.variant))return true;
     if(!ShipDocking::Ready(s))return false;
     return std::any_of(ships.begin(),ships.end(),[&](const Ship& other){return ShipDocking::Enclosed(s,other);});
 }
@@ -68,6 +70,11 @@ struct Hull {
 
     explicit Hull(const Ship& s){
         std::vector<AstronautMesh::Vertex> mesh;
+        if(Multiplayer::Station(s.variant)){
+            StationMesh::Append(mesh,true,s.variant);
+            fixed.Build(mesh.data(),mesh.size());
+            return;
+        }
         ShipLandingGear::Parts movingGear;
         int door=0,hinge=0,end=0,rotorEnd=0;
         if(s.carrier)CargoMesh::Append(mesh,door,hinge,end,true,s.variant,nullptr,nullptr,&movingGear);
@@ -111,6 +118,7 @@ struct Hull {
     void Collect(SurfaceCollision& contacts,const Ship& s,const Frame& axes,V origin,bool enclosed=false,bool includeRotor=true,
                  float floorCycle=0,float gearPhase=-1)const{
         fixed.Collect(contacts,axes,origin);
+        if(Multiplayer::Station(s.variant))return;
         CollectGear(contacts,s,axes,origin,gearPhase);
         if(includeRotor && s.variant==Multiplayer::EnduranceHull)rotor.Collect(contacts,axes*Frame(s.rotor.Rotation()),origin);
         if(s.carrier){
@@ -157,6 +165,8 @@ inline bool Present(const Ship& s,int system,int body){
     return s.body==body && s.system==system && s.health>0 && !s.InPassage();
 }
 inline bool Near(const Ship& s,V relative,double reach){
+    if(Multiplayer::Station(s.variant))
+        return glm::length(relative)<(s.variant==Multiplayer::StationHub?Multiplayer::HubRadius+1.:55.)+reach;
     return glm::length(relative)<(s.carrier?90.:s.variant==Multiplayer::EnduranceHull?35.:24.)+reach;
 }
 

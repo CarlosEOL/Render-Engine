@@ -7,6 +7,7 @@
 #endif
 #include "PlanetAudio.h"
 #include "PlanetWeather.h"
+#include "PickupItems.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,27 @@
 #include <thread>
 
 namespace PlanetAudio {
+Effect PickupEffect(int model){
+    using K=PickupMesh::Kind;
+    if(!PickupMesh::IsItem(model))return Effect::Impact;
+    switch(K(model-PickupMesh::first)){
+    case K::Pulse:return Effect::Pulse;
+    case K::Arc:return Effect::Arc;
+    case K::Heritage:return Effect::Heritage;
+    case K::Night:return Effect::Nightfall;
+    case K::Ridge:return Effect::Ridge;
+    case K::Vector:return Effect::Vector;
+    case K::Stunner:return Effect::Stunner;
+    case K::Prism:return Effect::Prism;
+    case K::Nova:return Effect::Nova;
+    case K::Echo:return Effect::Echo;
+    case K::Shock:return Effect::Shock;
+    case K::Cling:return Effect::Cling;
+    case K::Flash:return Effect::Flash;
+    default:return Effect::Impact;
+    }
+}
+
 Environment Sample(Terrain terrain,const PlanetWeather::State& weather,const glm::dmat3& rotation,
     const glm::dvec3& radial,float altitudeMetres,float altitudeAboveGround,float waterDepth,
     float nearWater,float daylight,const glm::vec3& listenerRight,double simulationTime,
@@ -142,6 +164,58 @@ struct Cue {
     }
 };
 
+// The same noise source and slight pitch variation drive each voice, but
+// its attack, resonances and delayed reflections belong to the model.
+float PickupSample(Effect effect,float t,const BandNoise& noise){
+    const auto tone=[](float cycles){return std::sin(2*pi*cycles);};
+    const auto decay=[t](float rate){return std::exp(-rate*t);};
+    const auto tap=[&](float delay,float hz,float rate){
+        const float u=t-delay;
+        if(u<=0)return 0.f;
+        return glm::smoothstep(0.f,.001f,u)*std::exp(-rate*u)*(.65f*tone(hz*u)+noise.high);
+    };
+    const float edge=noise.high-noise.mid;
+    const float body=1.6f*noise.mid+2.f*noise.low;
+    switch(effect){
+    case Effect::Heritage:
+        // Sharp dry pop, a short wooden resonance and a bright tick.
+        return decay(94)*(1.55f*edge+.58f*body)+decay(32)*(.33f*tone(147*t)+.54f*body)+
+               .24f*tap(.039f,1730,98);
+    case Effect::Nightfall:
+        // A dark, rounded knock with a soft second beat.
+        return decay(52)*(.48f*edge+.74f*body)+decay(20)*(.41f*tone(81*t)+1.65f*noise.low)+
+               .35f*tap(.064f,270,62);
+    case Effect::Ridge:
+        // Broad crack into a long, low, open-air reflection.
+        return decay(58)*(1.3f*edge+.71f*body)+decay(13)*(.23f*tone(102*t)+.52f*body)+
+               .49f*tap(.101f,129,27)+.18f*tap(.183f,94,18);
+    case Effect::Vector:
+        // A tight, treble-heavy staccato rattle.
+        return decay(115)*(1.7f*edge+.47f*body)+decay(49)*(.28f*tone(224*t)+.19f*tone(473*t))+
+               .48f*tap(.016f,876,121)+.19f*tap(.046f,1240,96);
+    case Effect::Arc:
+        return decay(11)*(.25f*tone(310*t+2550*t*t)+.14f*tone(620*t+4990*t*t)+.34f*edge);
+    case Effect::Stunner:
+        return decay(12)*(.65f+.35f*tone(52*t))*(.8f*edge+.21f*tone(137*t)+.19f*tone(548*t));
+    case Effect::Prism:
+        // Three ascending glass notes.
+        return .23f*decay(10)*(tone(740*t)+.45f*tone(1479*t))+
+               .29f*tap(.032f,1110,13)+.22f*tap(.069f,1665,12);
+    case Effect::Nova:
+        return .4f*decay(8)*tone(54*t+4*(1-decay(39)))+.77f*decay(14)*body+.19f*tap(.15f,88,10);
+    case Effect::Echo:
+        return .3f*decay(37)*tone(574*t-815*t*t)+.29f*tap(.094f,430,31)+.18f*tap(.188f,326,28);
+    case Effect::Shock:
+        return decay(14)*(.8f*edge+.5f*body+.26f*tone(68*t))+.24f*tap(.047f,166,43);
+    case Effect::Cling:
+        return decay(24)*(.31f*tone(235*t+3*(1-decay(74)))+.22f*noise.mid)+
+               .31f*tap(.082f,880,37)+.17f*tap(.137f,1320,43);
+    case Effect::Flash:
+        return .97f*decay(16)*noise.high+.13f*decay(7)*tone(1046*t)+.11f*decay(9)*tone(1568*t);
+    default:return 0;
+    }
+}
+
 struct OneShot {
     Cue cue;
     BandNoise noise{};
@@ -154,8 +228,13 @@ struct OneShot {
     void Start(Cue next,uint32_t seed){
         cue=next;
         frame=0;
-        length=next.effect==Effect::Explosion?sampleRate*2:
-            next.effect==Effect::Pulse?sampleRate*2/5:sampleRate/4;
+        switch(next.effect){
+        case Effect::Explosion:length=sampleRate*2;break;
+        case Effect::Walk:case Effect::Run:case Effect::Impact:
+        case Effect::Heritage:case Effect::Vector:case Effect::Stunner:length=sampleRate/4;break;
+        case Effect::Nova:case Effect::Flash:case Effect::Prism:length=sampleRate*3/5;break;
+        default:length=sampleRate*2/5;break;
+        }
         noise={seed};
         pitch=1.f+.055f*noise.Noise();
         const float angle=(next.pan+1.f)*(.25f*pi);
@@ -190,14 +269,14 @@ struct OneShot {
             const float pad=.145f*std::sin(phase)+.90f*(noise.low-noise.slow)+.28f*noise.mid;
             const float sole=.22f*(noise.high-noise.mid)+.24f*noise.mid;
             value=(run?1.4f:.92f)*(thud*pad+(.38f*thud+roll)*sole);
-        }else{
+        }else if(cue.effect==Effect::Explosion){
             // Initial rupture, descending bass and a second swell of debris.
             const float phase=2*pi*(43.f*t+5.4f*(1.f-std::exp(-21.f*t)));
             const float swell=std::exp(-1.85f*t)+.44f*std::exp(-9.f*std::abs(t-.32f));
             value=.56f*std::exp(-24.f*t)*noise.high+
                 .36f*std::exp(-4.3f*t)*std::sin(phase)+
                 swell*(4.3f*noise.slow+1.7f*noise.low+.48f*noise.mid);
-        }
+        }else value=PickupSample(cue.effect,t,noise);
         return stereo*(envelope*value);
     }
 };
@@ -503,6 +582,41 @@ bool Player::CheckOutput(){
     return completed;
 }
 
+// Hold random variation constant. A shared waveform, even at a different
+// gain, will have unit correlation and fail the per-model check.
+static bool CheckPickupAudio(){
+    using K=PickupMesh::Kind;
+    constexpr std::array models{K::Pulse,K::Arc,K::Heritage,K::Night,K::Ridge,K::Vector,K::Stunner,
+                                K::Prism,K::Nova,K::Echo,K::Shock,K::Cling,K::Flash};
+    constexpr auto n=models.size();
+    std::array<OneShot,n> voices{};
+    std::array<std::array<double,n>,n> product{};
+    for(size_t i=0;i<n;++i){
+        const auto effect=PickupEffect(PickupMesh::Id(models[i]));
+        if(effect==Effect::Impact)return false;
+        voices[i].Start({effect,1,-1},91857);
+    }
+    for(unsigned frame=0;frame<sampleRate;++frame){
+        std::array<float,n> samples{};
+        for(size_t i=0;i<n;++i){
+            auto& voice=voices[i];
+            if(!voice.Active())continue;
+            const auto s=voice.Next();
+            if(!std::isfinite(s.x) || s.y!=0 || (!voice.Active() && s.x!=0))return false;
+            samples[i]=s.x;
+            for(size_t j=0;j<=i;++j)product[i][j]+=s.x*samples[j];
+        }
+    }
+    double peakCorrelation=0;
+    for(size_t i=0;i<n;++i){
+        if(voices[i].Active() || product[i][i]<1.)return false;
+        for(size_t j=0;j<i;++j)
+            peakCorrelation=std::max(peakCorrelation,std::abs(product[i][j])/std::sqrt(product[i][i]*product[j][j]));
+    }
+    std::cout<<"Pickup cues="<<n<<" maximum waveform correlation="<<peakCorrelation<<'\n';
+    return peakCorrelation<.95;
+}
+
 bool RunChecks(){
     const auto measure=[](const Environment& environment,float strikeRange=0.f){
         Mixer mixer;
@@ -592,6 +706,7 @@ bool RunChecks(){
         blast.x>500 && blast.y>500 && rumbling && finished;
     std::cout<<"Game cues RMS pulse="<<pulse.x<<" impact="<<impact.y<<" explosion="<<blast.x
         <<" rumble="<<rumbling<<" silent after tail="<<finished<<'\n';
+    const bool pickupsOk=CheckPickupAudio();
     // Suit sounds must work in a vacuum and return to silence after release.
     const auto walk=energy({Effect::Walk,1,-1});
     for(int i=0;i<14;++i)game.Render({},pcm);
@@ -613,7 +728,7 @@ bool RunChecks(){
     Player device;
     const bool playback=device.CheckOutput();
     std::cout<<"Windows audio buffers completed="<<playback<<'\n';
-    return playback && effectsOk && suitOk && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
+    return playback && effectsOk && pickupsOk && suitOk && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
         && storm.first>calm.first*1.35 && water.first<wind.first*.6
         && minPower>100 && maxPower>minPower*2 && faded && abyss.first>0 && abyss.first<water.first*.7
         && lightRain.first>10 && heavyRain.first>lightRain.first*2 && heavyRain.second<30000

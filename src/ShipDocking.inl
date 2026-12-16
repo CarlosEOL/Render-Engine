@@ -59,6 +59,7 @@ void WindowManager::SyncDockedMate(){
 }
 
 bool WindowManager::DockEngaged()const{
+    if(pilot.Active() && pilot.stationParent<Multiplayer::MaxShips)return true;
     if(dock.Active())return true;
     // A pending invitation must not disable the recipient's flight controls.
     if(pilot.Active() && session.Docking(ShipOwner()).phase>=Multiplayer::DockPhase::Approved)return true;
@@ -68,6 +69,10 @@ bool WindowManager::DockEngaged()const{
 }
 
 bool WindowManager::ShowDockStatus(){
+    if(pilot.stationParent<Multiplayer::MaxShips){
+        ShowStatusToast("Station berth "+std::to_string(pilot.stationPort+1)+"   Alt+D   Release clamps");
+        return true;
+    }
     const auto link=session.Docking(ShipOwner());
     if(dock.releaseToken){
         ShowStatusToast("Waiting for undocking clearance");
@@ -122,7 +127,7 @@ bool WindowManager::ShowDockStatus(){
         return true;
     }
     if(DockControlBusy()){
-        ShowStatusToast("Paired flight   Other helm in control   Hold F for own ship");
+        ShowStatusToast(pilot.inertial?"Other helm flying   C   Enable rotation assist":"Other helm flying   C   Disable rotation assist");
         return true;
     }
     if(dock.Active() && !dock.Locked()){
@@ -134,6 +139,29 @@ bool WindowManager::ShowDockStatus(){
     const auto own=ShipSnapshot();
     const auto* other=ShipDocking::Partner(own,ships);
     if(!other && !dock.Active()){
+        const auto point=ShipDocking::Port(own);
+        double closest=ShipDocking::range*1.6;
+        const Multiplayer::ShipState* station=nullptr;
+        unsigned berth=0;
+        for(const auto& s:ships){
+            if(s.body!=own.body || s.system!=own.system || !Multiplayer::Station(s.variant))continue;
+            for(unsigned i=0;i<StationDock::PortCount(s);++i){
+                const auto d=glm::distance(point,StationDock::Port(s,i));
+                if(d>=closest || !StationDock::Free(s,i,ships))continue;
+                closest=d;station=&s;berth=i;
+            }
+        }
+        if(station){
+            const auto socket=StationDock::Port(*station,berth);
+            const double relative=glm::distance(ShipDocking::PortVelocity(own),
+                ShipDocking::VelocityAt(*station,socket-station->position));
+            std::ostringstream guide;
+            guide<<"Station berth "<<(berth+1)<<"   "<<std::fixed<<std::setprecision(1)<<closest<<" m   "
+                 <<relative<<" m/s   "<<(StationDock::CanReach(own,*station,berth)?
+                    "Alt+D   Dock":"Approach within 180 m and 12 m/s");
+            ShowStatusToast(guide.str());
+            return true;
+        }
         double distance=ShipDocking::range+1;
         for(const auto& candidate:ships){
             if(!ShipDocking::Compatible(own,candidate) || freight.Linked(own.owner,candidate.owner))continue;
@@ -202,8 +230,9 @@ void WindowManager::ToggleDock(bool automatic){
     using namespace Multiplayer;
     auto notice=[&](const char* text){ShowStatusToast(text);nextFlightStatus=glfwGetTime()+2.;};
     if(cabin.walking || replica || pilotPending){notice("Take flight control before docking");return;}
-    const auto own=ShipSnapshot();
+    auto own=ShipSnapshot();
     if(!ShipAllowed(own.owner)){notice("Ship access required");return;}
+    if(own.Moored()){ChangeMooring(own,WorldShips());return;}
     if(dock.releaseToken){notice("Waiting for undocking clearance");return;}
     const auto link=session.Docking(own.owner);
     if(!dock.Active() && link.phase==DockPhase::Requested && link.target==own.owner){
@@ -253,6 +282,7 @@ void WindowManager::ToggleDock(bool automatic){
     }
     // Parked cargo moves with this hull and cannot block its own approach.
     std::erase_if(ships,[&](const auto& s){return freight.Linked(own.owner,s.owner);});
+    if(ChangeMooring(own,ships))return;
     const char* reason="Dock   19-180 m   Match velocity within 12 m/s";
     double nearest=ShipDocking::range+1.;
     double best=ShipDocking::range+1.;
@@ -295,6 +325,18 @@ void WindowManager::ToggleDock(bool automatic){
 bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
     using namespace Multiplayer;
     pilot.load={};
+    if(pilot.stationParent<MaxShips && !replica){
+        auto own=ShipSnapshot();
+        if(!StationDock::Resolve(own,session.Ships(),unattended,LocalShipId(0))){
+            pilot.stationParent=MaxShips;
+            return false;
+        }
+        const glm::dmat3 axes(own.axes);
+        front=cabin.walking?axes*glm::transpose(heading)*front:axes[2];
+        viewUp=axes[1];heading=axes;
+        pilot.position=own.position;pilot.velocity=own.velocity;pilot.angularVelocity=own.angularVelocity;
+        return true;
+    }
     const auto link=session.Docking(ShipOwner());
     if(dock.releaseToken){
         if(link.token!=dock.releaseToken){

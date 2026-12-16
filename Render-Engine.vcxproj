@@ -94,6 +94,8 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LinkIncremental>false</LinkIncremental>
+    <NvClothRoot>$(ProjectDir)..\External_Lib\src\NvCloth</NvClothRoot>
+    <NvClothLibraries Condition="Exists('$(ProjectDir)..\External_Lib\lib\NvCloth_x64.lib') and Exists('$(NvClothRoot)\NvCloth\include\NvCloth\Factory.h') and Exists('$(NvClothRoot)\PxShared\include\foundation\PxVec3.h')">NvCloth_x64.lib;d3d11.lib;dxgi.lib</NvClothLibraries>
     <!-- Ship both launchers together, but never share renderer-specific objects. -->
     <ReleaseOutputDir Condition="'$(ReleaseOutputDir)'==''">$(MSBuildProjectDirectory)\build\current\bin\</ReleaseOutputDir>
     <OutDir>$(ReleaseOutputDir)</OutDir>
@@ -175,7 +177,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
       <AdditionalLibraryDirectories>$(ProjectDir)..\External_Lib\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>$(CoreLibraryDependencies);glfw3.lib;opengl32.lib;$(AssimpLibrary);%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(CoreLibraryDependencies);glfw3.lib;opengl32.lib;$(AssimpLibrary);$(NvClothLibraries);%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -203,6 +205,13 @@
     <ClCompile Include="src\GalaxyBackground.cpp" />
     <ClCompile Include="src\MarsRocks.cpp" />
     <ClCompile Include="src\Astronaut.cpp" />
+    <ClCompile Include="src\CrewHair.cpp">
+      <AdditionalIncludeDirectories Condition="'$(NvClothLibraries)'!=''">$(ProjectDir)tools\nvcloth\compat;$(NvClothRoot)\NvCloth\include;$(NvClothRoot)\PxShared\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions Condition="'$(NvClothLibraries)'!=''">RENDER_ENGINE_NVCLOTH=1;NV_CLOTH_IMPORT=;NV_CLOTH_ENABLE_DX11=1;NV_CLOTH_ENABLE_CUDA=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="src\CrewGroom.h" />
+    <ClInclude Include="src\CrewStyles.h" />
+    <ClInclude Include="src\CrewHair.h" />
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
     <ClInclude Include="src\SuitPhysics.h" />
@@ -430,10 +439,12 @@
   <Import Project="Steamworks.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="GenerateReleaseVersion" BeforeTargets="ClCompile;ResourceCompile">
+    <Message Importance="high" Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(NvClothLibraries)'==''" Text="Using static hair. Run tools\BuildNvCloth.ps1 to enable NVIDIA hair simulation." />
     <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)tools\WriteReleaseVersion.ps1&quot; -Repository &quot;$(MSBuildProjectDirectory)&quot; -OutputFile &quot;$(IntDir)ReleaseVersion.generated.h&quot;"
           WorkingDirectory="$(ProjectDir)" />
   </Target>
   <Target Name="DeployProjectNotice" AfterTargets="Build">
+    <Copy Condition="'$(NvClothLibraries)'!=''" SourceFiles="$(ProjectDir)LICENSES\NVIDIA-NvCloth.txt" DestinationFiles="$(OutDir)LICENSE-NVIDIA-NvCloth.txt" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(ProjectDir)..\External_Lib\lib\WebView2-LICENSE.txt;$(ProjectDir)..\External_Lib\lib\WebView2-NOTICE.txt" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\NOTICE.txt" DestinationFolder="$(OutDir)" />
     <Copy SourceFiles="$(MSBuildProjectDirectory)\LICENSE" DestinationFiles="$(OutDir)LICENSE-Render-Engine.txt" />

@@ -508,7 +508,7 @@ void WindowManager::CycleVehicle(bool pack,int requested){
         return;
     }
     if(!astronaut.active || eva.active || (inStarSystem?!starSystem.IsLanded():!landed)){
-        ShowStatusToast("V   Enter astronaut mode on dry ground first");return;
+        ShowStatusToast("Player > Astronaut Mode   Enter on dry ground first");return;
     }
     DeploySurfaceModel(requested>=0?requested:nextSurfaceModel,false);
 }
@@ -786,6 +786,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             Multiplayer::Pose figure{};
             figure.mode=Multiplayer::Pose::Suit;
             figure.style=podChoice<0?unsigned(astronaut.style):unsigned(podChoice);
+            figure.haircut=podChoice<0?astronaut.Haircut(figure.style):std::uint8_t(podHaircut);
             figure.axes=glm::mat3(transform)*glm::mat3(glm::rotate(glm::mat4(1.f),3.14159265f,glm::vec3(0,1,0)));
             const float scale=.395f*AstronautMesh::Scale(AstronautMesh::Style(figure.style));
             figure.bones.fill(glm::scale(glm::mat4(1.f),glm::vec3(scale)));
@@ -818,6 +819,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             suit.bones=rider.bones;
             suit.style=unsigned(style);
             suit.inventory=mine?astronaut.inventory:remoteDrivers[object.driver].inventory;
+            suit.haircut=mine?astronaut.Haircut(suit.style):remoteDrivers[object.driver].haircut;
             suit.prop.wornMods=mine?astronaut.wornMods:remoteDrivers[object.driver].wornMods;
             astronaut.AddVisitor(suit,glm::vec3(transform*glm::vec4(rider.pelvis,1)));
             const auto species=mine?CarriedCompanion():driverCompanions[object.driver];
@@ -1000,22 +1002,31 @@ bool WindowManager::PodKey(int key){
     if(!InsideChangingPod()){podChoice=-1;return false;}
     using Style=AstronautMesh::Style;
     constexpr int count=int(Style::Count);
-    if(podChoice<0)podChoice=int(astronaut.style);
+    if(podChoice<0){
+        podChoice=int(astronaut.style);
+        podHaircut=astronaut.Haircut(podChoice);
+    }
     else if(key==GLFW_KEY_ESCAPE){
         podChoice=-1;
         ShowStatusToast("Suit unchanged");
         return true;
     }else if(key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER || key==GLFW_KEY_E){
         astronaut.style=Style(podChoice);
-        ShowStatusToast(std::string("Equipped   ")+AstronautMesh::styles[podChoice]);
+        const bool saved=podChoice>=2 || ApplyHaircut(podChoice,podHaircut);
+        ShowStatusToast(std::string("Equipped   ")+AstronautMesh::styles[podChoice]+
+                        (saved?"":"   Hair saved for this session only"));
         podChoice=-1;
         sceneCacheValid=false;
         return true;
     }else if(key==GLFW_KEY_LEFT || key==GLFW_KEY_RIGHT){
         podChoice=(podChoice+count+(key==GLFW_KEY_LEFT?-1:1))%count;
+        podHaircut=astronaut.Haircut(podChoice);
+    }else if(podChoice<2 && (key==GLFW_KEY_UP || key==GLFW_KEY_DOWN)){
+        podHaircut=(podHaircut+(key==GLFW_KEY_UP?CrewStyles::Count-1:1))%CrewStyles::Count;
     }else return key==GLFW_KEY_F || key==GLFW_KEY_V || key==1488;
     sceneCacheValid=false;
-    ShowStatusToast(std::string("<   ")+AstronautMesh::styles[podChoice]+"   >     Left / Right     E equip     Esc cancel");
+    const auto hair=podChoice<2?std::string("     Up / Down   ")+CrewStyles::names[podChoice][podHaircut]:"";
+    ShowStatusToast(std::string("Left / Right   ")+AstronautMesh::styles[podChoice]+hair+"     E equip     Esc cancel");
     speedToastUntil=glfwGetTime()+12.;
     return true;
 }
@@ -1275,6 +1286,7 @@ void WindowManager::UpdateVehicles(float dt){
         const auto* p=peers[i];
         auto& driver=remoteDrivers[i];
         driver={};
+        if(p)driver.haircut=p->haircut;
         if(p && p->mode==Multiplayer::Pose::Suit)driver.style=AstronautMesh::Style(p->style);
         if(!p || p->mode!=Multiplayer::Pose::Camera || p->controls.target>=vacant)continue;
         driver.inventory=p->inventory;

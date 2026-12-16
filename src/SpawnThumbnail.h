@@ -6,6 +6,7 @@
 #include "LuxuryMesh.h"
 #include "MiningMesh.h"
 #include "MissionMesh.h"
+#include "StationMesh.h"
 #include "DisplayProps.h"
 #include "GearMods.h"
 #include "GearArt.h"
@@ -23,8 +24,9 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
         return missing;
     }
     static std::array<std::vector<Gdiplus::ARGB>,GearMods::count> attachments;
-    static std::array<std::vector<Gdiplus::ARGB>,int(Fleet::models.size())-S::Vespera> cache;
-    auto& pixels=part>=0?attachments.at(part):cache.at(id-S::Vespera);
+    constexpr auto first=S::stationVariants.back();
+    static std::array<std::vector<Gdiplus::ARGB>,int(Fleet::models.size())-first> cache;
+    auto& pixels=part>=0?attachments.at(part):cache.at(id-first);
     if(pixels.empty()){
         // Exterior LOD only. Drop all triangles as soon as the preview is baked.
         std::vector<AstronautMesh::Vertex> mesh;
@@ -49,10 +51,12 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
         }else if(id==S::Aurelia || id==S::Nocturne)LuxuryMesh::Append(mesh,doors,ramp,false,id==S::Nocturne);
         else if(id==S::Prospector || id==S::Borealis)MiningMesh::Append(mesh,doors,ramp,false,id==S::Borealis);
         else if(id==S::Ranger || id==S::Endurance)MissionMesh::Append(mesh,doors,ramp,false,id==S::Endurance);
+        else if(S::IsStation(id))StationMesh::Append(mesh,false,S::Variant(id));
         else ExplorerMesh::Append(mesh,doors,ramp,false);
         // Show the reels on the player-facing side and the cards above the rail.
         const auto front=glm::normalize(Fleet::Game(id)?(Fleet::GameIndex(id)==2?V(.58f,.26f,-1):V(-.64f,.88f,-1)):
                                        S::IsBaby(id)?V(-.34f,.12f,1):id==S::Endurance?V(-1,1.08f,.74f):
+                                       S::IsStation(id)?V(-1,.74f,.74f):
                                        id<0?V(-1,.48f,.74f):V(-1,.38f,.76f));
         const auto right=glm::normalize(glm::cross(V(0,1,0),front));
         SuitPanel::Rasterize(pixels,mesh,glm::transpose(glm::mat3(right,glm::cross(right,front),front)),

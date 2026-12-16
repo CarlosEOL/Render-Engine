@@ -116,7 +116,7 @@ glm::vec3 WindowManager::DeckAcceleration()const{
         const glm::dvec3 rotor(0,-cabin.ring.drive.Speed(),0);
         relative=glm::dmat3(cabin.ring.Frame())*relative+glm::cross(rotor,point);
     }
-    const auto spin=pilot.angularVelocity+heading[2]*pilot.rollRate;
+    const auto spin=pilot.angularVelocity+heading[2]*(DockControlWhole()?0.:pilot.rollRate);
     auto local=glm::vec3(glm::transpose(heading)*pilot.CabinAcceleration(field,heading*point,heading*relative,spin));
     if(cabin.ring.aboard){
         local=glm::transpose(cabin.ring.Frame())*local;
@@ -165,6 +165,10 @@ void WindowManager::SelectShipSystem(int system){
 Multiplayer::ShipState WindowManager::ShipSnapshot()const{
     Multiplayer::ShipState s;
     s.owner=ShipOwner();
+    if(pilot.stationParent<Multiplayer::MaxShips){
+        s.stationParent=std::uint8_t(pilot.stationParent);
+        s.stationPort=std::uint8_t(pilot.stationPort);
+    }
     s.pilot=cabin.walking?Multiplayer::MaxPlayers:session.Self();
     s.system=inStarSystem?activeSystemTarget:0;s.body=pilot.body;
     s.position=pilot.position;s.velocity=pilot.velocity;s.axes=heading;
@@ -194,6 +198,7 @@ static ExplorerFlight RestoreFlight(const Multiplayer::ShipState& s,double radiu
     if(s.body==WormholeTransit::MouthBody)flight.passage=WormholePassage::Unpack(s.orbitNormal);
     else flight.orbitNormal=s.orbitNormal;
     flight.angularVelocity=s.angularVelocity;
+    flight.stationParent=s.stationParent;flight.stationPort=s.stationPort;
     flight.fuel=s.fuel;flight.speedLimit=s.speedLimit;flight.throttle=s.throttle;
     flight.thrustDirection=glm::dmat3(s.axes)*glm::dvec3(s.thrust);
     flight.grounded=s.grounded!=0;flight.assist=ExplorerFlight::Assist(s.assist);
@@ -461,6 +466,11 @@ void WindowManager::SyncShip(){
             RestoreShip(s);
         }else{
             minerals=s.minerals;
+            if(glfwGetTime()>=mooringPending[owner]){
+                pilot.stationParent=s.stationParent;pilot.stationPort=s.stationPort;
+            }
+            if(session.Docking(owner).phase==Multiplayer::DockPhase::Linked)
+                pilot.fuel=std::min(pilot.fuel,s.fuel);
             cabin.open=s.open!=0;cabin.rampEnabled=s.rampEnabled!=0;
             if(!dock.Active())cabin.floorDock=s.floorDock;
             if(s.carrier && session.Docking(owner).phase==Multiplayer::DockPhase::Approved)cargoOpen=s.cargoOpen!=0;
@@ -692,7 +702,7 @@ bool WindowManager::BoardFromSpace(bool interact,const std::vector<Multiplayer::
     if(!fallingSuit.Active() || fallingSuit.downed || RescueBusy())return false;
     const int system=inStarSystem?activeSystemTarget:0;
     for(const auto& s:ships){
-        if(!FleetCollision::Present(s,system,fallingSuit.body) || s.owner>=Multiplayer::MaxShips)continue;
+        if(Multiplayer::Station(s.variant) || !FleetCollision::Present(s,system,fallingSuit.body) || s.owner>=Multiplayer::MaxShips)continue;
         const unsigned slot=Multiplayer::ShipSlot(s.owner);
         if(s.owner==LocalShipId(slot) && MarketLocked(slot))continue;
         const auto delta=fallingSuit.position-s.position;
@@ -759,10 +769,14 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
     const auto before=suit.position;
     const int system=inStarSystem?activeSystemTarget:0;
     bool touchedGround=false;
+    const auto hardImpact=[&](double speed){
+        const bool heavy=(StationOutfit()&24)==16;
+        return SuitImpact::Hard(speed*(heavy?.78:1.));
+    };
     const auto land=[&](glm::dvec3 incoming,double closingSpeed){
         // LandSuit clears the drop. Transfer the impact and the player's
         // original camera preference before switching controllers.
-        const bool downed=suit.downed || SuitImpact::Hard(closingSpeed);
+        const bool downed=suit.downed || hardImpact(closingSpeed);
         suit.Recover(cabin);
         packThrust=0;
         LandSuit(body,suit.position,!cabin.thirdPerson);
@@ -783,7 +797,21 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
     const auto motion=glm::vec2(held(GLFW_KEY_D)-held(GLFW_KEY_A),held(GLFW_KEY_W)-held(GLFW_KEY_S));
     const bool wasLocked=suit.boots.Locked();
     auto& ships=evaShips;
-    if(dt>0 || wasLocked)SampleWorldShips(ships);
+    if(dt>0 || wasLocked || concourse.Inside())SampleWorldShips(ships);
+    if(concourse.Inside()){
+        const auto* hub=HubDeck::Find(ships,concourse.hub);
+        if(hub && HubDeck::Present(*hub,system,body) && session.ShipGeneration(hub->owner)==concourse.generation){
+            concourse.occupied=hub->Moored()?1:0;
+            for(const auto& s:ships)if(s.stationParent==hub->owner && s.stationPort<Multiplayer::HubPorts)
+                concourse.occupied|=std::uint16_t(1u<<s.stationPort);
+            const bool move=isFocused && !EditingText() && !engineMenu.Open() && !mainMenu.Visible() &&
+                !session.SalePending() && !shipFocus && concourse.kiosk<0;
+            WalkHub(*hub,dt,move?motion:glm::vec2(0),move && fast);
+            return;
+        }
+        concourse={};suit.boots={};
+        nextFlightStatus=0;
+    }
     if(wasLocked){
         const auto id=unsigned(suit.boots.owner);
         const auto target=std::find_if(ships.begin(),ships.end(),[&](const auto& s){return s.owner==id;});
@@ -808,7 +836,7 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
     if(suitFlight && suit.CanManeuver() && dt>0 && held(GLFW_KEY_BACKSPACE) &&
        isFocused && !EditingText() && !engineMenu.Open() && !mainMenu.Visible() &&
        !shipFocus && !contextSearch.held && !spawnMenu.open && !inventoryOpen){
-        const double limit=SuitPack::acceleration*(fast?2.:1.)*dt;
+        const double limit=SuitPack::acceleration*(fast?2.:1.)*dt*(Kit().service>glfwGetTime()?1.45:1.);
         const auto burn=HullWalk::MatchVelocity(suit,ships,system,limit);
         halfBurn=.5*burn;
         const auto local=glm::vec3(frame*(burn/limit));
@@ -888,7 +916,7 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
                 touchedGround=false;
                 if(ship.grounded && supported(incoming)){
                     // A parked hull can still supply magnetic footing in weak gravity.
-                    if(!SuitImpact::Hard(impactSpeed) && attach(ship)){
+                    if(!hardImpact(impactSpeed) && attach(ship)){
                         if(!BoardFromSpace(false,ships))UpdateDropView();
                     }else land(incoming,impactSpeed);
                     return;
@@ -916,14 +944,14 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
                 }
             }
         }
-        if(!suit.downed && SuitImpact::Hard(impactSpeed)){
+        if(!suit.downed && hardImpact(impactSpeed)){
             const auto axes=ExplorerDrop::ViewAxes(cameraUp,cameraFront);
             suit.BeginRagdoll(cabin,glm::transpose(glm::mat3(frame))*axes);
             fieldOfView=54.f;
             packThrust=0;
             nextFlightStatus=0;
         }
-        if(!(touchedGround && SuitImpact::Hard(suit.touchdownSpeed)) && BoardFromSpace(false,ships))return;
+        if(!(touchedGround && hardImpact(suit.touchdownSpeed)) && BoardFromSpace(false,ships))return;
         if(!touchedGround)for(const auto& ship:ships)if(attach(ship))break;
     }
     if(touchedGround){
@@ -949,6 +977,10 @@ void WindowManager::UpdateDropView(){
             ShowStatusToast("Magnetic boots locked   WASD walk   Space push off   C flight pack");
             return;
         }
+        for(const auto& hub:evaShips)if(HubDeck::Present(hub,inStarSystem?activeSystemTarget:0,suit.body) &&
+            HubDeck::AtLift(glm::transpose(glm::dmat3(hub.axes))*(suit.position-hub.position))){
+            ShowStatusToast("Alt+E   Station concourse   Backspace   Match velocity");return;
+        }
         std::ostringstream info;
         info<<(suitFlight || suit.FreeFlight()?"EVA   ":"Free fall   ")<<std::fixed<<std::setprecision(1)
             <<(glm::length(suit.position)-suit.radius)*.001<<" km   |   "<<glm::length(suit.velocity)
@@ -962,10 +994,23 @@ void WindowManager::UpdateDropView(){
 void WindowManager::AdvanceUnattended(float dt){
     if(!HasUnattended())return;
     const auto ships=session.Ships();
-    // Advance an unattended anchor first, including in offline play.
+    // Update free anchors first, then each module after its parent. Fleet
+    // slots can be recycled, so their numerical order is not a hierarchy.
+    std::array<bool,Multiplayer::VehiclesPerPlayer> pending{};
     for(bool following:{false,true})for(unsigned slot=0;slot<unattended.size();++slot)
-        if(unattended[slot].body>=0 && visitingDocks[slot].Locked()==following)
-            AdvanceOneShip(unattended[slot],slot,dt,ships);
+        if(unattended[slot].body>=0 && visitingDocks[slot].Locked()==following){
+            pending[slot]=unattended[slot].Moored();
+            if(!pending[slot])AdvanceOneShip(unattended[slot],slot,dt,ships);
+        }
+    auto advance=[&](auto&& self,unsigned slot)->void{
+        if(!pending[slot])return;
+        pending[slot]=false;
+        const unsigned parent=unattended[slot].stationParent;
+        const auto index=Multiplayer::ShipSlot(parent);
+        if(parent==LocalShipId(index))self(self,index);
+        AdvanceOneShip(unattended[slot],slot,dt,ships);
+    };
+    for(unsigned slot=0;slot<pending.size();++slot)advance(advance,slot);
 }
 
 void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float dt,
@@ -987,6 +1032,11 @@ void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float
             s=current;return;
         }
         if(s.pilot!=Multiplayer::MaxPlayers)s=current;
+        if(glfwGetTime()>=mooringPending[s.owner]){
+            s.stationParent=current.stationParent;s.stationPort=current.stationPort;
+        }
+        if(session.Docking(s.owner).phase==Multiplayer::DockPhase::Linked)
+            s.fuel=std::min(s.fuel,current.fuel);
         s.minerals=current.minerals;
         s.health=std::min(s.health,current.health);
         if(s.health<=.25f)s.powered=0;
@@ -998,6 +1048,13 @@ void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float
     if(s.variant==Multiplayer::EnduranceHull)s.rotor.Advance(dt);
     s.hatch=glm::clamp(s.hatch+(s.open?dt:-dt)*.85f,0.f,1.f);
     s.ramp=glm::clamp(s.ramp+(s.rampEnabled?dt:-dt)*.85f,0.f,1.f);
+    if(s.Moored()){
+        if(StationDock::Resolve(s,ships,unattended,LocalShipId(0))){
+            session.PublishShip(s);
+            return;
+        }
+        StationDock::Release(s);
+    }
     auto& link=visitingDocks[slot];
     const auto clearance=session.Docking(s.owner);
     // A locally driven pair gets a single integration below in FlyShip.

@@ -55,7 +55,9 @@ template<PickupMesh::Kind kind>
 inline Vehicle Pickup(const char* label,const char* tags){
     return {label,PickupMesh::mount(kind).half,[](Builder& b){
         const auto start=b.vertices.size();
-        if(!b.detail || !FleetArt::Append(b.vertices,2+int(kind))){
+        // The baked fleet predates the energy props and has no entries for them.
+        if constexpr(kind>=PickupMesh::Kind::Prism)PickupMesh::Energy::Append(b,kind);
+        else if(!b.detail || !FleetArt::Append(b.vertices,2+int(kind))){
             if constexpr(kind>=PickupMesh::Kind::Rod)PickupMesh::MeleeArt::Append(b,kind);
             else if constexpr(kind>=PickupMesh::Kind::Heritage)
                 PickupMesh::Wardrobe::Append(b,kind,PickupMesh::Wardrobe::Default(kind));
@@ -106,6 +108,15 @@ inline const std::array<Vehicle,firstGame+gameCount> models{{
     Pickup<PickupMesh::Kind::Butterfly>("Butterfly knife","pickup melee butterfly knife skins balisong"),
     Pickup<PickupMesh::Kind::Stunner>("Stun gun","pickup melee stun gun electric"),
     Pickup<PickupMesh::Kind::Foam>("Pink foam baton","pickup melee pink foam baton toy"),
+    Pickup<PickupMesh::Kind::Prism>("Prism pistol","pickup sci-fi blaster energy cyan"),
+    Pickup<PickupMesh::Kind::Nova>("Nova carbine","pickup sci-fi blaster energy amber"),
+    Pickup<PickupMesh::Kind::Echo>("Echo cannon","pickup sci-fi blaster energy violet"),
+    Pickup<PickupMesh::Kind::Shock>("Shock charge","pickup c4 c-4 shockwave burst"),
+    Pickup<PickupMesh::Kind::Cling>("Cling sticky bomb","pickup sticky burst"),
+    Pickup<PickupMesh::Kind::Flash>("Flashbang","pickup flash bang burst"),
+    Pickup<PickupMesh::Kind::PrismCell>("Prism magazine","pickup energy cell ammo cyan"),
+    Pickup<PickupMesh::Kind::NovaCell>("Nova magazine","pickup energy cell ammo amber"),
+    Pickup<PickupMesh::Kind::EchoCell>("Echo magazine","pickup energy cell ammo violet"),
     {"Changing pod",{1.255f,1.393f,1.21f},ChangingPod,"player model change wardrobe suit astronaut station prop",Kind::Station},
     {"Veloce F1-01",{1.05f,.55f,2.61f},FormulaCar<0>,"vehicle car race racing f1 formula 1 one open wheel veloce red"},
     {"Kestrel F1-R",{1.05f,.55f,2.61f},FormulaCar<1>,"vehicle car race racing f1 formula 1 one open wheel kestrel green"},

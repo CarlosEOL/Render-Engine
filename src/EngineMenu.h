@@ -30,7 +30,7 @@ public:
     };
     Page root;
     Keybinds bindings;
-    void AddSettings(std::wstring file);
+    void AddSettings(std::wstring file,Page* performance=nullptr);
     bool Capturing()const{return capture>=0;}
     bool CaptureKey(int key,int mods);
     Page* NewPage(){return &pages.emplace_back();}

@@ -21,6 +21,12 @@ Economy::Wallet Session::Balance()const{
     if(!state)return {};
     return state->host?state->accounts[0].wallet:state->chat.wallet;
 }
+std::uint8_t Session::StationOutfit()const{
+    return Self()<MaxPlayers?state->accounts[Self()].outfit:0;
+}
+unsigned Session::StationOwned()const{
+    return Self()<MaxPlayers?state->accounts[Self()].wardrobe:0;
+}
 
 constexpr char oreOnlyNotice[]="This server buys mined ore only.";
 
@@ -47,6 +53,39 @@ Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& 
     // Free catalogue spawns have no purchase cost or proof of acquisition.
     if(!sandboxMarket && (order.action==Action::Held || order.action==Action::Hull))
         return finish(Result::Denied);
+    if(order.action==Action::Buy){
+        const auto hubId=order.quantity;
+        if(hubId>=MaxShips || !order.generation || order.item>=StationShop::products.size())
+            return finish(Result::Invalid);
+        const auto& peer=peers[seller];
+        const auto& buyer=peer.pose;
+        const auto& frame=ships[hubId].current;
+        const auto& hub=frame.ship;
+        if(peer.deckGeneration!=order.generation || frame.generation!=order.generation ||
+           hub.owner!=hubId || buyer.mode!=Pose::Suit || buyer.walking!=hubId+1 ||
+           buyer.ragdoll || buyer.system!=hub.system || buyer.body!=hub.body ||
+           glm::distance(buyer.position*Astronomy::metresPerAu-hub.position,
+                         glm::dmat3(hub.axes)*glm::dvec3(buyer.crew))>4.+.75*glm::length(hub.velocity))
+            return finish(Result::Missing);
+        const bool delivery=StationShop::products[order.item].kiosk==0;
+        std::vector<ShipState> fleet;
+        if(delivery){
+            if(order.slot>=VehiclesPerPlayer || requests[seller].spawned[order.slot] ||
+               (fleets[seller].mask&(1u<<order.slot)))return finish(Result::Limit);
+            const auto ids=ActiveShipIds();
+            fleet.reserve(ids.size());
+            for(const auto id:ids)fleet.push_back(ships[id].current.ship);
+        }
+        reply=StationShop::Purchase(order,account.wallet,account.wardrobe,account.outfit,
+                                    hub,buyer.crew,fleet,seller);
+        if(delivery && reply.result==Result::Accepted){
+            const auto hull=StationShop::Delivery(reply,hub,seller);
+            do reply.delivery=unsigned(RandomToken());
+            while(!reply.delivery || reply.delivery==account.soldHulls[order.slot]);
+            StoreShip(hull.owner,{hull,reply.delivery,1},0,Now());
+        }
+        return finish(reply.result);
+    }
     if(order.action==Action::Grant){
         if(seller!=0 && !account.moderator)return finish(Result::Denied);
         const unsigned target=order.slot;
@@ -150,6 +189,17 @@ void Session::State::FinishTrade(const Economy::Receipt& reply){
     const auto order=reply.order;
     if(!order.serial || order!=pendingTrade)return;
     pendingTrade={};
+    if(order.action==Action::Buy){
+        if(reply.result==Result::Accepted){
+            auto& account=accounts[self];
+            account.outfit=std::uint8_t(reply.remaining[0]);
+            account.wardrobe=reply.remaining[1];
+            if(reply.delivery && order.slot<VehiclesPerPlayer)
+                input.spawned[order.slot]=reply.delivery;
+        }
+        localSale=reply;
+        return;
+    }
     switch(reply.result){
     case Result::Denied:chat.AppendLocal(order.action==Action::Grant?
         "Only the host and moderators can use /addcurrency.":oreOnlyNotice);return;
@@ -180,10 +230,19 @@ void Session::State::FinishTrade(const Economy::Receipt& reply){
 bool Session::Sell(Economy::Order order){
     return state && order.Sale() && state->StartTrade(order);
 }
+bool Session::Buy(Economy::Order order){
+    if(Self()>=MaxPlayers || order.action!=Economy::Action::Buy || order.item>=StationShop::products.size() ||
+       order.quantity>=MaxShips || !order.generation || state->pendingTrade.serial || state->localSale.order.serial)
+        return false;
+    if(!StationShop::products[order.item].kiosk &&
+       (order.slot>=VehiclesPerPlayer || state->input.spawned[order.slot] ||
+        (state->fleets[Self()].mask&(1u<<order.slot))))return false;
+    return state->StartTrade(order);
+}
 const Economy::Order* Session::PendingSale()const{
     if(!state)return nullptr;
-    if(state->pendingTrade.Sale())return &state->pendingTrade;
-    return state->localSale.order.Sale()?&state->localSale.order:nullptr;
+    if(state->pendingTrade.Sale() || state->pendingTrade.action==Economy::Action::Buy)return &state->pendingTrade;
+    return state->localSale.order.serial?&state->localSale.order:nullptr;
 }
 bool Session::TakeSale(Economy::Receipt& receipt){
     if(!state || !state->localSale.order.serial)return false;
