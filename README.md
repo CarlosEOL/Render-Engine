@@ -6,7 +6,7 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.30.41 Beta
+### In 1.31.42 Beta
 
 Build a [modular station](#modular-space-stations) in orbit. Start with a 12-port hub, attach a solar array or lab, then head inside. You can buy a ship at the shipyard and follow the gold lights to its berth.
 
@@ -672,7 +672,7 @@ These are deterministic procedural plasma visuals with an enhanced emission-line
 
 ## Current engine captures
 
-See the latest DX12 captures of the [station in orbit](#in-13041-beta), the [flight displays](#render-gallery) and the [changing pod](#visiting-the-concourse). The views below show planetary surfaces and flight decks in OpenGL and DX12.
+See the latest DX12 captures of the [station in orbit](#in-13142-beta), the [flight displays](#render-gallery) and the [changing pod](#visiting-the-concourse). The views below show planetary surfaces and flight decks in OpenGL and DX12.
 
 | Earth — low Sun through the atmosphere | Miller — ocean and Gargantua |
 | --- | --- |
@@ -698,7 +698,7 @@ The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.
 
 ## Beta update history
 
-### 1.30.41 · Modular stations and crew customization
+### 1.31.42 · Modular stations and crew customization
 
 - Deploy a 720 m station hub, dock ships and attach habitat, solar and research modules. The hub has a walkable concourse with shops, a shipyard and directions to your berth.
 - Preview two updated adult crew models, eight hairstyles and wearable gear. Other players see your chosen hairstyle, with movement simulated on each computer.

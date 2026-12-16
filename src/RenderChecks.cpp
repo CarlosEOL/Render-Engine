@@ -2412,7 +2412,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                             {projection,glm::vec3(0),glm::normalize(light),100.f});
                         if(testRays && tracing!=NativeDX12::HardwareRaysEnabled())fail();
 #endif
-                        astronaut.Draw(projection,glm::normalize(light));
+                        // Freeze the hair behind the visor across the lighting comparisons.
+                        astronaut.Draw(projection,glm::normalize(light),0.0);
 #ifdef RENDER_ENGINE_DX12
                         if(tracing && !NativeDX12::ResolveRayScene())fail();
 #endif
