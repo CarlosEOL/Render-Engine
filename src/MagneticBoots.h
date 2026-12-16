@@ -3,8 +3,7 @@
 #include "KeplerCoast.h"
 #include "RingDeck.h"
 
-// The attraction acts only within boot reach. It supplies traction to
-// the wearer's walking solver without changing gravity for the ship.
+// Contact gives the wearer traction without changing gravity for the ship.
 struct MagneticBoots {
     static constexpr float reach=.16f,traction=6.5f;
     static constexpr double maxGravity=.5*RingDrive::earthG;
@@ -23,8 +22,14 @@ struct MagneticBoots {
     }
     static bool OnDeck(const SuitPhysics& suit,float floor,bool pack,bool allowed){
         if(pack || !allowed)return false;
-        const float gap=suit.Height()-.88f-floor;
+        const float gap=suit.Height()+suit.StanceDrop()-.88f-floor;
         return gap>=-.32f && gap<=reach && (!suit.Airborne() || suit.VerticalSpeed()<=.05f);
+    }
+    // In an enclosed cabin the deck direction is known. With the pack
+    // off, settle towards it before applying walking traction on contact.
+    // Ease off as descent approaches 1.2 m/s, even in a tall cargo bay.
+    static float Settle(float verticalSpeed){
+        return glm::clamp(2.f*(1.2f+verticalSpeed),.05f,3.2f);
     }
 
     // Exterior attachment lives in the rigid hull or rotating ring frame.
@@ -34,10 +39,16 @@ struct MagneticBoots {
     glm::dvec3 pelvis{};
     glm::dmat3 tangent{1};
     glm::mat3 view{1};
+    // On pack disengagement a suit can be broadside to the hull. Ease
+    // the visible pose into the support frame as the feet take weight.
+    glm::quat tilt{1,0,0,0};
+    glm::vec3 supportUp{};
+    double standOff=0;
+    bool seekHull=false;
     SuitPhysics suit;
     float gait=0,contact=0;
     bool Locked()const{return owner>=0;}
-    void Release(){owner=-1;}
+    void Release(){owner=-1;seekHull=false;}
     void Animate(float dt){
         contact=glm::clamp(contact+(Locked()?dt:-dt)/.2f,0.f,1.f);
     }

@@ -1,0 +1,222 @@
+#pragma once
+#include "ShipDocking.h"
+
+// Both the offline fleet and the host solve contacts once per unordered
+// pair, in the parent body's metre frame. Never use a rendered visitor
+// (potentially interpolated or duplicated by a passenger) for dynamics.
+namespace ShipCollision {
+using Ship=Multiplayer::ShipState;
+using V=glm::dvec3;
+using Axes=glm::dmat3;
+struct Previous {
+    V position{},velocity{};
+    bool airborne=false;
+    Previous()=default;
+    explicit Previous(const Ship& ship):position(ship.position),velocity(ship.velocity),airborne(!ship.grounded){}
+    Previous(V p,V v,bool flying):position(p),velocity(v),airborne(flying){}
+};
+
+inline double Radius(const Ship& s){
+    if(s.variant==Multiplayer::StationHub)return Multiplayer::HubRadius+2.;
+    if(Multiplayer::Station(s.variant))return 63.;
+    return ShipDocking::Radius(s);
+}
+
+// Independent of render LOD. In particular the carrier is not a solid box
+// across the cargo deck, and the rings leave their interiors open.
+template<class Visit>
+inline void Parts(const Ship& s,Visit visit){
+    const Axes axes(s.axes);
+    const auto box=[&](V center,V half){visit(axes,BodyPhysics::Box{center,half});};
+    const auto wheel=[&](int count,double phase,auto segment){
+        for(int i=0;i<count;++i){
+            const double angle=phase+glm::two_pi<double>()*i/count;
+            const V out(std::sin(angle),0,std::cos(angle)),up(0,1,0);
+            const auto basis=axes*Axes(glm::cross(up,out),up,out);
+            segment(i,[&](V center,V half){visit(basis,BodyPhysics::Box{center,half});});
+        }
+    };
+    if(s.variant==Multiplayer::StationHub){
+        box({0,0,0},{46,24,46});
+        box({0,-28,0},{22,68,22});
+        box({0,78,0},{43,14,43});
+        box({0,16,0},{7,142,7});
+        wheel(48,0.,[&](int i,auto radial){
+            radial({0,0,229},{16,16.5,22});
+            radial({0,3,123.5},{9,12,11.5});
+            if(i%8==0)radial({0,0,133},{8,7,89});
+            if(i%4==0){
+                radial({0,0,285},{9,9,35});
+                radial({0,0,328},{15,12,14});
+                radial({0,0,350},{7,7,10});
+            }
+        });
+    }else if(Multiplayer::Station(s.variant)){
+        const auto size=ShipDeployment::Envelope(s).half;
+        box({0,0,0},{6,6,size.z});
+        box({0,0,0},{size.x,size.y,23});
+    }else if(s.carrier){
+        constexpr auto stern=CargoDeck::rear;
+        box({0,0,0},{4,2,7});
+        box({0,-1,-7},{18,1.1,4});
+        box({0,-1.95,-35},{21,.3,24});
+        box({0,8,-11},{7,4,12});
+        if(Multiplayer::GrandYacht(s.variant))box({0,14,-6},{8,2.4,9});
+        for(double side:{-1.,1.}){
+            box({side*22.,0,-35},{2,2.1,24});
+            box({side*27.,.2,-42},{5,2.45,17});
+        }
+        if(!s.cargoOpen)box({0,4.35,stern},{19,6,.2});
+        else box({0,-1.95,stern-6},{19,.3,6});
+    }else if(ShipDocking::Ring(s)){
+        box({0,0,0},{3.6,1.6,6.5});
+        box({0,7,0},{4,6,4});
+        wheel(12,glm::pi<double>()/12.-s.rotor.Angle(),[&](int,auto radial){
+            radial({0,RingDrive::axisHeight,RingDrive::moduleRadius},{11,4.5,8.5});
+        });
+        wheel(12,-s.rotor.Angle(),[&](int i,auto radial){
+            constexpr double half=RingDrive::deckHeight*.5;
+            radial({0,RingDrive::axisHeight,RingDrive::radius-half},{4,RingDrive::halfWidth,half});
+            if(i==0 || i==3 || i==6)
+                radial({0,RingDrive::axisHeight,RingDrive::moduleRadius*.5},
+                       {1.6,1.6,RingDrive::moduleRadius*.5});
+        });
+    }else if(!s.fighter && s.variant==0){
+        for(const auto& part:BodyPhysics::shipBoxes){
+            if(s.gearUp && part.center.y< -1.)continue;
+            visit(axes,part);
+        }
+    }else{
+        const auto size=CargoFlight::Dimensions(s.fighter,s.variant);
+        const auto height=Multiplayer::LuxuryTier(s.variant)?2.4:1.5;
+        box({0,height-1.5,size.z},{2.2,height,size.length});
+        box({0,0,size.z-1.5},{size.width,.62,size.length*.49});
+        for(double side:{-1.,1.})
+            box({side*size.width*.56,0,size.z},{1.5,1.35,size.length*.92});
+    }
+}
+
+inline double Mass(const Ship& s){
+    if(s.variant==Multiplayer::StationHub)return 2.e8;
+    if(Multiplayer::Station(s.variant))return 2.e6;
+    return ShipDocking::DryAndCargo(s)+s.fuel;
+}
+
+inline BodyPhysics::Body Body(const Ship& s,V position,double mass,bool fixed){
+    BodyPhysics::Body body{position,s.velocity,s.angularVelocity};
+    if(!fixed){
+        const auto inertia=ShipDocking::Inertia(s,mass);
+        body.inverseMass=1./mass;
+        body.inverseInertia=3./(inertia[0][0]+inertia[1][1]+inertia[2][2]);
+    }
+    return body;
+}
+
+inline bool Secured(const Ship& cargo,const Ship& carrier){
+    if(!carrier.carrier || !cargo.grounded || cargo.carrier)return false;
+    const V point=glm::transpose(Axes(carrier.axes))*(cargo.position-carrier.position);
+    // The front wheels reach the open ramp before the hull centre does.
+    // TaxiShip already checks its width and supports it on this slope.
+    if(carrier.grounded && carrier.cargoOpen && point.z<CargoDeck::rear &&
+       point.z>=CargoDeck::rear-CargoDeck::rampLength-13. && std::abs(point.y)<1. &&
+       std::abs(point.x)<CargoDeck::rampWidth*.5)return true;
+    return std::abs(point.y-CargoDeck::Level(point)-CargoFlight::gear)<.24 &&
+           (CargoDeck::Inside(point) || (carrier.cargoOpen && CargoDeck::OnRamp(point)));
+}
+
+inline bool Fixed(const Ship& s){
+    if(s.Moored() || Multiplayer::Station(s.variant))return true;
+    if(!s.grounded)return false;
+    // Only moving taxi gear is free to slide. Ships strapped to a
+    // carrier inherit its orbital velocity and stay part of its deck.
+    const auto speed2=glm::dot(s.velocity,s.velocity);
+    return !s.powered || s.carrier || speed2<1.e-9 || speed2>25.01;
+}
+
+inline BodyPhysics::Detail::Hit Sweep(const Ship& a,const Ship& b,V start,V travel){
+    const double length2=std::max(1.e-15,glm::dot(travel,travel));
+    const auto nearSegment=[&](V from,double radius){
+        const V closest=from+glm::clamp(-glm::dot(from,travel)/length2,0.,1.)*travel;
+        return glm::dot(closest,closest)<=radius*radius;
+    };
+    if(!nearSegment(start,Radius(a)+Radius(b)))return {};
+    BodyPhysics::Detail::Hit hit;
+    Parts(a,[&](const Axes& first,BodyPhysics::Box part){
+        if(!nearSegment(start+first*part.center,glm::length(part.half)+Radius(b)))return;
+        Parts(b,[&](const Axes& second,BodyPhysics::Box other){
+            BodyPhysics::Detail::Sweep(start,travel,first,part,{},second,other,hit,false);
+        });
+    });
+    return hit;
+}
+inline bool Intersects(const Ship& a,V beforeA,const Ship& b,V beforeB){
+    if(a.system!=b.system || a.body!=b.body || !a.health || !b.health || a.InTransit() || b.InTransit())return false;
+    const auto start=beforeA-beforeB;
+    return Sweep(a,b,start,(a.position-b.position)-start).time<=1;
+}
+
+// Previous positions are from the same simulation interval, even for
+// fast orbital flight. All sweeps and torques are relative to hull B.
+inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool fixedB=false,
+                    V prediction={}){
+    if(a.body<0 || a.body!=b.body || a.system!=b.system || a.owner==b.owner ||
+       a.health<=0 || b.health<=0 || a.InTransit() || b.InTransit())return false;
+    fixedA|=Fixed(a);
+    fixedB|=Fixed(b);
+    if(fixedA && fixedB)return false;
+    // Put the more complex wheel on the outside, so most sections are
+    // rejected before enumerating the opposing hull.
+    if(b.variant==Multiplayer::StationHub && a.variant!=b.variant)
+        return Resolve(b,beforeB,a,beforeA,fixedB,fixedA,-prediction);
+    const V start=beforeA-beforeB,travel=(a.position-b.position)+prediction-start;
+    const auto hit=Sweep(a,b,start,travel);
+    if(hit.time>1 || Secured(a,b) || Secured(b,a) ||
+       (ShipDocking::Joined(a,b) && ShipDocking::Stable(a,b)))return false;
+    const double massA=Mass(a),massB=Mass(b);
+    auto first=Body(a,start+travel*hit.time,massA,fixedA),second=Body(b,{},massB,fixedB);
+    const double closing=-glm::dot(first.VelocityAt(hit.point)-second.VelocityAt(hit.point),hit.normal);
+    const double depth=hit.depth-(1.-hit.time)*glm::dot(travel,hit.normal);
+    if(depth<=1.e-6 && closing<=1.e-6)return false;
+    const V pointA=first.position;
+    BodyPhysics::Resolve(first,second,hit.point,hit.normal,depth);
+    auto apply=[&](Ship& ship,const BodyPhysics::Body& result,V initial,double share){
+        if(result.inverseMass>0){
+            ship.position+=result.position-initial;
+            ship.velocity=result.velocity;
+            ship.angularVelocity=result.angularVelocity/std::max(1.,glm::length(result.angularVelocity)/1.5);
+            if(ship.grounded)ship.angularVelocity=ship.velocity={};
+            ship.assist=ship.stabilizing=ship.landingMode=0;
+        }
+        // Charge only closing energy above the existing 4 m/s allowance.
+        // The lighter hull takes a greater share, including on parked hits.
+        if(closing>0.){
+            VehiclePhysics::Condition life;
+            life.Restore(ship.health,ship.wear);
+            life.Impact(closing,share);
+            ship.health=float(life.Health());
+            if(life.Broken()){
+                ship.powered=ship.assist=ship.stabilizing=0;
+                ship.throttle=0;ship.thrust={};
+            }
+        }
+    };
+    apply(a,first,pointA,2.*massB/(massA+massB));
+    apply(b,second,{},2.*massA/(massA+massB));
+    return true;
+}
+
+// The terrain integrator can bring a descending hull to rest in the same
+// tick that it crosses a parked roof. Sweep with its pre-touchdown speed
+// and retain the earlier hull hit instead of treating both as parked.
+inline bool Advance(Ship& a,Previous first,Ship& b,Previous second,bool fixedA=false,bool fixedB=false,
+                    V prediction={}){
+    const bool landedA=a.grounded && first.airborne,landedB=b.grounded && second.airborne;
+    const auto va=a.velocity,vb=b.velocity;
+    if(landedA){a.grounded=0;a.velocity=first.velocity;}
+    if(landedB){b.grounded=0;b.velocity=second.velocity;}
+    if(Resolve(a,first.position,b,second.position,fixedA,fixedB,prediction))return true;
+    if(landedA){a.grounded=1;a.velocity=va;}
+    if(landedB){b.grounded=1;b.velocity=vb;}
+    return false;
+}
+}

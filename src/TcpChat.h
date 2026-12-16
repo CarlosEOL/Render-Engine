@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,7 @@ namespace Multiplayer {
 // binary prop chunk. Only the host assigns sender slots and model IDs.
 class TcpChat {
     static constexpr unsigned NameTag=128,PropTag=160,PropReply=161,NoticeTag=254,Unknown=255;
-    static constexpr unsigned TradeTag=162,ReceiptTag=163,WalletTag=164;
+    static constexpr unsigned TradeTag=162,ReceiptTag=163,WalletTag=164,WeatherTag=165;
     static constexpr size_t MaxBytes=256,MaxPending=8192,MaxConnections=16;
     struct Link {
         SOCKET socket=INVALID_SOCKET;
@@ -142,6 +143,26 @@ private:
         for(auto& c:connections)
             if(c.slot!=Unknown && !c.Queue(slot,text))c.Close();
     }
+    // Authoritative updates travel only from the host. Send the current
+    // state on every login so a reconnect also sees a missed reset.
+    std::string WeatherFrame()const{
+        std::ostringstream out;
+        out.precision(17);
+        const auto& p=weather.center;
+        out<<unsigned(weather.mode)<<' '<<weather.system<<' '<<weather.body<<' '<<p.x<<' '<<p.y<<' '<<p.z;
+        return out.str();
+    }
+    bool ReceiveWeather(const std::string& frame){
+        std::istringstream in(frame);
+        WeatherOverride next;
+        unsigned mode;
+        auto& p=next.center;
+        if(!(in>>mode>>next.system>>next.body>>p.x>>p.y>>p.z) || !in.eof() || mode>WeatherOverride::Clear)return false;
+        if(mode && (next.body<0 || next.body>=40 || !(glm::length(p)>0 && glm::length(p)<1.e12)))return false;
+        next.mode=WeatherOverride::Mode(mode);
+        weather=mode?next:WeatherOverride{};
+        return true;
+    }
     // Chat and acknowledgements go first. At most one binary frame is
     // ever committed to a link, even if it is waiting on a slow reader.
     bool SendNext(Link& c,double now){
@@ -195,6 +216,10 @@ private:
                 std::memcpy(&wallet,text.data(),sizeof(wallet));
                 continue;
             }
+            if(tag==WeatherTag && !hosting){
+                if(c.slot>=MaxPlayers || !ReceiveWeather(text))return false;
+                continue;
+            }
             if(!Valid(text))return false;
             if(hosting){
                 if(tag!=c.slot && tag!=NameTag+c.slot)return false;
@@ -213,6 +238,14 @@ private:
         return true;
     }
 public:
+    WeatherOverride weather{};
+    void PublishWeather(const WeatherOverride& next){
+        if(!hosting)return;
+        weather=next;
+        const auto frame=WeatherFrame();
+        for(auto& c:connections)
+            if(c.slot!=Unknown && !c.Queue(WeatherTag,frame))c.Close();
+    }
     std::function<Economy::Receipt(unsigned,const Economy::Order&)> exchange;
     Economy::Receipt receipt{};
     Economy::Wallet wallet{};
@@ -260,7 +293,7 @@ public:
     }
     void Close(){
         listener.Close();client.Close();
-        receipt={};wallet={};
+        receipt={};wallet={};weather={};
         for(auto& c:connections)c.Close();
         props={};budgets={};
         hosting=false;retryAt=0;
@@ -339,6 +372,7 @@ public:
                 c.out+=char(c.slot);
                 for(unsigned i=0;i<MaxPlayers;++i)c.Queue(NameTag+i,Label(i));
                 PublishWallet(c.slot,accounts[c.slot].wallet);
+                c.Queue(WeatherTag,WeatherFrame());
             }
             c.supportsProps=peers[c.slot].acceptsProps;
             c.transfer.largeProps=peers[c.slot].acceptsLargeProps;

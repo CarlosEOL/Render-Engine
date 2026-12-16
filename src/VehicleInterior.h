@@ -1,5 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
+#include "MagneticBoots.h"
 
 // Metres relative to the seated pilot. The helm faces -Z, the hatch faces +Z.
 struct EnduranceCabin {
@@ -9,11 +10,11 @@ struct EnduranceCabin {
   static constexpr float headroom = 1.175f - .15f - (floorY + 1.66f);
   bool gravity = false, downed = false;
   float lift = 0;
-  float stepDistance = 0;
+  float stepDistance = 0,stanceDrop=0;
   int nextBoot = 0;
   glm::vec3 velocity{};
 
-  glm::vec3 Eye() const { return {feet.x, floorY + 1.66f + lift, feet.y}; }
+  glm::vec3 Eye() const { return {feet.x, floorY + 1.66f + lift - stanceDrop, feet.y}; }
   static glm::vec3 HatchPad() { return {.29f, .43f, 1.99f}; }
   static glm::vec3 Controls() { return {0, -.28f, -1.42f}; }
   bool AtHatch() const {
@@ -26,6 +27,7 @@ struct EnduranceCabin {
     downed = false;
     lift = 0;
     stepDistance = 0;
+    stanceDrop = 0;
     velocity = {};
   }
 
@@ -50,7 +52,7 @@ struct EnduranceCabin {
       if (glm::abs(feet.y - before.y - step.y) > 1e-6f) velocity.z = 0;
     }
     // Roof underside is 1.175 m above the seated eye. Allow helmet clearance.
-    const float acceleration = gravity || magnetic ? -9.81f : 0.f;
+    const float acceleration = gravity ? -9.81f : magnetic ? -MagneticBoots::Settle(velocity.y) : 0.f;
     lift += dt * (velocity.y + .5f * acceleration * dt);
     velocity.y += acceleration * dt;
     if (lift <= 0 || lift >= headroom) velocity.y = 0;

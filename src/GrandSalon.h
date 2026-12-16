@@ -87,7 +87,7 @@ struct Salon {
             const float x=boardX+(i%2?.41f:-.41f),z=Seat(i).z-origin;
             box(x,.859f,z,.31f,.03f,.44f,ink,23,.014f);
             box(x,.876f,z,.28f,.006f,.4f,V(.035f,.33f,.48f),Fleet::Light);
-            if(b.detail)LuxuryMesh::Serve(b,at(x,.915f,z+.36f),LuxuryMesh::Flute);
+            if(b.detail)LuxuryMesh::Serve(b,at(x,.912f,z+.36f),LuxuryMesh::Flute);
         }
         for(float z:{-1.28f,0.f,1.28f}){
             post(boardX,z,2.68f,3.2f,.018f,gold);
@@ -408,8 +408,16 @@ struct Salon {
                 post(x,-7.86f,y+.068f,y+.145f,.062f,milk,6);
             }
         }
-        if(b.detail)for(int i=0;i<12;++i)
-            LuxuryMesh::Serve(b,at(-4.5f+i*.23f,1.057f,-7.34f),i%8);
+        if(b.detail)for(int i=0;i<12;++i){
+            // Each model is held at its grip. Rest its actual base on a
+            // brass-trimmed saucer instead of lining up the grips in air.
+            constexpr float gripHeight[]={.069f,.022f,.018f,.009f,.068f,.068f,.068f,.060f};
+            const float x=-4.5f+i*.23f;
+            const int item=i%8;
+            post(x,-7.34f,.9845f,.990f,.083f,gold);
+            post(x,-7.34f,.990f,.994f,.077f,milk,stone);
+            LuxuryMesh::Serve(b,at(x,.994f+gripHeight[item],-7.34f),item);
+        }
     }
     void games(){
         for(int i=0;i<4;++i){

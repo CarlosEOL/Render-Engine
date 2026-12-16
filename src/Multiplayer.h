@@ -1,11 +1,13 @@
 #pragma once
 #include "SuitPhysics.h"
+#include "Appearance.h"
 #include "RingDeck.h"
 #include "PickupItems.h"
 #include "Economy.h"
 #include "LoungeGames.h"
 #include "SharedProp.h"
 #include "WheelRig.h"
+#include "WeatherOverride.h"
 #include "Wildlife.h"
 #include <array>
 #include <cstdint>
@@ -123,6 +125,10 @@ struct PropPose {
         return code>MaxPlayers && code<=MaxPlayers+MaxShips?code-MaxPlayers-1:MaxShips;
     }
     unsigned DeckSerial()const{return driver>>8;}
+    // An unoccupied world prop in free flight. It uses planet-frame
+    // coordinates, never the compressed deck attachment coordinates.
+    static constexpr unsigned freeFlight=MaxPlayers | 0x100u;
+    bool Drifting()const{return driver==freeFlight;}
     void SetDeckShip(unsigned ship,unsigned generation,unsigned serial=1){
         driver=(serial<<8)|(MaxPlayers+1+ship);seed=generation;
     }
@@ -185,6 +191,8 @@ struct Pose {
     float deckYaw=0;
     float ramp=0; // Ship animation fraction. WirePose reuses the suit-only sleep slot.
     std::uint8_t haircut=0; // Cosmetic choice per avatar, packed separately by WirePose.
+    std::uint8_t visorRaised=0; // Cosmetic only, independent of the equipped helmet.
+    Appearance::Look look{}; // Visual only. The host still owns purchased outfit bits.
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
     // Attached suits reuse the ship-only fields so seats need no extra
@@ -214,10 +222,14 @@ struct ShipState {
     float throttle=0,hatch=0,rampFoot=-2.25f;
     unsigned grounded=0;
     std::uint8_t powered=0,open=0,rampEnabled=0;
-    std::uint8_t gearUp:1=0,manualGear:1=0,floorDock:1=0; // Previously padding before ramp.
+    // Host-only impact serial shares the remaining flag bits before ramp.
+    std::uint8_t gearUp:1=0,manualGear:1=0,floorDock:1=0,impactSerial:5=0;
     float ramp=0;
     unsigned assist=0,inertial=0,stabilizing=0;
-    std::uint8_t landingMode=0,gravity=0;
+    std::uint8_t landingMode=0;
+    // Zero is normal flight. 1..63 encode a sealed FTL cabin and its sky
+    // blend, including a zero-opacity first and last frame.
+    std::uint8_t gravity:1=0,shower:1=0,warp:6=0;
     RingDrive rotor;
     float health=1,wear=0;
     unsigned fighter=0,carrier=0,cargoOpen=0;
@@ -230,9 +242,15 @@ struct ShipState {
         if(variant==EnduranceHull)rotor.off=!enabled;
     }
     bool HasFtl() const {return FtlEquipped(variant,fighter);}
+    bool Warping() const {return warp!=0;}
+    float WarpStrength() const {return warp?(warp-1)*(1.f/62.f):0.f;}
     // In the moving mouth frame the orbit vector stores passage direction and time.
     bool InPassage() const {return body==127 && orbitNormal!=glm::dvec3(0);}
+    bool InTransit() const {return Warping() || InPassage();}
 };
+// For a detached EVA suit only, negative hatch encodes -(ship ID + 1)
+// and crew holds the pelvis relative to the visible door's hull.
+void TrackEvaAirlock(Pose& suit,const std::vector<ShipState>& ships);
 struct Pulse {
     unsigned owner=MaxShips,target=MaxShips;
     int system=-2,body=-1;
@@ -333,6 +351,7 @@ public:
     // Ascending flat owner IDs. Reuses storage across render frames.
     void SampleShips(std::vector<ShipState>& out)const;
     std::optional<ShipState> ShipById(unsigned owner) const;
+    bool TakeShipImpact(unsigned owner);
     // Playback advances in real seconds. Empty URLs stop playback. The
     // caller decides whether to open a received address on this device.
     TvState ShipTv(unsigned owner) const;
@@ -343,6 +362,7 @@ public:
     bool RenameShip(unsigned owner,const std::string& name);
     // Only the owner may take an unladen ship into interstellar flight.
     bool CanStartFtl(const ShipState& ship) const;
+    void PublishWarp(unsigned owner,float envelope);
     // Validate the body's type and radial distance for jumps and extraction.
     static void SetBodyCheck(bool (*check)(int system,int body,double distanceMetres,bool mining));
     // Only the pilot (or owner of an empty ship) publishes motion. The host
@@ -374,6 +394,7 @@ public:
     unsigned SeatedShip(unsigned player) const;
     void SetHatch(unsigned owner,bool open);
     void SetRamp(unsigned owner,bool enabled);
+    void SetCargoGate(unsigned owner,bool open);
     // Docking also actuates the other locally owned ship in the same tick.
     void SetDockPort(unsigned owner,bool enabled);
     DockStatus Docking(unsigned ship)const;
@@ -384,9 +405,11 @@ public:
     DockStatus IncomingDock()const;
     bool AnswerDock(const DockStatus& offer,bool accept);
     void SetGravity(unsigned owner,bool enabled);
+    void SetShower(unsigned owner,bool enabled);
     void SetCentrifuge(unsigned owner,bool enabled);
     Wildlife::View* Animals();
     bool ChatReady() const;
+    WeatherOverride Weather() const;
     std::vector<ModeratorCandidate> Moderators() const;
     bool SetModerator(unsigned slot,unsigned ticket,bool enabled);
     Economy::Wallet Balance() const;

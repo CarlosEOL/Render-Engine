@@ -41,6 +41,11 @@ public:
         }
     }
     bool IsSuit()const{return shape!=Shape::Horizontal;}
+    static SurfaceCollision SphereSweep(V start,V delta,double radius){
+        SurfaceCollision probe(start,delta,radius);
+        probe.shape=Shape::Camera;
+        return probe;
+    }
     void Capsule(V a,V b,double radius){
         const V closest=Closest({},a,b);
         if(glm::length(closest)<=reach+radius)solids.push_back({a,b,radius});
@@ -50,6 +55,18 @@ public:
         const V n=glm::cross(b-a,c-a);
         const double length=glm::length(n);
         if(length>1e-10)faces.push_back({a,b,c,n/length});
+    }
+    // Find a face directly beneath the probe along its own normal. An edge
+    // or vertex alone cannot support the soles. Mesh winding is immaterial.
+    double NearestSupport(double reach,V& normal)const{
+        double best=0;
+        for(const auto& f:faces){
+            const double h=glm::dot(f.a,f.n);
+            if(std::abs(h)>reach || !f.Contains(h*f.n))continue;
+            best=reach=std::abs(h);
+            normal=h<0?f.n:-f.n;
+        }
+        return best;
     }
     // Highest walkable surface within stepping distance of the boots. Passing
     // below an elevated roadway must never teleport the walker onto its deck.

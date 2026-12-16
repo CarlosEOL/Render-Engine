@@ -85,8 +85,8 @@ struct Hull {
             MissionMesh::Append(mesh,door,hinge,true,s.variant==Multiplayer::EnduranceHull,&rotorEnd,&movingGear);
         else ExplorerMesh::Append(mesh,door,hinge,true,false,true,false,FleetArt::Service::Expedition,
                                   ExplorerMesh::Airframe::Standard,&movingGear);
-        if(ShipDocking::Bottom(s)){
-            DockingPort::Cut(mesh,0,door,hinge);
+        if(ShipDocking::Bottom(s) || ShipDocking::Ring(s)){
+            DockingPort::Cut(mesh,rotorEnd,door,hinge);
             DockingPort::Mesh parts;
             DockingPort::Frame(parts,true);
             collar.Build(parts.data(),parts.size());
@@ -125,14 +125,16 @@ struct Hull {
             const auto hinge=origin+axes*V(0,CargoDeck::floor,CargoDeck::rear);
             gate.Collect(contacts,axes*glm::mat3_cast(glm::angleAxis(double(CargoDeck::GateAngle(float(s.cargoOpen))),V(1,0,0))),hinge);
         }
-        if(ShipDocking::Bottom(s)){
+        const bool floorDock=ShipDocking::Bottom(s) || (ShipDocking::Ring(s) && s.Moored());
+        if(ShipDocking::Bottom(s) || ShipDocking::Ring(s)){
             collar.Collect(contacts,axes,origin);
             const float opening=ShipDocking::Lift::Door(floorCycle);
             const double x=DockingPort::Slide(opening),y=DockingPort::Drop(opening);
             shutter.Collect(contacts,axes,origin+axes*V(x,y,0));
             shutter.Collect(contacts,Frame(-axes[0],axes[1],-axes[2]),origin+axes*V(-x,y,2*DockingPort::z));
-            if(enclosed)sleeve.Collect(contacts,axes,origin);
-        }else if(enclosed){
+            if(enclosed && floorDock)sleeve.Collect(contacts,axes,origin);
+        }
+        if(enclosed && !floorDock){
             const auto start=origin+axes[2]*double(s.carrier?CargoDeck::rear:ExplorerCabin::sill);
             const auto length=s.carrier?CargoDeck::rampLength:ExplorerCabin::sill-ExplorerCabin::edge;
             if(glm::distance(contacts.centre,start)<=contacts.reach+length+3.+contacts.lookUp)
@@ -162,12 +164,12 @@ inline const Hull& Geometry(const Ship& s){
     return *mesh;
 }
 inline bool Present(const Ship& s,int system,int body){
-    return s.body==body && s.system==system && s.health>0 && !s.InPassage();
+    return s.body==body && s.system==system && s.health>0 && !s.InTransit();
 }
 inline bool Near(const Ship& s,V relative,double reach){
     if(Multiplayer::Station(s.variant))
         return glm::length(relative)<(s.variant==Multiplayer::StationHub?Multiplayer::HubRadius+1.:55.)+reach;
-    return glm::length(relative)<(s.carrier?90.:s.variant==Multiplayer::EnduranceHull?35.:24.)+reach;
+    return glm::length(relative)<(s.carrier?90.:s.variant==Multiplayer::EnduranceHull?RingDrive::envelope:24.)+reach;
 }
 
 inline void Collect(SurfaceCollision& contacts,const Ship& s,bool enclosed=false,float gearPhase=-1){
@@ -175,10 +177,45 @@ inline void Collect(SurfaceCollision& contacts,const Ship& s,bool enclosed=false
         Geometry(s).Collect(contacts,s,Frame(s.axes),s.position,enclosed,true,0,gearPhase);
 }
 
+// Reserve the open throat for the incoming suit. The magnetic hull search
+// can otherwise choose the nearest jamb while the player is crossing it.
+inline bool CrewApproach(const Ship& s,V point){
+    return !Multiplayer::Station(s.variant) && s.open && s.hatch>=.999f &&
+        point.z>=ExplorerCabin::sill-1.35 && point.z<=ExplorerCabin::innerStop+.45 &&
+        std::abs(point.x)<ExplorerCabin::halfDoor && point.y>=ExplorerCabin::deck+.4 &&
+        point.y<=ExplorerCabin::CameraCeiling(ExplorerCabin::sill)-.4;
+}
+
+// Slide along a bevel into the same clear opening used by cabin movement.
+// Spend the existing travel budget, then sweep the result against the hull.
+inline void GuideCrew(const Ship& s,const Frame& axes,V start,V up,V& travel,V& speed){
+    if(!s.open || s.hatch<.999f || glm::dot(speed,speed)>25.)return;
+    const auto inverse=glm::transpose(axes);
+    const V point=inverse*start;
+    if(point.z>=ExplorerCabin::sill || !CrewApproach(s,point))return;
+    const V step=inverse*travel;
+    if(step.z<=0 || std::abs(step.x)>step.z || std::abs(step.y)>step.z)return;
+    // Rolled suits need more shoulder room beside the helmet and boots.
+    const double halfWidth=(ExplorerCabin::hatchClearance-.03)*std::max(0.,1.-std::abs(glm::dot(up,axes[0])));
+    const auto next=point+step;
+    const double x=glm::clamp(next.x,-halfWidth,halfWidth);
+    const double y=glm::clamp(next.y,ExplorerCabin::deck+.94,ExplorerCabin::CameraCeiling(ExplorerCabin::sill)-.95);
+    const V correction(x-next.x,y-next.y,0.);
+    const double gap=glm::length(correction);
+    if(gap<1.e-6)return;
+    const double advance=std::max(0.,ExplorerCabin::outerStop-point.z);
+    const V guided=step+correction*std::min(1.,step.z/std::max(gap,advance));
+    travel=axes*guided*std::min(1.,glm::length(step)/glm::length(guided));
+    auto localSpeed=inverse*speed;
+    if(correction.x*localSpeed.x<0)localSpeed.x=0;
+    if(correction.y*localSpeed.y<0)localSpeed.y=0;
+    speed=axes*localSpeed;
+}
+
 // Rebase both endpoints onto the ship's current transform. Shared orbital
 // velocity must not turn into a hundreds-of-metres sweep through the cabin.
 inline bool Sweep(const Ship& s,V before,V& position,V& velocity,V up,double dt,const Ship* previous=nullptr,
-                  double* impactSpeed=nullptr,bool enclosed=false,float gearPhase=-1){
+                  double* impactSpeed=nullptr,bool enclosed=false,float gearPhase=-1,bool crew=false){
     const Frame axes(s.axes);
     const auto relative=position-s.position;
     const V start=previous?axes*(glm::transpose(Frame(previous->axes))*(before-previous->position)):
@@ -208,6 +245,7 @@ inline bool Sweep(const Ship& s,V before,V& position,V& velocity,V up,double dt,
         }
     }
     // Resolve the corrected path against the stationary yoke and airlock.
+    if(crew && !enclosed)GuideCrew(s,axes,start,up,accepted,speed);
     SurfaceCollision contacts(start,accepted,SurfaceCollision::Shape::Flying,{},0,up);
     hull.Collect(contacts,s,axes,{},enclosed,false,0,gearPhase);
     accepted=contacts.Sweep(accepted,&speed,impactSpeed);

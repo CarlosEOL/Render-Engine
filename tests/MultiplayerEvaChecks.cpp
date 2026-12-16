@@ -10,6 +10,7 @@
 #include "ExplorerInteraction.h"
 #include "SurfaceFleet.h"
 #include "Astronomy.h"
+#include "WorldClock.h"
 
 // Exercise two real loopback clients, without a renderer. The owner supplies
 // hull animation and suit poses, as WindowManager does in a normal session.
@@ -58,6 +59,7 @@ void run(bool dedicated){
     Session host,a,b;
     check(host.Host(0,dedicated,true),"listen");
     check(a.Join("127.0.0.1",host.BoundPort()) && b.Join("127.0.0.1",host.BoundPort()),"join");
+    check(!host.Client() && a.Client() && b.Client(),"wrong clock roles while joining");
     Pose p{},q{},server{};
     server.mode=dedicated?Pose::Hidden:Pose::Camera;
     p.mode=Pose::Suit;p.body=2;p.rescuable=1;p.bones.fill(glm::mat4(1));
@@ -78,6 +80,124 @@ void run(bool dedicated){
     };
     settle(90);check(a.Connected() && b.Connected() && a.Self()!=b.Self(),"two clients");
     {
+        // A guest in a menu is still a spectator of the host clock. Local
+        // requests must neither override a snapshot nor affect other peers.
+        const auto visible=q;
+        q={};q.mode=Pose::Hidden;
+        auto checkClock=[&](int requested,int expected){
+            rate=requested;
+            for(int i=0;i<120;++i){
+                ra=WorldClock::soloLimit;rb=0;ca=cb=false;
+                ta=tb=1.e9;
+                settle(1);
+                check(rate==expected && play && clock==100,"guest altered host clock");
+                if(host.Visitors().size()==1 && ra==expected && rb==expected && ca && cb && ta>=clock && tb>=clock &&
+                   ta<=clock+.3*WorldClock::rates[expected] && tb<=clock+.3*WorldClock::rates[expected])return;
+            }
+            check(false,"host clock did not reach both the visible guest and hidden spectator");
+        };
+        if(!dedicated)checkClock(WorldClock::soloLimit,WorldClock::liveLimit);
+        checkClock(0,0);
+        q=visible;settle();
+        std::cout<<"Host clock, guest override and hidden spectator checks passed"<<std::endl;
+    }
+    const auto checkLook=[](Session& viewer,unsigned wearer,const Appearance::Look& expected){
+        const auto guests=viewer.Visitors();
+        const auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==wearer;});
+        check(guest!=guests.end() && guest->pose.look==expected,"appearance not replicated for wearer");
+    };
+    {
+        // Two clients own the two simulators. The host must reject stale
+        // pre-impact motion, and repeat the correction until both see it.
+        auto incoming=hull,receiver=hull;
+        incoming.owner=ShipId(a.Self(),14);receiver.owner=ShipId(b.Self(),15);
+        incoming.position.z=-13.;incoming.velocity.z=14.;
+        a.PublishShip(incoming);b.PublishShip(receiver);settle();
+        check(!a.TakeShipImpact(incoming.owner) && !b.TakeShipImpact(receiver.owner),
+              "separated ships received an impact");
+        incoming.position.z=-10.;
+        a.PublishShip(incoming);settle();
+        for(auto* peer:{&host,&a,&b}){
+            const auto x=peer->ShipById(incoming.owner),y=peer->ShipById(receiver.owner);
+            check(x && y && x->health<1.f && x->health>.5f && x->health==y->health,
+                  "missing two-hull damage");
+            // The centreline bow (+6.51) strikes the rear cabin (-4.84).
+            // A late datagram may leave more space after the correction.
+            check(x->velocity.z<y->velocity.z && x->position.z<y->position.z-11.34,
+                  "missing two-hull separation or impulse");
+            check(peer->TakeShipImpact(incoming.owner) && !peer->TakeShipImpact(incoming.owner) &&
+                  peer->TakeShipImpact(receiver.owner) && !peer->TakeShipImpact(receiver.owner),
+                  "missing or repeated two-hull impact correction");
+        }
+        const auto corrected=*a.ShipById(incoming.owner);
+        incoming=corrected;receiver=*b.ShipById(receiver.owner);
+        incoming.health=receiver.health=1;
+        incoming.impactSerial=receiver.impactSerial=0;
+        a.PublishShip(incoming);b.PublishShip(receiver);settle();
+        for(auto* peer:{&host,&a,&b}){
+            const auto x=peer->ShipById(incoming.owner),y=peer->ShipById(receiver.owner);
+            check(x && y && x->health==corrected.health && x->health==y->health &&
+                  x->impactSerial==corrected.impactSerial && !peer->TakeShipImpact(receiver.owner),
+                  "client restored collision damage or rewound the impact sequence");
+        }
+        a.DismissShip(incoming.owner);b.DismissShip(receiver.owner);settle();
+        std::cout<<"Host-authoritative ship collision and two-client recoil passed"<<std::endl;
+    }
+    {
+        const auto saved=p,guest=q;
+        auto ship=hull;
+        ship.owner=ShipId(a.Self(),12);ship.variant=VesperaHull;ship.carrier=1;
+        ship.velocity={0,0,7800};
+        ship.axes=glm::mat3_cast(glm::angleAxis(.43f,glm::vec3(0,1,0)));
+        a.PublishShip(ship);settle();
+        const auto beside=[&](Pose& who,V point,double lag=.08){
+            auto visible=ship;
+            visible.position-=lag*ship.velocity;
+            who.position=(visible.position+glm::dmat3(visible.axes)*point)/Astronomy::metresPerAu;
+            TrackEvaAirlock(who,{visible});
+            check(!who.walking && who.hatch== -float(ship.owner+1),"EVA airlock reference");
+        };
+        const V panel(19.65,-.9,CargoDeck::rear-1.5);
+        beside(p,panel,.35);
+        a.SetCargoGate(ship.owner,true);settle();
+        check(!host.ShipById(ship.owner)->cargoOpen,"stale EVA reference operated the gate");
+        beside(p,panel);
+        p.position.y+=30./Astronomy::metresPerAu;
+        a.SetCargoGate(ship.owner,true);settle();
+        check(!host.ShipById(ship.owner)->cargoOpen,"cross-track displacement operated the gate");
+        beside(p,panel);
+        a.SetCargoGate(ship.owner,true);settle();
+        check(host.ShipById(ship.owner)->cargoOpen,"owner could not open the co-moving gate");
+        beside(q,{0,-1,CargoDeck::rear-2});
+        settle();a.SetCargoGate(ship.owner,false);settle();
+        check(host.ShipById(ship.owner)->cargoOpen,"gate closed on a detached orbital suit");
+        beside(q,panel);
+        b.SetCargoGate(ship.owner,false);settle();
+        check(host.ShipById(ship.owner)->cargoOpen,"detached EVA bypassed gate permissions");
+        int card=PickupMesh::Id(PickupMesh::Kind::Science);
+        check(q.inventory.Exchange(5,card),"guest EVA card");
+        b.ScanCard(ship.owner);settle();
+        check(a.PendingCard(ship.owner)==b.Self(),"orbital keycard reader");
+        a.DecideCard(ship.owner,b.Self(),true);settle();
+        b.SetCargoGate(ship.owner,false);settle();
+        check(!host.ShipById(ship.owner)->cargoOpen,"approved orbital guest could not seal the gate");
+        beside(q,{1.5,-.17,-6});
+        b.SetHatch(ship.owner,true);settle();
+        check(host.ShipById(ship.owner)->open,"orbital guest could not open the hatch");
+        beside(p,{0,-.17,ExplorerCabin::sill});
+        settle();b.SetHatch(ship.owner,false);settle();
+        check(host.ShipById(ship.owner)->open,"hatch closed on a detached orbital suit");
+        beside(p,panel);
+        settle();b.SetHatch(ship.owner,false);settle();
+        check(!host.ShipById(ship.owner)->open,"orbital guest could not seal the hatch");
+        ship.velocity={};a.PublishShip(ship);settle();
+        b.SetHatch(ship.owner,true);settle();
+        check(!host.ShipById(ship.owner)->open,"stationary ship trusted a distant EVA reference");
+        p=saved;q=guest;
+        a.DismissShip(ship.owner);settle();
+        std::cout<<"Co-moving EVA owner, guest and airlock sweep checks passed"<<std::endl;
+    }
+    {
         const Pose prior=p;
         auto expectCut=[&](unsigned expected){
             settle();
@@ -85,22 +205,30 @@ void run(bool dedicated){
                 const auto guests=observer->Visitors();
                 auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==a.Self();});
                 check(guest!=guests.end() && guest->pose.style==p.style && guest->pose.haircut==expected &&
-                      guest->pose.controls.keys==p.controls.keys,"hair choice and vehicle controls");
+                      guest->pose.controls.keys==p.controls.keys && guest->pose.look==p.look &&
+                      !guest->pose.outfit,"appearance, verified outfit and vehicle controls");
             }
         };
         p.controls.keys=63;
+        p.outfit=255; // Wearing custom clothing cannot grant paid station equipment.
+        for(unsigned i=0;i<Appearance::Count;++i)
+            p.look.values[i]=std::uint8_t(Appearance::options[i].Max());
         p.haircut=3;expectCut(3);
+        p.look[Appearance::Mode]=0;
+        p.look[Appearance::Face]=25;
         p.haircut=2;expectCut(2);
         p.style=unsigned(AstronautMesh::Style::Woman);
         p.haircut=1;expectCut(1);
         p.haircut=255;expectCut(0);
-        p.style=unsigned(AstronautMesh::Style::Girl);
+        p.look={};p.style=unsigned(AstronautMesh::Style::Girl);
         p.haircut=3;expectCut(0);
         p=prior;
         std::cout<<"Adult hairstyle replication, fallback and vehicle controls passed"<<std::endl;
     }
     {
         const unsigned owner=a.Self();
+        p.look[Appearance::EyeColor]=3;p.look[Appearance::Mode]=1;p.look[Appearance::Bottom]=5;
+        server.look[Appearance::Muscle]=79;
         std::vector<PropPose> props(27);
         for(unsigned i=0;i<props.size();++i){
             auto& item=props[i];
@@ -129,8 +257,12 @@ void run(bool dedicated){
                   "partial scenery published during join");
         }
         check(late.PlacedProps(owner).size()==27,"late scenery snapshot");
+        checkLook(late,owner,p.look);
+        if(!dedicated)checkLook(late,0,server.look);
+        p.look={};server.look={};
         props.resize(13);
         a.PublishPlacedProps(props);settle();
+        checkLook(b,owner,p.look);
         check(b.PlacedProps(owner).size()==13 && b.PlacedRevision(owner)==version+1,"remove archived props");
         props.push_back(props.back());props.back().position.x+=42.;
         a.PublishPlacedProps(props);settle();
@@ -451,8 +583,36 @@ void run(bool dedicated){
         visitor.owner=ShipId(b.Self(),1);visitor.stationParent=module.owner;visitor.stationPort=1;
         StationDock::Follow(visitor,module);
         auto free=visitor;
-        free.stationParent=MaxShips;free.stationPort=0;b.PublishShip(free);settle();
-        b.PublishShip(visitor);settle();moored(visitor,module);
+        free.stationParent=MaxShips;free.stationPort=0;
+        free.position+=V(module.axes[2])*74.;
+        b.PublishShip(free);settle();
+        // A claim from the guidance radius must not teleport the ship.
+        b.PublishShip(visitor);settle();
+        for(auto* peer:{&host,&a,&b}){
+            const auto observed=peer->ShipById(free.owner);
+            check(observed && !observed->Moored() && glm::distance(observed->position,free.position)<.01,
+                  "station accepted a premature hard lock");
+        }
+        ShipDocking path;
+        check(StationDock::Begin(path,free,module,1,b.ShipGeneration(module.owner),{hub,module}),
+              "station guided approach unavailable");
+        const double step=path.duration/120.;
+        for(int i=1;i<=120;++i){
+            check(StationDock::Advance(path,free,module,step,{hub,module}),"station approach failed");
+            if(i%12==0 || i==118){
+                b.PublishShip(free);settle(12);
+                if(i==60){
+                    settle();
+                    for(auto* peer:{&host,&a,&b}){
+                        const auto observed=peer->ShipById(free.owner);
+                        check(observed && !observed->Moored() && glm::distance(observed->position,free.position)<1.,
+                              "station approach not visible to multiplayer observers");
+                    }
+                }
+            }
+        }
+        if(!free.Moored())check(StationDock::Advance(path,free,module,step,{hub,module}),"station final capture");
+        b.PublishShip(free);settle();moored(visitor,module);
         hub.position.x+=64.;hub.angularVelocity={0,.02,0};
         hub.axes=glm::mat3_cast(glm::angleAxis(.18f,glm::vec3(0,1,0)));
         a.PublishShip(hub);settle();
@@ -550,6 +710,8 @@ void run(bool dedicated){
     check(c.Inside(),"walk to cabin");
     at(p,V(c.Pelvis()),true);settle();observe(V(c.Pelvis()),true);
     at(p,{0,-.17,-3},true);settle();a.SetRamp(hull.owner,false);settle();
+    check(ship(host).rampEnabled,"retracted platform under a detached EVA suit");
+    at(q,{4.,-.2,-6.});settle();a.SetRamp(hull.owner,false);settle();
     for(auto* view:{&host,&a,&b})check(ship(*view).open && !ship(*view).rampEnabled,"retraction closed doors");
     a.SetHatch(hull.owner,false);settle();
     hull=stale;a.PublishShip(hull);settle();
@@ -572,7 +734,7 @@ void run(bool dedicated){
             check(found,"station missing");
         }
     };
-    p.walking=station.owner+1;p.crew={26.12f,RingDrive::axisHeight,0};
+    p.walking=station.owner+1;p.crew={RingDrive::radius-RingDeck::hip,RingDrive::axisHeight,0};
     p.position=(station.position+V(p.crew))/Astronomy::metresPerAu;
     settle();
     stopped(true);
@@ -642,18 +804,37 @@ void run(bool dedicated){
     a.DismissShip(hull.owner);settle();
     a.PublishShip(yacht);settle();
     check(host.ShipById(yacht.owner).has_value(),"space quota did not free a replacement berth");
+    p.walking=0;p.crew={};
+    const auto gatePoint=[&](double x){return (yacht.position+glm::dmat3(yacht.axes)*V(x,-.9,CargoDeck::rear-1.5))/Astronomy::metresPerAu;};
+    p.position=gatePoint(19.65);
     guest(yacht,{0,-1,CargoDeck::rear-2},true);
-    yacht.cargoOpen=0;a.PublishShip(yacht);settle();
+    a.SetCargoGate(yacht.owner,false);settle();
     check(host.ShipById(yacht.owner)->cargoOpen,"closed occupied loading gate");
     guest(yacht,{0,-.77,-22},true);
-    a.PublishShip(yacht);settle();
+    b.SetCargoGate(yacht.owner,false);settle();
+    check(host.ShipById(yacht.owner)->cargoOpen,"guest operated a locked blast door");
+    p.position=gatePoint(0);a.SetCargoGate(yacht.owner,false);settle();
+    check(host.ShipById(yacht.owner)->cargoOpen,"operator stood in the ramp sweep");
+    p.position=gatePoint(19.65);settle();
+    a.SetCargoGate(yacht.owner,false);settle();
     check(!host.ShipById(yacht.owner)->cargoOpen,"clear loading gate blocked");
+    a.PublishShip(yacht);settle();
+    check(!host.ShipById(yacht.owner)->cargoOpen,"stale multi-ship motion opened blast door");
+    a.SetCargoGate(yacht.owner,true);settle();
+    for(auto* viewer:{&host,&a,&b}){
+        const auto selected=viewer->ShipById(yacht.owner);
+        check(selected && selected->cargoOpen && !selected->open && !selected->rampEnabled,
+              "EVA blast door switch changed the wrong port");
+    }
     p.walking=yacht.owner+1;p.variant=yacht.variant;p.carrier=1;
+    p.look[Appearance::Armor]=2;p.look[Appearance::Suit]=3;
     p.crew=GrandDeck::Stand(0)+glm::vec3(0,.88f,0);
     p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;
     settle();
     a.RequestSeat(yacht.owner,PassengerSeats::count);settle();
     for(auto* view:{&host,&a,&b})check(view->SeatOf(a.Self())==PassengerSeats::count,"boardroom reservation");
+    for(auto* view:{&host,&b})checkLook(*view,a.Self(),p.look);
+    std::cout<<"Appearance edits, late join, reset and seated crew passed"<<std::endl;
     a.RequestSeat(MaxShips,0);settle();
     check(b.SeatOf(a.Self())<0,"boardroom release");
     const auto& table=GrandDeck::stations[1];

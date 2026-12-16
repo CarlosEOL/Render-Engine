@@ -1,6 +1,7 @@
 #include "CrewHair.h"
 #include "CrewGroom.h"
 #include "CrewStyles.h"
+#include "MammalFur.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -51,6 +52,35 @@ void Validate(const Result& result,const Input& actor){
         float distance=glm::distance(result.positions[i],rest);
         Check(std::isfinite(distance) && distance<(actor.helmet?.02f:.04f),"unstable guide");
         if(node==0)Check(distance<.00005f,"root slipped off the scalp");
+    }
+}
+
+void CheckWeave(){
+    // Straighten the guide so every transverse edge lies in an XY slice.
+    // Each lock must enclose the braid axis up to the tie. A negative
+    // signed edge distance exposes a gap between the octagonal strands.
+    for(auto bundle:{CrewGroom::Bundle::Braid,CrewGroom::Bundle::Lace}){
+        CrewGroom::Guide guide{};
+        guide.bundle=bundle;
+        guide.width=.031f;
+        for(int i=0;i<CrewGroom::Nodes;++i)
+            guide.rest[i]={0,0,.32f*i/(CrewGroom::Nodes-1)};
+        std::vector<AstronautMesh::Vertex> vertices;
+        CrewGroom::Gather(guide,guide.rest.data(),vertices);
+        int edges=0;
+        for(size_t i=0;i<vertices.size();i+=3){
+            for(int k=0;k<3;++k){
+                const auto& v=vertices[i+k];
+                const auto a=v.position,b=vertices[i+(k+1)%3].position;
+                Check(std::abs(glm::length(v.normal)-1.f)<.001f,"Invalid braid normal");
+                if(a.z!=b.z || a.z>.25f)continue;
+                // Edges of the next slice run in reverse winding.
+                if(vertices[i+(k+2)%3].position.z<=a.z)continue;
+                Check(a.x*b.y-a.y*b.x>0.f,"Open crossing inside the braid");
+                ++edges;
+            }
+        }
+        Check(edges>0,"Missing braid sections");
     }
 }
 
@@ -175,6 +205,26 @@ void Run(bool hardware,bool requireGpu){
     actors[0].gravity=actors[2].gravity;
     auto returned=advance(actors);
     Check(Difference(Find(returned,1),Find(returned,3))<.0001f,"stale motion after leaving view");
+    // Exercise both guide lengths in one dispatch, with moving animals and
+    // an unrelated human scalp. Each guide has a fixed root and flexible tip.
+    std::array pack={Input{21,false,false},Input{22,false,false},Input{23,true,false}};
+    pack[0].fur=pack[1].fur=true;
+    std::vector<Result> coats;
+    for(int i=0;i<60;++i){
+        pack[0].gravity={17.f,-9.81f,3.f};
+        coats=solver.Step(pack,time+=1./90.);
+    }
+    const auto& driven=Find(coats,21);
+    const auto& calm=Find(coats,22);
+    Check(driven.fur && driven.positions.size()==6*CrewGroom::Nodes && !Find(coats,23).fur,"wrong fur guides");
+    float deflection=0;
+    for(size_t i=0;i<driven.positions.size();++i){
+        const float offset=glm::distance(driven.positions[i],calm.positions[i]);
+        Check(offset<.035f && (i%CrewGroom::Nodes || offset<.00005f),"unstable fur guide");
+        deflection=std::max(deflection,offset);
+    }
+    Check(deflection>.0001f,"no fur response to air movement");
+    std::cout<<"Fur guide response "<<deflection*1000<<" mm\n";
     if(hardware && requireGpu)Check(solver.Device()==Backend::GPU,"GPU solver fell back during simulation");
     std::cout<<(solver.Device()==Backend::GPU?"GPU":"CPU")<<" peak motion "<<1000*excursion
              <<" mm, settled "<<1000*settled<<" mm, cross-actor drift "<<1000*leak
@@ -192,8 +242,42 @@ int main(int argc,char** argv){
         return 2;
     }
     try{
+        for(unsigned i=0;i<Mammal::Count;++i){
+            for(bool detailed:{false,true}){
+                const auto mesh=Mammal::Build(Mammal::Species(i),detailed);
+                unsigned links=0;
+                for(std::size_t k=0;k<mesh.size();k+=3){
+                    const auto& a=mesh[k];const auto& b=mesh[k+1];const auto& c=mesh[k+2];
+                    if(!a.blend && !b.blend && !c.blend)continue;
+                    // The follicle moments encode exactly two adjacent joints.
+                    const unsigned lo=std::min({a.bone,b.bone,c.bone});
+                    const auto last=[](const auto& v){return v.bone+(v.blend!=0);};
+                    const unsigned hi=std::max({last(a),last(b),last(c)});
+                    Check(hi<Mammal::JointCount && hi==lo+1,"invalid coat joint span");
+                    if(lo>=Mammal::Leg0){
+                        Check(hi<Mammal::Withers && (lo-Mammal::Leg0)/4==(hi-Mammal::Leg0)/4,
+                              "skin crosses separate limbs");
+                        links|=1u<<(lo-Mammal::Leg0);
+                    }
+                }
+                Check(links==0x7777u,"missing shoulder, knee or ankle blend");
+            }
+            const auto& tufts=Mammal::Coat(Mammal::Species(i));
+            Check(tufts.size()>3000 && tufts.size()<=19500,"missing or oversize coat");
+            for(const auto& h:tufts){
+                Check(h.bone<Mammal::JointCount && h.second<Mammal::JointCount && glm::length(h.root)<6 && h.length>0 &&
+                      glm::length(h.side)>0 && std::abs(glm::length(h.axis)-1)<.001f,"invalid follicle");
+                // A convex patch may point the tangent in any direction,
+                // but the actual height above the skin must stay groomed.
+                const float rise=h.length*glm::dot(h.normal,h.axis);
+                Check(rise>0 && rise<(h.bone==Mammal::Nose?.002f:.018f),"protruding coat spike");
+                Check(glm::distance(h.tipNormal,h.normal)<.301f,"invalid lock curvature");
+            }
+        }
+        std::cout<<Mammal::Count<<" species with bounded fur geometry\n";
         Run(false,false);
         Run(true,requireGpu);
+        CheckWeave();
         CheckPreview();
     }catch(const std::exception& error){
         std::cerr<<"Crew hair check failed: "<<error.what()<<'\n';

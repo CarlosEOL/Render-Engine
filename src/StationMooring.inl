@@ -39,23 +39,42 @@ bool WindowManager::ChangeMooring(Multiplayer::ShipState& child,const std::vecto
         }
         double best=1.e9;
         ShipState selected;
+        bool blocked=false;
         for(const auto& s:ships){
             if(!Station(s.variant) || s.owner==child.owner || s.body!=child.body || s.system!=child.system)continue;
             if(module && StationDock::Cycle(child.owner,s,ships))continue;
             for(unsigned port=0;port<StationDock::PortCount(s);++port){
                 if(!StationDock::CanReach(child,s,port) || !StationDock::Free(s,port,ships))continue;
+                if(!module){
+                    const auto d=glm::distance(child.position+StationDock::Arm(child),StationDock::Port(s,port));
+                    if(d>=best)continue;
+                    if(StationDock::Begin(dock,child,s,port,session.ShipGeneration(s.owner),ships))best=d;
+                    else blocked=true;
+                    continue;
+                }
                 auto proposed=child;
                 proposed.stationParent=std::uint8_t(s.owner);proposed.stationPort=std::uint8_t(port);
                 StationDock::Follow(proposed,s);
-                const auto d=module?glm::distance(child.position,proposed.position):
-                    glm::distance(ShipDocking::Port(child),StationDock::Port(s,port));
+                const auto d=glm::distance(child.position,proposed.position);
                 if(d>=best)continue;
-                if(module && fallingSuit.Active() && ShipDeployment::Envelope(proposed).Contains(fallingSuit.position,1.))continue;
+                if(fallingSuit.Active() && ShipDeployment::Envelope(proposed).Contains(fallingSuit.position,1.))continue;
                 if(std::any_of(ships.begin(),ships.end(),[&](const auto& other){
                     return other.owner!=child.owner && other.owner!=s.owner && ShipDeployment::Overlap(proposed,other);
                 }))continue;
                 selected=proposed;best=d;
             }
+        }
+        if(!module){
+            if(dock.stationBerth<0){
+                if(blocked)ShowStatusToast("Docking path blocked   Approach from outside the berth");
+                return blocked;
+            }
+            pilot.assist=ExplorerFlight::Assist::Manual;
+            pilot.stabilizing=pilot.boost=pilot.braking=pilot.landingMode=pilot.launching=false;
+            pilot.steering={};pilot.requestedVelocity={};pilot.rollRate=0;pilot.CutThrust();
+            cabin.ConsoleSwitch(1);
+            ShowDockStatus();nextFlightStatus=glfwGetTime()+.5;
+            return true;
         }
         if(!selected.Moored())return false;
         child=selected;

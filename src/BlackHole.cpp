@@ -44,7 +44,7 @@ namespace {
     constexpr double distanceScale = Astronomy::gargantuaHorizonAu / .24;
     const double timeScale = std::sqrt(distanceScale*distanceScale*distanceScale*1.8/gravitationalParameter);
     const double boosterAcceleration=InterstellarWorlds::EngineAccelerationMetres/Astronomy::metresPerAu;
-    constexpr float craftScale = static_cast<float>(25.0/Astronomy::metresPerAu/.045);
+    constexpr float craftScale = static_cast<float>(EnduranceModel::moduleRadiusMetres/Astronomy::metresPerAu/.045);
 
     enum Surface { Planet = 2, Star = 3 };
 
@@ -905,7 +905,10 @@ bool BlackHole::Initialize() {
 #endif
         "uniform float horizonRadius;\nuniform vec3 observerBeta;\n")
         + OrbitalMechanics::RelativityShaderFunctions() + PlanetTerrain::ShaderFunctions() + PlanetTerrain::SurfaceDetailShaderFunctions() + InterstellarWorlds::ShaderFunctions() + StellarActivity::ShaderFunctions()
-        + SurfaceMaterial::GLSL + ShipLighting::lamp + ShipLighting::mission + fragmentBody;
+        + SurfaceMaterial::GLSL + ShipLighting::lamp
+        + "\nconst float stationRadius=" + std::to_string(EnduranceModel::moduleRadiusMetres)
+        + ";\nconst float stationScale=" + std::to_string(EnduranceModel::planScale) + ";\n"
+        + ShipLighting::mission + fragmentBody;
     program = compileShaderProgram(vertexSource.c_str(), fragmentSource.c_str());
     const std::string lensSource = std::string("#version 330 core\nuniform float horizonRadius;\nuniform vec3 observerBeta;\n")
         + OrbitalMechanics::RelativityShaderFunctions() + KerrSpacetime::ShaderFunctions() + lensFragmentBody;
@@ -1307,7 +1310,7 @@ BlackHole::VehiclePose BlackHole::CockpitPose(int vehicle,double seconds) const 
     auto rotation=glm::dmat3(TargetRotation(9,seconds));
     if(vehicle==1){
         const auto flight=FlightAt(seconds);
-        const auto seat=flight.state.position+rotation*glm::dvec3(23/Astronomy::metresPerAu,0,0);
+        const auto seat=flight.state.position+rotation*glm::dvec3((EnduranceModel::moduleRadiusMetres-2.)/Astronomy::metresPerAu,0,0);
         rotation*=glm::dmat3(glm::rotate(glm::dmat4(1),-glm::half_pi<double>(),glm::dvec3(0,1,0)));
         return {seat,flight.state.velocity,rotation};
     }
@@ -1350,7 +1353,7 @@ BlackHole::Target BlackHole::ResolveTarget(int id, double seconds) const {
             ? InterstellarWorlds::Get(id-1).name : id==InterstellarWorlds::neutronStarId?"Panurge":"Orbiting star " + std::to_string(id - 3)};
     }
     if (id == 9)
-        return {SpacecraftPosition(), static_cast<float>(50.0/Astronomy::metresPerAu), "Spacecraft"};
+        return {SpacecraftPosition(), static_cast<float>(RingDrive::outerRadius/Astronomy::metresPerAu), "Spacecraft"};
     const int star = Universe::StarIndex(id);
     if (star >= 0) {
         const auto name=Universe::StarName(star);
@@ -1490,8 +1493,10 @@ float BlackHole::MarineMeteringWeight(const glm::dvec3& camera,double seconds) c
 
 const PlanetWeather::State& BlackHole::MillerWeather(double seconds) const {
     const float wind=weatherEnabled?weatherWindScale:0,storm=weatherEnabled?weatherStormScale:0;
-    if(miller.time!=seconds || miller.wind!=wind || miller.storm!=storm)
+    if(miller.time!=seconds || miller.wind!=wind || miller.storm!=storm){
         miller={seconds,wind,storm,PlanetWeather::Make(PlanetWeather::Miller(),seconds,wind,storm)};
+        if(weatherEnabled && forecast.body==0)miller.state.forecast=forecast;
+    }
     return miller.state;
 }
 
@@ -1735,7 +1740,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniform3f(colorLocation, 0.75f, 0.80f, 0.84f);
         // Keep the detailed mesh when zoomed in. Both passes use the same LOD.
         const double rangeMetres=glm::length(observed.state.position-cameraPosition)*Astronomy::metresPerAu;
-        const auto& ring=rangeMetres<glm::max(80.f,360.f*focalScale)?craftRing:craftRingFar;
+        const auto& ring=rangeMetres<EnduranceModel::planScale*glm::max(80.f,360.f*focalScale)?craftRing:craftRingFar;
         glBindVertexArray(ring.vao);
 #ifdef RENDER_ENGINE_DX12
         const bool rayCraft=rayScene && rangeMetres<125000;
@@ -1769,7 +1774,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     glDisable(GL_BLEND);
     for(int ranger=0;ranger<2;++ranger){
         if(interiorVehicle==ranger+2)continue;
-        // The +X berth at 25 m overlaps the Endurance cockpit at 23 m.
+        // The +X berth sits two metres from the Endurance cockpit.
         // Hide its exterior with the ring while the Ranger is docked.
         const auto& berth=berths[ranger];
         const bool coasting=detached && !berth.controlled;

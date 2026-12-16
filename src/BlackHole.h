@@ -59,6 +59,8 @@ public:
     void SetOceanReflectionsEnabled(bool enabled) { oceanReflectionsEnabled=enabled; }
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
+    void SetForecast(const Multiplayer::WeatherOverride& value){forecast=value;miller={};}
+    Precipitation::Shelters& WeatherShelters(){return atmosphere.WeatherShelters();}
     void SetShadowQuality(ShadowQuality quality){atmosphere.shadowQuality=quality;wormholeSkyCache.Invalidate();}
     PlanetAudio::Environment LocalAudio(const glm::dvec3& camera,double seconds,float waterDepth,
         const glm::vec3& listenerRight,const glm::vec3& listenerVelocity={}) const;
@@ -202,6 +204,7 @@ private:
     bool atmospheresEnabled=true;
     bool weatherCloudsEnabled=true;
     bool weatherEnabled=true;
+    Multiplayer::WeatherOverride forecast{};
     struct WeatherSample {
         double time=std::numeric_limits<double>::quiet_NaN();
         float wind=0,storm=0;

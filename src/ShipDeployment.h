@@ -6,7 +6,7 @@
 namespace ShipDeployment {
 using Ship=Multiplayer::ShipState;
 constexpr double ringRadius=CargoFlight::Dimensions(false,Multiplayer::EnduranceHull).width;
-constexpr double ringEnvelope=35.; // Includes the ring's offset above the crew module.
+constexpr double ringEnvelope=RingDrive::envelope; // Includes the ring's offset above the crew module.
 
 // A box around the full ring would block the diagonal ports. Bound its
 // towers and rim by a cylinder, and project each wing or hull in its own frame.
@@ -52,7 +52,7 @@ inline bool StationOverlap(const Envelope& a,const Envelope& b){
 }
 
 inline bool Overlap(const Ship& a,const Ship& b){
-    if(a.body!=b.body || a.system!=b.system || b.health<=0 || b.InPassage())return false;
+    if(a.body!=b.body || a.system!=b.system || b.health<=0 || b.InTransit())return false;
     if(Multiplayer::Station(a.variant) || Multiplayer::Station(b.variant))
         return StationOverlap(Envelope(a),Envelope(b));
     if(a.variant==Multiplayer::EnduranceHull || b.variant==Multiplayer::EnduranceHull){
@@ -77,10 +77,13 @@ inline bool Overlap(const Ship& a,const Ship& b){
 template<class Ground>
 bool ClearRim(glm::dvec3 center,const glm::dmat3& axes,Ground ground){
     const double low=glm::dot(center,axes[1])>=0?4.:19.;
-    for(int i=0;i<12;++i){
-        const double angle=i*glm::two_pi<double>()/12.;
-        const auto point=center+axes*glm::dvec3(ringRadius*std::cos(angle),low,ringRadius*std::sin(angle));
-        if(glm::length(point)<ground(glm::normalize(point))+.25)return false;
+    for(int i=0;i<36;++i){
+        const double angle=i*glm::two_pi<double>()/36.;
+        const auto radial=axes*glm::dvec3(std::cos(angle),0,std::sin(angle));
+        for(double r:{ringRadius,double(RingDrive::moduleRadius),2.*RingDrive::moduleRadius-ringRadius}){
+            const auto point=center+axes[1]*low+radial*r;
+            if(glm::length(point)<ground(glm::normalize(point))+.25)return false;
+        }
     }
     return true;
 }

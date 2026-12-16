@@ -1,24 +1,32 @@
 #pragma once
 #include "LuxuryLayout.h"
 #include "SuitPhysics.h"
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 // A rest or a serving belongs to one occupant. The ship keeps flying and
 // the shared world clock is untouched while their suit stays in the berth.
 struct LuxuryAmenities {
-    static constexpr int bed=LuxuryMesh::DippedBerry+1;
+    static constexpr int bed=LuxuryMesh::ServingCount;
+    static_assert(bed<=15); // The network serving code reserves four bits, including zero.
     int active=-1;
     float age=0;
     int sleepSlot=1;
     bool Sleeping()const{return active==bed;}
     bool Busy()const{return active>=0;}
-    bool Drink()const{return active==LuxuryMesh::Flute || (active>=LuxuryMesh::Orange && active<=LuxuryMesh::Lime);}
+    bool Drink()const{return active==LuxuryMesh::Flute || active==LuxuryMesh::Tea || active==LuxuryMesh::Water ||
+        (active>=LuxuryMesh::Orange && active<=LuxuryMesh::Lime);}
     float Duration()const{return Drink()?2.6f:1.85f;}
     static glm::vec3 Target(int item,float deck,float z=LuxuryMesh::berthZ){
         using namespace LuxuryMesh;
+        if(item==Tea)return decanter;
+        if(item==Praline || item==TrayMacaron)return confections;
+        if(item==Water)return flask;
+        if(item==Ration)return provisions;
         const auto point=item==bed?glm::vec3(berthX+.66f,.75f,glm::clamp(z,BerthLane(0),BerthLane(berthSpots-1))):
             item==Flute?champagne:item<=Chocolate?snacks:item<=Lime?soda:fountain;
         return point+glm::vec3(0,deck,0);
@@ -53,32 +61,81 @@ struct LuxuryAmenities {
         const float tip=Drink()?glm::smoothstep(.32f,.53f,t)*(1-glm::smoothstep(.57f,.74f,t)):0.f;
         return std::uint8_t((int(tip*15+.5f)<<4)|(active+1));
     }
-    static glm::mat4 InHand(const SuitPhysics::Pose& pose,unsigned code){
-        auto basis=pose[AstronautMesh::Body];
-        basis[3]=pose[AstronautMesh::ForearmNegX]*glm::vec4(-.281f,.843f,.018f,1);
-        return glm::rotate(basis,-.80f*float(code>>4)/15.f,glm::vec3(1,0,0));
+    // Contact point on the lip of a vessel or exposed edge of a snack.
+    // The grip is measured from the palm; the cup is held by its handle.
+    struct Grip {float height,reach,offset,tilt;};
+    static constexpr Grip grips[]={
+        {.152f,.024f,.004f,.59f}, {.011f,.020f,.021f,0}, {.005f,.026f,.027f,0},
+        {.008f,.023f,.025f,0}, {.068f,.027f,.034f,.75f}, {.068f,.027f,.034f,.75f},
+        {.068f,.027f,.034f,.75f}, {.096f,.022f,.004f,0}, {.042f,.049f,.065f,.44f},
+        {.021f,.014f,.031f,0}, {.005f,.026f,.027f,0}, {.124f,.031f,.055f,.74f},
+        {.102f,.016f,.045f,0}
+    };
+    static_assert(std::size(grips)==bed);
+    static glm::vec3 HandPoint(int item,bool casual,bool woman){
+        const float radius=grips[item].offset;
+        return casual?glm::vec3((woman?-.245f:-.249f)+.023f+radius,.811f,.092f):
+                      glm::vec3(-.302f+radius,.823f,.018f);
     }
-    void RaiseHand(SuitPhysics::Pose& pose)const{
+    static glm::mat4 InHand(const SuitPhysics::Pose& pose,unsigned code,bool casual,bool woman){
+        const int item=int(code&15)-1;
+        const float tilt=-grips[item].tilt*float(code>>4)/15.f;
+        auto basis=pose[AstronautMesh::Body];
+        basis[3]=pose[AstronautMesh::ForearmNegX]*glm::vec4(HandPoint(item,casual,woman),1);
+        basis=glm::rotate(basis,tilt,glm::vec3(1,0,0));
+        if(item==LuxuryMesh::Tea)basis=glm::rotate(basis,glm::pi<float>(),glm::vec3(0,1,0));
+        return basis;
+    }
+    void RaiseHand(SuitPhysics::Pose& pose,AstronautMesh::Style style,const Appearance::Look& look)const{
         using namespace AstronautMesh;
         using glm::vec3;
-        const float lift=Lift();
-        const vec3 shoulder(-.29f,1.48f,0),elbow(-.34f,1.16f,0),palm(-.355f,.85f,.016f);
-        const auto body=pose[Body];
-        const auto raised=glm::angleAxis(Drink()?-1.49f:-1.61f,vec3(1,0,0));
-        const vec3 joint=shoulder+raised*(elbow-shoulder);
-        const vec3 goal(-.125f,Drink()?1.61f:1.67f,Drink()?.37f:.31f);
-        const auto bent=glm::quat(glm::normalize(palm-elbow),glm::normalize(goal-joint));
-        // Rotate at the actual seams, retaining the walking swing at both
-        // ends and keeping the drink attached to the palm during the sip.
+        using glm::vec4;
+        if(unsigned(active)>=bed)return;
+        const bool casual=unsigned(style)<2 && look[Appearance::Mode];
+        const bool woman=style==Style::Woman;
+        const float lift=Lift(),scale=Scale(style);
+        const auto body=pose[AstronautMesh::Body];
+        const auto& grip=grips[active];
+        const vec3 shoulder=casual?vec3(woman?-.157f:-.176f,1.454f,-.019f):vec3(-.29f,1.48f,0);
+        const vec3 elbow=casual?vec3(woman?-.209f:-.222f,1.17f,-.034f):vec3(-.34f,1.16f,0);
+        const vec3 palm=HandPoint(active,casual,woman);
+        // Work in torso coordinates after the final head pose, including
+        // in free fall. A pressurised helmet keeps its visor clearance.
+        const float lipY=1.6836f+.0042f*look.Unit(Appearance::MouthHeight);
+        const auto head=glm::inverse(body)*pose[Head];
+        vec3 mouth=head*vec4(0,casual?lipY-CasualHeadDrop(lipY):1.72f,casual?.108f:.222f,1);
+        mouth.z=std::max(mouth.z,casual?.104f:.218f);
+        const float tilt=-grip.tilt*float(Serving()>>4)/15.f;
+        const vec3 lip=glm::angleAxis(tilt,vec3(1,0,0))*vec3(0,grip.height,-grip.reach);
+        const float t=age/Duration();
+        const float approach=glm::smoothstep(.25f,.43f,t)*(1.f-glm::smoothstep(.61f,.80f,t));
+        const auto goal=glm::mix(vec3(-.15f,1.41f,.395f),mouth-lip,approach);
+        // Solve the two fixed-length segments with the elbow down and out.
+        const float a=glm::length(elbow-shoulder),b=glm::length(palm-elbow);
+        const auto axis=glm::normalize(goal-shoulder);
+        const float d=glm::clamp(glm::length(goal-shoulder),std::abs(a-b)+.001f,a+b-.001f);
+        const float along=(a*a-b*b+d*d)/(2*d);
+        const vec3 pole(-.74f,-1.f,.28f);
+        const auto bend=glm::normalize(pole-axis*glm::dot(axis,pole));
+        const auto joint=shoulder+axis*along+bend*std::sqrt(std::max(0.f,a*a-along*along));
+        const auto raised=glm::quat(glm::normalize(elbow-shoulder),glm::normalize(joint-shoulder));
+        const auto palmFrame=[](vec3 direction){
+            const auto y=glm::normalize(direction);
+            const auto z=glm::normalize(glm::cross(vec3(1,0,0),y));
+            return glm::mat3(glm::cross(y,z),y,z);
+        };
+        const auto bent=glm::quat_cast(palmFrame(shoulder+d*axis-joint)*glm::transpose(palmFrame(palm-elbow)));
+        // Replicate the ordinary suit pivots. CasualPose repositions these
+        // rotations on the visible sleeve without changing the joint angles.
         auto blend=[&](int bone,vec3 pivot,const glm::mat4& parent,glm::quat target){
-            const auto desired=glm::quat_cast(glm::mat3(body))*target;
-            const auto angle=glm::slerp(glm::quat_cast(glm::mat3(pose[bone])),desired,lift);
-            auto m=glm::mat4_cast(angle);
-            m[3]=parent*glm::vec4(pivot,1)-m*glm::vec4(pivot,0);
+            const auto desired=glm::quat_cast(glm::mat3(body)/scale)*target;
+            const auto angle=glm::slerp(glm::quat_cast(glm::mat3(pose[bone])/scale),desired,lift);
+            glm::mat4 m=glm::mat4(glm::mat3_cast(angle)*scale);
+            m[3]=parent*vec4(pivot,1)-m*vec4(pivot,0);
             pose[bone]=m;
         };
-        blend(ArmNegX,shoulder,body,raised);
-        blend(ForearmNegX,elbow,pose[ArmNegX],bent);
+        blend(ArmNegX,{-.29f,1.48f,0},body,raised);
+        blend(ForearmNegX,{-.34f,1.16f,0},pose[ArmNegX],bent);
     }
     SuitPhysics::Pose RestPose(float scale=1.f)const{
         using namespace AstronautMesh;

@@ -1,4 +1,5 @@
 #pragma once
+#include "RingDeck.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <array>
@@ -9,9 +10,12 @@
 // The Sketchfab reference is viewed, not imported. Coordinates are physical metres.
 namespace EnduranceModel {
 struct Vertex { glm::vec3 position,color,roughnessVisibilityMetallic; };
-inline constexpr float moduleRadiusMetres=25.f;
+inline constexpr float moduleRadiusMetres=RingDrive::moduleRadius;
+// Enlarge each pressure module in the plane of the ring. Keep the
+// axial dimension, docking sleeve and crew hatch in physical metres.
+inline constexpr float planScale=moduleRadiusMetres/25.f, railHalf=4.6f*planScale;
 inline constexpr int accessModule=11;
-inline constexpr glm::vec3 accessHatch(-4.58f,1.65f,4.255f);
+inline constexpr glm::vec3 accessHatch(-4.58f*planScale,1.65f*planScale,4.255f);
 inline glm::vec3 ModuleAxis(int module){
     const float angle=glm::two_pi<float>()*(module+.5f)/12;
     return {std::cos(angle),std::sin(angle),0};
@@ -24,9 +28,9 @@ template<typename Emit>
 inline void DockBraces(Emit emit){
     for(float side:{-1.f,1.f}){
         const glm::vec3 lug(0,side*1.59f,-1.93f);
-        emit(lug,glm::vec3(0,side*4.6f,-1.93f),.32f);
+        emit(lug,glm::vec3(0,side*railHalf,-1.93f),.32f);
         for(float edge:{-1.f,1.f})
-            emit(lug,glm::vec3(edge*1.8f,side*4.6f,-2.55f),.17f);
+            emit(lug,glm::vec3(edge*1.8f,side*railHalf,-2.55f),.17f);
     }
 }
 
@@ -62,7 +66,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
         const float radius=glm::length(glm::vec2(p));
         const float depth=p.z>0?4.f-p.z:5.1f+p.z;
         const float collar=(1.f-glm::smoothstep(1.25f,1.75f,radius))*glm::smoothstep(0.f,1.f,depth);
-        const float gap=glm::smoothstep(19.f,23.f,radius)*(1.f-glm::smoothstep(1.f,3.7f,axial));
+        const float gap=glm::smoothstep(19.f,23.f,radius/planScale)*(1.f-glm::smoothstep(1.f,3.7f,axial));
         return 1.f-.61f*collar-.4f*gap;
     };
     const auto triangle=[&](glm::vec3 a,glm::vec3 b,glm::vec3 c,const Finish& color){
@@ -172,6 +176,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
     };
     for(int module=0;module<12;++module){
         x=ModuleAxis(module);y={-x.y,x.x,0};z={0,0,1};origin=x*moduleRadiusMetres;
+        x*=planScale;y*=planScale;
         const auto tint=hull*(module%3==0?.96f:module%3==1?1.f:1.035f);
         if(!detailed){
             beveledBox({0,0,0},{10.8f,7.5f,7.8f},.65f,tint);
@@ -257,6 +262,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
             identifier(module+1,side);
             if(module==accessModule && side>0){
                 // Crew hatch, contrasting sill and recessed pull bar.
+                x/=planScale;y/=planScale;
                 beveledBox(accessHatch-z*.22f,{1.26f,1.96f,.30f},.20f,foil);
                 beveledBox(accessHatch-z*.10f,{1.06f,1.76f,.14f},.15f,frame);
                 box(accessHatch-z*.05f,{.75f,.14f,.10f},hull);
@@ -265,6 +271,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
                     box(accessHatch+glm::vec3(end*.47f,0,-.026f),{.047f,1.32f,.018f},guide);
                     box(accessHatch+glm::vec3(0,end*.795f,-.026f),{.59f,.051f,.018f},guide);
                 }
+                x*=planScale;y*=planScale;
             }else{
                 box({-4.62f,1.65f,side*4.04f},{.72f,1.80f,.30f},tint*.85f);
                 box({-4.63f,1.65f,side*4.22f},{.40f,1.22f,.07f},black);
@@ -349,21 +356,22 @@ inline std::vector<Vertex> Build(bool detailed=true){
         }
         if(!detailed){
             const auto c=radial*moduleRadiusMetres;
-            tube(c-tangent*4.6f,c+tangent*4.6f,.54f,.54f,trim,4);
-            const auto engine=radial*25.8f;
+            tube(c-tangent*railHalf,c+tangent*railHalf,.54f,.54f,trim,4);
+            const auto engine=radial*(moduleRadiusMetres+.8f);
             tube(engine-z*2.8f,engine+z*2.5f,1.f,1.36f,trim,6);
             plate(engine+z*2.5f,0,1.36f,black,6);
             continue;
         }
         for(float axial:{-1.8f,1.8f}){
             const auto c=radial*moduleRadiusMetres+glm::vec3(0,0,axial);
-            tube(c-tangent*4.6f,c+tangent*4.6f,.37f,.37f,trim);
+            tube(c-tangent*railHalf,c+tangent*railHalf,.37f,.37f,trim);
         }
-        tube(radial*24.5f-tangent*4.6f+glm::vec3(0,0,-1.8f),radial*24.5f+tangent*4.6f+glm::vec3(0,0,1.8f),.15f,.15f,frame);
-        tube(radial*24.5f-tangent*4.6f+glm::vec3(0,0,1.8f),radial*24.5f+tangent*4.6f+glm::vec3(0,0,-1.8f),.15f,.15f,frame);
+        const auto mid=radial*(moduleRadiusMetres-.5f);
+        for(float side:{-1.f,1.f})
+            tube(mid-tangent*railHalf+z*(side*1.8f),mid+tangent*railHalf-z*(side*1.8f),.15f,.15f,frame);
         {
             // Engine throat, flared nozzle and dark open mouth in each gap.
-            const auto centre=radial*25.8f;
+            const auto centre=radial*(moduleRadiusMetres+.8f);
             tube(centre+glm::vec3(0,0,-2.8f),centre+glm::vec3(0,0,-.5f),1.0f,1.0f,hull);
             tube(centre-z*.5f,centre+z*.16f,.72f,.79f,copper);
             tube(centre+z*.16f,centre+z*2.32f,.79f,1.34f,ceramic);
@@ -389,11 +397,13 @@ inline std::vector<Vertex> Build(bool detailed=true){
     for(float side:{-1.f,1.f}){
         box({0,side*moduleRadiusMetres,-2.f},{2.55f,1.18f,1.15f},frame);
         tube({side*.75f,-moduleRadiusMetres,-2.2f},{side*.75f,moduleRadiusMetres,-2.2f},.28f,.28f,hull);
-        for(int section=0;section<5;++section){
-            const float a=side*(2.5f+section*4.5f),b=a+side*4.5f;
+        constexpr int sections=10;
+        constexpr float span=(moduleRadiusMetres-2.5f)/sections;
+        for(int section=0;section<sections;++section){
+            const float a=side*(2.5f+section*span),b=a+side*span;
             tube({-.75f,a,-2.2f},{.75f,b,-2.2f},.13f,.13f,frame,6);
             tube({.75f,a,-2.2f},{-.75f,b,-2.2f},.13f,.13f,frame,6);
-            if(section<4){
+            if(section+1<sections){
                 box({0,b,-2.2f},{1.50f,.21f,.28f},trim);
                 for(float edge:{-1.f,1.f})
                     box({edge*.75f,b,-2.2f},{.59f,.32f,.59f},section%2?frame:foil);

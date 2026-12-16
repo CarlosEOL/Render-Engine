@@ -3,6 +3,7 @@
 #include "VehicleBuilder.h"
 #include "ExplorerMesh.h"
 #include "StationInterior.h"
+#include "HubRoomMesh.h"
 #include <initializer_list>
 
 // Metres in the station frame. Each piece has a static exterior, shared by
@@ -300,6 +301,11 @@ inline void Hub(Builder& b){
             first=b.vertices.size();
             StationInterior::Sector(b,i);
             Place(b.vertices,first,Builder::axes({-p.y,0,-p.x}));
+            first=b.vertices.size();
+            HubRoomMesh::Append(b,int(i));
+            const auto outward=HubRooms::rooms[i].out;
+            const V axis(float(outward.x),0,float(outward.y));
+            Place(b.vertices,first,Builder::axes(axis),axis*float(HubRooms::radius));
         }
 
         // Between lanes, alternating pairs of canted collectors and

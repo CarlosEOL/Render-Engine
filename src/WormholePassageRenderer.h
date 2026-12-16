@@ -1,5 +1,6 @@
 #pragma once
 #include "WormholePhysics.h"
+#include "FtlSky.h"
 #include "glad/glad.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -107,6 +108,9 @@ void main(){
         GLint linked=0;
         glGetProgramiv(program,GL_LINK_STATUS,&linked);
         if(!linked){Release();return false;}
+        transit=compileShaderProgram(FtlSky::vertex,FtlSky::fragment);
+        glGetProgramiv(transit,GL_LINK_STATUS,&linked);
+        if(!linked){Release();return false;}
         glGenVertexArrays(1,&vao);
         return true;
     }
@@ -150,11 +154,16 @@ void main(){
         glActiveTexture(active);
     }
 
+    void RenderFTL(const glm::mat4& skyVP,const glm::mat3& shipAxes,float time,float strength) const {
+        if(transit)FtlSky::Draw(transit,vao,glm::mat4(glm::transpose(shipAxes))*glm::inverse(skyVP),time,strength);
+    }
+
     void Release(){
         if(program)glDeleteProgram(program);
+        if(transit)glDeleteProgram(transit);
         if(vao)glDeleteVertexArrays(1,&vao);
-        program=vao=0;
+        program=transit=vao=0;
     }
 private:
-    unsigned program=0,vao=0;
+    unsigned program=0,transit=0,vao=0;
 };

@@ -65,7 +65,7 @@ void CheckVehiclePhysics(){
         check(!mount.motion.loose,"Stored spacecraft failed to settle");
     }
     VehicleSlots fleet;
-    check(fleet.Oldest()==20 && fleet.Count()==0,"Empty fleet has a despawn target");
+    check(fleet.Newest()==20 && fleet.Count()==0,"Empty fleet has a despawn target");
     for(unsigned i=0;i<20;++i){
         const bool ship=i%2==0;
         check(fleet.Next()==i && fleet.Add(i,ship) && fleet.IsShip(i)==ship,
@@ -77,17 +77,21 @@ void CheckVehiclePhysics(){
     fleet.Remove(7); // Destroy a vehicle out of order, then spawn into the gap.
     fleet.Remove(7);
     check(fleet.Count()==19 && fleet.Next()==7 && fleet.Add(7,true),"Destroyed slot could not be reused");
-    for(unsigned i=0;i<20;++i){
-        if(i==7)continue;
-        check(fleet.Oldest()==i && fleet.IsShip(i)==(i%2==0),"Despawn order changed after slot reuse");
-        fleet.Remove(fleet.Oldest());
-        if(i==0)check(fleet.Add(0,false),"Cannot replace the first ship with a rover");
-    }
-    check(fleet.Oldest()==7 && fleet.IsShip(7),"Replaced ship despawned before earlier vehicles");
+    check(fleet.Newest()==7 && fleet.IsShip(7),"New ship in a reused slot is not the undo target");
     fleet.Remove(7);
-    check(fleet.Oldest()==0 && !fleet.IsShip(0),"Newest rover is not last in deployment order");
+    const auto table=fleet.NextSpawnOrder();
+    check(table>fleet.SpawnOrder(19),"Prop and vehicle stamps do not share an order");
     fleet.Remove(0);
-    check(fleet.Count()==0 && fleet.Oldest()==20 && fleet.Next()==0,"Fleet did not reset after final removal");
+    check(fleet.Add(0,false) && fleet.Add(7,false,table) && fleet.Newest()==0,"Selecting a table reordered undo");
+    fleet.Remove(0);
+    check(fleet.Newest()==7 && fleet.SpawnOrder(7)==table,"Table lost its original deployment order");
+    fleet.Remove(7);
+    for(unsigned i=19;i>0;--i){
+        if(i==7)continue;
+        check(fleet.Newest()==i && fleet.IsShip(i)==(i%2==0),"Undo order changed after slot reuse");
+        fleet.Remove(fleet.Newest());
+    }
+    check(fleet.Count()==0 && fleet.Newest()==20 && fleet.Next()==0,"Fleet did not reset after final removal");
 
     const BayPhysics::Bounds bay{{-6,-1.65,-10},{6,5,10}};
     const V half(.8,.6,1.2),onDeck(0,bay.low.y+half.y,0);

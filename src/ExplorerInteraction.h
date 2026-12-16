@@ -6,11 +6,13 @@
 // All targets live in the hull frame, in metres. Project before adding the
 // astronomical world position so a keypad stays pickable at interstellar scales.
 struct ExplorerInteraction {
-    enum class Action { None, Hatch, Ramp, Sit, FlightControl, Power, Leave, Land, Mode, Gravity,
+    enum class Action { None, Hatch, Ramp, BlastDoor, Sit, FlightControl, Power, Leave, Land, Mode, Gravity,
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
                         GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard, Table,
-                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename, Dock, Gear,
-                        AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair };
+                        Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate,
+                        Tea, Praline, TrayMacaron, Water, Ration, Sleep, Lift, Television, Rename, Dock, Gear,
+                        AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair,
+                        PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower };
     enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
     static bool ControlChoice(Action action){
         return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;
@@ -29,6 +31,8 @@ struct ExplorerInteraction {
     static bool GuestAction(Action action,const ExplorerCabin& cabin){
         if(action==Action::Markers || action==Action::Leave)return true;
         if(!cabin.walking)return false;
+        if(action==Action::PassengerSeat)return cabin.passenger>=0;
+        if(action==Action::PortLift)return true;
         if(action==Action::Sleep)return cabin.amenities.Sleeping();
         if(action==Action::Lift)return cabin.upper;
         return cabin.Inside() && cabin.AtDoor() &&
@@ -86,6 +90,7 @@ struct ExplorerInteraction {
     static const char* MarkerLabel(bool visible){return visible?"Hide markers":"Show markers";}
     static const char* DoorLabel(bool open){return open?"Close doors":"Open doors";}
     static const char* RampLabel(bool enabled){return enabled?"Disable ramp":"Enable ramp";}
+    static const char* GateLabel(bool open){return open?"Seal blast door":"Open blast door";}
     void Airlock(glm::vec2 anchor,bool doors,bool ramp,bool canDoors=true,bool canRamp=true){
         targets[0]={Action::Hatch,anchor,DoorLabel(doors),canDoors};
         targets[1]={Action::Ramp,anchor,RampLabel(ramp),canRamp};
@@ -110,6 +115,32 @@ struct ExplorerInteraction {
         glm::vec3 eye{},pelvis{};
         glm::mat3 cameraToHull{1};
         float fov=60.f;
+        // When an astronaut is close enough to fill the visor with a door,
+        // both jambs can be off screen. Aim at the visible door plane.
+        bool FacingDoor(glm::vec2 size,float z,float halfWidth,float lower,float upper,glm::vec2* anchor)const{
+            const auto forward=-cameraToHull[2];
+            if(std::abs(forward.z)<.08f)return false;
+            const float t=(z-eye.z)/forward.z;
+            if(t<=.02f)return false;
+            const auto hit=eye+t*forward;
+            if(std::abs(hit.x)>halfWidth || hit.y<lower || hit.y>upper)return false;
+            if(anchor)*anchor=size*.5f;
+            return true;
+        }
+        bool Gate(glm::vec2 size,glm::vec2* anchor=nullptr)const{
+            if(size.x<=0 || size.y<=0 || !CargoDeck::NearGate(pelvis))return false;
+            if(FacingDoor(size,CargoDeck::rear,CargoDeck::halfWidth,float(CargoDeck::ground),
+                          CargoDeck::floor+CargoDeck::GateLength(),anchor))return true;
+            const glm::vec3 target(glm::clamp(eye.x,-CargoDeck::halfWidth,CargoDeck::halfWidth),
+                glm::clamp(eye.y,CargoDeck::floor,CargoDeck::floor+CargoDeck::GateLength()),CargoDeck::rear);
+            const auto p=glm::transpose(cameraToHull)*(target-eye);
+            if(p.z>=-.06f)return false;
+            const auto focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
+            const auto offset=glm::vec2(-p.x,p.y)*(focal/p.z);
+            if(std::abs(offset.x)>.5f*size.x || std::abs(offset.y)>.5f*size.y)return false;
+            if(anchor)*anchor=.5f*size+offset;
+            return true;
+        }
         bool Test(glm::vec2 size,const glm::vec2* cursor=nullptr,glm::vec2* anchor=nullptr)const{
             if(size.x<=0 || size.y<=0 || std::abs(pelvis.x)>=3.f)return false;
             const float focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
@@ -139,7 +170,12 @@ struct ExplorerInteraction {
                     return true;
                 }
             }
-            return !cursor && visible;
+            if(cursor)return false;
+            if(visible)return true;
+            return pelvis.z<ExplorerCabin::sill && pelvis.z>=ExplorerCabin::sill-2.7f &&
+                   std::abs(pelvis.x)<1.85f && pelvis.y>=-2.f && pelvis.y<1.5f &&
+                   eye.z<ExplorerCabin::sill && FacingDoor(size,ExplorerCabin::sill,1.45f,
+                       -ExplorerCabin::belly,ExplorerCabin::ceiling,anchor);
         }
     };
     static float PanelFov(float aspect){
@@ -241,6 +277,7 @@ struct ExplorerInteraction {
         if(showFtl && !linked)key(1,0,Action::FlightNav,"FTL");
         if(canRename)key(0,3,Action::Rename,"Rename ship");
         if(!grounded)key(2,3,Action::Dock,linked?"Undock":"Manual dock");
+        else if(cabin.carrier)key(2,3,Action::BlastDoor,GateLabel(false));
         if(!grounded)key(1,2,Action::Gear,"Extend gear");
         if(!grounded && autoDock)key(2,4,Action::AutoDock,"Auto dock");
     }
@@ -278,17 +315,32 @@ struct ExplorerInteraction {
         if(cabin.walking){
             if(cabin.GrandSalon() && GrandDeck::InSpa(cabin.feet) && !cabin.downed){
                 add(Action::Television,GrandDeck::television,"Spa TV   Watch together");
+                const auto valve=count;
+                const auto label=cabin.shower?"Turn shower off":"Turn shower on";
+                add(Action::Shower,GrandDeck::showerValve,label);
+                if(count==valve)add(Action::Shower,GrandDeck::showerPlate,label);
                 if(count)return;
             }
-            if((cabin.luxury || cabin.GrandSalon()) && cabin.Inside() && !cabin.downed && cabin.passenger<0 &&
+            if(cabin.Inside() && !cabin.downed && cabin.passenger<0 && cabin.pendingSeat<0 &&
                cabin.seatTime<=0 && !cabin.amenities.Busy()){
                 // Aim at the physical setting. Stack the available servings
                 // on one tray so adjacent small items never overlap in the HUD.
                 int best=-1;
                 glm::vec2 anchor{};
                 float nearest=.46f*size.y;
+                if(cabin.BarServing()>=0){
+                    for(const auto& option:std::array{
+                        Target{Action::Champagne,.5f*size,"Sip champagne",true},
+                        Target{Action::Strawberry,.5f*size,"Eat a strawberry",true},
+                        Target{Action::OrangeSoda,.5f*size,"Drink orange soda",true},
+                        Target{Action::Cola,.5f*size,"Drink cola",true},
+                        Target{Action::LimeSoda,.5f*size,"Drink lime soda",true}})
+                        targets[count++]=option;
+                    return;
+                }
                 for(int item:{int(LuxuryMesh::Flute),int(LuxuryMesh::Strawberry),int(LuxuryMesh::Orange),
-                              int(LuxuryMesh::DippedBerry),LuxuryAmenities::bed}){
+                              int(LuxuryMesh::DippedBerry),int(LuxuryMesh::Tea),int(LuxuryMesh::Praline),
+                              int(LuxuryMesh::TrayMacaron),int(LuxuryMesh::Water),int(LuxuryMesh::Ration),LuxuryAmenities::bed}){
                     if(!cabin.CanReachAmenity(item))continue;
                     const auto shift=cabin.BedOffset();
                     const auto delta=shift+LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z-shift.z)-eye;
@@ -304,9 +356,18 @@ struct ExplorerInteraction {
                 if(best>=0){
                     const bool galley=best==LuxuryMesh::Orange || best==LuxuryMesh::DippedBerry;
                     auto row=[&](Action action,const char* label){
-                        targets[count++]={action,anchor,label,true};
+                        if(cabin.CanReachAmenity(ServingIndex(action)))targets[count++]={action,anchor,label,true};
                     };
-                    if(galley){
+                    if(best==LuxuryMesh::Tea || best==LuxuryMesh::Praline || best==LuxuryMesh::TrayMacaron){
+                        if(best==LuxuryMesh::Tea)row(Action::Tea,"Pour a cup of tea");
+                        if(cabin.luxury==2)row(Action::Praline,"Eat a praline");
+                        else row(Action::TrayMacaron,"Eat a macaron");
+                        if(best!=LuxuryMesh::Tea)row(Action::Tea,"Pour a cup of tea");
+                    }else if(best==LuxuryMesh::Water || best==LuxuryMesh::Ration){
+                        if(best==LuxuryMesh::Ration)row(Action::Ration,"Eat a ration");
+                        row(Action::Water,"Drink from flask");
+                        if(best!=LuxuryMesh::Ration)row(Action::Ration,"Eat a ration");
+                    }else if(galley){
                         row(Action::OrangeSoda,"Drink orange soda");
                         row(Action::Cola,"Drink cola");
                         row(Action::LimeSoda,"Drink lime soda");

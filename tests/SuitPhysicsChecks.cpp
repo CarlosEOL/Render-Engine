@@ -1,9 +1,14 @@
 #include "SuitPhysics.h"
+#include "Appearance.h"
+#include "AppearanceEditor.h"
+#include "CrewOutfit.h"
 #include "HelmAim.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 
 namespace {
@@ -13,6 +18,213 @@ constexpr vec2 forward(0,1);
 float Flat(vec2){return 0;}
 void Check(bool ok,const char* message){
     if(!ok)throw std::runtime_error(message);
+}
+
+enum class Motion {Walk,Run,Jump,Crouch,Sneak};
+struct MotionTrace {
+    // Shoulder, wrist and knee in the moving player's frame, in metres.
+    std::array<std::array<vec3,3>,8> samples{};
+    float travel=0,peak=0;
+    int airborne=0;
+};
+MotionTrace Trace(AstronautMesh::Style style,const Appearance::Look& look,Motion motion){
+    using namespace AstronautMesh;
+    constexpr float dt=1.f/120;
+    const bool jump=motion==Motion::Jump,crouch=motion==Motion::Crouch,sneak=motion==Motion::Sneak;
+    SuitPhysics suit;
+    suit.style=style;
+    MotionTrace trace;
+    float launch=0;
+    for(int frame=0;frame<192;++frame){
+        suit.SetMovement(look,crouch,sneak);
+        if(frame==120 && jump){launch=suit.Height();suit.Jump();}
+        const auto left=suit.Boot(0),right=suit.Boot(1);
+        // Holding run must not override crouch or sneak.
+        const auto step=suit.Advance(dt,jump?vec2(0):forward,forward,motion!=Motion::Walk && !jump,9.81f,0,Flat);
+        trace.travel+=step.y;
+        if(suit.Airborne()){
+            ++trace.airborne;
+            trace.peak=std::max(trace.peak,suit.Height()-launch);
+        }
+        const auto bones=suit.Bones(0,0,jump?0.f:1.f,0);
+        const auto dressed=Appearance::CasualPose(bones,style==Style::Woman);
+        for(int side=0;side<2;++side){
+            const int leg=ThighX+2*side,boot=BootX+side;
+            const float sign=side?-1.f:1.f;
+            const glm::vec4 knee(.113f*sign,.49f,.016f,1),ankle(.145f*sign,.13f,0,1);
+            Check(glm::distance(dressed[leg]*knee,dressed[leg+1]*knee)<1.e-5f &&
+                  glm::distance(dressed[leg+1]*ankle,dressed[boot]*ankle)<1.e-5f,
+                  "Civilian leg separated at knee or ankle");
+            Check(dressed[boot]==bones[boot],"Civilian fitting moved the boot off its terrain target");
+            const auto& foot=suit.Boot(side);
+            if(!foot.planted)continue;
+            const auto& prior=side?right:left;
+            if(prior.planted)Check(glm::length(foot.offset+step-prior.offset)<.0001f,"Profile slid a planted boot");
+            const vec3 sole(bones[BootX+side]*glm::vec4(side?-.145f:.145f,0,0,1));
+            const vec3 contact(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
+            Check(glm::distance(sole,contact)<.001f,"Profile lost visible foot contact");
+        }
+        // Sample across the stride, or during free flight before touchdown.
+        if(frame>=124 && frame<=166 && (frame-124)%6==0){
+            Check(suit.Airborne()==jump,"Unexpected gait flight state");
+            trace.samples[(frame-124)/6]={vec3(bones[Body]*glm::vec4(.2f,1.48f,0,1)),
+                vec3(bones[ForearmX]*glm::vec4(.355f,.932f,.016f,1)),
+                vec3(bones[ShinX]*glm::vec4(.145f,.49f,0,1))};
+        }
+    }
+    if(jump)Check(trace.airborne>0 && !suit.Airborne(),"Profile failed to land");
+    else{
+        const float speed=motion==Motion::Run?4.3f:1.55f*(crouch?.55f:sneak?.70f:1.f);
+        Check(std::abs(suit.Velocity().y-speed)<.01f,"Wrong movement speed for stance");
+    }
+    return trace;
+}
+
+void MovementProfiles(){
+    using AstronautMesh::Style;
+    auto compare=[](const MotionTrace& a,const MotionTrace& b,Motion mode,Style rig,const char* change){
+        Check(std::abs(a.travel-b.travel)<.01f && std::abs(a.peak-b.peak)<.005f &&
+              std::abs(a.airborne-b.airborne)<=1,"Appearance changed travel or jump performance");
+        for(int joint=0;joint<3;++joint){
+            float delta=0;
+            for(size_t i=0;i<a.samples.size();++i)
+                delta=std::max(delta,glm::distance(a.samples[i][joint],b.samples[i][joint]));
+            if(delta>.001f)continue;
+            constexpr const char* names[]={"walk","run","jump","crouch","sneak"};
+            std::cerr<<names[int(mode)]<<" "<<(rig==Style::Man?"man":"woman")<<" "<<change<<" delta="<<delta<<" m\n";
+            throw std::runtime_error(joint==0?"Torso motion unchanged":joint==1?"Arm motion unchanged":"Leg motion unchanged");
+        }
+    };
+    Appearance::Look build,fuller;
+    build[Appearance::Muscle]=95;build[Appearance::Shoulders]=90;build[Appearance::Thighs]=85;
+    fuller[Appearance::Fat]=90;fuller[Appearance::Hips]=85;fuller[Appearance::Chest]=75;
+    const auto& personality=Appearance::options[Appearance::Personality];
+    for(auto mode:{Motion::Walk,Motion::Run,Motion::Jump,Motion::Crouch,Motion::Sneak}){
+        const auto man=Trace(Style::Man,{},mode),woman=Trace(Style::Woman,{},mode);
+        compare(man,woman,mode,Style::Woman,"vs man");
+        for(auto style:{Style::Man,Style::Woman}){
+            const auto& baseline=style==Style::Man?man:woman;
+            compare(baseline,Trace(style,build,mode),mode,style,"athletic");
+            compare(baseline,Trace(style,fuller,mode),mode,style,"fuller");
+            for(int i=1;i<=personality.Max();++i){
+                Appearance::Look custom;
+                custom[Appearance::Personality]=std::uint8_t(i);
+                compare(baseline,Trace(style,custom,mode),mode,style,personality.choices[i]);
+            }
+        }
+        auto customized=build;
+        customized[Appearance::Personality]=3;
+        for(auto style:{Style::Boy,Style::Girl})
+            Check(Trace(style,{},mode).samples==Trace(style,customized,mode).samples,"Adult movement affected a child rig");
+    }
+    std::cout<<"Adult gait differences, pace, jump, planted feet and child isolation passed\n";
+}
+
+void CivilianWrists(){
+    using namespace AstronautMesh;
+    Appearance::Look look;
+    look[Appearance::Mode]=1;
+    look[Appearance::Top]=1; // Crew tee
+    for(auto style:{Style::Man,Style::Woman})for(bool detailed:{false,true}){
+        const auto mesh=Appearance::Dressed(detailed,style,0,look);
+        SuitPhysics suit;
+        suit.style=style;
+        suit.SetMovement(look,false,false);
+        for(int frame=0;frame<120;++frame)suit.Advance(1.f/120,forward,forward,true,9.81f,0,Flat);
+        const auto pose=Appearance::CasualPose(suit.Bones(0,0,1,0),style==Style::Woman);
+        const Appearance::NeckRig rig(pose);
+        // Follow triangle indices through the wrist. Overlapping, separately
+        // capped surfaces can look attached but have no path across the seam.
+        struct Links {bool palm=false,arm=false;};
+        std::map<unsigned,Links> links;
+        for(size_t t=0;t<mesh.indices.size();t+=3)for(int k=0;k<3;++k){
+            const auto i=mesh.indices[t+k];
+            const auto& a=mesh.vertices[i];
+            if((a.joint!=float(ForearmX) && a.joint!=float(ForearmNegX)) || a.position.y<.89f || a.position.y>.97f)continue;
+            // The thumb's closed root overlaps this height interval.
+            // Only the palm itself should continue into the forearm.
+            const auto& digits=mesh.digits[a.joint==float(ForearmNegX)];
+            if(digits.At(i,detailed)!=Digits::Palm)continue;
+            const auto& b=mesh.vertices[mesh.indices[t+(k+1)%3]];
+            Check(a.material==27 && b.material==27 && a.joint==b.joint,"Bare wrist lost its skin or forearm binding");
+            auto& link=links[i];
+            link.palm|=b.position.y<a.position.y;
+            link.arm|=b.position.y>a.position.y;
+            const auto edge=rig(a)*glm::vec4(a.position,1)-rig(b)*glm::vec4(b.position,1);
+            Check(std::abs(glm::length(edge)-glm::distance(a.position,b.position))<1.e-5f,"Running stretched the wrist");
+        }
+        int samples[2]{};
+        for(const auto& [i,link]:links){
+            Check(link.palm && link.arm,"Civilian palm disconnected from forearm");
+            ++samples[mesh.vertices[i].joint==float(ForearmNegX)];
+        }
+        Check(samples[0] && samples[1],"Missing civilian wrist");
+    }
+}
+
+void StanceChanges(){
+    for(auto style:{AstronautMesh::Style::Man,AstronautMesh::Style::Woman}){
+        SuitPhysics suit;suit.style=style;
+        const auto change=[&](bool crouch,bool sneak){
+            const float drop=crouch?.25f:sneak?.115f:0.f;
+            for(int i=0;i<120;++i){
+                const float height=suit.Height(),previous=suit.StanceDrop();
+                suit.SetMovement({},crouch,sneak);
+                const auto move=suit.Advance(1.f/120,{},forward,false,9.81f,0,Flat);
+                Check(glm::length(move)<1.e-6f && suit.Boot(0).planted && suit.Boot(1).planted,
+                      "Changing stance shifted the player");
+                Check(std::abs(suit.StanceDrop()-previous)<.04f && std::abs(suit.Height()-height)<.03f,
+                      "Abrupt stance transition");
+            }
+            Check(std::abs(suit.StanceDrop()-drop)<.005f,"Stance blend did not settle");
+            const auto bones=suit.Bones(0,0,0,0);
+            const auto hip=bones[AstronautMesh::Body]*glm::vec4(0,.91f,0,1);
+            const auto knee=bones[AstronautMesh::ShinX]*glm::vec4(.145f,.49f,0,1);
+            Check(crouch?hip.z<-.12f && knee.z<.235f:sneak?hip.z<-.035f:std::abs(hip.z)<.001f,
+                  "Low stance did not balance the pelvis over the feet");
+            return suit.Height();
+        };
+        suit.Advance(0,{},forward,false,9.81f,0,Flat);
+        const float standing=change(false,false);
+        // In the editor, Appearance::Body is a page, not the torso joint.
+        // A head turn must not drag the sleeves or change the leg solve.
+        auto pose=suit.Bones(0,0,0,0);
+        const bool woman=style==AstronautMesh::Style::Woman;
+        const auto still=Appearance::CasualPose(pose,woman);
+        SuitPhysics::TrackHead(pose,glm::normalize(vec3(-.7f,-.38f,.6f)));
+        const auto turned=Appearance::CasualPose(pose,woman);
+        Check(glm::length(turned[AstronautMesh::Head][2]-still[AstronautMesh::Head][2])>.3f,
+              "Test gaze did not turn");
+        for(int j=AstronautMesh::ArmX;j<AstronautMesh::JointCount;++j)
+            Check(still[j]==turned[j],"Turning the head moved a fitted limb");
+        Check(std::abs(standing-change(true,false)-.25f)<.03f,"Incorrect crouch depth");
+        Check(std::abs(standing-change(false,true)-.115f)<.03f,"Incorrect sneak depth");
+        Check(std::abs(standing-change(true,true)-.25f)<.03f,"Crouch must take priority over sneaking");
+        Check(std::abs(standing-change(false,false))<.005f,"Did not stand back up");
+
+        for(float grade:{-.32f,.32f}){
+            SuitPhysics slope;
+            slope.style=style;
+            const auto ground=[grade](vec2 p){return grade*p.x+.18f*p.y;};
+            slope.Advance(0,{},forward,false,9.81f,0,ground);
+            slope.SetMovement({},true,false);
+            for(int frame=0;frame<120;++frame){
+                slope.Advance(1.f/120,{},forward,false,9.81f,0,ground);
+                const auto pose=slope.Bones(0,0,0,0);
+                for(int i=0;i<2;++i){
+                    const auto& foot=slope.Boot(i);
+                    const auto sole=pose[AstronautMesh::BootX+i]*glm::vec4(i?-.145f:.145f,0,0,1);
+                    const vec3 target(foot.offset.x,foot.height-slope.Height(),foot.offset.y);
+                    Check(foot.planted && glm::distance(vec3(sole),target)<.001f,"Crouching on a slope detached the sole");
+                }
+            }
+            const auto hips=[&](){return slope.Bones(0,0,0,0)[AstronautMesh::Body]*glm::vec4(0,.91f,0,1);};
+            const auto start=hips();
+            slope.Jump();
+            slope.Advance(1.f/120,{},forward,false,9.81f,0,ground);
+            Check(slope.Airborne() && glm::distance(hips(),start)<.01f,"Pelvis snapped on takeoff from crouch");
+        }
+    }
 }
 
 void Contacts(int hz,bool run){
@@ -333,6 +545,9 @@ void Jump(float g){
 }
 
 void CheckSuitPhysics(){
+    MovementProfiles();
+    CivilianWrists();
+    StanceChanges();
     HelmGaze();
     Check(!SuitImpact::Hard(19.99/3.6) && SuitImpact::Hard(20./3.6),"Impact threshold is not inclusive");
     Check(!SuitImpact::Hard(SuitImpact::NormalSpeed({900,0,-2},{0,0,1})) &&

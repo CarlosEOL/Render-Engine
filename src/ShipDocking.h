@@ -13,6 +13,7 @@ struct ShipDocking {
     using Ship=Multiplayer::ShipState;
     static constexpr double range=180.,speed=12.;
     unsigned follower=Multiplayer::MaxShips,partner=Multiplayer::MaxShips,generation=0;
+    int stationBerth=-1; // Guided station approach. A moored ship uses ShipState::stationParent instead.
     glm::dvec3 offset{},lateral{},end{};
     glm::dvec3 drift{},spin{},rotation{};
     glm::dquat attitude{1,0,0,0},aligned{0,0,1,0};
@@ -63,7 +64,7 @@ struct ShipDocking {
         // Thin ring or uniform box about the local origin, in kg m^2.
         const auto footprint=CargoFlight::Dimensions(s.fighter,s.variant);
         const auto size=s.carrier?glm::dvec3(33,9.5,40):glm::dvec3(footprint.width,3.,footprint.length);
-        const auto moments=Ring(s)?glm::dvec3(.5,1.,.5)*(mass*32.*32.):
+        const auto moments=Ring(s)?glm::dvec3(.5,1.,.5)*(mass*RingDrive::moduleRadius*RingDrive::moduleRadius):
             (glm::dvec3(glm::dot(size,size))-size*size)*(mass/3.);
         return {{moments.x,0,0},{0,moments.y,0},{0,0,moments.z}};
     }
@@ -147,7 +148,7 @@ struct ShipDocking {
         return carrier?CargoDeck::rear-CargoDeck::rampLength:ExplorerCabin::edge;
     }
     static double Radius(const Ship& s){
-        return s.carrier?80.:Ring(s)?38.:14.;
+        return s.carrier?80.:Ring(s)?RingDrive::envelope:14.;
     }
     // The underside coupling has its own pressure seal. Deploying it must
     // never open the aft EVA hatch or extend a ramp into space.
@@ -159,7 +160,7 @@ struct ShipDocking {
         return Bottom(s)?s.floorDock:s.open && s.rampEnabled;
     }
     static bool Ready(const Ship& s){
-        return Deployed(s) && (Bottom(s) || (s.hatch>=.999f && s.ramp>=.999f && (!s.carrier || s.cargoOpen)));
+        return !s.InTransit() && Deployed(s) && (Bottom(s) || (s.hatch>=.999f && s.ramp>=.999f && (!s.carrier || s.cargoOpen)));
     }
     // A guest can be flying one of our ships. Only operate the receiving
     // port automatically when our own simulator controls an empty helm.
@@ -182,11 +183,11 @@ struct ShipDocking {
     static bool Bottom(bool carrier,unsigned variant){
         return !carrier && (!variant || variant==Multiplayer::RangerHull);
     }
-    static glm::dmat3 Socket(const Ship& s){
-        return Bottom(s)?glm::dmat3({1,0,0},{0,0,-1},{0,1,0}):glm::dmat3(1);
+    static glm::dmat3 Socket(const Ship& s,bool station=false){
+        return Bottom(s) || (station && Ring(s))?glm::dmat3({1,0,0},{0,0,-1},{0,1,0}):glm::dmat3(1);
     }
-    static glm::dvec3 Tip(const Ship& s,double foot){
-        return Bottom(s)?glm::dvec3(0,floorTip,floorZ):
+    static glm::dvec3 Tip(const Ship& s,double foot,bool station=false){
+        return Bottom(s) || (station && Ring(s))?glm::dvec3(0,floorTip,floorZ):
             glm::dvec3(0,(s.carrier?CargoDeck::ground:foot)+portCenter,Edge(s.carrier));
     }
     static glm::dvec3 Port(const Ship& s){
@@ -317,7 +318,7 @@ struct ShipDocking {
     static bool Compatible(const Ship& a,const Ship& b){
         return !a.Moored() && !b.Moored() && !Multiplayer::Station(a.variant) && !Multiplayer::Station(b.variant) &&
             a.owner<Multiplayer::MaxShips && a.owner!=b.owner && b.owner<Multiplayer::MaxShips && a.system==b.system &&
-            a.body==b.body && a.body>=0 && a.body!=127 && !a.grounded && !b.grounded &&
+            a.body==b.body && a.body>=0 && a.body!=127 && !a.Warping() && !b.Warping() && !a.grounded && !b.grounded &&
             a.health>.25f && b.health>.25f;
     }
     static bool InRange(const Ship& a,const Ship& b){
@@ -325,44 +326,52 @@ struct ShipDocking {
         return Compatible(a,b) && (d>=19. || Close(a,b)) && d<=range && glm::distance(a.velocity,b.velocity)<=speed &&
                glm::length(b.angularVelocity)<.1;
     }
-    void Begin(const Ship& a,const Ship& b,unsigned revision,bool automatic=true){
+    void SetFrame(const Ship& a,const Ship& b,unsigned revision){
         pairFlight=false;
         follower=a.owner;partner=b.owner;generation=revision;
-        automaticPort=automatic;
         const auto inverse=glm::transpose(glm::dmat3(b.axes));
         offset=inverse*(a.position-b.position);
         drift=inverse*(a.velocity-VelocityAt(b,a.position-b.position));
         spin=inverse*(a.angularVelocity-b.angularVelocity);
         attitude=glm::normalize(glm::quat_cast(inverse*glm::dmat3(a.axes)));
+    }
+    void Begin(const Ship& a,const Ship& b,unsigned revision,bool automatic=true){
+        SetFrame(a,b,revision);
+        stationBerth=-1;
+        automaticPort=automatic;
         // A Ranger can approach under the raised ring. Two rings or a
         // Wayfarer and a ring need their upper structures on opposite sides.
         floorLink=Bottom(a) || Bottom(b);
         inward=Socket(b)[2];
         aligned=glm::normalize(glm::quat_cast(MatingFrame(a,b)));
-        if(glm::dot(attitude,aligned)<0)aligned=-aligned;
-        const auto delta=aligned*glm::conjugate(attitude);
-        rotation=glm::axis(delta)*glm::angle(delta);
         bridge=a.carrier || b.carrier?float(CargoDeck::ground):automatic?ExplorerCabin::deck:b.rampFoot;
         const double other=automatic || b.carrier?bridge:b.rampFoot;
         manualTip=Tip(a,bridge);
         end=Tip(b,other)-aligned*manualTip;
         if(manual)AimAt(b);
         direct=Close(a,b);
-
+        clearance=Radius(a)+Radius(b);
+        Plan();
+    }
+    void Plan(){
+        if(glm::dot(attitude,aligned)<0)aligned=-aligned;
+        const auto delta=aligned*glm::conjugate(attitude);
+        rotation=glm::axis(delta)*glm::angle(delta);
         // Choose a deterministic side even for a head-on approach. Move
         // clear before rotating, then close along the aligned stern axis.
         lateral=offset-inward*glm::dot(offset,inward);
         const auto side=glm::length(lateral);
         angle=std::atan2(side,-glm::dot(offset,inward));
         lateral=side>1e-8?lateral/side:glm::dvec3(1,0,0);
-        clearance=Radius(a)+Radius(b);
         elapsed=0;
         const double radius=glm::length(offset);
         retreat=radius<clearance?std::max(.65,(clearance-radius)/34.):0.;
         const double arc=angle*std::max(radius,clearance)+std::max(0.,radius-clearance);
-        turn=retreat+std::max({2.,glm::length(rotation),arc/48.});
+        // Station tugs brake before the final straight run into the collar.
+        const bool station=stationBerth>=0;
+        turn=retreat+std::max({2.,glm::length(rotation),arc/(station?13.:48.)});
         duration=direct?std::max(1.,glm::distance(end,offset)/2.5):
-            turn+std::max(1.,glm::distance(-inward*clearance,end)/16.);
+            turn+std::max(1.,glm::distance(-inward*clearance,end)/(station?4.:16.));
     }
     void AimAt(const Ship& b){
         reference=b;
@@ -434,7 +443,7 @@ struct ShipDocking {
     }
     static bool Clear(const Ship& a,const Ship& b,const std::vector<Ship>& ships){
         for(const auto& s:ships){
-            if(s.owner==a.owner || s.owner==b.owner || s.health<=0 || s.InPassage())continue;
+            if(s.owner==a.owner || s.owner==b.owner || s.health<=0 || s.InTransit())continue;
             if(b.carrier && s.grounded){
                 CargoFlight::Mount parked;
                 if(CargoFlight::Latch(s,b,parked,0))continue;

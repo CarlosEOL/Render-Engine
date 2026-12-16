@@ -210,7 +210,7 @@ void Renderer::Render(const glm::mat4& viewProjection,bool logarithmic,const glm
         if(glm::dot(planes[0],center)<-margin || glm::dot(planes[1],center)<-margin ||
            glm::dot(planes[2],center)<-margin || glm::dot(planes[3],center)<-margin)continue;
         const float distance=glm::length(p);
-        if(distance<.25f)continue;
+        if(distance<.25f || shelters.Covers(p,margin))continue;
         const float edge=(1-glm::smoothstep(radius-3.f,radius,glm::length(glm::vec2(particle.position.x,particle.position.z))))
             *glm::smoothstep(.25f,.70f,distance)
             *glm::smoothstep(bottom,bottom+2.f,particle.position.y)
@@ -231,6 +231,52 @@ void Renderer::Render(const glm::mat4& viewProjection,bool logarithmic,const glm
         const Vertex c{p+across+along,{1,1},look},d{p-across+along,{-1,1},look};
         vertices.insert(vertices.end(),{a,b,c,a,c,d});
     }
+    const auto flash=glm::vec4(glm::vec3(rotation*glm::dvec3(conditions.bolt)),conditions.flash);
+    Draw(viewProjection,logarithmic,flash,glm::smoothstep(-.16f,.20f,glm::dot(frame[1],towardLight)));
+}
+
+// A short pressurised fall from each ceiling nozzle, in the ship frame.
+// Batched separately from outdoor precipitation so it also works in space.
+void Renderer::Shower(const glm::mat4& viewProjection,glm::vec3 plate,const glm::mat3& axes,double seconds){
+    if(glm::dot(plate,plate)>30.f*30.f || (!program && !Initialize()))return;
+    vertices.clear();
+    const auto streak=[&](glm::vec3 p,glm::vec3 along,float size,float alpha){
+        auto side=glm::cross(p,along);
+        const float length=glm::length(side);
+        if(length<1e-6f)return;
+        side*=size/length;
+        const glm::vec2 look(0,alpha*glm::smoothstep(.035f,.20f,glm::length(p)));
+        const Vertex a{p-side-along,{-1,-1},look},b{p+side-along,{1,-1},look};
+        const Vertex c{p+side+along,{1,1},look},d{p-side+along,{-1,1},look};
+        vertices.insert(vertices.end(),{a,b,c,a,c,d});
+    };
+    constexpr float fall=2.42f,gravity=9.81f;
+    for(int z=-6;z<=6;++z)for(int x=-6;x<=6;++x){
+        const unsigned seed=unsigned((z+6)*13+x+6);
+        const auto nozzle=plate+axes[0]*(x*.17f)+axes[2]*(z*.17f);
+        const float speed=1.8f+.64f*PlanetWeather::Unit(seed+91);
+        const float duration=(std::sqrt(speed*speed+2.f*gravity*fall)-speed)/gravity;
+        const float start=static_cast<float>(glm::mod(seconds/duration+PlanetWeather::Unit(seed+17),1.));
+        for(int i=0;i<10;++i){
+            const float t=glm::fract(start+i*.1f)*duration;
+            const float distance=t*(speed+.5f*gravity*t);
+            const float half=std::min({distance,fall-distance,.008f*(speed+gravity*t)});
+            const auto spray=axes[0]*(PlanetWeather::Unit(seed*10+i+281)-.5f)+
+                             axes[2]*(PlanetWeather::Unit(seed*10+i+2117)-.5f);
+            const auto point=nozzle+spray*(.052f*distance)-axes[1]*distance;
+            streak(point,axes[1]*half,.0032f,.58f);
+        }
+        // Short arcs of spray at the surface of the bath.
+        const float splash=glm::fract(start*5.f);
+        const auto contact=nozzle-axes[1]*fall;
+        const auto jet=axes[0]*(PlanetWeather::Unit(seed+161)-.5f)+axes[2]*(PlanetWeather::Unit(seed+353)-.5f);
+        streak(contact+.13f*splash*jet+axes[1]*(.18f*splash*(1.f-splash)),
+               .007f*(jet+axes[1]*(1.f-2.f*splash)),.004f,.55f);
+    }
+    Draw(viewProjection,true,{},1.f);
+}
+
+void Renderer::Draw(const glm::mat4& viewProjection,bool logarithmic,glm::vec4 flash,float daylight){
     if(vertices.empty())return;
     const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE);
     GLint src,dst,srcA,dstA;
@@ -239,9 +285,8 @@ void Renderer::Render(const glm::mat4& viewProjection,bool logarithmic,const glm
     glEnable(GL_BLEND);glBlendFuncSeparate(GL_ONE,GL_ONE,GL_ZERO,GL_ONE);
     glDisable(GL_CULL_FACE);glDepthMask(GL_FALSE);
     glUseProgram(program);
-    const auto flash=glm::vec4(glm::vec3(rotation*glm::dvec3(conditions.bolt)),conditions.flash);
     glUniform4fv(glGetUniformLocation(program,"weatherLightning"),1,glm::value_ptr(flash));
-    glUniform1f(glGetUniformLocation(program,"daylight"),glm::smoothstep(-.16f,.20f,glm::dot(frame[1],towardLight)));
+    glUniform1f(glGetUniformLocation(program,"daylight"),daylight);
     glUniform1i(glGetUniformLocation(program,"logarithmicDepth"),logarithmic);
     glUniformMatrix4fv(glGetUniformLocation(program,"viewProjection"),1,GL_FALSE,glm::value_ptr(viewProjection));
     glBindVertexArray(vao);glBindBuffer(GL_ARRAY_BUFFER,buffer);

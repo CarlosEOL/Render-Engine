@@ -6,12 +6,14 @@
 // and delivery transform. An order only names a product, hub and empty slot.
 namespace StationShop {
 using Ship=Multiplayer::ShipState;
+enum class Visor { Keep, Open, Close };
 struct Product {
     unsigned kiosk;
     const char* name;
     Economy::Money price;
     unsigned variant=0;
     unsigned mask=0,bits=0;
+    Visor visor=Visor::Keep;
     constexpr bool Wearable()const{return kiosk>=3 && kiosk<=6;}
 };
 inline constexpr std::array products{
@@ -30,8 +32,8 @@ inline constexpr std::array products{
     Product{6,"Heavy armor",850,0,24,16},
     Product{7,"Male",0,0,1,0},
     Product{7,"Female",0,0,1,1},
-    Product{7,"Open visor",0,0,6,6},
-    Product{7,"Close visor",0,0,6,0},
+    Product{7,"Open visor",0,0,0,0,Visor::Open},
+    Product{7,"Close visor",0,0,0,0,Visor::Close},
     Product{8,"Restore standard suit",0,0,254,0},
     Product{9,"Suit service",20}
 };
@@ -46,7 +48,8 @@ constexpr Economy::Money Price(unsigned item,unsigned wardrobe){
     return item>=products.size() || Owned(item,wardrobe)?0:products[item].price;
 }
 inline bool OnDeck(glm::dvec3 crew){
-    return std::abs(crew.y-.91)<.75 && glm::length(HubDeck::Flat(crew))<=HubDeck::wall+.1;
+    // A jumping crew member stays attached to the same deck.
+    return crew.y>.16 && crew.y<3.2 && glm::length(HubDeck::Flat(crew))<=HubDeck::wall+.1;
 }
 inline bool Near(glm::dvec3 crew,unsigned kiosk){
     return kiosk<HubDeck::axes.size() && OnDeck(crew) &&

@@ -74,17 +74,6 @@ bool SocketAvailable(const ShipState& child)const{
     }
     return ancestor==MaxShips;
 }
-static bool InStationRange(const ShipState& child,const ShipState& parent,unsigned port){
-    if(StationDock::CanReach(child,parent,port))return true;
-    // At orbital speeds one snapshot of lag exceeds the capture radius.
-    // Check the parent's recent trajectory without broadening that radius.
-    const auto socket=StationDock::Port(parent,port);
-    const auto offset=socket-(Station(child.variant)?child.position:ShipDocking::Port(child));
-    const double age=glm::dot(offset,parent.velocity)/std::max(1.,glm::dot(parent.velocity,parent.velocity));
-    auto prior=parent;
-    prior.position-=parent.velocity*std::clamp(age,-.2,.4);
-    return StationDock::CanReach(child,prior,port);
-}
 bool ApplyStation(const ShipRecord& record,ShipFrame& next,unsigned generation)const{
     const auto& old=record.current.ship;
     auto& child=next.ship;
@@ -112,7 +101,7 @@ bool ApplyStation(const ShipRecord& record,ShipFrame& next,unsigned generation)c
         // The submitted child may already be snapped. Validate against the
         // last free pose so a distant ship cannot claim a port by teleporting.
         const auto& free=record.current.generation?old:child;
-        if(!InStationRange(free,parent,child.stationPort) || !SocketAvailable(child))return false;
+        if(!StationDock::CanLatch(free,parent,child.stationPort) || !SocketAvailable(child))return false;
         ++next.authority;
     }
     StationDock::Follow(child,parent);

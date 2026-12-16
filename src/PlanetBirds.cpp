@@ -20,6 +20,40 @@ namespace {
 constexpr double cellSize = 210, viewRange = 585, fixedStep = 1.0 / 60.0;
 constexpr std::array<float, 3> spans{1.55f, .49f, 1.86f};
 
+// Evaluate the stroke once per bird, independently of frame rate and LOD.
+// The hand lags the shoulder, closing on recovery and spreading under load.
+glm::vec4 FlightPose(unsigned species,const Wildlife::Agent& bird,float age){
+    constexpr float frequency[]={3.7f,8.f,3.1f};
+    constexpr float lift[]={.56f,.73f,.62f};
+    constexpr float flex[]={.49f,.76f,.41f};
+    const float rate=frequency[species]*(1.f+.38f*(1.f-bird.scale));
+    const float phase=age*rate*glm::two_pi<float>()+bird.phase;
+    const float cycle=std::sin(age*(species==1?2.3f:1.05f)+bird.phase);
+    const float effort=glm::smoothstep(-.63f,.42f,cycle);
+    const float cruise=species==2?.68f:species==1?.39f:0.f;
+    const float climbing=glm::smoothstep(.2f,2.8f,bird.velocity.y);
+    const float flap=glm::mix(std::max(cruise,climbing),1.f,effort);
+    const float stroke=std::sin(phase)*flap,recovery=std::cos(phase)*flap;
+    return {.095f+lift[species]*stroke,-.09f+flex[species]*(.17f*stroke-recovery),
+            .86f+.14f*bird.scale,recovery};
+}
+
+// Same two pivots as the shader, in unscaled flight coordinates.
+glm::dvec3 WingPoint(glm::dvec3 p,glm::vec4 pose){
+    const double fraction=glm::clamp((p.z-.065)/.435,0.,1.);
+    const double fold=std::max(0.f,pose.w)*fraction*fraction;
+    p.x-=.084*fold;
+    auto bend=[&](double y,double z,double angle){
+        const double c=std::cos(angle),s=std::sin(angle);
+        const auto q=p;
+        p.y=y+c*(q.y-y)+s*(q.z-z);
+        p.z=z+c*(q.z-z)-s*(q.y-y);
+    };
+    if(p.z>.255)bend(.032,.255,pose.y*glm::smoothstep(.255,.334,p.z));
+    bend(0,.065,pose.x);
+    return p;
+}
+
 }
 
 bool PlanetBirds::Initialize() {
@@ -43,9 +77,25 @@ void main(){
                         -.28*max(1.-dot(throat,throat),0.);
     vec3 p=point,n=pointNormal;
     float wing=wingFinish.x;
-    if(abs(wing)>.001){
+    if(abs(wing)>1.5){
+        // The fanned tail counters a bank; the root stays in the rump.
+        float extent=abs(wing)-2.;
+        p.z*=1.+extent*(.20*abs(headingBank.w)-.07*wingPose.w);
+        p.y+=extent*(.011*wingPose.w+.25*p.z*headingBank.w);
+    }else if(abs(wing)>.001){
         float side=sign(wing), root=side*.065;
-        float angle=side*(wingPose.x+wingPose.y*abs(wing));
+        float reach=clamp((abs(p.z)-.065)/.435,0.,1.);
+        float fold=max(0.,wingPose.w);
+        p.x-=.084*fold*reach*reach;
+        n.z+=side*.386*fold*reach*n.x;
+        if(abs(p.z)>.255){
+            float bend=side*wingPose.y*smoothstep(.255,.334,abs(p.z));
+            mat2 wrist=mat2(cos(bend),-sin(bend),sin(bend),cos(bend));
+            vec2 pivot=vec2(.032,side*.255);
+            p.yz=wrist*(p.yz-pivot)+pivot;
+            n.yz=wrist*n.yz;
+        }
+        float angle=side*wingPose.x;
         mat2 flap=mat2(cos(angle),-sin(angle),sin(angle),cos(angle));
         p.yz=flap*vec2(p.y,p.z-root)+vec2(0,root);
         n.yz=flap*n.yz;
@@ -56,7 +106,7 @@ void main(){
     mat3 frame=mat3(forward,up*c+across*s,across*c-up*s);
     relativeMetres=positionScale.xyz+frame*p*positionScale.w;
     normal=frame*n;material=plumage*wingPose.z;
-    roughness=mix(wingFinish.y,.62,abs(wing));
+    roughness=mix(wingFinish.y,.62,min(1.,abs(wing)));
     gl_Position=viewProjection*vec4(relativeMetres/149597870700.0,1);
 }
 )";
@@ -126,7 +176,7 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
         : goose ? glm::vec3(.28f,.23f,.17f) : glm::vec3(.028f,.055f,.092f);
     const glm::vec3 dark = {.021f,.026f,.031f};
     std::vector<Vertex> mesh;
-    mesh.reserve(close ? (goose ? 2200 : 1700) : 400);
+    mesh.reserve(close ? 6400 : 400);
     const auto ellipsoid = [&](glm::vec3 centre, glm::vec3 size, glm::vec3 upper, glm::vec3 lower,
         int rings, int sides, float roughness=.78f) {
         if (!close) {
@@ -144,20 +194,100 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
             if (ring+1<rings) mesh.insert(mesh.end(),{d,c,b});
         }
     };
-    ellipsoid({-.015f,0,0},{goose?.209f:.158f,goose?.090f:.065f,goose?.083f:.066f},back,breast,8,12);
     const float head = goose ? .330f : gull ? .137f : .117f;
     const float headY = goose ? .062f : .043f;
     const glm::vec3 headUpper = goose ? dark : gull ? breast : back;
     const glm::vec3 throat = gull ? breast : goose ? dark : glm::vec3(.33f,.11f,.043f);
-    if (goose) ellipsoid({.228f,.039f,0},{.143f,.043f,.035f},dark,dark,5,9);
-    ellipsoid({head,headY,0},{.054f,.043f,.040f},headUpper,throat,6,10);
+    if(close){
+        // A continuous keel, nape and crown keep the head in line with
+        // the body. Each ring has its own centre height and cross section.
+        struct Section {float x,y,h,w;glm::vec3 upper,lower;};
+        const float length=goose?1.31f:1.f, depth=goose?1.27f:1.f;
+        const std::array<Section,17> profile{{
+            {-.183f*length,.006f,0,0,back,breast},
+            {-.155f*length,.007f,.019f*depth,.026f*depth,back,breast},
+            {-.122f*length,.009f,.032f*depth,.041f*depth,back,breast},
+            {-.073f*length,.010f,.048f*depth,.056f*depth,back,breast},
+            {-.015f,.006f,.059f*depth,.066f*depth,back,breast},
+            {.032f*length,.003f,.061f*depth,.066f*depth,back,breast},
+            {goose?.086f:.054f,.004f,.058f*depth,.059f*depth,back,breast},
+            {goose?.126f:head*.53f,.008f,.054f*depth,.054f*depth,goose?dark:glm::mix(back,headUpper,.32f),breast},
+            {goose?.158f:head*.63f,goose?.024f:.015f,goose?.042f:.050f,goose?.043f:.048f,headUpper,glm::mix(breast,throat,.3f)},
+            {goose?.200f:head*.73f,goose?.036f:.024f,goose?.035f:.045f,goose?.037f:.043f,headUpper,throat},
+            {goose?.254f:head*.82f,goose?.047f:.034f,goose?.031f:.042f,.040f,headUpper,throat},
+            {head-.013f,headY-.002f,.041f,.040f,headUpper,throat},
+            {head+.007f,headY,.042f,.040f,headUpper,throat},
+            {head+.024f,headY,.038f,.036f,headUpper,throat},
+            {head+.039f,headY-.003f,.030f,.028f,headUpper,throat},
+            {head+.048f,headY-.007f,.018f,.019f,headUpper,throat},
+            {head+.052f,headY-.009f,0,0,headUpper,throat}}};
+        constexpr int sides=16;
+        auto surface=[&](int i,int j){
+            const auto& s=profile[i];
+            const float a=glm::two_pi<float>()*(j%sides)/sides;
+            return glm::vec3(s.x,s.y+s.h*std::cos(a),s.w*std::sin(a));
+        };
+        std::array<Vertex,sides> last;
+        for(int i=0;i<int(profile.size());++i){
+            const auto& s=profile[i];
+            std::array<Vertex,sides> row;
+            for(int j=0;j<sides;++j){
+                const glm::vec3 p=surface(i,j);
+                const float y=std::cos(glm::two_pi<float>()*j/sides);
+                glm::vec3 normal(-1.f,0,0);
+                if(i+1==int(profile.size()))normal.x=1;
+                else if(i)normal=glm::normalize(glm::cross(surface(i,j+1)-surface(i,j+sides-1),
+                                                          surface(i+1,j)-surface(i-1,j)));
+                const float cap=glm::smoothstep(-.25f,.53f,y);
+                row[j]={p,normal,glm::mix(s.lower,s.upper,cap),0};
+            }
+            if(i)for(int j=0;j<sides;++j){
+                const int k=(j+1)%sides;
+                if(i>1)mesh.insert(mesh.end(),{last[j],last[k],row[j]});
+                if(i+1<int(profile.size()))mesh.insert(mesh.end(),{last[k],row[k],row[j]});
+            }
+            last=row;
+        }
+    }else{
+        ellipsoid({-.015f,0,0},{goose?.209f:.158f,goose?.090f:.065f,goose?.083f:.066f},back,breast,8,12);
+        if (goose) ellipsoid({.228f,.039f,0},{.143f,.043f,.035f},dark,dark,5,9);
+        ellipsoid({head,headY,0},{.054f,.043f,.040f},headUpper,throat,6,10);
+    }
     const float billLength = gull ? .057f : goose ? .040f : .020f;
-    ellipsoid({head+.040f+billLength*.35f,headY-.012f,0},{billLength,.013f,.015f},
-        gull?glm::vec3(.82f,.54f,.089f):dark,gull?glm::vec3(.60f,.32f,.049f):dark,4,8,.41f);
+    const auto bill=gull?glm::vec3(.85f,.51f,.063f):dark;
+    if(!close){
+        ellipsoid({head+.040f+billLength*.35f,headY-.012f,0},{billLength,.013f,.015f},
+            bill,bill*.66f,4,8,.41f);
+    }else{
+        // Broad, flattened goose bill, hooked gull tip or short pointed
+        // swallow bill. Darken the narrow line between the mandibles.
+        auto point=[&](int i,int j){
+            constexpr float taper[]={1,.86f,.62f,.42f,0};
+            const float t=.25f*i,a=glm::two_pi<float>()*(j%12)/12;
+            const float y=std::cos(a),z=std::sin(a);
+            const float width=i==4?0.f:goose?.86f+.14f*t:taper[i];
+            const float depth=taper[i]*(goose?.011f:gull?.016f:.010f);
+            const float length=goose?.057f:gull?.079f:.035f;
+            const float curve=gull?.009f*t*t*t*t:.004f*t;
+            const glm::vec3 p(head+.039f+t*length,headY-.011f-curve+depth*y,
+                              z*(goose?.021f:.016f)*width);
+            const glm::vec3 n=i==4?glm::vec3(1,0,0):glm::normalize(glm::vec3(.12f,y,z*.75f));
+            const float shade=std::abs(y)<.01f?.31f:y<0?.69f:1.f;
+            return Vertex{p,n,bill*shade,0,.43f};
+        };
+        for(int i=0;i<4;++i)for(int j=0;j<12;++j){
+            const auto a=point(i,j),b=point(i,j+1),c=point(i+1,j),d=point(i+1,j+1);
+            mesh.insert(mesh.end(),{a,b,c});
+            if(i<3)mesh.insert(mesh.end(),{b,d,c});
+        }
+    }
     if (close) for (float side : {-1.f,1.f}) {
         if (goose) ellipsoid({head-.010f,headY-.013f,side*.033f},{.029f,.019f,.008f},
             glm::vec3(.80f,.81f,.73f),glm::vec3(.64f,.67f,.61f),4,8);
-        ellipsoid({head+.019f,headY+.013f,side*.034f},{.009f,.008f,.007f},dark,dark,3,7,.21f);
+        const glm::vec3 eye(head+.019f,headY+.009f,side*.0345f);
+        const glm::vec3 iris=gull?glm::vec3(.54f,.34f,.095f):glm::vec3(.16f,.091f,.036f);
+        ellipsoid(eye,{.009f,.008f,.005f},iris,iris,4,8,.31f);
+        ellipsoid(eye+glm::vec3(.001f,0,.0035f*side),{.0055f,.0055f,.003f},dark,dark,4,8,.16f);
     }
 
     // Bury the stationary shoulder in the breast. The moving span pivots
@@ -176,63 +306,103 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
         {.286f,.079f,-.181f,.034f,.027f}, {.390f,.018f,-.190f,.031f,.022f},
         {.435f,-.014f,-.185f,.020f,.014f}, {.467f,-.049f,-.188f,.010f,0}}};
     const auto& sections = gull ? gullWing : goose ? gooseWing : swallowWing;
-    constexpr std::array<float,5> chord{0.f,.24f,.52f,.81f,1.f};
+    // Keep the same profile landmarks at both LODs. Split the close
+    // wing at each feather shaft and vane, rounding the wrist between them.
+    const int cuts=close?5:1, last=4*cuts+1;
+    std::array<WingSection,22> rows{};
+    for(int i=0;i<last-1;++i){
+        const int k=i/cuts;
+        const float t=float(i%cuts)/cuts;
+        auto curve=[&](float WingSection::*member){
+            const float a=sections[std::max(0,k-1)].*member,b=sections[k].*member;
+            const float c=sections[k+1].*member,d=sections[k+2].*member;
+            return glm::mix(b,c,t)+.5f*t*(1-t)*((2*b-a-c)*(1-t)+(2*c-b-d)*t);
+        };
+        rows[i]={curve(&WingSection::span),curve(&WingSection::leading),curve(&WingSection::trailing),
+                 curve(&WingSection::rise),curve(&WingSection::camber)};
+    }
+    rows[last-1]=sections[4];
+    rows[last]=sections[5];
     const auto triangle = [&](Vertex a, Vertex b, Vertex c, float surfaceSide) {
         auto normal = glm::cross(b.position-a.position,c.position-a.position);
         if (normal.y*surfaceSide < 0) { std::swap(b,c); normal = -normal; }
         if (glm::dot(normal,normal) < 1e-14f) return;
-        a.normal = b.normal = c.normal = glm::normalize(normal);
-        mesh.insert(mesh.end(),{a,b,c});
+        normal=glm::normalize(normal);
+        for(auto v:{a,b,c}){
+            if(!close || glm::dot(v.normal,normal)<.1f)v.normal=normal;
+            mesh.push_back(v);
+        }
     };
-
-    // A distant wing uses one two-sided skin and half the chord strips.
-    // Keep every span station so that its animated silhouette still matches.
-    const int step=close ? 1 : 2;
-    for (float side : {-1.f,1.f}) {
-        for (float skin : {-1.f,1.f}) {
-            if (!close && skin<0) continue;
-            const auto wing = [&](std::size_t station, std::size_t strip) {
-                const auto& section=sections[station];
-                const float t=chord[strip];
-                const float arch=4.f*t*(1.f-t)*section.camber;
-                const float sweep=std::max(0.f,(section.span-.065f)/.435f);
-                const float primary=glm::smoothstep(goose?.53f:.65f,.91f,sweep);
-                const glm::vec3 coverts=skin>0?back:gull?breast:glm::mix(breast,back,.64f);
-                const glm::vec3 flight=glm::mix(back,dark,gull?.65f:.47f);
-                glm::vec3 plumage=glm::mix(coverts,flight,glm::smoothstep(.49f,1.f,t));
-                plumage=glm::mix(plumage,dark,primary);
-                if (gull && station==4 && strip==2) plumage=glm::mix(plumage,breast,.64f);
-                return Vertex{{glm::mix(section.leading,section.trailing,t),
-                    section.rise+arch*(skin>0?1.f:-.45f),side*section.span},{},plumage,
-                    station==0 ? 0.f : side*(.12f+.88f*sweep)};
-            };
-            for (std::size_t station=0; station+1<sections.size(); ++station) {
-                for (std::size_t strip=0; strip+step<chord.size(); strip+=step) {
-                    const auto a=wing(station,strip), b=wing(station+1,strip);
-                    const auto c=wing(station+1,strip+step), d=wing(station,strip+step);
-                    // Both skins meet on one scalloped edge. Geese spread
-                    // their outer primaries, swallows keep a continuous blade.
-                    if ((goose || gull) && station+2==sections.size()) {
-                        constexpr float gooseTips[]={.488f,.500f,.497f,.482f};
-                        constexpr float gullTips[]={.494f,.500f,.494f,.486f};
-                        const auto feather=(!close && strip==0) ? 1 : strip;
-                        const float span=goose?gooseTips[feather]:gullTips[feather];
-                        const float reach=(span-sections[station+1].span)/
-                            (sections[station+1].span-sections[station].span);
-                        const float x=glm::mix(.5f*(a.position.x+d.position.x),
-                            .5f*(b.position.x+c.position.x),1.f+reach);
-                        const Vertex tip{{x,goose?.016f:.006f,side*span},{},
-                            gull && strip<2 ? breast : dark,side*(.12f+.88f*(span-.065f)/.435f)};
-                        // At the leading and trailing edges all three vertices
-                        // are shared, so emit those two-sided faces just once.
-                        if (strip!=0 || skin>0) triangle(a,b,tip,skin);
-                        triangle(a,tip,d,skin);
-                        if (strip+2<chord.size() || skin>0) triangle(d,tip,c,skin);
-                        continue;
+    constexpr float chord[]={0,.105f,.30f,.52f,.697f,.869f,1.f};
+    const int strips=close?6:2;
+    for(float side:{-1.f,1.f}){
+        for(float skin:{-1.f,1.f}){
+            if(!close && skin<0)continue;
+            // Coincident outer edges seal the two skins. The trailing
+            // edge has shallow scallops and the leading edge is rounded.
+            std::array<std::array<Vertex,7>,22> wing{};
+            for(int i=0;i<=last;++i){
+                const auto& section=rows[i];
+                const float reach=std::max(0.f,(section.span-.065f)/.435f);
+                const float primary=glm::smoothstep(goose?.42f:.57f,.91f,reach);
+                const float shaft=close && i<last && (i&1)?1.f:0.f;
+                const float fan=goose?.008f:gull?.005f:.003f;
+                for(int j=0;j<=strips;++j){
+                    const float t=chord[j*(6/strips)];
+                    const float vane=glm::smoothstep(.39f,.94f,t);
+                    const float x=glm::mix(section.leading,section.trailing,t)-fan*shaft*vane;
+                    const float arch=1.85f*std::sqrt(t)*(1-t)*section.camber;
+                    const float ridge=.0017f*shaft*vane*(1.f-t)*skin;
+                    const float h=section.rise+arch*(skin>0?1.27f:-.48f)+ridge;
+                    const glm::vec3 coverts=skin>0?back:gull?breast:glm::mix(breast,back,.64f);
+                    const glm::vec3 flight=glm::mix(back,dark,gull?.59f:.47f);
+                    auto color=glm::mix(glm::mix(coverts,flight,vane),dark,primary);
+                    if(gull && j==strips && reach<.73f)color=breast;
+                    if(gull && i==last-1 && j*2==strips)color=glm::mix(color,breast,.74f);
+                    if(goose && j*2==strips)color*=1.29f;
+                    if(close){
+                        const float fringe=glm::smoothstep(.24f,.59f,t);
+                        color*=1.f+fringe*(shaft-.5f)*.38f;
+                        // Scalloped band of lighter covert edges over the
+                        // darker primary and secondary flight feathers.
+                        if(j==3 || j==4)color=glm::mix(color,breast,
+                            (j==3?.18f:.05f)*(1.f-primary)*(.68f+.32f*shaft));
                     }
-                    triangle(a,b,d,skin);
-                    if (station+2<sections.size() || strip+2<chord.size() || skin>0)
-                        triangle(d,b,c,skin);
+                    wing[i][j]={{x,h,side*section.span},{},color,
+                                i==0?0.f:side*(.12f+.88f*reach)};
+                }
+            }
+            if(close)for(int i=0;i<=last;++i)for(int j=0;j<=strips;++j){
+                const auto along=wing[std::min(last,i+1)][j].position-wing[std::max(0,i-1)][j].position;
+                const auto across=wing[i][std::min(strips,j+1)].position-wing[i][std::max(0,j-1)].position;
+                wing[i][j].normal=glm::normalize(glm::cross(across,along))*(skin*side);
+            }
+            for(int i=0;i<last;++i)for(int j=0;j<strips;++j){
+                const auto& a=wing[i][j];const auto& b=wing[i+1][j];
+                const auto& c=wing[i+1][j+1];const auto& d=wing[i][j+1];
+                triangle(a,b,d,skin);
+                if(i+1<last || j+1<strips || skin>0)triangle(d,b,c,skin);
+                if((goose || gull) && i+1==last && skin>0){
+                    // Separated primary tips emerge from the shared distal
+                    // edge. Keep a broad vane at the base and a narrow end.
+                    constexpr float gooseTip[]={.483f,.496f,.500f,.496f,.489f,.481f};
+                    constexpr float gullTip[]={.494f,.500f,.497f,.493f,.489f,.484f};
+                    const int feather=close?j:j?4:1;
+                    const float span=goose?gooseTip[feather]:gullTip[feather];
+                    const float x=(b.position.x+c.position.x)*.5f-
+                        (span-rows[last].span)*(goose?.49f:1.23f);
+                    const auto distal=[&](float t,float width){
+                        const float z=glm::mix(rows[last].span,span,t);
+                        const float y=rows[last].rise+(goose?.006f:-.004f)*t*t;
+                        const float mid=glm::mix((b.position.x+c.position.x)*.5f,x,t);
+                        const auto tint=gull && feather<2?glm::mix(dark,breast,t):dark;
+                        return Vertex{{mid+(b.position.x-c.position.x)*width,y,side*z},glm::vec3(0),tint,side};
+                    };
+                    const auto end=distal(1,0);
+                    if(close){
+                        const auto e=distal(.78f,.27f),f=distal(.78f,-.27f);
+                        triangle(b,c,e,1);triangle(c,f,e,1);triangle(e,f,end,1);
+                    }else triangle(b,c,end,1);
                 }
             }
         }
@@ -241,16 +411,26 @@ std::vector<PlanetBirds::Vertex> PlanetBirds::BuildMesh(Species species, bool cl
         constexpr float gooseTail[]={.300f,.298f,.293f,.284f,.269f};
         constexpr float swallowTail[]={.221f,.229f,.249f,.288f,.385f};
         const auto& length=gull?gullTail:goose?gooseTail:swallowTail;
-        const auto tail = [&](int i, bool tip) {
-            const float t=.25f*i;
+        const int rays=close?12:2;
+        const auto tail = [&](int i, float along) {
+            const float t=float(i)/rays;
+            const int k=std::min(3,int(4*t));
+            const float feather=close && i%2?.005f:0.f;
+            const float extent=glm::mix(length[k],length[k+1],4*t-k)+feather;
             const glm::vec3 root{-.117f,.006f-.011f*t*t,side*.038f*t};
-            const glm::vec3 end{-length[i],-.010f-.017f*t*t,side*(goose?.078f:.088f)*t};
+            const glm::vec3 end{-extent,-.010f-.017f*t*t+.4f*feather,side*(goose?.078f:.088f)*t};
             const glm::vec3 rump=goose ? glm::vec3(.78f,.76f,.68f) : back;
-            return Vertex{tip?end:root,{},tip?(gull?breast:dark):rump,0};
+            auto color=glm::mix(rump,gull?breast:dark,along);
+            if(close && i%2)color*=.84f;
+            if(!gull && !goose && t>.26f && t<.9f && along==.72f)
+                color=glm::mix(color,breast,.52f);
+            return Vertex{glm::mix(root,end,along),glm::vec3(0),color,along>0?side*(2.f+along):0.f};
         };
-        for (int i=0;i<4;i+=step) {
-            triangle(tail(i,false),tail(i,true),tail(i+step,true),1);
-            triangle(tail(i,false),tail(i+step,true),tail(i+step,false),1);
+        constexpr float layers[]={0,.57f,.72f,.83f,1};
+        for (int i=0;i<rays;++i)for(int j=0;j<4;j+=close?1:4) {
+            const float a=layers[j],b=layers[close?j+1:4];
+            triangle(tail(i,a),tail(i,b),tail(i+1,b),1);
+            triangle(tail(i,a),tail(i+1,b),tail(i+1,a),1);
         }
     }
     return mesh;
@@ -363,9 +543,6 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
             const bool culled=!rayBirds && (clip.w<=0 || std::abs(clip.x)>clip.w*1.06f || std::abs(clip.y)>clip.w*1.06f);
             const bool nearby=WildlifeContacts::Nearby(relative);
             if(culled && !nearby)continue;
-            const float flutter=index==1?8.f:index==2?3.1f:3.7f;
-            const float glide=index==1?.9f:glm::smoothstep(-.60f,.4f,std::sin(birdTime*1.05f+bird.phase));
-            const float stroke=std::sin(birdTime*flutter*glm::two_pi<float>()+bird.phase);
             const float span=spans[index]*bird.scale;
             const auto heading=glm::dvec3(FlockSteering::Direction(bird.velocity));
             // Birds cruise far above the short-range suit collision volume.
@@ -375,7 +552,7 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
                 const auto axis=flock.frame*heading*double(span);
                 targets.Add(base-axis*.13,base+axis*.17,.16*span,index+1);
             }
-            const glm::vec4 pose(stroke*.46f*glide+.08f,stroke*.30f*glide,.86f+.14f*bird.scale,0);
+            const glm::vec4 pose=FlightPose(index,bird,birdTime);
             if(nearby){
                 const auto base=flock.origin+flock.frame*local;
                 const auto forward=flock.frame*heading;
@@ -389,16 +566,14 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
                 bodies.Add(base+forward*(.08*scale),base+(forward*(goose?.33:.13)+top*.05)*scale,.05*scale);
                 // Two sections per wing follow the same shoulder pivot and
                 // feather flex as the vertex shader, including banking.
-                double prevWidth=.065,prevY=0,prevX=0;
+                glm::dvec3 prev(0,0,.065);
                 for(double z:{.25,.45}){
-                    const double angle=pose.x+pose.y*(.12+.88*(z-.065)/.435);
-                    const double y=.03*std::cos(angle)+(z-.065)*std::sin(angle);
-                    const double width=.065+(z-.065)*std::cos(angle)-.03*std::sin(angle);
-                    const double x=z>.3?.115:.03;
+                    const double x=z>.3?(index==1?-.20:-.115):-.03;
+                    const auto tip=WingPoint({x,.03,z},pose);
                     for(double sign:{-1.,1.})
-                        bodies.Add(base+(top*prevY+wing*(sign*prevWidth)-forward*prevX)*scale,
-                                   base+(top*y+wing*(sign*width)-forward*x)*scale,.043*scale);
-                    prevWidth=width;prevY=y;prevX=x;
+                        bodies.Add(base+(top*prev.y+wing*(sign*prev.z)+forward*prev.x)*scale,
+                                   base+(top*tip.y+wing*(sign*tip.z)+forward*tip.x)*scale,.043*scale);
+                    prev=tip;
                 }
             }
             if(culled)continue;

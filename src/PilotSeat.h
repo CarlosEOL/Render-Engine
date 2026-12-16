@@ -23,9 +23,20 @@ inline bool InReach(glm::vec3 p,bool naturalGravity=false){
     return std::abs(p.x)<.83f && std::abs(p.y)<2.f && p.z>.29f && p.z<2.2f;
 }
 inline constexpr glm::vec3 Pivot(float side){return {side*.47f,.096f,2.06f};}
-inline glm::vec3 GripHeadOffset(float side){
-    return glm::vec3(0,.195f,0)-.011f*glm::normalize(glm::vec3(.69f*side,0,.724f));
+inline constexpr glm::vec3 PalmOffset(float side){return {side*.033f,.124f,-.035f};}
+inline bool NearSeat(glm::vec3 crew){
+    const auto d=crew-pelvis;
+    return glm::dot(d,d)<.12f*.12f;
 }
+inline glm::vec3 GripHeadOffset(float side){
+    return glm::vec3(0,.205f,0)-.011f*glm::normalize(glm::vec3(.69f*side,0,.724f));
+}
+inline glm::mat3 GripFace(float side){
+    const auto z=glm::normalize(Pivot(side)+GripHeadOffset(side)-eye);
+    const auto x=glm::normalize(glm::cross(glm::vec3(0,1,0),z));
+    return {x,glm::cross(z,x),z};
+}
+inline constexpr glm::vec3 ThumbPad(float side){return {-.017f*side,.003f,-.054f};}
 inline glm::mat4 GripFrame(float side,glm::vec4 sticks){
     const auto axis=glm::clamp(side>0?glm::vec2(sticks):glm::vec2(sticks.z,sticks.w),-1.f,1.f);
     auto frame=glm::translate(glm::mat4(1),Pivot(side));

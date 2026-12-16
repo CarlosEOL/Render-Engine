@@ -33,21 +33,21 @@ vec3 missionLighting(bool ranger,vec3 p,vec3 n,vec3 v,vec3 base,vec3 f){
         float axial=p.z>0.?4.07:-5.17;
         sum+=shipLamp(ringDelta(p-vec3(0,0,axial),1.68),guide*.26,.34,2.6,base,f,n,v);
     }else{
-        vec3 port=p-vec3(side*25.,0,-1.23);
+        vec3 port=p-vec3(side*stationRadius,0,-1.23);
         sum+=shipLamp(ringDelta(port,1.55),guide*.29,.32,2.8,base,f,n,v);
         // Transform the nearest module's lamps back to station coordinates.
         float sector=floor(atan(p.y,p.x)*1.909859317);
         float angle=(sector+.5)*.523598776;
         vec3 x=vec3(cos(angle),sin(angle),0),y=vec3(-x.y,x.x,0);
-        vec3 q=p-25.*x;
+        vec3 q=p-stationRadius*x;
         vec3 z=vec3(0,0,p.z>0.?1.:-1.);
-        sum+=shipLamp(4.65*x-1.65*y+4.2*z-q,vec3(.16,.19,.22),.49,2.,base,f,n,v);
+        sum+=shipLamp(stationScale*(4.65*x-1.65*y)+4.2*z-q,vec3(.16,.19,.22),.49,2.,base,f,n,v);
         if(mod(sector,3.)<.5){
-            vec3 rail=clamp(dot(q,x),-3.05,2.75)*x+.80*y+4.53*z;
+            vec3 rail=clamp(dot(q,x),-3.05*stationScale,2.75*stationScale)*x+.80*stationScale*y+4.53*z;
             sum+=shipLamp(rail-q,warm*.29,.4,2.6,base,f,n,v);
         }
         if(sector== -1.){
-            vec3 hatch=(-4.58+.47*sign(dot(q,x)+4.58))*x+1.65*y+vec3(0,0,4.32);
+            vec3 hatch=stationScale*(-4.58*x+1.65*y)+.47*sign(dot(q,x)+4.58*stationScale)*x+vec3(0,0,4.32);
             sum+=shipLamp(hatch-q,guide*.23,.38,2.2,base,f,n,v);
         }
     }

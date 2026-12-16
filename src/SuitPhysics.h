@@ -12,6 +12,11 @@ public:
     using Pose=std::array<glm::mat4,AstronautMesh::JointCount>;
     AstronautMesh::Style style=AstronautMesh::Style::Man;
     float strideScale=1.f;
+    // Set the requested ground stance before Advance. Height already includes
+    // the suspension response. StanceDrop is for independent camera rigs.
+    void SetMovement(const Appearance::Look& look,bool crouch,bool sneak);
+    float StanceDrop()const{return .25f*stance.x+.115f*stance.y;}
+    float StanceSpeed()const{return targetStance.x>0?.55f:targetStance.y>0?.70f:1.f;}
     static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor);
     struct Foot {
         glm::vec2 offset{},forward{0,1};
@@ -46,21 +51,26 @@ public:
     }
     // Opposing ramps differ by half a turn. Keep stance and swing contacts
     // fixed in space when switching the local frame in the middle of a step.
-    void ReverseDeck(float dy){
-        heading=-heading;
-        velocity=-velocity;
-        auto reverse=[](Foot& foot){
-            foot.offset=-foot.offset;
-            foot.forward=-foot.forward;
-            foot.normal.x=-foot.normal.x;
-            foot.normal.z=-foot.normal.z;
+    void ReorientDeck(glm::mat2 rotation,float dy){
+        heading=rotation*heading;
+        velocity=rotation*velocity;
+        auto rotate=[rotation](Foot& foot){
+            foot.offset=rotation*foot.offset;
+            foot.forward=rotation*foot.forward;
+            const auto n=rotation*glm::vec2(foot.normal.x,foot.normal.z);
+            foot.normal.x=n.x;
+            foot.normal.z=n.y;
         };
-        for(auto& foot:feet)reverse(foot);
-        for(auto& foot:takeoff)reverse(foot);
-        reverse(liftOff);
+        for(auto& foot:feet)rotate(foot);
+        for(auto& foot:takeoff)rotate(foot);
+        rotate(liftOff);
         TranslateSupport(dy);
     }
-    bool Stepping()const{return jumpRequested || airborne || swing>=0 || glm::length(velocity)>.001f;}
+    void ReverseDeck(float dy){ReorientDeck(glm::mat2(-1.f),dy);}
+    bool Stepping()const{
+        return jumpRequested || airborne || swing>=0 || glm::length(velocity)>.001f ||
+               glm::length(targetStance-stance)>.001f || std::abs(verticalSpeed)>.001f;
+    }
     float Height() const {return pelvis;}
     void ConstrainHeight(float acceptedHeight){
         if((pelvis-acceptedHeight)*verticalSpeed>0)verticalSpeed=0;
@@ -74,6 +84,7 @@ public:
             swing=-1;
             lead=next;
             flightTime=0;
+            flightDrop=StanceDrop();
             for(int i=0;i<2;++i){
                 feet[i].planted=false;
                 takeoff[i]=feet[i];
@@ -104,6 +115,13 @@ public:
         }
     }
 private:
+    struct Movement {
+        float step=1,lift=1,swing=1,sway=1;
+        float lean=0,spread=0,elbow=0,track=0;
+    };
+    Movement movement;
+    glm::vec2 stance{},targetStance{}; // crouch, sneak
+    float flightDrop=0;
     struct Motor {
         float angle=0,rate=0;
         void Drive(float target,float acceleration,float frequency,float dt);

@@ -1,0 +1,72 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+namespace Appearance {
+// Order is the network representation. Use the stable keys for portable files.
+// Body type and haircut already travel with the player's pose.
+enum Field : unsigned {
+    Muscle,Fat,Chest,Breast,Shoulders,Hips,Thighs,Calves,Abdomen,
+    Face,Brows,EyeHeight,EyeSpacing,NoseShape,NoseHeight,MouthShape,MouthHeight,Lashes,
+    EyeColor,Makeup,Skin,HairColor,Top,Bottom,Hat,Accessory,Suit,Armor,FabricColor,Mode,Personality,Count
+};
+struct Option {
+    const char* key;
+    const char* label;
+    std::array<const char*,10> choices{};
+    constexpr bool Slider()const{return !choices[0];}
+    constexpr int Max()const{
+        if(Slider())return 100;
+        int i=1;
+        while(i<int(choices.size()) && choices[i])++i;
+        return i-1;
+    }
+};
+inline constexpr Option options[]={
+    {"muscle","Muscle density"},{"fat","Body fat"},{"chest","Chest size"},{"breast","Breast size"},
+    {"shoulders","Shoulder width"},{"hips","Hip width"},{"thighs","Thigh shape"},{"calves","Calf shape"},
+    {"abdomen","Waist profile"},
+    {"face","Face shape"},{"brows","Brow position"},{"eyeHeight","Eye height"},{"eyeSpacing","Eye spacing"},
+    {"noseShape","Nose shape"},{"noseHeight","Nose position"},{"mouthShape","Lip shape"},
+    {"mouthHeight","Mouth position"},{"lashes","Lash length"},
+    {"eyes","Eye color",{"Natural","Espresso","Amber","Hazel","Emerald","Ice blue","Slate","Violet"}},
+    {"makeup","Makeup",{"Natural","Rose","Copper","Garnet","Plum","Noir","Teal"}},
+    {"skin","Skin tone"},
+    {"hairColor","Hair color",{"Natural","Black","Chestnut","Auburn","Honey blonde","Platinum","Silver","Teal","Lilac","Black / pearl"}},
+    {"top","Shirt / uniform",{"Base layer","Crew tee","V-neck","Sailor blouse","Flight jacket","Officer uniform","Mandarin tunic","Ribbed sweater"}},
+    {"bottom","Pants / skirt / dress",{"Base layer","Slim pants","Cargo pants","Officer slacks","A-line skirt","Pleated skirt","Wrap skirt","Tiered skirt","Flared dress","Wrap dress"}},
+    {"hat","Headwear",{"None","Flight cap","Beret","Officer cap","Beanie"}},
+    {"accessory","Accessory",{"None","Gold chain","Onyx choker","Aviators","Comms headset","Pendant"}},
+    {"suit","Space suit",{"Classic","Polar survey","Solar rescue","Deep orbit"}},
+    {"armor","Armor",{"None","Recon","Vanguard","Bastion"}},
+    {"fabric","Palette",{"Signature","Midnight","Ivory","Vermilion","Ocean","Forest","Amethyst","Sand","Rose"}},
+    {"mode","Active outfit",{"Space suit","Clothes"}},
+    {"personality","Personality",{"Balanced","Relaxed","Confident","Energetic","Reserved"}}
+};
+static_assert(std::size(options)==Count);
+struct Look {
+    std::array<std::uint8_t,Count> values=[]{
+        std::array<std::uint8_t,Count> a{};
+        for(unsigned i=0;i<Count;++i)if(options[i].Slider())a[i]=50;
+        return a;
+    }();
+    constexpr std::uint8_t& operator[](Field f){return values[f];}
+    constexpr std::uint8_t operator[](Field f)const{return values[f];}
+    constexpr float Unit(Field f)const{return (int(values[f])-50)*.02f;}
+    constexpr bool Valid()const{
+        for(unsigned i=0;i<Count;++i)if(values[i]>options[i].Max())return false;
+        return true;
+    }
+    bool operator==(const Look&)const=default;
+    // Save the player's design, never bake a temporary meal into an export.
+    Look Worn(int gain,int fullness)const{
+        auto worn=*this;
+        worn[Fat]+=std::uint8_t((gain*(100-worn[Fat])+50)/100);
+        worn[Abdomen]+=std::uint8_t((fullness*(100-worn[Abdomen])+50)/100);
+        return worn;
+    }
+};
+static_assert(sizeof(Look)==Count);
+}

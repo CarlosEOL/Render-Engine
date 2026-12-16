@@ -20,17 +20,28 @@ inline constexpr V Glyph(Kind k){
     return k==Kind::Prism?V(0,155,8):k==Kind::Nova?V(0,212,8):V(0,246,8);
 }
 
-// The facets alternate in value so the cuts read even in the small
-// inventory rasterizer, which doesn't have the scene's reflections.
+// Keep a simple silhouette at distance. Up close, cut a second row of
+// facets and a small bright table into the floating gemstone.
 inline void Gem(Builder& b,V p,V axis,float length,float radius,V color){
     const auto f=Builder::axes(axis);
-    const int n=b.detail?8:5;
+    const int n=b.detail?10:5;
     const V a=p-f[2]*length,c=p+f[2]*length;
     for(int i=0;i<n;++i){
-        const V r=p+f*Builder::circle(i,n)*radius;
-        const V s=p+f*Builder::circle(i+1,n)*radius;
-        b.tri(a,s,r,color*(i%2?.51f:.24f),Light);
-        b.tri(c,r,s,i%2?color:glm::mix(color,white,.39f),Light);
+        const V u=f*Builder::circle(i,n)*radius,v=f*Builder::circle(i+1,n)*radius;
+        const V r=p+u,s=p+v;
+        if(!b.detail){
+            b.tri(a,s,r,color*(i%2?.51f:.24f),Light);
+            b.tri(c,r,s,i%2?color:glm::mix(color,white,.39f),Light);
+            continue;
+        }
+        const V foot=p-.58f*length*f[2],crown=p+.62f*length*f[2];
+        const V gleam=glm::mix(color,white,.53f);
+        b.tri(a,foot+.56f*v,foot+.56f*u,i%2?.63f*color:.32f*color,Light);
+        b.quad(foot+.56f*u,foot+.56f*v,s,r,i%2?.23f*color:.49f*color,Light);
+        b.tri(r,s,crown+.51f*u,i%2?color:.66f*color,Light);
+        b.tri(crown+.51f*u,s,crown+.51f*v,i%2?gleam:color,Light);
+        b.quad(crown+.51f*u,crown+.51f*v,c+.16f*v,c+.16f*u,i%2?color:gleam,Light);
+        b.tri(c,c+.16f*u,c+.16f*v,gleam,Light);
     }
 }
 
@@ -75,6 +86,15 @@ inline void Body(Builder& b,Kind kind,const Theme& t,float half){
         b.ring(p+x*(s*(half-3)),x,r*.88f,3,silver,Metal);
         Crest(b,p+x*(s*(half-5)),s*x,r*.67f,unsigned(kind)-unsigned(Kind::Prism));
         if(!b.detail)continue;
+        // An enamel chapter ring with four gold cardinal marks surrounds
+        // each crest. Keep it inside the existing silver lip.
+        const V face=p+x*(s*(half-4.8f));
+        for(int k=0;k<12;++k){
+            const V q=Builder::circle(k,12),d=q.x*y+q.y*z;
+            const bool accent=k%3==0;
+            b.beam(face+d*(r*(accent?.68f:.723f)),face+d*(r*.778f),
+                   accent?1.f:.54f,.56f,accent?brass:t.accent,accent?Metal:Paint);
+        }
         for(int i=-2;i<=2;++i)
             b.box({s*18,8.f+12*i,-3.f+2*i},{2.1f,2,16},slate,Metal,1);
         for(int i=0;i<3;++i)

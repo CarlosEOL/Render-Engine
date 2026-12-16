@@ -1,4 +1,5 @@
 #include "ExplorerFlight.h"
+#include "ShipCollision.h"
 #include <stdexcept>
 
 void CheckBodyPhysics(){
@@ -43,4 +44,90 @@ void CheckBodyPhysics(){
     check(ship.velocity.x>0 && ship.velocity.x<10 && !ship.grounded,"Surface contact preserves slip");
     ship.Advance(3.,{},level);
     check(ship.grounded && ship.Speed()==0,"Landing friction settles the craft");
+    {
+        using namespace Multiplayer;
+        const V origin(0,6900000,0);
+        ShipState first,second;
+        first.body=second.body=2;
+        first.owner=ShipId(0,1);second.owner=ShipId(0,2);
+        first.position=origin+V(400,0,-5);second.position=origin+V(400,0,5);
+        first.velocity={8000,0,8};second.velocity={8000,0,-8};
+        const auto saved=first,other=second;
+        check(ShipCollision::Resolve(first,origin-V(0,0,6.5),second,origin+V(0,0,6.5)) &&
+              first.health==second.health && first.health<1 && first.health>.5 &&
+              first.velocity.z<0 && second.velocity.z>0 &&
+              glm::length(first.velocity+second.velocity-V(16000,0,0))<1.e-7,
+              "Two ships owned by one player must exchange momentum and share impact damage");
+        const float health=first.health;
+        const auto p=first.position,q=second.position;
+        first.position+=first.velocity*.05;second.position+=second.velocity*.05;
+        check(!ShipCollision::Resolve(first,p,second,q) && first.health==health && second.health==health,
+              "Departing contact charged the same hit again");
+        first=saved;second=other;first.velocity.z=2;second.velocity.z=-2;
+        check(ShipCollision::Resolve(first,origin-V(0,0,7),second,origin+V(0,0,7)) &&
+              first.health==1 && second.health==1,"Shared orbital speed damaged a gentle contact");
+        first=saved;second=other;
+        first.position=origin+V(0,0,90);second.position=origin-V(0,0,90);
+        first.velocity={0,0,1800};second.velocity=-first.velocity;
+        check(ShipCollision::Resolve(first,origin-V(0,0,90),second,origin+V(0,0,90)) &&
+              first.position.z<second.position.z && !first.health && !second.health,
+              "Fast crossing tunnelled through the opposing ship");
+        for(double speed:{2.,5.}){
+            first=saved;second=other;first.grounded=first.powered=second.grounded=1;
+            first.position=origin-V(0,0,11.2);first.velocity={0,0,speed};
+            second.position=origin;second.velocity={};
+            check(ShipCollision::Resolve(first,origin-V(0,0,13),second,origin) &&
+                  first.velocity==V(0) && second.position==origin && first.health==second.health &&
+                  (first.health<1)==(speed>4),"Taxi into a parked ship did not stop or share damage correctly");
+            const auto remaining=first.health;
+            ShipCollision::Resolve(first,first.position,second,origin);
+            check(first.health==remaining && second.health==remaining,"Stationary contact kept causing damage");
+        }
+        first=saved;second=other;
+        first.grounded=second.grounded=1;first.position=second.position=origin;
+        first.velocity=second.velocity={};
+        check(ShipCollision::Advance(first,{origin+V(0,8,0),{0,-12,0},true},second,ShipCollision::Previous(second)) &&
+              !first.grounded && first.position.y>origin.y+2. && second.position==origin &&
+              first.health<1 && second.health<1,"Terrain touchdown hid a prior hit on a parked roof");
+        first=saved;second=other;
+        first.grounded=first.powered=second.grounded=second.carrier=second.cargoOpen=1;
+        second.position=origin;second.velocity={};first.position=origin-V(0,0,73);first.velocity={0,0,5};
+        check(!ShipCollision::Resolve(first,origin-V(0,0,75),second,origin),
+              "Open ramp blocked an aligned taxi before its front wheels could board");
+        for(unsigned variant=0;variant<=LastHull+2;++variant){
+            first=saved;second=other;
+            second.owner=ShipId(1,0);second.position=origin;second.velocity={};
+            second.variant=std::uint16_t(variant<=LastHull?variant:0);
+            second.fighter=variant==LastHull+1;
+            second.carrier=GrandYacht(variant) || variant==LastHull+2;
+            second.grounded=!Station(variant);
+            first.position=origin+V(0,0,8);first.velocity={0,0,-14};
+            check(ShipCollision::Resolve(first,origin+V(0,0,390),second,origin) &&
+                  second.position==origin && second.velocity==V(0) &&
+                  first.health<1 && second.health<1,"Hull type or parked ship escaped impact damage");
+        }
+        first=saved;second=other;
+        second.variant=EnduranceHull;second.position=origin;second.velocity={};
+        first.position=origin+V(0,RingDrive::axisHeight,RingDrive::radius);
+        check(ShipCollision::Intersects(first,first.position,second,origin),
+              "Endurance outer ring missed a ship at the transfer level");
+        first.position.y=origin.y;
+        check(!ShipCollision::Intersects(first,first.position,second,origin),
+              "Endurance lower approach collided with empty space under its ring");
+        first=saved;second=other;
+        second.variant=VesperaHull;second.carrier=1;second.position=origin;second.velocity={};
+        first.position=origin+V(32,0,-42);first.velocity={-14,0,0};
+        check(ShipCollision::Resolve(first,origin+V(47,0,-42),second,origin) &&
+              first.health<second.health && second.health<1 &&
+              glm::length(second.angularVelocity)>0,"Vespera rear outrigger or mass-weighted recoil missed");
+        first=saved;first.position=origin+V(0,.6,-35);first.grounded=1;
+        check(!ShipCollision::Resolve(first,first.position,second,second.position),
+              "Ship stored in an open carrier bay hit its parent");
+        first=saved;second=other;second.system=0;
+        check(!ShipCollision::Resolve(first,first.position,second,second.position),
+              "Ships in distinct star systems collided");
+        first.body=second.body=127;second.system=first.system;second.orbitNormal={0,1,0};
+        check(!ShipCollision::Resolve(first,first.position,second,second.position),
+              "Wormhole anchor left a phantom collision");
+    }
 }

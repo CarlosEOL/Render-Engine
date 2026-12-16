@@ -1,5 +1,6 @@
 #pragma once
 #include "MammalRagdoll.h"
+#include "CrewHair.h"
 #include "WildlifeContacts.h"
 #include <cstddef>
 #include <optional>
@@ -29,7 +30,9 @@ class PlanetMammals {
         void Hurt(float amount,float scale);
     };
     struct Particle { D p; V velocity; float radius,life; };
-    struct DrawVertex { V position,normal,color; float shade; };
+    struct DrawVertex { V position,normal,color; float shade; V coat{}; };
+    CrewHair::Animator fur;
+    unsigned tuftBudget=0;
     struct Habitat {
         unsigned seed;
         double radius,temperature;
@@ -57,7 +60,7 @@ class PlanetMammals {
     Hit Pick(D origin,D direction,float reach,bool carry)const;
     std::size_t NearestMeal(D from,bool hunt,double reach)const;
     void Apply(Animal&,unsigned joint,float damage,V direction,bool close);
-    void Draw(const Animal&,V relative,const glm::mat3&,bool nearby);
+    void Draw(const Animal&,V relative,const glm::mat3&,bool nearby,float coverage,V wind);
 public:
     bool Initialize();
     void Release();
@@ -77,5 +80,5 @@ public:
     std::string Action(D origin,D direction,float damage,float reach);
     void Impact(D centre,D velocity,float radius);
     void Render(unsigned seed,double radius,double temperature,float sea,float gravity,bool earth,bool layered,
-        const glm::dmat3& rotation,D cameraAu,const glm::mat4& vp,V light,double seconds);
+        const glm::dmat3& rotation,D cameraAu,const glm::mat4& vp,V light,double seconds,V wind={});
 };

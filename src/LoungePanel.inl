@@ -1,18 +1,18 @@
 // The table remains part of the cabin. F only exposes its controls.
 int WindowManager::NearbyGame(unsigned* source)const{
     using namespace Multiplayer;
-    const bool aboard=pilot.Active();
-    if(RescueBusy() || (aboard?(!RescueDeck() || cabin.seatTime>0 || cabin.amenities.Busy() ||
+    const bool hub=concourse.Inside(),aboard=pilot.Active() || hub;
+    if(RescueBusy() || (hub?(concourse.InTransit() || fallingSuit.downed):aboard?(!RescueDeck() || cabin.seatTime>0 || cabin.amenities.Busy() ||
        !ShipAllowed(ShipOwner())):(!RescueSurface() || astronaut.Recovering())))return -1;
     const bool online=session.Active();
     const auto self=online?session.Self():0;
     if(self>=MaxPlayers)return -1;
-    const auto point=aboard?glm::dvec3(cabin.ring.aboard?glm::transpose(cabin.ring.drive.Rotation())*cabin.Pelvis():
+    const auto point=hub?fallingSuit.boots.pelvis:aboard?glm::dvec3(cabin.ring.aboard?glm::transpose(cabin.ring.drive.Rotation())*cabin.Pelvis():
                                         cabin.Pelvis()):SuitInteractionPoint();
-    const int body=aboard?pilot.body:inStarSystem?starSystem.LandingBody():landedPlanet;
+    const int body=hub?fallingSuit.body:aboard?pilot.body:inStarSystem?starSystem.LandingBody():landedPlanet;
     double reach=1.45;
     int index=-1;
-    const unsigned deckOwner=aboard?ShipOwner():gameLimit;
+    const unsigned deckOwner=aboard?PropDeck():gameLimit;
     unsigned key=deckOwner;
     auto check=[&](const ParkedVehicle& obj,unsigned owner,unsigned slot){
         if(!Fleet::Game(obj.model) || obj.cabinProp!=aboard || obj.condition.Destroyed())return;
@@ -29,7 +29,7 @@ int WindowManager::NearbyGame(unsigned* source)const{
         for(unsigned slot=aboard?cargoSlot:0;slot<(aboard?surfaceStride:cargoSlot);++slot)
             check(owner==self?surfaceVehicles[slot]:remoteVehicles[owner*surfaceStride+slot],owner,slot);
     }
-    if(index<0 && aboard && cabin.GrandSalon())index=GrandDeck::Station(cabin.Pelvis());
+    if(index<0 && !hub && aboard && cabin.GrandSalon())index=GrandDeck::Station(cabin.Pelvis());
     if(source)*source=key;
     return index;
 }
@@ -250,6 +250,5 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
     glUniform4f(overlayUniform.bounds,0,0,size.x/viewport.x,size.y/viewport.y);
     glUniform1f(overlayUniform.opacity,1);
     glBindTexture(GL_TEXTURE_2D,tag.texture);glDrawArrays(GL_TRIANGLES,0,6);
-    if(mouseCaptured)DrawInteractionPointer(viewport,hit!=ShipAction::None);
     return hit;
 }

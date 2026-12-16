@@ -40,7 +40,7 @@ unsigned Session::State::NearTable(unsigned slot,unsigned& generation,SurfaceTab
     const auto& entry=ships[id];
     const auto& hull=entry.current.ship;
     if(!entry.current.generation || !hull.health ||
-       !entry.Allows(slot) || p.body!=hull.body || p.system!=hull.system)return ~0u;
+       (hull.variant!=StationHub && !entry.Allows(slot)) || p.body!=hull.body || p.system!=hull.system)return ~0u;
     for(unsigned owner=0;owner<MaxPlayers;++owner){
         const auto& prop=peers[owner].pose.prop;
         if(prop.DeckShip()==id && prop.seed==entry.current.generation && Fleet::Game(prop.model))

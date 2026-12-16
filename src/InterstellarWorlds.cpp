@@ -1,5 +1,6 @@
 #include "InterstellarWorlds.h"
 #include "Astronomy.h"
+#include "RingDeck.h"
 #include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -103,7 +104,7 @@ InterstellarWorlds::SeparateRangers(
   std::array<OrbitalMechanics::ParticleState, 2> result;
   for (int i = 0; i < 2; ++i) {
     const double sign = i == 0 ? -1 : 1;
-    result[i] = {ship.position + axis * (sign * 20 / Astronomy::metresPerAu),
+    result[i] = {ship.position + axis * (sign * RingDrive::moduleRadius / Astronomy::metresPerAu),
                  ship.velocity +
                      axis * (sign * 3 * lapse / Astronomy::metresPerAu)};
   }

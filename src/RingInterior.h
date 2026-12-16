@@ -7,8 +7,10 @@ namespace RingInterior {
 using V=glm::vec3;
 using Mesh=std::vector<AstronautMesh::Vertex>;
 constexpr float axis=RingDrive::axisHeight;
-constexpr float floor=RingDrive::radius, ceiling=floor-3.15f, side=1.66f;
-constexpr int slices=96;
+constexpr float floor=RingDrive::radius, ceiling=floor-RingDrive::deckHeight, side=RingDrive::halfWidth;
+// Keep floor chords under 1.8 metres so the tread stays within two
+// centimetres of the cylindrical contact surface.
+constexpr int baySlices=16,slices=12*baySlices;
 inline V radial(int i){
     const float a=(i%slices)*(RingDrive::turn/slices);
     return V(std::cos(a),0,std::sin(a));
@@ -18,8 +20,8 @@ inline V radial(int i){
 // triangles at the two side planes and the two concentric polygonal prisms.
 // Keep the exterior pieces, including their original finish and winding.
 constexpr int paneFinish=24;
-constexpr float portRadius=25.37f,halfWidth=1.44f,halfHeight=.82f;
-inline V moduleAxis(int module){return radial(slices-4-module*8);}
+constexpr float portRadius=floor-1.72f,halfWidth=2.80f,halfHeight=1.12f;
+inline V moduleAxis(int module){return radial(slices-baySlices/2-module*baySlices);}
 inline void Carve(Mesh& mesh,size_t first,int port=-1){
     Mesh cut;
     cut.reserve(mesh.size()-first);
@@ -98,7 +100,7 @@ inline void Append(Mesh& mesh,bool detail){
             b.quad(p(r,x,u),p(r,x,v),p(r,y,v),p(r,y,u),color,mat);
         };
         const bool lift=i==0 || i==slices-1;
-        const auto signal=lift?gold:(i/8)%2?teal:V(.27f,.51f,.84f);
+        const auto signal=lift?gold:(i/baySlices)%2?teal:V(.27f,.51f,.84f);
         band(floor,-side,side,0,1,ink);
         band(ceiling,side,-side,0,1,chalk);
         for(float sign:{-1.f,1.f}){
@@ -108,20 +110,20 @@ inline void Append(Mesh& mesh,bool detail){
             };
             wall(side,ceiling,floor,0,1,trim);
             if(!detail)continue;
-            wall(1.65f,ceiling+.14f,floor-.17f,.032f,.968f,lift?ink:chalk);
-            wall(1.64f,floor-1.46f,floor-1.30f,.032f,.968f,signal);
-            wall(1.635f,floor-.38f,floor-.18f,.032f,.968f,ink);
-            wall(1.63f,floor-2.42f,floor-2.37f,.14f,.86f,light,Fleet::Light);
-            wall(1.636f,ceiling+.2f,ceiling+.42f,.12f,.88f,ink);
-            for(int bar=0;bar<=i/8;++bar){
+            wall(side-.01f,ceiling+.14f,floor-.17f,.032f,.968f,lift?ink:chalk);
+            wall(side-.02f,floor-1.46f,floor-1.30f,.032f,.968f,signal);
+            wall(side-.025f,floor-.38f,floor-.18f,.032f,.968f,ink);
+            wall(side-.03f,floor-2.92f,floor-2.87f,.14f,.86f,light,Fleet::Light);
+            wall(side-.024f,ceiling+.2f,ceiling+.42f,.12f,.88f,ink);
+            for(int bar=0;bar<=i/baySlices;++bar){
                 const float t=.12f+bar*.064f;
-                wall(1.628f,ceiling+.24f,ceiling+.38f,t,t+.03f,signal,Fleet::Light);
+                wall(side-.032f,ceiling+.24f,ceiling+.38f,t,t+.03f,signal,Fleet::Light);
             }
             band(floor-.012f,sign*1.21f,sign*1.27f,0,1,signal,Fleet::Light);
             band(ceiling+.016f,sign*.57f,sign*.77f,.065f,.935f,light,Fleet::Light);
             if(lift){
-                wall(1.61f,floor-2.28f,floor-.02f,.23f,.77f,trim);
-                for(float t:{.23f,.49f,.75f})wall(1.604f,floor-2.28f,floor-.02f,t,t+.02f,gold,Fleet::Light);
+                wall(side-.05f,floor-2.28f,floor-.02f,.23f,.77f,trim);
+                for(float t:{.23f,.49f,.75f})wall(side-.056f,floor-2.28f,floor-.02f,t,t+.02f,gold,Fleet::Light);
             }
         }
         if(detail){
@@ -146,31 +148,34 @@ inline void Equipment(Mesh& mesh,size_t first,bool detail){
                 b.box(r*radius+up*(axis+s*y)+t*x,half,color,mat,0,basis);
             };
             if(m%3==0){
+                constexpr float inner=side-.06f,outer=4.54f;
+                constexpr float mid=.5f*(outer+inner),depth=.5f*(outer-inner);
                 for(float edge:{-1.f,1.f}){
-                    box(portRadius+edge*halfHeight,3.07f,0,{.045f,1.47f,halfWidth+.05f},alloy);
-                    box(portRadius,3.07f,edge*halfWidth,{halfHeight,1.47f,.044f},alloy);
-                    for(float y:{1.60f,4.54f}){
+                    box(portRadius+edge*halfHeight,mid,0,{.045f,depth,halfWidth+.05f},alloy);
+                    box(portRadius,mid,edge*halfWidth,{halfHeight,depth,.044f},alloy);
+                    for(float y:{inner,outer}){
                         box(portRadius+edge*halfHeight,y,0,{.088f,.04f,halfWidth+.09f},gasket);
                         box(portRadius,y,edge*halfWidth,{halfHeight,.04f,.088f},gasket);
                     }
-                    if(detail)box(portRadius-.63f,2.96f,edge*(halfWidth-.054f),
-                                  {.024f,1.18f,.013f},{.34f,.76f,.93f},Fleet::Light);
+                    if(detail)box(portRadius-.63f,mid,edge*(halfWidth-.054f),
+                                  {.024f,depth-.15f,.013f},{.34f,.76f,.93f},Fleet::Light);
                 }
                 box(portRadius,4.48f,0,{halfHeight,.065f,.035f},alloy);
                 continue;
             }
-            box(24.85f,4.265f,0,{3.31f,.05f,2.61f},alloy);
-            box(24.85f,4.33f,0,{3.22f,.022f,2.53f},gasket);
+            constexpr float centre=RingDrive::moduleRadius-.30f;
+            box(centre,4.265f,0,{6.62f,.05f,5.22f},alloy);
+            box(centre,4.33f,0,{6.44f,.022f,5.06f},gasket);
             const int cols=detail?10:2,rows=detail?8:2;
-            const float w=6.39f/cols,h=5.f/rows;
+            const float w=12.78f/cols,h=10.f/rows;
             for(int j=0;j<rows;++j)for(int k=0;k<cols;++k){
-                const float u=24.85f+(k+.5f-cols*.5f)*w,v=(j+.5f-rows*.5f)*h;
+                const float u=centre+(k+.5f-cols*.5f)*w,v=(j+.5f-rows*.5f)*h;
                 const auto cell=V(.039f,.10f,.21f)*(.85f+.055f*((k*7+j*13+m)%6));
                 box(u,4.365f,v,{w*.477f,.012f,h*.48f},cell,Fleet::Polished);
                 if(detail)box(u,4.379f,v,{w*.467f,.002f,.006f},{.32f,.46f,.53f});
             }
-            box(24.85f,4.39f,0,{3.25f,.025f,.037f},alloy);
-            box(24.85f,4.39f,0,{.037f,.025f,2.53f},alloy);
+            box(centre,4.39f,0,{6.5f,.025f,.037f},alloy);
+            box(centre,4.39f,0,{.037f,.025f,5.06f},alloy);
         }
     }
 }

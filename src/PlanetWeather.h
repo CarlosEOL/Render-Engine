@@ -1,6 +1,7 @@
 #pragma once
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
+#include "WeatherOverride.h"
 #include "glad/glad.h"
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -31,12 +32,13 @@ struct State {
     std::array<glm::vec4,4> spectrum{}; // periodic wave vector (rad/m), amplitude
     glm::vec4 phases{};
     glm::vec4 ripplePhases{};
-    float foamPhase=0;
+    float foamPhase=0,rainPhase=0;
     glm::vec4 auroraAxis{},auroraMotion{};
     bool thinPolarClouds=false;
     Profile climate{};
     float stormActivity=0;
     float dustWind=0;
+    Multiplayer::WeatherOverride forecast{};
 };
 inline float Season(double seconds){
     return float(std::cos(std::remainder(seconds/(365.25*86400.),1.0)*glm::two_pi<double>()));
@@ -68,6 +70,8 @@ inline State Make(const Profile& p,double seconds,float windScale=1,float stormS
     s.climate=p;
     s.thinPolarClouds=p.thinPolarClouds;
     if(!std::isfinite(seconds))seconds=0;
+    // Keep sub-frame timing even when the simulation epoch is years away.
+    s.rainPhase=float(glm::mod(seconds*1.25,256.));
     if(p.metalCore && p.magneticField && p.atmosphere){
         const float tilt=.12f+.12f*Unit(p.seed+907),longitude=Unit(p.seed+1009)*glm::two_pi<float>();
         s.auroraAxis={std::sin(tilt)*std::cos(longitude),std::cos(tilt),std::sin(tilt)*std::sin(longitude),1};
@@ -163,10 +167,16 @@ struct LocalConditions {
     double thunderTime=-1;
 };
 
+inline float LocalTemperature(const Profile& climate,const glm::vec3& n,float altitude,double seconds){
+    const float latitude=std::abs(n.y);
+    return climate.temperature+(climate.oceanOnly?9.f*(.3f-latitude):
+        23.f-52.f*std::pow(latitude,1.65f)-n.y*Season(seconds)*11.f)-.0062f*std::max(0.f,altitude);
+}
 inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitude,double seconds) {
     LocalConditions result;
     const auto& climate=s.climate;
-    if(!climate.atmosphere || !climate.waterCycle || s.stormActivity<=0 ||
+    using Forecast=Multiplayer::WeatherOverride;
+    if(!climate.atmosphere || !climate.waterCycle || (s.stormActivity<=0 && s.forecast.mode==Forecast::Auto) ||
         altitude>13500 || !std::isfinite(seconds))return result;
     const float ground=climate.oceanOnly?0.f:climate.mappedEarth?
         std::max(0.f,PlanetTerrain::EarthGeography(n).x):
@@ -177,9 +187,7 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     if(height>3400 || cloudBase>12400)return result;
 
     const float latitude=std::abs(n.y);
-    const float season=Season(seconds);
-    const float temperature=climate.temperature+(climate.oceanOnly?9.f*(.3f-latitude):
-        23.f-52.f*std::pow(latitude,1.65f)-n.y*season*11.f)-.0062f*std::max(0.f,altitude);
+    const float temperature=LocalTemperature(climate,n,altitude,seconds);
     const float seed=s.parameters.z;
     const float day=float(std::remainder(seconds/86400.,200*glm::two_pi<double>()));
     const glm::vec3 advected=n+SurfaceWind(s,n)*day*.00025f;
@@ -210,17 +218,37 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     };
     const float opportunity=glm::smoothstep(.13f,.48f,glm::mix(eventKey(whole),eventKey(whole+1),
         glm::smoothstep(.12f,.88f,static_cast<float>(window-whole))));
-    const float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)*opportunity
+    float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)*opportunity
         *boundaryLayer;
-    const float liquid=glm::smoothstep(272.f,275.f,temperature);
+    float liquid=glm::smoothstep(272.f,275.f,temperature);
+    // Compare directions in the rotating planet frame. Chord distance avoids
+    // loss of precision near the poles and ignores differences in elevation.
+    auto mode=s.forecast.mode;
+    if(mode!=Forecast::Auto){
+        const double radius=glm::length(s.forecast.center);
+        if(!(radius>0) || glm::distance(glm::dvec3(n)*radius,s.forecast.center)>Forecast::radius)
+            mode=Forecast::Auto;
+    }
+    if(mode==Forecast::Clear){result.humidity=.25f;result.dust=0;return result;}
+    if(mode!=Forecast::Auto){
+        result.humidity=boundaryLayer;result.dust=0;
+        liquid=(mode==Forecast::Snow || mode==Forecast::Blizzard)?0.f:1.f;
+        amount=boundaryLayer*(mode==Forecast::Rain || mode==Forecast::Snow?.78f:1.f);
+    }
     result.rain=amount*liquid;
     result.snow=amount*(1-liquid);
     if(amount<.012f)return result;
     result.cloudBaseMetres=cloudBase;
     result.wind=SurfaceWind(s,n);
+    if(mode==Forecast::Blizzard || mode==Forecast::Thunderstorm){
+        const auto east=glm::normalize(glm::cross(glm::vec3(0,std::abs(n.y)<.99f?1.f:0.f,std::abs(n.y)<.99f?0.f:1.f),n));
+        const float speed=glm::length(result.wind);
+        result.wind=(speed>.1f?result.wind/speed:east)*std::max(speed,mode==Forecast::Blizzard?25.f:16.f);
+    }
 
     // A seeded electrical cell produces repeatable lightning and delayed thunder.
-    const float electric=opportunity*glm::smoothstep(.66f,.98f,wetness)*glm::smoothstep(278.f,297.f,temperature)
+    const float electric=mode==Forecast::Thunderstorm?1.f:mode!=Forecast::Auto?0.f:
+        opportunity*glm::smoothstep(.66f,.98f,wetness)*glm::smoothstep(278.f,297.f,temperature)
         *glm::clamp(.35f+.60f*tropics+storm,0.f,1.f);
     if(electric<.18f)return result;
     const glm::ivec3 cell(glm::floor(n*(climate.radiusMetres/18000.f)));
@@ -270,7 +298,7 @@ inline double WaveHeight(const State& s,const glm::dvec3& metres,const glm::vec3
 // per renderer because the same weather state also feeds reflection views.
 struct Uniforms {
     int weatherParameters,weatherAdvection,weatherStorms,weatherShapes,weatherSpectrum;
-    int weatherPhases,weatherRipplePhases,weatherRippleFrequencies,weatherFoamPhase;
+    int weatherPhases,weatherRipplePhases,weatherRippleFrequencies,weatherFoamPhase,weatherRainPhase;
     int auroraAxis,auroraMotion,thinPolarClouds;
     void Resolve(unsigned program){
         weatherParameters=glGetUniformLocation(program,"weatherParameters");
@@ -282,6 +310,7 @@ struct Uniforms {
         weatherRipplePhases=glGetUniformLocation(program,"weatherRipplePhases");
         weatherRippleFrequencies=glGetUniformLocation(program,"weatherRippleFrequencies");
         weatherFoamPhase=glGetUniformLocation(program,"weatherFoamPhase");
+        weatherRainPhase=glGetUniformLocation(program,"weatherRainPhase");
         auroraAxis=glGetUniformLocation(program,"auroraAxis");
         auroraMotion=glGetUniformLocation(program,"auroraMotion");
         thinPolarClouds=glGetUniformLocation(program,"thinPolarClouds");
@@ -296,6 +325,7 @@ struct Uniforms {
         glUniform4fv(weatherRipplePhases,1,glm::value_ptr(s.ripplePhases));
         glUniform4fv(weatherRippleFrequencies,1,glm::value_ptr(rippleFrequencies));
         glUniform1f(weatherFoamPhase,s.foamPhase);
+        glUniform1f(weatherRainPhase,s.rainPhase);
         glUniform4fv(auroraAxis,1,glm::value_ptr(s.auroraAxis));
         glUniform4fv(auroraMotion,1,glm::value_ptr(s.auroraMotion));
         glUniform1i(thinPolarClouds,s.thinPolarClouds);
@@ -334,7 +364,7 @@ float weatherWaveHeight(vec3 metres,vec3 n){
 )";}
 inline const char* SurfaceShaderFunctions(){return R"(
 uniform vec4 weatherRipplePhases,weatherRippleFrequencies;
-uniform float weatherFoamPhase;
+uniform float weatherFoamPhase,weatherRainPhase;
 float weatherWaveFootprint(vec3 k,vec3 dx,vec3 dy){
     return abs(dot(k,dx))+abs(dot(k,dy));
 }
@@ -353,9 +383,47 @@ vec3 weatherFilteredWaveGradient(vec3 metres,vec3 n,vec3 dx,vec3 dy){
     }
     return gradient-n*dot(gradient,n);
 }
-// Shallow water follows gravity, with small capillary ripples instead of ocean swell.
-vec3 puddleNormal(vec3 metres,vec3 up){
+// Each half-metre cell has a jittered impact point and its own clock.
+// Two offset layers allow overlapping wavefronts without a neighbour loop.
+vec3 puddleDrop(vec2 p,vec2 slope,float rain,float blur){
+    vec2 q=p*2.0;
+    vec2 cell=mod(floor(q),8192.0);
+    vec3 seed=fract(cell.xyx*vec3(.1031,.11369,.13787));
+    seed+=dot(seed,seed.yzx+19.19);
+    float clock=weatherRainPhase+fract((seed.x+seed.y)*seed.z);
+    float age=fract(clock);
+    seed+=mod(floor(clock),256.0)*vec3(.073,.171,.263);
+    vec3 drop=fract((seed.xxy+seed.yzz)*seed.zyx);
+    float strength=smoothstep(drop.z*.87,drop.z*.87+.13,rain);
+    vec2 delta=.5*(fract(q)-.5)+.16*(drop.xy-.5);
+    // Correct the projected circles for the slope of the local tangent.
+    float r=length(vec3(delta,dot(delta,slope)));
+    float front=r-age*.153;
+    float first=front/(.008+blur);
+    float wake=(front+.034)/(.010+blur);
+    float crest=exp(-first*first);
+    float trail=exp(-wake*wake)*smoothstep(.19,.34,age);
+    float fade=strength*smoothstep(0.,.035,age)*(1.-smoothstep(.18,1.,age))*(1.-smoothstep(.148,.17,r));
+    float splash=(1.-smoothstep(.003,.022+blur,r))*(1.-smoothstep(.04,.13,age));
+    vec2 gradient=(delta+slope*dot(delta,slope))/max(.001,r);
+    return fade*vec3(gradient*(first*crest+.56*wake*trail)*.31,splash+.19*crest+.08*trail);
+}
+vec3 puddleNormal(vec3 metres,vec3 up,float rain,float rangeMetres,out float splash){
     vec3 tilt=.008*sin(mod(metres,1.0)*25.132741+weatherPhases.xyz);
+    splash=0.;
+    if(rain>.012 && rangeMetres<32.){
+        // Dominant-plane projection keeps both raster and SSR anchored to the
+        // same 4096 m planet tile, independent of camera position or heading.
+        vec3 u=abs(up);
+        bool yz=u.x>max(u.y,u.z),xz=!yz && u.y>u.z;
+        vec2 p=yz?metres.yz:xz?metres.xz:metres.xy;
+        vec2 slope=yz?up.yz/up.x:xz?up.xz/up.y:up.xy/up.z;
+        float blur=min(.01,rangeMetres*.0005);
+        vec3 drops=puddleDrop(p,slope,rain,blur)+puddleDrop(p+vec2(21.216,7.284),slope,rain,blur);
+        drops*=1.-smoothstep(7.,32.,rangeMetres);
+        tilt-=yz?vec3(0.,drops.xy):xz?vec3(drops.x,0.,drops.y):vec3(drops.xy,0.);
+        splash=drops.z;
+    }
     return normalize(up+tilt-up*dot(up,tilt));
 }
 vec3 weatherWaveGradient(vec3 metres,vec3 n,bool filtering){

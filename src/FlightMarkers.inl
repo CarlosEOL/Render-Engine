@@ -33,7 +33,7 @@ void WindowManager::DrawShipMarkers(int width,int height){
         for(unsigned i=station?1:0;i<missionOffsets.size();++i){
             if(missionOffsets[i]==glm::dvec3(0))continue;
             shipContacts.push_back({Multiplayer::MaxShips+i,names[i],
-                missionOffsets[i]*Astronomy::metresPerAu,i?5.f:25.f});
+                missionOffsets[i]*Astronomy::metresPerAu,i?5.f:RingDrive::outerRadius});
         }
     }
     if(shipContacts.empty())return;

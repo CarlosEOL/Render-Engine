@@ -29,10 +29,23 @@ namespace {
 using V=glm::vec3;
 using Mesh=std::vector<AstronautMesh::Vertex>;
 using CrewGroom::Nodes;
+constexpr V center(0,1.75f,0);
+constexpr float lockLength=.04f;
 struct Groom {
     std::vector<CrewGroom::Guide> guides;
     std::vector<V> rest;
     Mesh mesh;
+    Groom(){
+        for(int axis=0;axis<3;++axis)for(float sign:{1.f,-1.f}){
+            V normal(0);normal[axis]=sign;
+            V flow(-1.f,-.65f,0);
+            flow-=normal*glm::dot(flow,normal);
+            for(int i=0;i<Nodes;++i){
+                const float t=float(i)/(Nodes-1);
+                rest.push_back(center+normal*.08f+glm::normalize(normal+flow*(.8f*t))*(lockLength*t));
+            }
+        }
+    }
     Groom(bool woman,bool helmet,unsigned haircut):guides(CrewGroom::Build(woman,helmet,haircut)){
         for(const auto& g:guides)rest.insert(rest.end(),g.rest.begin(),g.rest.end());
         CrewGroom::Tessellate(guides,rest,mesh);
@@ -48,10 +61,45 @@ const Groom& Style(bool woman,bool helmet,unsigned haircut){
     std::call_once(entry.once,[&]{entry.groom.emplace(woman,helmet,cut);});
     return *entry.groom;
 }
-template<class T> const Groom& Style(const T& actor){return Style(actor.woman,actor.helmet,actor.haircut);}
+template<class T> const Groom& Style(const T& actor){
+    if(actor.fur){static const Groom coat;return coat;}
+    return Style(actor.woman,actor.helmet,actor.haircut);
+}
 template<class T> bool Matches(const Input& a,const T& b){
-    return a.id==b.id && a.woman==b.woman && a.helmet==b.helmet &&
+    return a.id==b.id && a.fur==b.fur && a.woman==b.woman && a.helmet==b.helmet &&
            CrewStyles::Valid(a.haircut)==CrewStyles::Valid(b.haircut);
+}
+// Dye and headwear are rendering choices. Keep the solver's rest pose
+// shared per cut and avoid resetting its motion when a player changes dye.
+unsigned Finish(const Input& a){
+    return a.look[Appearance::HairColor]+(!a.helmet && a.look[Appearance::Hat]?256:0)+
+           (!a.helmet && a.look[Appearance::Mode]?512:0);
+}
+void Dress(Mesh& vertices,const Input& a){
+    if(!Finish(a))return;
+    const V tint=a.look[Appearance::HairColor]?
+        AstronautMesh::HairTint(a.woman?AstronautMesh::Style::Woman:AstronautMesh::Style::Man,a.look)/
+            (a.woman?V(.116f,.044f,.021f):V(.051f,.025f,.015f)):V(1);
+    const auto* rest=a.look[Appearance::HairColor]==9?&Style(a).mesh:nullptr;
+    for(size_t i=0;i<vertices.size();++i){
+        auto& v=vertices[i];
+        if(v.color!=V(.24f,.12f,.042f)){
+            v.color*=tint;
+            if(rest && i<rest->size())v.color*=AstronautMesh::PearlStreak((*rest)[i].position);
+        }
+        if(!a.helmet && a.look[Appearance::Hat]){
+            auto& p=v.position;
+            const float inside=glm::smoothstep(1.764f,1.80f,p.y);
+            // Gather the high pony beneath the rear edge of the cap. Keep
+            // the loose lengths free to swing below the nape.
+            if(a.woman && a.haircut==2 && p.z<-.082f)
+                p.y-=.064f*glm::smoothstep(.082f,.126f,-p.z)*glm::smoothstep(1.61f,1.79f,p.y);
+            p.x*=1.f-.30f*inside;
+            p.z*=1.f-.22f*inside;
+            p.y-=.41f*inside*(p.y-1.77f);
+        }
+        if(!a.helmet && a.look[Appearance::Mode])v.position.y-=AstronautMesh::CasualHeadDrop(v.position.y,&v.normal);
+    }
 }
 #ifdef RENDER_ENGINE_NVCLOTH
 namespace nc=nv::cloth;
@@ -99,7 +147,6 @@ struct Compute final : nc::DxContextManagerCallback {
 };
 template<class T> nc::Range<const T> View(const std::vector<T>& x){return {x.data(),x.data()+x.size()};}
 PxVec3 Px(V p){return {p.x,p.y,p.z};}
-constexpr V center(0,1.75f,0);
 struct Locks {
     Input pose;
     const Groom& groom;
@@ -154,7 +201,7 @@ struct Locks {
             const float u=float(i%Nodes)/(Nodes-1);
             const V p=points[i]-center;
             const V normal=glm::normalize(p*V(1.64f,.8f,1.f));
-            float radius=pose.helmet?.006f:pose.woman?.021f:.011f;
+            float radius=pose.fur?.013f:pose.helmet?.006f:pose.woman?.021f:.011f;
             motion[i]=PxVec4(Px(p),radius*u*u);
             scalp[i]=PxVec4(Px(p-normal*(.045f+.003f*u)),.045f);
         }
@@ -283,6 +330,15 @@ struct Solver::State {
 #endif
 };
 
+std::vector<AstronautMesh::Vertex> RestMesh(bool woman,bool helmet,unsigned cut,const Appearance::Look& look){
+    auto vertices=Style(woman,helmet,cut).mesh;
+    Input request{0,woman,helmet};
+    request.haircut=cut; // Dye against this cut's guides, including the pearl forelock.
+    request.look=look;
+    Dress(vertices,request);
+    return vertices;
+}
+
 Solver::Solver(bool hardware):state(std::make_unique<State>()){
 #ifdef RENDER_ENGINE_NVCLOTH
     state->Start(hardware);
@@ -303,17 +359,17 @@ std::vector<Result> Solver::Step(std::span<const Input> actors,double seconds){
     }
     if(!state->heads.empty()){
         for(auto& h:state->heads)
-            result.push_back({h->pose.id,h->pose.woman,h->pose.helmet,h->points,CrewStyles::Valid(h->pose.haircut)});
+            result.push_back({h->pose.id,h->pose.woman,h->pose.helmet,h->points,CrewStyles::Valid(h->pose.haircut),h->pose.fur});
         return result;
     }
 #endif
     for(const auto& a:actors)
-        result.push_back({a.id,a.woman,a.helmet,Style(a).rest,CrewStyles::Valid(a.haircut)});
+        result.push_back({a.id,a.woman,a.helmet,Style(a).rest,CrewStyles::Valid(a.haircut),a.fur});
     return result;
 }
 
 struct Animator::Worker {
-    struct Output {unsigned id;bool woman,helmet;unsigned haircut;Mesh mesh;};
+    struct Output {unsigned id;bool woman,helmet;unsigned haircut,finish;Mesh mesh;bool fur;FurPose coat;};
     std::vector<Output> ready,visible;
     std::vector<Input> pending,frame;
     std::mutex mutex;
@@ -353,7 +409,22 @@ struct Animator::Worker {
                 out.woman=r.woman;
                 out.helmet=r.helmet;
                 out.haircut=r.haircut;
+                out.fur=r.fur;
+                if(r.fur){
+                    const auto& bind=Style(r).rest;
+                    for(size_t k=0;k<out.coat.tip.size();++k){
+                        const size_t i=(k+1)*Nodes-1;
+                        out.coat.tip[k]=(r.positions[i]-bind[i])/lockLength;
+                    }
+                    continue;
+                }
                 CrewGroom::Tessellate(Style(r).guides,r.positions,out.mesh);
+                out.finish=0;
+                for(const auto& actor:actors)if(Matches(actor,out)){
+                    out.finish=Finish(actor);
+                    Dress(out.mesh,actor);
+                    break;
+                }
             }
             std::lock_guard lock(mutex);
             ready.swap(meshes);
@@ -364,16 +435,30 @@ struct Animator::Worker {
 Animator::Animator()=default;
 Animator::~Animator()=default;
 void Animator::Release(){worker.reset();}
+FurPose Animator::Fur(Input a){
+#ifdef RENDER_ENGINE_NVCLOTH
+    a.fur=true;
+    if(!worker)worker=std::make_unique<Worker>();
+    auto& w=*worker;
+    if(w.frame.size()<8 && std::none_of(w.frame.begin(),w.frame.end(),[&](const auto& x){return x.fur && x.id==a.id;}))
+        w.frame.push_back(a);
+    for(const auto& out:w.visible)if(Matches(a,out))return out.coat;
+#endif
+    return {};
+}
 std::span<const AstronautMesh::Vertex> Animator::Strands(const Input& a){
 #ifdef RENDER_ENGINE_NVCLOTH
     if(!worker)worker=std::make_unique<Worker>();
     auto& w=*worker;
-    if(w.frame.size()<8 && std::none_of(w.frame.begin(),w.frame.end(),[&](const auto& x){return x.id==a.id;})){
+    if(w.frame.size()<8 && std::none_of(w.frame.begin(),w.frame.end(),[&](const auto& x){return !x.fur && x.id==a.id;})){
         w.frame.push_back(a);
-        for(auto& out:w.visible)if(Matches(a,out))return out.mesh;
+        for(auto& out:w.visible)if(Matches(a,out) && out.finish==Finish(a))return out.mesh;
     }
 #endif
-    return Style(a).mesh;
+    if(!Finish(a))return Style(a).mesh;
+    styled=Style(a).mesh;
+    Dress(styled,a);
+    return styled;
 }
 void Animator::Submit(double seconds){
     if(!worker)return;

@@ -1,5 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
+#include <initializer_list>
 
 namespace LuxuryMesh {
 inline constexpr float engineOffset=2.20f;
@@ -16,7 +17,11 @@ inline constexpr glm::vec3 champagne{-tableX,.65f,tableZ+.221f};
 inline constexpr glm::vec3 snacks{tableX,.585f,tableZ+.221f};
 inline constexpr glm::vec3 soda{galleyX-.15f,1.055f,galleyZ+.256f};
 inline constexpr glm::vec3 fountain{galleyX-.105f,1.23f,galleyZ-.226f};
-enum Serving { Flute, Strawberry, Macaron, Chocolate, Orange, Cola, Lime, DippedBerry };
+// TeaTray and the utility shelves use hull space.
+inline constexpr glm::vec3 decanter{2.46f,.213f,2.651f},confections{2.922f,.18f,2.651f};
+inline constexpr glm::vec3 flask{-1.409f,.28f,-4.32f},provisions{-1.409f,.26f,-3.865f};
+enum Serving { Flute, Strawberry, Macaron, Chocolate, Orange, Cola, Lime, DippedBerry,
+               Tea, Praline, TrayMacaron, Water, Ration, ServingCount };
 
 inline bool CanStand(glm::vec2 feet,bool nocturne){
     const float x=glm::abs(feet.x),z=feet.y;

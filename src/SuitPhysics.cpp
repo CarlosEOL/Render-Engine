@@ -162,6 +162,33 @@ SuitPhysics::Foot SuitPhysics::Probe(vec2 p,vec2 f,const Floor& floor){
     return {p,f,glm::normalize(up-Horizontal(slope)),h,true};
 }
 
+void SuitPhysics::SetMovement(const Appearance::Look& look,bool crouch,bool sneak){
+    targetStance={float(crouch),float(sneak && !crouch)};
+    using namespace Appearance;
+    // Vary the work done per step, never the requested world velocity or
+    // the jump impulse. Positive lean is forward, negative elbow is flexion.
+    static constexpr Movement profiles[]={
+        // length, lift, swing, sway, lean, spread, elbow, track
+        {},
+        {1.01f,.82f,.82f,1.18f, .045f,-.016f, .087f, .003f}, // relaxed
+        {1.06f,1.08f,1.16f,.91f,-.035f,.052f,-.081f, .011f}, // confident
+        {.95f,1.22f,1.25f,1.09f,.032f, .023f,-.178f, .001f}, // energetic
+        {.90f,.89f,.66f,.78f, .062f,-.029f,-.043f,-.008f} // reserved
+    };
+    static_assert(std::size(profiles)==options[Personality].Max()+1);
+    movement=profiles[look[Personality]<std::size(profiles)?look[Personality]:0];
+    const float build=.63f*look.Unit(Muscle)+.24f*look.Unit(Thighs)+.13f*look.Unit(Calves);
+    const float bulk=.52f*look.Unit(Fat)+.24f*look.Unit(Chest)+.12f*look.Unit(Breast)+.12f*look.Unit(Shoulders);
+    const float width=.54f*look.Unit(Hips)+.26f*look.Unit(Thighs)+.20f*look.Unit(Fat);
+    movement.step+=.025f*build-.04f*bulk;
+    movement.lift+=.11f*build-.095f*bulk;
+    movement.sway+=.13f*width+.09f*bulk;
+    movement.lean+=.039f*bulk-.026f*build;
+    movement.spread+=.047f*bulk+.038f*build+.025f*width;
+    movement.elbow-=.062f*build+.04f*bulk;
+    movement.track+=.018f*width+.006f*build;
+}
+
 void SuitPhysics::Jump(){
     if(initialized && !airborne && (feet[0].planted || feet[1].planted))jumpRequested=true;
 }
@@ -171,9 +198,10 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     footfall=-1;
     contact={};
     brakeOutput=0;
+    if(style!=AstronautMesh::Style::Man && style!=AstronautMesh::Style::Woman)movement={};
     if(!initialized || (!airborne && !feet[0].planted && !feet[1].planted && immersion<.99f)){
         if(!initialized)heading=forward;
-        for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*(i?-.16f:.16f),heading,floor);
+        for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*((i?-1.f:1.f)*(.16f+movement.track)),heading,floor);
         pelvis=std::min(feet[0].height,feet[1].height)+.88f;
         initialized=true;
     }
@@ -186,7 +214,12 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     g=std::max(.01f,g);
     const float h=dt/steps;
     const float gravityScale=glm::clamp(std::sqrt(g/9.81f),.53f,1.16f);
+    const float settle=1.f-std::exp(-14.f*h);
     for(int n=0;n<steps && dt>0;++n){
+        // Do not move the touchdown plane in mid-air when a key changes.
+        if(immersion>=.99f)stance={};
+        else if(!airborne && !jumpRequested)
+            stance=glm::mix(stance,targetStance*(1.f-glm::smoothstep(.35f,.95f,immersion)),settle);
         const vec2 before=velocity;
         Integrate(h,desired,run,g,immersion,local,forward,firstPerson,elevation);
         const vec2 delta=velocity*h;
@@ -249,9 +282,13 @@ void SuitPhysics::FaceView(float dt,vec2 forward,float elevation,bool moving){
 void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,const Floor& floor,
                             vec2 forward,bool firstPerson,float elevation){
     const float scale=glm::clamp(std::sqrt(g/9.81f),.53f,1.16f);
-    float speed=glm::mix((run?4.3f:1.55f)*scale*strideScale,run?2.15f:1.15f,water);
+    const float pace=run && StanceSpeed()==1.f?4.3f:1.55f*StanceSpeed();
+    float speed=glm::mix(pace*scale*strideScale,run?2.15f:1.15f,water);
     vec2 change=desired*speed-velocity;
     float traction=glm::mix((airborne?.14f:1.35f)*g,5.f,water);
+    // Entering a low stance during a sprint must not erase momentum in
+    // one tick. The same traction that accelerates us limits braking.
+    const float limit=StanceSpeed()<1.f?std::max(speed,glm::length(velocity)-traction*dt):speed;
     float response=1-std::exp(-dt*glm::mix(14.f,4.4f,water));
     velocity+=change*std::min(response,traction*dt/std::max(.0001f,glm::length(change)));
     const bool moving=glm::length(desired)>.001f;
@@ -296,7 +333,7 @@ void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,c
         }
         else if(!airborne){
             float slope=rise/.32f;
-            velocity*=std::min(1.f,speed/(glm::length(velocity)*std::sqrt(1+slope*slope)));
+            velocity*=std::min(1.f,limit/(glm::length(velocity)*std::sqrt(1+slope*slope)));
             if(swing>=0 && feet[next].planted){
                 // Brake into a tight pivot if the loaded ankle would fall
                 // too far behind the hip before the other foot lands.
@@ -315,12 +352,14 @@ void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,c
 
 void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
     const vec2 side=Side(heading);
-    auto home=[&](int i){return side*(i?-.16f:.16f);};
+    const float wide=.16f+movement.track+.025f*stance.x;
+    auto home=[&](int i){return side*(i?-wide:wide);};
     impact*=std::exp(-dt*8);
     auto beginFlight=[&](){
         airborne=true;
         swing=-1;
         flightTime=0;
+        flightDrop=StanceDrop();
         lead=glm::dot(feet[0].offset-feet[1].offset,heading)>=0?0:1;
         for(int i=0;i<2;++i){
             feet[i].planted=false;
@@ -343,10 +382,14 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         // Carry the departing stride into the jump, then open the legs
         // for contact as the ground approaches, even in low gravity.
         float blend=glm::smoothstep(0.f,std::min(.16f,1.9f/gravity),flightTime);
+        // Match the departing leg's reach to the ground-stride profile.
+        // Keep the same body-specific tuck on a jump from rest.
+        const bool woman=style==AstronautMesh::Style::Woman;
+        const float split=.085f*movement.step*(1.f+.26f*run)*(woman?.91f:1.f);
         vec2 landing[2],facing[2];
         for(int i=0;i<2;++i){
             const auto& start=takeoff[i];
-            landing[i]=glm::mix(start.offset,home(i)+heading*(i==lead?.085f:-.085f),blend);
+            landing[i]=glm::mix(start.offset,home(i)+heading*(i==lead?split:-split),blend);
             facing[i]=Turn(start.forward,heading,3.142f*blend);
         }
         float gap=glm::dot(landing[0]-landing[1],side);
@@ -357,7 +400,8 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         // foothold must not keep resetting flight before the other foot lands.
         const int low=feet[0].height<=feet[1].height?0:1;
         const float highSupport=feet[1-low].height-.31f;
-        const float touchdown=.87f+std::max(feet[low].height,highSupport);
+        const float extension=.87f-flightDrop;
+        const float touchdown=extension+std::max(feet[low].height,highSupport);
         const bool landed=verticalSpeed<=0 && pelvis<=touchdown;
         if(landed){
             // Back out gravity accrued after crossing the support plane,
@@ -375,8 +419,11 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         }
         for(int i=0;i<2;++i){
             auto& foot=feet[i];
-            float tuck=glm::smoothstep(0.f,.28f,pelvis-foot.height-.87f);
-            float soleHeight=pelvis+glm::mix(takeoff[i].height,-.87f+tuck*(i==lead?.2f:.085f),blend);
+            // Tuck the leading foot on ascent, then reach for the local
+            // surface. A compressed takeoff already flexed both knees.
+            const float tuck=glm::smoothstep(0.f,.28f,pelvis-foot.height-extension);
+            const float lift=movement.lift*tuck*(1.f-2.f*flightDrop)*(i==lead?.20f:.085f)*(woman?1.07f:1.f);
+            float soleHeight=pelvis+glm::mix(takeoff[i].height,-extension+lift,blend);
             if(!landed)foot.normal=glm::normalize(glm::mix(takeoff[i].normal,foot.normal,blend));
             foot.planted=landed && soleHeight<=foot.height+.001f;
             foot.height=std::max(foot.height,soleHeight);
@@ -392,8 +439,11 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
     const bool small=AstronautMesh::Scale(style)<1;
     const float strideScale=small?.64f:style==AstronautMesh::Style::Aurora?.84f:
                             style==AstronautMesh::Style::Woman?.91f:1.f;
-    const float stepLength=glm::mix(.55f,.70f,run)*strideScale;
-    const float period=glm::clamp(.39f*std::sqrt(9.81f/gravity),.26f,.65f)*strideScale;
+    // Low stances take shorter, quieter steps with a longer support phase.
+    const float stepLength=glm::mix(.55f,.70f,run)*strideScale*movement.step*
+                           (1.f-.27f*stance.x-.18f*stance.y);
+    const float period=glm::clamp(.39f*std::sqrt(9.81f/gravity),.26f,.65f)*strideScale*
+                       movement.step*(1.f+.24f*stance.x+.2f*stance.y);
     // Short pivot steps let the hips catch up to a direction change before
     // the stance leg is stretched across the path of the swinging foot.
     const float alignment=glm::dot(heading,velocity)/std::max(.01f,speed);
@@ -411,7 +461,8 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
             liftOff=feet[swing];
             stride=0;
             duration=stepTime;
-            clearance=.035f+.055f*glm::smoothstep(0.f,.45f,speed*duration)+.095f*run;
+            clearance=.022f+movement.lift*(.013f+.055f*glm::smoothstep(0.f,.45f,speed*duration)+.095f*run)*
+                      (1.f-.4f*stance.x-.62f*stance.y);
             // Probe the mid-step before lifting over a rock or a ridge.
             auto middle=.5f*(liftOff.offset+home(swing)+velocity*(1.5f*duration));
             // The swing already interpolates up the slope. Add clearance
@@ -429,7 +480,7 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         // Only a trailing support boot can run out of reach. A newly
         // planted boot is just as far ahead at the start of the stride.
         float trailing=glm::dot(home(next)-feet[next].offset,velocity)/std::max(.01f,speed);
-        float travel=glm::smoothstep(.20f*strideScale,.5f*stepLength+.05f,trailing);
+        float travel=glm::smoothstep(std::min(.20f*strideScale,.36f*stepLength),.5f*stepLength+.05f,trailing);
         // A reversal can make the new support boot trail immediately.
         // Bound the rate of transfer instead of skipping the entire swing.
         float rate=1.f/duration;
@@ -447,7 +498,11 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         foot.offset=ClearBoot(glm::mix(liftOff.offset,goal.offset,t),foot.forward,outward,feet[next]);
         float arc=4.f*stride*(1.f-stride);
         arc*=arc;
-        float toeRoll=(.40f+.29f*run)*arc*(.60f-stride);
+        // A running foot trails toe-down after lift-off and opens into a
+        // slight heel lead before contact. Both ends meet the terrain flat.
+        const float early=1.f-glm::smoothstep(.22f,.74f,stride);
+        const float toeRoll=arc*((.51f+.38f*run)*(.62f-stride)+.31f*run*early)
+                            *(1.f-.35f*stance.x-.56f*stance.y);
         foot.normal=glm::normalize(glm::mix(liftOff.normal,goal.normal,t)+Horizontal(foot.forward)*toeRoll);
         // Keep the swinging toe and heel clear too, including when a turn
         // takes the foot over a different rock than the initial prediction.
@@ -481,11 +536,13 @@ void SuitPhysics::Gait(float dt,float gravity,float run,const Floor& floor){
         float flex=halfStep*halfStep/(2.f*(upper+lower));
         rest=std::min(rest,feet[next].height+.88f-flex*(1.f-.6f*passing)-.035f*run);
     }
+    rest-=StanceDrop();
     float force=std::max(0.f,gravity+650.f*(rest-pelvis)-39.f*verticalSpeed);
     verticalSpeed+=(force-gravity)*dt;
     pelvis+=verticalSpeed*dt;
-    if(pelvis<reach-.29f){
-        pelvis=reach-.29f;
+    const float compressed=reach-.29f-.085f*stance.x;
+    if(pelvis<compressed){
+        pelvis=compressed;
         verticalSpeed=std::max(0.f,verticalSpeed);
     }
 }
@@ -524,26 +581,39 @@ void SuitPhysics::Balance(float dt,float gravity,vec2 acceleration,float run,flo
     float bank=glm::clamp(feet[0].height-feet[1].height,-.22f,.22f);
     float strideAngle=glm::clamp(glm::dot(feet[0].offset-feet[1].offset,heading)*1.45f,-1.f,1.f);
     float weight=(1-water)*(airborne?0.f:1.f);
+    const float air=airborne?1.f-water:0.f;
+    const float reach=air*glm::smoothstep(-1.7f,1.7f,verticalSpeed);
+    const bool woman=style==AstronautMesh::Style::Woman;
+    const float low=stance.x,quiet=stance.y;
+    const float brace=.32f*low+.16f*quiet;
+    const float lowSwing=1.f-.41f*low-.49f*quiet;
     breath=std::fmod(breath+dt*1.55f,6.2831853f);
     float idle=std::sin(breath)*(1-glm::smoothstep(0.f,.55f,glm::length(velocity)));
-    pitch.Drive(weight*(.14f*forward+.21f*slope+.16f*run+.34f*impact+.009f*idle),g*std::sin(pitch.angle),15,dt);
+    pitch.Drive(weight*(.14f*forward+.21f*slope+.16f*run+.34f*impact+.009f*idle)+
+                (1-water)*(brace+movement.lean)+air*((woman?.067f:.04f)+.09f*run),g*std::sin(pitch.angle),15,dt);
     const bool small=AstronautMesh::Scale(style)<1;
-    const bool woman=style==AstronautMesh::Style::Woman;
     const bool aurora=style==AstronautMesh::Style::Aurora;
     const float flourish=aurora?1.f-run:0.f;
     const float transfer=small?.10f:aurora?.076f+.049f*flourish:woman?.076f:.06f;
-    roll.Drive(weight*(.38f*bank-transfer*support-.12f*lateral),g*std::sin(roll.angle),15,dt);
+    roll.Drive(weight*(.38f*bank-transfer*movement.sway*lowSwing*support-.12f*lateral),g*std::sin(roll.angle),15,dt);
     // Counter-rotate the chest against the leading leg. Follow the faster
     // footfalls at a run without losing the damped response on stops.
     float cadence=30.f+18.f*run;
-    twist.Drive(((woman || aurora?.138f:.105f)+.066f*flourish)*strideAngle*weight,0,cadence,dt);
+    twist.Drive(((woman || aurora?.138f:.105f)+.066f*flourish)*strideAngle*weight*movement.swing*lowSwing,0,cadence,dt);
     neck.Drive(-.78f*pitch.angle,-forward*4,18,dt);
-    spread.Drive((small?.34f:.10f)+.32f*std::abs(bank)+.25f*std::abs(lateral)+(airborne?.55f:0.f)+.25f*impact,0,14,dt);
+    const float wings=.54f*air-.25f*reach;
+    const float posture=std::max(.035f,(small?.34f:.10f)+movement.spread);
+    spread.Drive(posture+.32f*std::abs(bank)+.25f*std::abs(lateral)+wings+.25f*impact+.22f*brace,0,14,dt);
     for(int i=0;i<2;++i){
         auto& arm=shoulders[i];
-        arm.Drive(((i?-1.f:1.f)*strideAngle*(.58f+.16f*run+.114f*flourish)-.025f*idle)*weight,
+        // Preserve the opposing arm through lift-off. Both hands rise to
+        // balance the takeoff and fall outward for the approaching ground.
+        const float cycle=(i?-1.f:1.f)*strideAngle*(.58f+.16f*run+.114f*flourish)*lowSwing;
+        const float leap=(i==lead?.23f:-.23f)*air*run-.38f*reach;
+        arm.Drive((cycle*movement.swing-.025f*idle)*weight+leap*movement.swing-.86f*brace,
                   (forward-std::sin(arm.angle))*g/.34f,cadence,dt);
-        elbows[i].Drive((small?-.58f:aurora?-.30f-.14f*flourish:woman?-.295f:-.21f)-.79f*run-.35f*impact,-arm.rate*3.f,18,dt);
+        const float flex=(small?-.58f:aurora?-.30f-.14f*flourish:woman?-.295f:-.21f)+movement.elbow;
+        elbows[i].Drive(flex-.79f*run-.35f*impact-.43f*low-.29f*quiet-.28f*reach,-arm.rate*3.f,18,dt);
     }
 }
 
@@ -614,7 +684,25 @@ SuitPhysics::Pose SuitPhysics::Bones(float swim,float phase,float effort,float d
     const vec3 x=Horizontal(Side(heading));
     const float lean=glm::mix(pitch.angle+lookPitch.angle,.86f+.26f*effort+divePitch,swim);
     auto axes=BodyAxes(1-swim);
-    const mat4 root=glm::rotate(axes,lean,{1,0,0})*Shift({0,-.91f,0});
+    mat4 root=glm::rotate(axes,lean,{1,0,0})*Shift({0,-.91f,0});
+    // Sit back over the heels as the chest leans forward. Leave the
+    // controller and camera at their support point. Each leg limits the
+    // available hip travel on slopes and during the first half of a squat.
+    const vec3 forward=Horizontal(heading);
+    float setback=(.165f*stance.x+.058f*stance.y)*(1.f-swim);
+    if(setback>0){
+        constexpr float reach=upper+lower-.0001f;
+        for(int i=0;i<2;++i){
+            const Foot& foot=feet[i];
+            const vec3 hip(root*glm::vec4(i?-hipWidth:hipWidth,.91f,0,1));
+            const vec3 ankle=Horizontal(foot.offset)+(foot.height-pelvis)*up+foot.normal*sole;
+            const vec3 span=ankle-hip;
+            const float along=glm::dot(span,forward);
+            const float limit=std::sqrt(std::max(0.f,reach*reach-glm::dot(span,span)+along*along))-along;
+            setback=std::min(setback,limit);
+        }
+        root[3]-=glm::vec4(forward*std::max(0.f,setback),0);
+    }
     pose[Body]=root;
     pose[Head]=root*Pivot({0,1.59f,0},glm::mix(neck.angle,-.69f,swim),-.65f*roll.angle*(1-swim));
     Leg legs[2];
@@ -662,7 +750,8 @@ SuitPhysics::Pose SuitPhysics::Bones(float swim,float phase,float effort,float d
         float along=(upper*upper-lower*lower+d*d)/(2*d);
         // Track the toe as well as the hip. A slight outward bias leaves
         // space for the kneepads when the support leg is compressed.
-        vec3 bend=Horizontal(heading+.55f*(1-swim)*(foot.forward-heading))+.10f*s*x;
+        const float out=.10f+1.6f*movement.track+.19f*stance.x+.06f*stance.y;
+        vec3 bend=Horizontal(heading+.55f*(1-swim)*(foot.forward-heading))+out*s*x;
         auto pole=UnitOr(bend-dir*glm::dot(bend,dir),glm::cross(dir,x));
         vec3 ankle=hip+dir*d;
         legs[i]={hip,ankle,hip+dir*along,pole*std::sqrt(std::max(0.f,upper*upper-along*along)),dir};

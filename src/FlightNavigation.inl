@@ -143,8 +143,9 @@ bool WindowManager::FlightNavPanel(glm::vec2 viewport,bool draw){
         }
         const int cost=selected?int(Multiplayer::FtlCostKg(here,selected->system)):0;
         const auto info=reason?SpawnPanel::Wide(reason):selected?
-            SpawnPanel::Wide(selected->name)+L"   /   "+kg(fuel-cost)+L" left":L"Select a destination";
-        Text(g,info,20,236,424,18,reason?amber:white);
+            SpawnPanel::Wide(selected->name)+L"   /   "+kg(fuel-cost)+L" left":
+            session.Active()?L"Seat all crew, then select a destination":L"Select a destination";
+        Text(g,info,20,236,424,info.size()>38?16:18,reason?amber:white);
         const bool ready=selected && !reason;
         const auto b=Button(nav.burn);
         Box(g,b,7,ready?(nav.hot==nav.burn?white:cyan):ink,ready?cyan:line);

@@ -68,9 +68,28 @@ inline V Turn(V d,float angle){
     return {d.x*c-d.z*s,d.y,d.x*s+d.z*c};
 }
 
+// Rest-space pinna rotation. Each side listens at its own cadence,
+// pricks forward on alert and trails the head during a running stride.
+inline glm::mat3 EarRotation(Species s,float side,float age,float phase,float speed,float alert){
+    const bool longEar=s==Hare || s==Rabbit;
+    const bool mobile=longEar || s==Horse || s==Deer || s==Moose || s==Elk || s==Sheep;
+    const float run=glm::smoothstep(.17f,.72f,speed/Info(s).speed);
+    const float listening=(1-run)*(1-alert);
+    const float time=age*(side<0?1.63f:1.91f)+side;
+    const float scan=std::sin(time+.51f*std::sin(.73f*time));
+    const float flick=glm::smoothstep(.916f,.999f,std::sin(1.57f*time+.64f*scan));
+    const float stride=std::sin(glm::two_pi<float>()*phase-.57f+.19f*side);
+    const float swivel=side*(mobile?1.f:.61f)*
+        (listening*(.17f*scan+.34f*flick)-.21f*alert*(1-run)+.10f*run);
+    const float rake=run*(longEar?.61f+.122f*stride:mobile?.14f+.051f*stride:.087f+.029f*stride)
+        +listening*(.094f*flick+.041f*scan)-.084f*alert*(1-run);
+    const float c=std::cos(swivel),d=std::sin(swivel),u=std::cos(rake),v=std::sin(rake);
+    return glm::mat3(V(c*u,v,d*u),V(-c*v,u,-d*v),V(-d,0,c));
+}
+
 // Keep the hock angled back and carpus forward. When reaching, straighten
 // the distal link just enough for the upper two links to meet at the knee.
-inline void LegIK(Pose& p,const Pose& rest,int i,float lift,float soleWeight,float slope,bool horse){
+inline void LegIK(Pose& p,const Pose& rest,int i,float lift,float soleWeight,float slope,bool horse,float foreSwing){
     const unsigned j=Leg(i);
     const V foot=p[j+3],up=p[j]-foot;
     const float a=glm::distance(rest[j],rest[j+1]),b=glm::distance(rest[j+1],rest[j+2]);
@@ -87,7 +106,7 @@ inline void LegIK(Pose& p,const Pose& rest,int i,float lift,float soleWeight,flo
     // The reach limit releases the heel naturally at the end of a stride.
     const float flat=std::atan2(lower.x,lower.y)-std::atan2(axis.x,axis.y)-slope;
     const bool hindHorse=horse && i>=2;
-    const float swing=angle+(i<2?.37f:hindHorse?-.24f:-.39f)*lift;
+    const float swing=angle+(i<2?foreSwing:hindHorse?-.24f:-.39f)*lift;
     const float flex=glm::clamp(glm::mix(swing,flat,soleWeight*(hindHorse?.52f:1.f)),-limit,limit);
     p[j+2]=foot+c*(axis*std::cos(flex)+forward*std::sin(flex));
     const V segment=p[j+2]-p[j];
@@ -158,6 +177,12 @@ inline Pose Animate(Species species,float phase,float seconds,float speed,
     for(unsigned j:{Hip,Chest,Withers})p[j]=body(rest[j]);
 
     const float stride=speed/glm::max(cycle.frequency,.001f);
+    // The chest is already low at full gallop. Limit the additional foot
+    // lift and let the foot trail the wrist during recovery. On the horse
+    // the first hinge is the carpus, so the offset has the opposite sign.
+    const float recovery=cycle.bound || bear?0.f:run;
+    const float foreSwing=.37f+recovery*(horse?-.16f:.14f);
+    const float foreOffset=h*recovery*(horse?.093f:-.092f);
     float lift[4]{},lowerBy=0;
     for(int i=0;i<4;++i){
         const auto j=Leg(i);
@@ -176,9 +201,12 @@ inline Pose Animate(Species species,float phase,float seconds,float speed,
         const float arc=std::sin(glm::pi<float>()*swing);
         lift[i]=motion*arc*arc;
         const float clearance=cycle.bound?.37f:bear?.078f+.06f*cycle.trot+.14f*run:
-            horse?.084f+.092f*cycle.trot+(i<2?.185f:.118f)*run:.112f+.105f*cycle.trot+.17f*run;
+            horse?.084f+.092f*cycle.trot+(i<2?.070f:.118f)*run:
+            .112f+.105f*cycle.trot+(i<2?.014f:.114f)*run;
+        // The squared arc and its derivative vanish at both foot contacts.
+        const float dx=travel+(i<2?foreOffset*lift[i]:0.f);
         p[j]=body(rest[j]);
-        p[j+3]=rest[j+3]+V(travel,ground[i]+h*clearance*lift[i]+airborne,(i%2?1.f:-1.f)*.044f*h*lift[i]);
+        p[j+3]=rest[j+3]+V(dx,ground[i]+h*clearance*lift[i]+airborne,(i%2?1.f:-1.f)*.044f*h*lift[i]);
         float reach=0;
         for(int k=0;k<3;++k)reach+=glm::distance(rest[j+k],rest[j+k+1]);
         const V delta=p[j]-p[j+3];
@@ -190,7 +218,7 @@ inline Pose Animate(Species species,float phase,float seconds,float speed,
     for(int i=0;i<4;++i){
         p[Leg(i)].y-=lowerBy;
         const float sole=bear || horse?1-glm::smoothstep(0.f,.52f,lift[i]):0;
-        Gait::LegIK(p,rest,i,lift[i],sole,slope,horse);
+        Gait::LegIK(p,rest,i,lift[i],sole,slope,horse,foreSwing);
     }
 
     // Counter the trunk pitch with the neck, look about at rest, and

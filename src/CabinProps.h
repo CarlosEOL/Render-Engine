@@ -1,6 +1,7 @@
 #pragma once
 #include "ExplorerCabin.h"
 #include "CargoVehicles.h"
+#include "HubDeck.h"
 
 // Prop positions are the bottom centre of the mesh in hull-local metres.
 // Both the placement preview and the host use the walking player's deck.
@@ -8,11 +9,11 @@ namespace CabinProps {
 using V=glm::dvec3;
 using Axes=glm::dmat3;
 
-// Fasten a ring prop in rotor space. The packed position stays within
-// +/-27 m, including at the arc wrap, and needs no per-tick network update.
+// Fasten a ring prop in rotor space, including at the arc wrap.
 inline bool OnRotor(V p){
     const double r=std::hypot(p.x,p.z);
-    return r>RingDrive::radius-3.15 && r<=RingDrive::radius+.003 && std::abs(p.y-RingDrive::axisHeight)<1.66;
+    return r>RingDrive::radius-RingDrive::deckHeight && r<=RingDrive::radius+.003 &&
+           std::abs(p.y-RingDrive::axisHeight)<RingDrive::halfWidth;
 }
 inline Axes Mount(const Multiplayer::ShipState& ship,V p){
     return ship.variant==Multiplayer::EnduranceHull && OnRotor(p)?Axes(ship.rotor.Rotation()):Axes(1);
@@ -31,7 +32,7 @@ inline bool RingFits(const ExplorerCabin& cabin,V p,Axes axes,V half,bool initia
     if(glm::length(local[1]-V(0,1,0))>.001 ||
        std::abs(std::hypot(p.x,p.z)-RestRadius(local,half))>.003)return false;
     const V extent=glm::abs(local[0])*half.x+glm::abs(local[2])*half.z;
-    if(2*half.y+.12>3.15 || std::abs(p.y-RingDrive::axisHeight)+extent.x>1.51)return false;
+    if(2*half.y+.12>RingDrive::deckHeight || std::abs(p.y-RingDrive::axisHeight)+extent.x>RingDeck::wall-.06)return false;
     const auto target=RingDeck::Address(glm::vec3(p));
     const float reach=float(extent.z*RingDrive::radius/(std::hypot(p.x,p.z)-2*half.y));
     if(std::abs(target.y)<reach+1.98f)return false;
@@ -124,6 +125,10 @@ inline BayPhysics::Bounds Room(const ExplorerCabin& cabin,V centre,V extent){
 inline bool Clear(const ExplorerCabin& cabin,glm::dvec2 p){
     if(Cargo(cabin))return CargoDeck::Inside({p.x,0,p.y},.1);
     if(!cabin.upper && p.y<=ExplorerCabin::innerStop)return false;
+    // A prop can sit flush against the wall between two passenger seats.
+    // CanStand also reserves room for the wearer's shoulders at the wall.
+    if(cabin.endurance && !cabin.upper && std::abs(p.x)<=ExplorerCabin::liningX-.025 &&
+       p.y>=PassengerSeats::Origin(0).z+.52 && p.y<=PassengerSeats::Origin(2).z-.52)return true;
     // ChairBlock reserves shoulder room for a walking suit. The actual
     // seat fronts stop at |x|=.78, leaving space for a centred crate.
     if(cabin.chairs && !cabin.upper && std::abs(p.x)<=.68 && p.y<=PilotSeat::rearClearance)return true;
@@ -133,6 +138,43 @@ inline bool Clear(const ExplorerCabin& cabin,glm::dvec2 p){
 inline bool Rigid(Axes axes){
     return std::abs(glm::length(axes[0])-1.)<.001 && std::abs(glm::length(axes[1])-1.)<.001 &&
            std::abs(glm::dot(axes[0],axes[1]))<.001 && glm::length(axes[2]-glm::cross(axes[0],axes[1]))<.001;
+}
+
+// The public concourse uses its own floor coordinates. Reserve room for
+// visitors at each counter, at the EVA entry and along the twelve airlocks.
+inline bool HubContained(V p,Axes axes,V half){
+    if(!Rigid(axes) || !glm::all(glm::greaterThan(half,V(0))) ||
+       !glm::all(glm::lessThanEqual(half,V(10.01,3.3,10.01))) ||
+       !(std::abs(p.y)<=.003 && glm::length(axes[1]-V(0,1,0))<.001))return false;
+    for(double x:{-half.x,half.x})for(double z:{-half.z,half.z})
+        if(!(glm::length(HubDeck::Flat(p+axes[0]*x+axes[2]*z))<=HubDeck::wall-.15))return false;
+    const auto clear=[&](HubDeck::Point point,double radius){
+        const auto local=glm::transpose(axes)*(HubDeck::Lift(point,0)-p);
+        return glm::length(glm::max(glm::abs(HubDeck::Flat(local))-HubDeck::Flat(half),HubDeck::Point(0)))>=radius;
+    };
+    if(!clear({3.7,1.8},.8) || !HubRooms::Clear(p,axes,half))return false;
+    for(const auto dir:HubDeck::axes){
+        if(!clear(dir*HubDeck::shops,HubDeck::counter+.7))return false;
+        // The approach is a strip from the port marker to the wall.
+        const auto side=HubDeck::Point(-dir.y,dir.x);
+        const auto extent=[&](HubDeck::Point normal){
+            return half.x*std::abs(glm::dot(HubDeck::Flat(axes[0]),normal))+
+                   half.z*std::abs(glm::dot(HubDeck::Flat(axes[2]),normal));
+        };
+        if(glm::dot(HubDeck::Flat(p),dir)+extent(dir)>HubDeck::pads-3.6 &&
+           std::abs(glm::dot(HubDeck::Flat(p),side))<extent(side)+2.65)return false;
+    }
+    return true;
+}
+
+inline bool HubFits(V crew,V p,Axes axes,V half){
+    const auto start=HubDeck::Flat(crew),end=HubDeck::Flat(p);
+    if(!(crew.y>0 && crew.y<6.7 && glm::length(start)<=HubDeck::wall+.1 &&
+         glm::distance(start,end)<=4.5) || !HubContained(p,axes,half))return false;
+    const auto local=HubDeck::Flat(glm::transpose(axes)*(crew-p));
+    if(glm::length(glm::max(glm::abs(local)-HubDeck::Flat(half),HubDeck::Point(0)))<.52)return false;
+    return glm::distance(HubDeck::Walk(start,end-start),end)<.01 &&
+           glm::distance(HubRooms::Walk(start,end-start),end)<.01;
 }
 
 // The projections of the upward-facing sides cover the entire footprint,
@@ -201,6 +243,10 @@ inline void Advance(VehiclePhysics::State& item,const Multiplayer::ShipState& sh
     if(!Rigid(Axes(ship.axes)) || !Rigid(deck.axes) || !std::isfinite(glm::length(deck.position)) ||
        !std::isfinite(glm::length(ship.position)) || !std::isfinite(glm::length(ship.velocity)) ||
        !std::isfinite(glm::length(ship.angularVelocity)))return;
+    if(ship.variant==Multiplayer::StationHub){
+        CargoVehicles::Follow(item,ship);
+        return;
+    }
     if(ship.variant==Multiplayer::EnduranceHull && OnRotor(deck.position)){
         const Axes body(ship.axes),frame=body*Axes(ship.rotor.Rotation());
         const V spin=ship.angularVelocity-body[1]*double(ship.rotor.Speed());

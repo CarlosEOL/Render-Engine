@@ -131,6 +131,38 @@ struct Yacht {
         bespokeGalley();
         refreshments();
     }
+    // Swept stern inserts sit between the jamb and nacelle. The raised
+    // centre carries the roof marque and the outer light tapers into the
+    // hull. Reuse the window trim's depth envelope on either side.
+    void sternInlay(float side,float z){
+        struct Rib {float x,y,h;};
+        const Rib ribs[]={
+            {1.747f,-.66f,.061f},{2.01f,-.59f,.186f},
+            {2.25f,-.525f,.235f},{2.79f,-.525f,.235f},
+            {3.13f,night?-.425f:-.491f,.152f},{3.51f,night?-.208f:-.388f,.03f}
+        };
+        auto atRib=[&](int index,float t,float rise){
+            const auto& r=ribs[index];
+            return V(side*r.x,r.y+t*r.h,z-.071f-rise);
+        };
+        const int last=int(std::size(ribs))-1;
+        for(int j=0;j<last;++j){
+            auto band=[&](float a,float h,float c,float k,V tint,int finish){
+                V p=atRib(j,a,h),q=atRib(j,c,k),r=atRib(j+1,c,k),s=atRib(j+1,a,h);
+                if(side>0)b.quad(p,q,r,s,tint,finish);else b.quad(s,r,q,p,tint,finish);
+            };
+            band(-1,0,-.84f,.008f,trim,metal);
+            band(-.84f,.008f,.6f,.008f,night?ink:V(.041,.103,.113),skin);
+            band(.6f,.008f,.70f,.008f,j==2?trim:light,j==2?metal:lamp);
+            band(.70f,.008f,.88f,.008f,panel,skin);
+            band(.88f,.008f,1,0,trim,metal);
+        }
+        for(int j:{0,last}){
+            const V a=atRib(j,-1,0),c=atRib(j,1,0),d=atRib(j,-.84f,.008f),e=atRib(j,.88f,.008f);
+            if((side>0)==(j>0))b.quad(a,d,e,c,trim,metal);else b.quad(c,e,d,a,trim,metal);
+        }
+        crest({side*2.52f,-.55f,z-.081f},{.236f,0,0},{0,.14f,0},metal);
+    }
     void exterior(){
         // Flowing pearl mouldings on Aurelia, stepped swept shoulders on
         // Nocturne. Both use the same narrow clearance under the side jets.
@@ -179,6 +211,7 @@ struct Yacht {
             for(float d:{-1.f,1.f}){
                 float z=d<0?-4.822f:3.01f;
                 b.box(p(2.71f,-.54f,z),{1.10f,.606f,.071f},shell,skin,.055f);
+                if(d<0 && b.detail)sternInlay(s,z);
                 b.box(p(2.71f,.079f,z+d*.072f),{1.044f,.036f,.012f},trim,metal,.01f);
                 b.box(p(2.72f,1.493f,z),{1.136f,.192f,.08f},shell,skin,.064f);
                 b.box(p(2.71f,1.346f,z+d*.081f),{1.016f,.019f,.012f},light,lamp);
@@ -242,11 +275,18 @@ struct Yacht {
             for(float z:{cuts[0],cuts[6]}){
                 b.box(p(2.575f,1.754f,z),{1.354f,.062f,.054f},shell,skin,.04f);
             }
-            if(b.detail){
-                for(int j=0;j<10;++j){
-                    float z=-3.61f+j*.25f;
-                    b.beam(ridge(.585f,z,.903f),ridge(.787f,z+.06f,.665f),.034f,.029f,trim,metal,.011f);
-                }
+            // Slanted cooling vanes. The raised lip and shaded return are
+            // visible in chase view, the underside stays inside the fairing.
+            if(b.detail)for(int j=0;j<10;++j){
+                const float z=-3.61f+j*.25f;
+                V a=ridge(.585f,z,.873f),c=ridge(.787f,z+(night?.127f:.06f),.645f);
+                if(s>0)std::swap(a,c);
+                const V back(0,-.012f,-.042f),lip(0,.042f,-.018f),top(0,.042f,.023f),front(0,-.012f,.05f);
+                b.quad(a+back,c+back,c+lip,a+lip,night?panel:ink,skin);
+                b.quad(a+lip,c+lip,c+top,a+top,trim,metal);
+                b.quad(a+top,c+top,c+front,a+front,shell,skin);
+                b.quad(a+back,a+lip,a+top,a+front,trim,metal);
+                b.quad(c+front,c+top,c+lip,c+back,trim,metal);
             }
         }
         b.box({0,1.78f,-3.531f},{1.26f,.055f,1.236f},shell,skin,.04f);
@@ -268,6 +308,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     Yacht yacht{{batch,detailed},nocturne};
     yacht.salon();
     yacht.exterior();
+    if(detailed)TeaTray(yacht.b,nocturne);
     const auto first=batch.size();
     ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,true,
                          nocturne?FleetArt::Service::Nocturne:FleetArt::Service::Solenne,

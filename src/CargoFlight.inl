@@ -53,7 +53,8 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     if(carrierHull || id>=none)return false;
     auto& mount=freight.mounting[id];
     if(!pilot.grounded){mount={};return false;}
-    if(!mount.released && mount.parent==none && !session.Active() && !HasUnattended())return false;
+    if(!mount.released && mount.parent==none && !session.Active() && !HasUnattended()){pilot.velocity={};return false;}
+    const auto priorSpeed=glm::length(pilot.velocity);
     auto current=ShipSnapshot();
     const auto localView=glm::transpose(heading)*front;
     const bool onDeck=CarryShip(current,dt);
@@ -77,7 +78,7 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
         const double range=glm::distance(pilot.position,other.position);
         if(other.grounded && range<distance){nearby=&other;distance=range;}
     }
-    if(!nearby)return false;
+    if(!nearby){pilot.velocity={};return false;}
     if(onDeck && (!nearby->grounded || mount.motion.loose)){
         pilot.CutThrust();
         if(controls && (right || ahead || vertical))ShowStatusToast(mount.motion.loose?"Floating on Wayfarer   Restore deck gravity to taxi":"Secured to Wayfarer until landing");
@@ -102,7 +103,12 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     auto side=glm::normalize(glm::cross(normal,heading[2]));
     Axes rotated(side,normal,glm::cross(side,normal));
     rotated*=Axes(glm::rotate(glm::dmat4(1),yaw,V(0,1,0)));
-    V next=pilot.position+rotated*slide*(dt*5./std::max(1.,glm::length(slide)));
+    // Report actual taxi velocity to the pair solver and to the host.
+    // Build speed from rest, so sustained input against a stopped hull
+    // cannot repeatedly charge full-speed impacts.
+    const auto speed=std::min(5.,priorSpeed+dt*8.);
+    const auto velocity=rotated*slide*(speed/std::max(1.,glm::length(slide)));
+    V next=pilot.position+velocity*double(dt);
     auto up=glm::normalize(next);
     double surface=FlightSurface(pilot.body,shipFrame*up);
     const Ship* support=nullptr;
@@ -113,14 +119,17 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
         if(std::abs(local.y)>5.)continue;
         const Footprint footprint(local,inverse*rotated,fighterHull,shipVariant);
         if(ship.carrier){
-            if(footprint.Blocked(ship.cargoOpen!=0))return true;
-            if(ship.grounded && (CargoDeck::Inside(local) || (ship.cargoOpen && CargoDeck::OnRamp(local)))){
+            // Guide the taxi across an open ramp. On the apron the
+            // continuous hull sweep handles other ships and closed gates.
+            if((ship.cargoOpen || onDeck) && footprint.Blocked(ship.cargoOpen!=0))return true;
+            if(ship.grounded && (ship.cargoOpen || onDeck) &&
+               (CargoDeck::Inside(local) || (ship.cargoOpen && CargoDeck::OnRamp(local)))){
                 CargoDeck::Supported(ship,next,surface);
                 support=&ship;
                 up=V(ship.axes[1]);
                 next=ship.position+Axes(ship.axes)*V(local.x,CargoDeck::Level(local)+gear,local.z);
             }
-        }else if(footprint.Overlap(Footprint({},Axes(1),ship.fighter!=0,ship.variant)))return true;
+        }else if(onDeck && footprint.Overlap(Footprint({},Axes(1),ship.fighter!=0,ship.variant)))return true;
     }
     if(!support)next=up*(surface+gear);
     if(glm::distance(next,pilot.position)>1.45)return true;
@@ -139,6 +148,7 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     if(std::any_of(surfaceVehicles.begin(),surfaceVehicles.end(),obstructs) ||
        std::any_of(remoteVehicles.begin(),remoteVehicles.end(),obstructs))return true;
     pilot.position=next;
+    pilot.velocity=velocity;
     heading=attitude;front=heading[2];viewUp=heading[1];
     const auto foot=next+heading[2]*double(ExplorerCabin::edge);
     double footRadius=0;

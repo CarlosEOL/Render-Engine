@@ -151,6 +151,7 @@ void WindowManager::DrawPropImport(){
 }
 
 void WindowManager::ViewProp(const SharedProp::Model& model){
+    if(InPlayerMode()){ShowStatusToast("Leave astronaut mode before opening the model viewer");return;}
     // The standalone viewer takes position/normal pairs and a bounded set of draw ranges.
     currentModelVertices.clear();
     currentModelVertices.reserve(model.vertices.size()*6);

@@ -25,10 +25,17 @@ inline M Joint(const M& a,const M& b,float t,V pivot,V location){
 
 // Two fixed-length links. The elbow pole is below and outboard of the
 // shoulder. Interpolate rotations about the seams, never matrix components.
-inline void Reach(Pose& pose,int i,V goal,float amount){
+enum class ArmRig { Suit, Man, Woman };
+inline void Reach(Pose& pose,int i,V goal,float amount,ArmRig rig=ArmRig::Suit){
     if(amount<=0)return;
     const float s=i?-1.f:1.f;
-    const V shoulder(.29f*s,1.48f,0),elbow(.34f*s,1.16f,0),palm(.355f*s,.85f,.016f);
+    const V suitShoulder(.29f*s,1.48f,0),suitElbow(.34f*s,1.16f,0);
+    const bool casual=rig!=ArmRig::Suit,woman=rig==ArmRig::Woman;
+    const V shoulder=casual?V((woman?.157f:.176f)*s,1.454f,-.019f):suitShoulder;
+    const V elbow=casual?V((woman?.209f:.222f)*s,1.17f,-.034f):suitElbow;
+    // Centre of the rotated palm ring on each civilian glove.
+    const V palm=casual?V((woman?.24434f:.24826f)*s,.851f,woman?.08822f:.08985f)
+                       :V(.355f*s,.85f,.016f);
     const float upper=glm::distance(shoulder,elbow),lower=glm::distance(elbow,palm);
     V axis=goal-shoulder;
     const float distance=glm::length(axis);
@@ -46,8 +53,10 @@ inline void Reach(Pose& pose,int i,V goal,float amount){
     };
     auto& arm=pose[ArmX+2*i];
     auto& sleeve=pose[ForearmX+2*i];
-    arm=Joint(arm,rotate(elbow-shoulder,bend-shoulder),amount,shoulder,Point(torso,shoulder));
-    sleeve=Joint(sleeve,rotate(palm-elbow,shoulder+length*axis-bend),amount,elbow,Point(arm,elbow));
+    // Publish rotations on suit pivots. CasualPose moves these to the
+    // civilian seams exactly once on both the pilot and observer clients.
+    arm=Joint(arm,rotate(elbow-shoulder,bend-shoulder),amount,suitShoulder,Point(torso,suitShoulder));
+    sleeve=Joint(sleeve,rotate(palm-elbow,shoulder+length*axis-bend),amount,suitElbow,Point(arm,suitElbow));
 }
 
 struct Gesture {
@@ -62,7 +71,7 @@ struct Gesture {
     void Wrist(){*this={Kind::Wrist,{},0,0};}
     void Panel(V point,V normal){*this={Kind::Panel,point+normal*.105f,0,0};}
     void Stick(int i){*this={Kind::Stick,{},i,0};}
-    void Apply(Pose& pose,V pelvis,float scale,V anchor,glm::vec4 sticks={})const{
+    void Apply(Pose& pose,V pelvis,float scale,V anchor,glm::vec4 sticks={},ArmRig rig=ArmRig::Suit)const{
         if(!Active())return;
         const float lift=glm::smoothstep(0.f,.26f,age)*(1-glm::smoothstep(.35f,duration,age));
         const float tap=glm::smoothstep(.18f,.285f,age)*(1-glm::smoothstep(.32f,.44f,age));
@@ -72,7 +81,7 @@ struct Gesture {
             // the moving grip, leaving the opposite hand on its own stick.
             const float s=hand?-1.f:1.f;
             const auto handle=PilotSeat::GripFrame(s,sticks);
-            Reach(pose,hand,local(Point(handle,{s*.041f,.197f-.022f*tap,-.060f})),lift);
+            Reach(pose,hand,local(Point(handle,{s*.041f,.197f-.022f*tap,-.060f})),lift,rig);
             return;
         }
         if(kind==Kind::Panel){
@@ -105,7 +114,9 @@ inline void Brace(Pose& pose,float weight,float phase){
 // separate from the sleeve, or a bent knee from the boot.
 inline void Blend(Pose& pose,const Pose& start,float t,float step=0){
     if(t<=0 && step==0){pose=start;return;}
-    if(t>=1)return;
+    // On exit the torso is already upright while the legs still walk
+    // around the chair. Finish the stride before dropping the blend.
+    if(t>=1 && step==0)return;
     auto blend=[&](int bone,int parent,V pivot){
         auto& to=pose[bone];
         const V joint=parent==bone?glm::mix(Point(start[bone],pivot),Point(to,pivot),t):

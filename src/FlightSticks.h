@@ -98,7 +98,7 @@ inline void Handle(Builder& b,float side){
     b.tube(p+.049f*up,p+.063f*up,.024f,black,cabin);
     b.tube(p+.06f*up,p+.065f*up,.0245f,accent,light);
     const V head=p+PilotSeat::GripHeadOffset(side);
-    const auto face=Builder::axes(head-V(0,.65f,1.58f));
+    const auto face=PilotSeat::GripFace(side);
     const auto button=[&](float x,float y,float z){return head+face*V(x,y,z);};
     if(!b.detail){
         b.cone(p+.065f*up,head,.035f,.029f,rubber,cabin);
@@ -131,24 +131,26 @@ inline void Handle(Builder& b,float side){
     b.tri(button(-.008f,.052f,0),button(0,.068f,0),button(.008f,.052f,0),accent,light);
     // Concave thumb hat on the inboard side, two guarded push buttons
     // and a milled index-finger paddle behind each control head.
-    const float h=-side*.017f;
+    const auto pad=PilotSeat::ThumbPad(side);
+    const float h=pad.x;
     auto key=[&](float x,float y,float radius,V top){
         b.tube(button(x,y,-.04f),button(x,y,-.047f),radius*1.23f,black,cabin,16);
         b.cone(button(x,y,-.047f),button(x,y,-.052f),radius,radius*.91f,top,cabin,16);
     };
-    key(h,.003f,.019f,steel);
-    b.tube(button(h,.003f,-.052f),button(h,.003f,-.053f),.014f,black,cabin,16);
+    key(h,pad.y,.019f,steel);
+    b.tube(button(h,pad.y,-.052f),button(h,pad.y,-.053f),.014f,black,cabin,16);
     for(float d:{-1.f,1.f}){
-        b.box(button(h+d*.01f,.003f,-.054f),{.004f,.0014f,.001f},ceramic,cabin,0,face);
-        b.box(button(h,.003f+d*.01f,-.054f),{.0014f,.004f,.001f},ceramic,cabin,0,face);
+        b.box(button(h+d*.01f,pad.y,pad.z),{.004f,.0014f,.001f},ceramic,cabin,0,face);
+        b.box(button(h,pad.y+d*.01f,pad.z),{.0014f,.004f,.001f},ceramic,cabin,0,face);
         b.box(button(-h*1.36f,d*.014f,-.043f),{.016f,.014f,.0025f},black,cabin,.002f,face);
     }
     key(-h*1.36f,.014f,.009f,safety);
     key(-h*1.36f,-.014f,.009f,steel);
     b.tube(button(-h*1.36f,-.014f,-.052f),button(-h*1.36f,-.014f,-.053f),.0055f,accent,light,12);
     b.box(button(h,-.025f,-.042f),{.015f,.0015f,.001f},accent,light,0,face);
-    b.beam(head+out*.024f,head-.048f*up+out*.053f,.016f,.009f,steel,cabin,.005f);
-    b.beam(head-.046f*up+out*.053f,head-.065f*up+out*.047f,.015f,.009f,safety,cabin,.005f);
+    const V hinge=head-.058f*up+out*.030f;
+    b.beam(head+out*.021f,hinge,.012f,.003f,steel,cabin,.002f);
+    b.box(hinge-.0055f*up,{.009f,.0075f,.0034f},safety,cabin,.002f,glm::mat3(across,up,out));
 }
 inline void Append(Builder& b){
     Base(b);

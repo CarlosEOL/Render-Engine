@@ -4,6 +4,14 @@ void WindowManager::DrawConcourse(int width,int height){
     using namespace SuitPanel;
     using namespace Gdiplus;
     const auto& h=concourse;
+    if(h.InTransit()){
+        const auto progress=h.towardShip?h.progress:1.-h.progress;
+        const std::string hint="Port "+HubDeck::Number(h.transitPort)+"    "+
+            (h.shutter>0?(h.towardShip?"To ship    ":"To concourse    ")+
+                 std::to_string(int(100.*glm::smoothstep(0.,1.,progress)))+"%":"Walk through the airlock");
+        DrawReaderMessage(hint,float(width),float(height));
+        return;
+    }
     const auto position=HubDeck::Flat(fallingSuit.boots.pelvis);
     const auto k=h.kiosk;
     const auto port=HubDeck::Port(position),counter=HubDeck::Counter(position);
@@ -11,9 +19,10 @@ void WindowManager::DrawConcourse(int width,int height){
     if(k<0){
         std::string hint;
         if(notice)hint=h.notice;
+        else if(const auto label=HubFixtureLabel())hint=std::string("F / E    ")+label;
         else if(port>=0){
             hint="Port "+HubDeck::Number(port);
-            if(h.occupied&(1<<port))hint+="    E  Transfer    Alt+E  EVA";
+            if(AtStationAirlock())hint+="    Walk to doors or F / E / Y to board    Alt+E  EVA";
             else hint+="    E  Exit to EVA";
         }else if(counter>=0)hint="F    "+std::string(HubDeck::names[counter]);
         else hint="Concourse    F  Services    E  Port lift";
@@ -42,7 +51,7 @@ void WindowManager::DrawConcourse(int width,int height){
     auto& tag=shipPrompts.back();
     const auto key="hub/"+std::to_string(k)+"/"+std::to_string(pick)+"/"+
         std::to_string(owned)+"/"+wallet.Label()+"/"+std::to_string(h.occupied)+"/"+std::to_string(StationOutfit())+
-        "/"+std::to_string(h.fitting)+"/"+std::to_string(body)+"/"+std::to_string(astronaut.Haircut(body))+
+        "/"+std::to_string(astronaut.visorRaised)+"/"+std::to_string(h.fitting)+"/"+std::to_string(body)+"/"+std::to_string(astronaut.Haircut(body))+
         (session.SalePending()?"...":notice?h.notice:"");
     if(tag.label!=key){
         constexpr int w=618;
@@ -79,6 +88,7 @@ void WindowManager::DrawConcourse(int width,int height){
                     label=ChatPanel::Wide(StationShop::products[index].name);
                     price=cost?std::to_wstring(cost)+L" cr":StationShop::Owned(index,owned)?L"Owned":L"Included";
                     const auto& p=StationShop::products[index];
+                    if(p.visor!=StationShop::Visor::Keep && astronaut.visorRaised==(p.visor==StationShop::Visor::Open))price=L"Active";
                     if(p.mask && (StationOutfit()&p.mask)==p.bits && (p.mask!=1 ||
                        astronaut.style==(p.bits?AstronautMesh::Style::Woman:AstronautMesh::Style::Man)))price=L"Equipped";
                     if(k==7 && i<2)label+=L"   /   "+ChatPanel::Wide(CrewStyles::names[i][astronaut.Haircut(i)]);
@@ -101,7 +111,7 @@ void WindowManager::DrawConcourse(int width,int height){
             else if(hair)info=L"Apply to save this hairstyle and equip the model.";
             else if(k==7 && pick<2)info=h.fitting==Concourse::BaseLayer?
                 L"H    Hairstyles              A / D    Rotate":L"H    Hairstyles     Preview and save a cut for this model.";
-            else if(product.kiosk==7)info=L"Open visors seal automatically when leaving the station.";
+            else if(product.kiosk==7)info=L"Change visor position without removing your helmet.";
             else if(product.kiosk==9)info=L"Calibrate EVA braking for ten minutes.";
             else info=L"Purchased equipment is available at the locker.";
             text(info,27,bottom-86,568,17,notice?gold:muted);

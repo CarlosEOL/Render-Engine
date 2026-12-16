@@ -1,18 +1,150 @@
 // Parts use the same +Z forward, metre-scale bind pose as the baked suit.
 // Every vertex belongs to exactly one joint, including the visor and face.
-namespace {
-constexpr int skinFinish=27,eyeFinish=28,clearVisor=29;
+V CrewSkin(bool woman,const Appearance::Look& look){
+    // Keep the authored complexion at the centre of either slider. The
+    // face, neck and exposed arms all sample these same linear albedos.
+    struct Stop {int man,woman;V albedo;};
+    static constexpr Stop tones[]={
+        {0,0,{.844f,.550f,.456f}}, {18,31,{.703f,.389f,.276f}},
+        {27,50,{.63f,.335f,.231f}}, {39,60,{.554f,.265f,.134f}},
+        {50,67,{.45f,.218f,.136f}}, {54,70,{.423f,.225f,.129f}},
+        {67,79,{.352f,.147f,.075f}}, {85,90,{.207f,.082f,.048f}},
+        {100,100,{.105f,.041f,.029f}}
+    };
+    static_assert(Appearance::options[Appearance::Skin].Slider());
+    const int value=look[Appearance::Skin];
+    auto pos=[woman](const Stop& s){return woman?s.woman:s.man;};
+    for(size_t i=1;i<std::size(tones);++i){
+        const auto& a=tones[i-1];const auto& b=tones[i];
+        if(value<=pos(b))return glm::mix(a.albedo,b.albedo,float(value-pos(a))/(pos(b)-pos(a)));
+    }
+    return tones[std::size(tones)-1].albedo;
+}
 
-void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
-    const V skin=woman?V(.63f,.335f,.231f):V(.45f,.218f,.136f);
-    const V hair=woman?V(.107f,.04f,.019f):V(.042f,.02f,.012f);
+static auto BodyShape(Style style,const Appearance::Look& look){
+    const float muscle=look.Unit(Appearance::Muscle),fat=look.Unit(Appearance::Fat);
+    const float chest=look.Unit(Appearance::Chest),breast=look.Unit(Appearance::Breast);
+    const float abdomen=look.Unit(Appearance::Abdomen);
+    const float shoulders=look.Unit(Appearance::Shoulders),hips=look.Unit(Appearance::Hips);
+    const float thighs=look.Unit(Appearance::Thighs),calves=look.Unit(Appearance::Calves);
+    const bool suit=!look[Appearance::Mode],woman=style==Style::Woman;
+    // One continuous field for all layers, including the accessories. Waist,
+    // thigh and knee bands overlap deliberately so they meet at the joints.
+    return [=](V p,bool arm){
+        const float x=std::abs(p.x),y=p.y,z=p.z,s=p.x<0?-1.f:1.f;
+        auto band=[&](float bottom,float peak,float top){
+            const float t=glm::clamp((y-peak)/(y<peak?bottom-peak:top-peak),0.f,1.f);
+            return 1.f-t*t*(3.f-2.f*t);
+        };
+        const float shoulder=band(1.19f,1.472f,1.636f),rib=band(1.095f,1.348f,1.54f);
+        const float waist=band(.90f,1.144f,1.38f),pelvis=band(.61f,.94f,1.20f);
+        if(arm){
+            const float t=glm::clamp((1.47f-y)*3.15f,0.f,1.f);
+            const float centre=suit?.29f+.05f*t:(woman?.157f:.176f)+.048f*t;
+            const float biceps=band(1.15f,1.31f,1.51f),forearm=band(.93f,1.069f,1.17f);
+            const float change=muscle*(.18f*biceps+.11f*forearm+.08f*shoulder)+fat*(.09f*biceps+.07f*forearm+.066f*shoulder);
+            const float spread=(.025f*shoulders+.009f*muscle+.008f*fat)*shoulder+
+                .011f*chest*rib+.021f*std::max(fat,0.f)*waist;
+            p.x+=s*(spread+change*(x-centre));
+            p.z+=change*(z+.01f)+muscle*.007f*biceps;
+            return p;
+        }
+        const float thigh=band(.49f,.735f,.951f),calf=band(.175f,.354f,.51f);
+        const float limb=(.245f*thighs+.12f*muscle+.08f*fat)*thigh+
+                         (.238f*calves+.126f*muscle+.045f*fat)*calf;
+        const float legCentre=suit?.145f:.10f+.035f*calf;
+        const float frame=shoulder*(.127f*shoulders+.055f*muscle+.04f*fat)+
+                          rib*(.145f*chest+.065f*muscle+.065f*fat)+
+                          waist*(.187f*fat-.033f*muscle)+pelvis*(.161f*hips+.068f*fat);
+        const float xGrowth=p.x*frame+s*limb*(x-legCentre)*glm::smoothstep(.016f,.081f,x);
+        const float bulk=rib*(.11f*chest+.066f*muscle+.067f*fat)+
+                         waist*(.207f*fat-.054f*muscle)+pelvis*(.089f*hips+.077f*fat);
+        const float lobe=(x-.074f)/.098f;
+        const float front=glm::smoothstep(.007f,.097f,z);
+        const float contour=(suit?.023f:woman?.032f:.021f)*breast*band(1.229f,1.356f,1.50f)*
+                            (.39f+.61f*glm::clamp(1.f-lobe*lobe,0.f,1.f));
+        const float belly=band(.874f,1.084f,1.305f)*(1-glm::smoothstep(.062f,.188f,x));
+        const float zGrowth=z*(bulk+limb)+front*(contour+.015f*fat*waist+.008f*muscle*thigh+
+                            belly*abdomen*(abdomen>0?.047f:.019f))-
+                            (1.f-front)*(.010f*muscle*calf+.009f*fat*pelvis);
+        // Preserve rigid pack attachments, collar and ankle fit.
+        // Fade the shoulder morph into the fixed neck circumference.
+        const float collar=suit?0.f:glm::smoothstep(1.506f,1.546f,y)*(1.f-glm::smoothstep(.09f,.155f,x));
+        const float f=glm::smoothstep(-.29f,-.166f,z)*(suit?.67f:1.f)*(1.f-collar);
+        return p+V(xGrowth,0,zGrowth)*f;
+    };
+}
+
+V FittedAnchor(V base,Style style,const Appearance::Look& look){
+    return BodyShape(style,look)(base,false);
+}
+
+void FitBody(Mesh& mesh,Style style,const Appearance::Look& look){
+    if(style!=Style::Man && style!=Style::Woman)return;
+    const bool standard=std::all_of(look.values.begin(),look.values.begin()+Appearance::Face,[](auto value){return value==50;});
+    const bool suit=!look[Appearance::Mode];
+    if(standard && suit)return;
+    const auto shape=BodyShape(style,look);
+    for(auto& v:mesh.vertices){
+        const auto j=int(v.joint);
+        if(j==Head && !suit)v.position.y-=CasualHeadDrop(v.position.y,&v.normal);
+        if(standard || j==Head || j>=BootX || v.position.y<=.174f || v.position.y>=1.637f)continue;
+        const bool arm=j>=ArmX && j<=ForearmNegX;
+        const auto p=v.position;
+        const V q=shape(p,arm);
+        // Inverse transpose of the local deformation, up to a scalar.
+        // This also keeps the original hard seams in metal and woven trim.
+        constexpr float h=.0005f;
+        const auto dx=shape(p+h*X,arm)-q,dy=shape(p+h*Y,arm)-q,dz=shape(p+h*Z,arm)-q;
+        const auto n=glm::cross(dy,dz)*v.normal.x+glm::cross(dz,dx)*v.normal.y+glm::cross(dx,dy)*v.normal.z;
+        if(glm::dot(n,n)>1.e-19f)v.normal=glm::normalize(n);
+        v.position=q;
+    }
+}
+
+namespace {
+constexpr int skinFinish=27,eyeFinish=28,clearVisor=29,faceSegments=144,farFaceSegments=20;
+
+void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look& look,unsigned cut=0){
+    const V skin=CrewSkin(woman,look);
+    const V hair=HairTint(g.style,look);
+    const float jawShape=look.Unit(Appearance::Face),noseShape=look.Unit(Appearance::NoseShape);
+    const float eyeLift=.0058f*look.Unit(Appearance::EyeHeight);
+    const float browLift=eyeLift+.0052f*look.Unit(Appearance::Brows);
+    const float noseLift=.0047f*look.Unit(Appearance::NoseHeight);
+    const float lipLift=.0042f*look.Unit(Appearance::MouthHeight);
+    const float lipShape=look.Unit(Appearance::MouthShape);
+    const float lashLength=std::min(1.f,.01f*look[Appearance::Lashes]);
+    const float pupilX=(woman?.0318f:.0324f)+.0038f*look.Unit(Appearance::EyeSpacing),eyeY=1.744f+eyeLift;
+    const V brow=glm::mix(hair,V(.024f,.011f,.009f),look[Appearance::HairColor]?.86f:.36f);
+    const V lash=glm::mix(brow,V(.005f,.003f,.007f),.88f);
+    const V eyes[]={
+        woman?V(.041f,.213f,.175f):V(.245f,.109f,.035f),
+        {.108f,.035f,.015f},{.497f,.184f,.018f},{.222f,.189f,.054f},{.030f,.309f,.167f},
+        {.102f,.362f,.554f},{.119f,.169f,.241f},{.262f,.137f,.389f}
+    };
+    struct Palette{V lips,shadow,blush;};
+    const Palette palettes[]={
+        {skin*(woman?V(.89f,.415f,.485f):V(.92f,.586f,.542f)),skin*V(.57f,.456f,.45f),skin*V(1.086f,.572f,.571f)},
+        {{.585f,.074f,.105f},{.256f,.051f,.092f},{.744f,.137f,.146f}},
+        {{.462f,.094f,.043f},{.341f,.122f,.032f},{.647f,.19f,.117f}},
+        {{.395f,.014f,.032f},{.162f,.027f,.018f},{.576f,.074f,.115f}},
+        {{.214f,.026f,.098f},{.076f,.019f,.095f},{.512f,.092f,.217f}},
+        {{.029f,.014f,.018f},{.028f,.013f,.026f},{.677f,.136f,.124f}},
+        {{.394f,.062f,.065f},{.012f,.137f,.131f},{.584f,.151f,.103f}}
+    };
+    static_assert(std::size(eyes)==Appearance::options[Appearance::EyeColor].Max()+1);
+    static_assert(std::size(palettes)==Appearance::options[Appearance::Makeup].Max()+1);
+    const auto iris=eyes[std::min<size_t>(look[Appearance::EyeColor],std::size(eyes)-1)];
+    const auto paint=palettes[std::min<size_t>(look[Appearance::Makeup],std::size(palettes)-1)];
+    const bool makeup=look[Appearance::Makeup]!=0;
     // Padded communications cowl. Its rolled edge seats behind the jaw
     // and around the temples without crossing the forehead.
     if(helmet)g.oval({0,1.751f,-.024f},{.127f,.152f,woman?.083f:.096f},V(.021f,.029f,.042f),detail?20:8,detail?10:5,Fabric);
-    if(!detail){
-        g.oval({0,1.748f,.009f},{.078f,.108f,.104f},skin,8,6,skinFinish);
-        g.oval({0,1.813f,.012f},{.083f,.055f,.092f},hair,8,5,Matte);
-        for(float s:{-1.f,1.f})g.oval({s*.032f,1.749f,.103f},{.017f,.006f,.008f},hair,5,4,Matte);
+    if(!detail && helmet){
+        g.oval({0,1.748f,.009f},{.078f+.005f*jawShape,.108f,.104f},skin,8,6,skinFinish);
+        g.oval({0,1.813f,.012f},{.083f,.055f,.092f},hair,8,5,8);
+        for(float s:{-1.f,1.f})g.oval({s*pupilX,eyeY,.103f},{.017f,.006f,.008f},lash,5,4,Matte);
         return;
     }
     // Height, half width, front depth, rear depth and nose projection. The
@@ -42,13 +174,29 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
     auto gauss=[](float a){return std::exp(-a*a);};
     auto height=[&](int i){
         const float y=rows[i].y;
-        return y+(woman?.007f:.002f)*(1.f-glm::smoothstep(1.631f,1.675f,y));
+        const float shift=glm::smoothstep(1.693f,1.706f,y)*(1.f-glm::smoothstep(1.718f,1.744f,y));
+        return y+(woman?.007f:.002f)*(1.f-glm::smoothstep(1.631f,1.675f,y))+noseLift*shift;
     };
     auto width=[&](int i){
         const float jaw=1.f-glm::smoothstep(woman?1.662f:1.651f,1.725f,rows[i].y);
-        return scale*rows[i].x*(1.f+(woman?-.16f:.033f)*jaw);
+        return scale*rows[i].x*(1.f+(woman?-.167f:-.046f)*jaw+.134f*jawShape*jaw+
+            .032f*jawShape*gauss((rows[i].y-1.704f)/.027f)+
+            (woman?.031f:.039f)*gauss((rows[i].y-1.687f)/.019f)+
+            .021f*gauss((rows[i].y-1.722f)/.014f)-
+            .013f*gauss((rows[i].y-1.750f)/.012f)+
+            (woman?0.f:.024f)*gauss((rows[i].y-1.763f)/.024f));
     };
-    const float pupilX=woman?.0307f:.0324f,eyeY=1.746f;
+    const float wingX=(woman?.0106f:.0133f)+noseShape*.0022f;
+    const float mouthWidth=(woman?.0255f:.0286f)+.0035f*lipShape;
+    const float mouthY=1.6836f+lipLift;
+    // Lift the cheek with the mouth corner. Keep the expression subtle so
+    // the face reads as resting, with a little natural asymmetry.
+    const float smile=look[Appearance::Personality]==3?.0016f:look[Appearance::Personality]==4?-.0014f:0.f;
+    auto lipLine=[&](float u){
+        const float corner=(woman?.00325f:.0021f)+smile-.00104f*u;
+        return mouthY+u*u*corner+.00057f*gauss((std::abs(u)-.34f)/.22f)-.00051f*gauss(u/.22f)
+            -.00032f*gauss((std::abs(u)-.72f)/.12f);
+    };
     auto cheekPlane=[&](float u,float d,float y){
         return glm::mix(d,std::sqrt(std::max(0.f,1-u*u*u*u)),.43f*gauss((y-1.735f)/.055f));
     };
@@ -58,38 +206,44 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
         const auto& p=rows[i];
         const float u=x/width(i),d=std::sqrt(std::max(0.f,1-u*u)),y=height(i);
         const float ax=std::abs(x);
-        const float cheek=gauss((ax-(woman?.035f:.043f))/.023f)*gauss((y-1.723f)/.022f);
-        const float orbit=gauss((ax-pupilX)/.018f)*gauss((y-eyeY)/.010f);
-        const float ridge=gauss((ax-.027f)/.025f)*gauss((y-1.761f)/.0075f);
-        const float tip=gauss((y-1.714f)/.006f);
-        const float bridge=gauss(x/((woman?.0096f:.0105f)+.0016f*tip))*p.nose*(woman?.782f:1.f);
-        const float wing=gauss((ax-(woman?.0122f:.0131f))/.0052f)*gauss((y-1.710f)/.0057f);
-        const float philtrum=gauss((ax-.0046f)/.0028f)*gauss((y-1.696f)/.006f);
-        const float muzzle=gauss(x/.022f)*gauss((y-1.686f)/.012f);
-        const float chin=woman?-.0036f*gauss(x/.027f)*gauss((y-1.670f)/.009f)
-                              :.002f*gauss(x/.020f)*gauss((y-1.651f)/.012f);
-        const float hollow=gauss((ax-.046f)/.013f)*gauss((y-1.688f)/.023f);
+        const float cheek=gauss((ax-(woman?.037f:.042f))/.026f)*gauss((y-1.718f-smile-.30f*(ax-.036f))/.018f);
+        const float apple=gauss((ax-.027f)/.014f)*gauss((y-1.709f-smile-.38f*(ax-.027f))/.016f);
+        const float orbit=gauss((ax-pupilX)/.023f)*gauss((y-eyeY)/.0145f);
+        const float ridge=gauss((ax-.030f)/.027f)*gauss((y-1.762f-browLift-.12f*(ax-.026f))/.010f);
+        const float tip=gauss((y-1.714f-noseLift)/.0075f);
+        const float bridge=gauss(x/((woman?.0097f:.0115f)+.0012f*noseShape+.0026f*tip))*
+            p.nose*(woman?.707f:.838f)*(1.f+.156f*noseShape);
+        const float wing=gauss((ax-wingX)/.0057f)*gauss((y-1.710f-noseLift)/.0067f);
+        const float philtrum=gauss((ax-.0043f)/.0034f)*gauss((y-1.696f-.5f*(lipLift+noseLift))/.006f);
+        const float muzzle=gauss(x/.022f)*gauss((y-mouthY-.003f)/.012f);
+        const float chin=woman?-.0022f*gauss(x/.027f)*gauss((y-1.670f)/.009f)
+                              :.0044f*gauss(x/.024f)*gauss((y-1.651f)/.011f)-
+                               .0034f*gauss(x/.021f)*gauss((y-mouthY+.012f)/.006f);
+        const float hollow=gauss((ax-.048f)/.016f)*gauss((y-1.688f)/.026f);
+        const float fold=gauss((ax-wingX-.005f+.38f*(y-1.702f))/.005f)*gauss((y-1.697f)/.016f);
+        const float roll=gauss((y-eyeY+.0078f-.12f*(ax-pupilX))/.0043f)*gauss((ax-pupilX)/.017f);
+        const float dimple=gauss((ax-mouthWidth-.0008f)/.0048f)*gauss((y-lipLine(x/mouthWidth))/.004f);
         const float plane=cheekPlane(u,d,y);
         return (p.z+p.rear)*.5f+(p.z-p.rear)*.5f*plane+
-            d*((woman?.0058f:.0052f)*cheek-.0036f*orbit+(woman?.0022f:.0041f)*ridge+
-               bridge+.0067f*wing+.0012f*philtrum+(woman?.0026f:.0038f)*muzzle+
-               chin-(woman?.00055f:.0031f)*hollow);
+            d*((woman?.0075f:.0068f)*cheek-.0041f*orbit+(woman?.0031f:.0054f)*ridge+
+               bridge+.0076f*wing+.0011f*philtrum+(woman?.0041f:.0053f)*muzzle+
+               (woman?.0023f:.0017f)*apple+chin-(woman?.0012f:.0027f)*hollow-
+               (woman?.00065f:.00106f)*fold+.00145f*roll-.00152f*dimple);
     };
-    auto face=[&](float x,float y){
-        int i=1;
-        while(i+1<int(std::size(rows)) && height(i)<y)++i;
-        float t=(y-height(i-1))/(height(i)-height(i-1));
-        return glm::mix(profile(i-1,x),profile(i,x),t);
-    };
-    // The female jaw and throat share a continuous surface. From the
+    // The jaw and throat share a continuous surface. From the
     // collar, the front turns back down under the chin while the sides
     // keep rising toward the ears. A horizontal slice cannot do both.
     struct NeckRing{float frontY,frontZ,sideY,sideX,sideZ,rearZ;};
     constexpr NeckRing neck[]={
-        {1.568f,.052f,1.568f,.060f,-.012f,-.078f},
-        {1.588f,.046f,1.588f,.052f,-.013f,-.070f},
-        {1.603f,.042f,1.603f,.046f,-.013f,-.066f},
-        {1.618f,.039f,1.618f,.042f,-.012f,-.063f},
+        {1.550f,.067f,1.550f,.079f,-.011f,-.092f},
+        {1.555f,.061f,1.555f,.068f,-.012f,-.087f},
+        {1.561f,.055f,1.561f,.060f,-.012f,-.082f},
+        {1.570f,.050f,1.570f,.054f,-.013f,-.077f},
+        {1.579f,.046f,1.579f,.050f,-.014f,-.074f},
+        {1.589f,.043f,1.589f,.047f,-.014f,-.071f},
+        {1.601f,.041f,1.601f,.044f,-.014f,-.068f},
+        {1.614f,.039f,1.614f,.0415f,-.013f,-.065f},
+        {1.622f,.039f,1.622f,.0405f,-.012f,-.063f},
         {1.630f,.040f,1.632f,.040f,-.011f,-.061f},
         {1.639f,.044f,1.642f,.040f,-.008f,-.060f},
         {1.644f,.050f,1.649f,.041f,-.004f,-.060f},
@@ -105,43 +259,135 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
     // Sweep the jaw angle up toward the ear. Leave the mouth and the
     // eye patches on their original sampling plane.
     auto jawPoint=[&](V p){
+        const float lift=glm::smoothstep(1.61f,1.655f,p.y)*(1.f-glm::smoothstep(1.674f,1.724f,p.y));
+        p.y+=(woman?.009f:.010f)*lift*(1.f-glm::smoothstep(-.034f,.078f,p.z));
+        // Taper the chin continuously across the floor of the jaw. A
+        // broader jaw angle falls farther back toward the ear.
+        const float chin=gauss((p.y-1.658f)/.032f)*glm::smoothstep(-.020f,.078f,p.z);
         if(woman){
-            const float lift=glm::smoothstep(1.61f,1.665f,p.y)*(1.f-glm::smoothstep(1.677f,1.722f,p.y));
-            p.y+=.014f*lift*(1.f-glm::smoothstep(-.034f,.078f,p.z));
+            p.x*=1.f-.064f*chin-.025f*gauss((p.y-1.674f)/.032f);
+            p.y+=chin*(.0021f+.0022f*glm::smoothstep(.01f,.04f,std::abs(p.x)));
+            p.z+=.0017f*chin;
+        }else{
+            p.z-=.0018f*chin;
+            p.x*=1.f+.027f*lift*glm::smoothstep(.032f,.058f,std::abs(p.x));
         }
         return p;
     };
     constexpr int jawEnd=8; // rejoin the shared face below the lower lip
-    const int extra=woman?int(std::size(neck))-jawEnd:0;
-    const int faceRows=int(std::size(rows))+extra;
+    constexpr int extra=int(std::size(neck))-jawEnd;
+    constexpr int controls=int(std::size(rows))+extra;
+    // At the 150 px full-body transition a face spans about 12 px. Keep
+    // the same meridians on both sides of the collar, sampling the throat,
+    // jaw, nose and brow landmarks directly without the smoothing rings.
+    constexpr int distantRows[]={0,2,4,6,8,10,12,14,16,19,21,24,27,30,33,36,40,43,44,45,46,47};
+    static_assert(distantRows[9]==std::size(neck)-1 && distantRows[std::size(distantRows)-1]==controls-1);
+    const int neckRows=detail?2*int(std::size(neck))-1:10;
+    const int faceRows=detail?2*controls-1:int(std::size(distantRows));
     const unsigned faceBegin=unsigned(g.mesh.vertices.size());
-    constexpr int columns=96;
-    g.loft(faceRows,columns,skin,skinFinish,[&](int i,int,float a){
-        a+=.56f*std::cos(a);
+    const int columns=detail?faceSegments:farFaceSegments;
+    const bool bare=!helmet && (Bodice(look)==1 || Bodice(look)==2);
+    auto azimuth=[](float a){return a+.56f*std::cos(a);};
+    auto landmark=[&](int i,float a){
+        a=azimuth(a);
         const float u=std::cos(a),z=std::sin(a);
-        if(woman && i<int(std::size(neck))){
+        if(i<int(std::size(neck))){
             const auto& r=neck[i];
             const float front=std::max(z,0.f);
             const float y=glm::mix(r.sideY,r.frontY,front*front);
-            const float band=gauss((std::abs(u)-.55f-5.0f*(y-1.596f))/.155f)*
-                             gauss((y-1.618f)/.028f)*front;
+            const float band=gauss((std::abs(u)-.56f-6.9f*(y-1.596f))/.192f)*
+                             gauss((y-1.597f)/.051f)*front;
             const float depth=z>0?cheekPlane(u,z,y)*(r.frontZ-r.sideZ):z*(r.sideZ-r.rearZ);
-            return jawPoint({(r.sideX+.0027f*band)*u,y,r.sideZ+depth+.002f*z*band});
+            const float shape=1.f+.118f*jawShape*glm::smoothstep(1.632f,1.671f,y);
+            const float depthBlend=glm::smoothstep(1.644f,1.674f,y);
+            const float throat=gauss(u/.26f)*gauss((y-1.600f)/.014f)*front;
+            V p(shape*(r.sideX+.0031f*band+.001f*depthBlend)*u,y,
+                r.sideZ+depth+.0038f*band+(woman?.0013f:.0035f)*throat-.002f*depthBlend*(1.f-front));
+            if(!woman){
+                // More pronounced masseter, broader chin and stronger
+                // sternocleidomastoid cords under the male jaw.
+                const float chin=front*front*gauss((y-1.651f)/.017f);
+                p.x*=1.f+.16f*glm::smoothstep(1.548f,1.585f,y)+.022f*gauss((y-1.652f)/.013f);
+                p.y-=.0034f*chin;
+                const float lower=1.f-glm::smoothstep(1.636f,1.671f,y);
+                p.z+=.0036f*chin+.005f*front+.002f*band-.005f*lower;
+            }
+            // Join the nape to the back of the yoke on the same slope,
+            // especially on the slimmer torso where the neck overhung it.
+            if(bare && i<4){
+                const float rear=glm::smoothstep(0.f,1.f,-z);
+                p.z+=rear*(woman?.0035f:.005f)*(1.f-glm::smoothstep(1.55f,1.57f,y));
+            }
+            // Permit the concealed portion to tuck into the coat.
+            if(!bare && i<3)p*=V(.65f+.10f*i,1,.69f+.10f*i);
+            return jawPoint(p);
         }
         i-=extra;
         const auto& p=rows[i];
         const float x=width(i)*u;
         return jawPoint({x,height(i),z>0?profile(i,x):(p.z+p.rear)*.5f+(p.z-p.rear)*.5f*z});
-    });
+    };
+    // The angle of the jaw and the cheek have different sampling rates.
+    // Match both slopes under the ear so a turn never catches a bright
+    // crease there. Leave the chin and mouth landmarks untouched.
+    auto control=[&](int i,float a){
+        const V p=landmark(i,a);
+        constexpr int first=int(std::size(neck))-6,last=first+8;
+        if(i<=first || i>=last)return p;
+        const V v=landmark(first,a),w=landmark(last,a);
+        const V from=v-landmark(first-1,a),to=landmark(last+1,a)-w;
+        if(from.y<.0008f || to.y<.0008f || w.y<=v.y)return p;
+        const float span=w.y-v.y,t=glm::clamp((p.y-v.y)/span,0.f,1.f);
+        const V slope=from*((1-t)/from.y)-to*(t/to.y);
+        const V arc=glm::mix(v,w,t*t*(3.f-2.f*t))+slope*(span*t*(1-t));
+        const float weight=glm::smoothstep(.0008f,.0021f,from.y)*
+            (1.f-glm::smoothstep(.008f,.056f,v.z));
+        return glm::mix(p,arc,weight);
+    };
+    // Subdivide along each meridian with chord-weighted tangents. The
+    // dense lip and jaw rings should not inherit the spacing of the cheeks.
+    g.loft(faceRows,columns,skin,skinFinish,[&](int i,int,float a){
+        if(!detail)return control(distantRows[i],a);
+        const int k=i/2;
+        const V p=control(k,a);
+        if(!(i&1))return p;
+        const V q=control(k+1,a),prev=control(std::max(k-1,0),a),next=control(std::min(k+2,controls-1),a);
+        const float h=std::max(glm::length(q-p),1.e-6f);
+        const V from=(q-prev)*(h/(h+glm::length(p-prev)));
+        const V to=(next-p)*(h/(h+glm::length(next-q)));
+        return .5f*(p+q)+.125f*(from-to);
+    },!bare);
+    // The looser cheek and the closely spaced chin rings meet at the
+    // masseter. Fair the silhouette there in 3D before shading. Keep
+    // the mouth, ear attachments and animated throat fixed.
+    auto at=[&](int i,int j)->Vertex&{return g.mesh.vertices[faceBegin+i*columns+(j+columns)%columns];};
+    constexpr int jawJoin=2*(int(std::size(neck))-1);
+    for(int pass=0;detail && pass<6;++pass)for(int j=0;j<columns;++j){
+        V prev=at(jawJoin-7,j).position;
+        for(int i=jawJoin-6;i<jawJoin+7;++i){
+            auto& pos=at(i,j).position;
+            const V initial=pos;
+            const float weight=glm::smoothstep(.01f,.034f,std::abs(pos.x))*
+                (1.f-glm::smoothstep(2.f,7.f,std::abs(float(i-jawJoin))));
+            pos+=weight*.29f*(prev+at(i+1,j).position-2.f*pos);
+            prev=initial;
+        }
+    }
+    for(int i=jawJoin-7;detail && i<=jawJoin+7;++i)for(int j=0;j<columns;++j){
+        const V up=at(i+1,j).position-at(i-1,j).position;
+        const V around=at(i,j+1).position-at(i,j-1).position;
+        at(i,j).normal=glm::normalize(glm::cross(up,around));
+    }
     // Diffuse the cheek normals over adjoining meridians, keeping the
     // bridge, nose and nostrils sharp. This softens bands at the jaw.
-    for(int j=0;j<columns;++j){
+    for(int pass=0;detail && pass<3;++pass)for(int j=0;j<columns;++j){
         V previous=g.mesh.vertices[faceBegin+j].normal;
         for(int i=1;i+1<faceRows;++i){
             const auto index=faceBegin+i*columns+j;
             auto& v=g.mesh.vertices[index];
             const V n=v.normal;
-            const float strength=glm::smoothstep(.012f,.03f,std::abs(v.position.x));
+            const float strength=std::max(glm::smoothstep(.014f,.03f,std::abs(v.position.x)),
+                1.f-glm::smoothstep(1.646f,1.679f,v.position.y));
             v.normal=glm::normalize(n+.73f*strength*(previous+g.mesh.vertices[index+columns].normal));
             previous=n;
         }
@@ -149,98 +395,156 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
     for(size_t i=faceBegin;i<g.mesh.vertices.size();++i){
         auto& v=g.mesh.vertices[i];
         const auto& p=v.position;
-        if(woman && i<faceBegin+std::size(neck)*columns){
+        if(i<faceBegin+neckRows*columns){
             const float throat=1.f-glm::smoothstep(.042f,.084f,p.z);
-            const float shadow=.12f+.28f*gauss((p.y-1.647f)/.021f)+.16f*gauss((p.y-1.594f)/.008f);
+            // Restrict the beard to the jaw and soften the throat shadow.
+            const float blend=glm::smoothstep(1.597f,1.633f,p.y);
+            const float shadow=blend*(.12f+.28f*gauss((p.y-1.647f)/.021f));
             v.color*=1.f-throat*shadow*(1.f-glm::smoothstep(1.648f,1.676f,p.y));
+            if(p.y<1.635f)continue;
         }
         if(p.z<.04f)continue;
         float x=std::abs(p.x),y=p.y;
         // Round the shading across the sharply curving underside of the
         // tip, keeping two small occluded areas around the nostrils.
-        const float tip=gauss(x/.016f)*gauss((y-1.708f)/.0056f);
+        const float ny=y-noseLift,dy=y-eyeY;
+        const float tip=gauss(x/.016f)*gauss((ny-1.708f)/.0056f);
         v.normal=glm::normalize(v.normal+Z*(.64f*tip));
-        const float nostril=gauss((x-.009f)/.0036f)*gauss((y-1.706f-.28f*(x-.009f))/.00165f);
-        const float orbit=gauss((x-pupilX)/.019f)*gauss((y-1.751f)/.009f);
+        const float nostril=gauss((x-.74f*wingX)/.0046f)*gauss((ny-1.706f-.28f*(x-.74f*wingX))/.0023f);
+        const float orbit=gauss((x-pupilX)/.021f)*gauss((dy-.003f)/.012f);
         const float blush=gauss((x-.042f)/.020f)*gauss((y-1.720f)/.014f);
-        const float underLip=gauss(x/.014f)*gauss((y-1.673f)/.0035f);
-        const float fold=gauss((x-.018f+.37f*(y-1.704f))/.0038f)*gauss((y-1.697f)/.012f);
-        const float stubble=(1.f-glm::smoothstep(1.652f,1.688f+.35f*x,y))*(1.f-.8f*gauss(x/.019f)*gauss((y-1.68f)/.012f));
-        const float corner=gauss((x-.025f)/.0033f)*gauss((y-1.687f)/.0027f);
-        v.color*=(1.f-.83f*nostril-.23f*orbit-.17f*underLip-.07f*fold-.19f*corner)
-                 *(V(1)+blush*V(.072f,-.09f,-.056f)+tip*V(.052f,-.03f,-.027f));
-        if(!woman)v.color*=V(1)-stubble*V(.36f,.24f,.16f)*glm::smoothstep(.04f,.061f,p.z);
+        const float underLip=gauss(x/.014f)*gauss((y-mouthY+.010f)/.004f);
+        const float fold=gauss((x-wingX-.006f+.37f*(ny-1.704f))/.0038f)*gauss((ny-1.697f)/.012f);
+        const float stubble=(1.f-glm::smoothstep(1.663f+.51f*x,1.683f+.55f*x,y))*
+            (1.f-.85f*gauss(x/.020f)*gauss((y-mouthY+.004f)/.012f))+
+            .48f*gauss((y-mouthY-.011f+.14f*x)/.0058f)*gauss((x-.011f)/.012f);
+        const float corner=gauss((x-mouthWidth)/.0038f)*gauss((y-lipLine(p.x/mouthWidth))/.0033f);
+        const float temple=gauss((x-.060f)/.013f)*gauss((y-1.759f)/.033f);
+        const float hollow=gauss((x-.053f)/.018f)*gauss((y-1.698f)/.023f);
+        const float flank=gauss((x-.015f)/.006f)*gauss((ny-1.729f)/.019f);
+        const float trough=gauss((x-pupilX+.004f)/.017f)*gauss((dy+.009f-.12f*(x-pupilX))/.0041f);
+        const float bridge=gauss(x/.006f)*gauss((ny-1.723f)/.018f);
+        const float cheeks=gauss((x-.038f)/.015f)*gauss((y-1.725f)/.007f);
+        const float shadow=gauss((x-pupilX-.006f)/.018f)*gauss((dy-.006f)/.0089f);
+        v.color=glm::mix(v.color,paint.blush,blush*(makeup?.41f:woman?.32f:.21f));
+        v.color=glm::mix(v.color,paint.shadow,shadow*(makeup?.815f:.47f));
+        v.color*=std::max(.025f,1.f-.64f*nostril-.39f*orbit-.285f*underLip-.10f*fold-.33f*corner-
+                    .23f*temple-.107f*hollow-.122f*flank-.22f*trough+.14f*bridge+.122f*cheeks)*
+                    (V(1)+tip*V(.114f,-.06f,-.057f));
+        if(!woman)v.color*=V(1)-stubble*V(.47f,.36f,.235f)*glm::smoothstep(.038f,.065f,p.z);
+        // Sample each vertex independently to avoid interference stripes
+        // between the grain and the meridians of the jaw.
+        unsigned seed=unsigned(i-faceBegin)*747796405u+2891336453u;
+        seed=((seed>>((seed>>28u)+4u))^seed)*277803737u;
+        const float grain=float(seed>>8)*(2.f/16777216.f)-1.f;
+        v.color*=1.f+(.022f+(woman?0.f:.048f*stubble))*grain;
+        v.normal=glm::normalize(v.normal+.010f*grain*V(1,-.51f,.27f));
     }
     if(helmet){
         g.cylinder({0,1.595f,0},{0,1.699f,0},.056f,seal,16,Fabric);
         g.oval({0,1.629f,.012f},{.083f,.031f,.061f},seal,18,9,Fabric);
-    }else if(!woman){
-        const auto first=g.mesh.vertices.size();
-        g.loft(9,40,skin,skinFinish,[&](int i,int,float a){
-            constexpr float radius[]={.069f,.065f,.062f,.058f,.056f,.055f,.055f,.057f,.052f};
-            const float t=i/8.f;
-            const float tendon=gauss((std::abs(std::cos(a))-.43f-.72f*t)/.16f)*std::max(0.f,std::sin(a));
-            const float r=radius[i]+.0036f*tendon;
-            return V(r*std::cos(a),1.56f+i*.018f,1.08f*r*std::sin(a)-.009f-.009f*t);
-        });
-        for(auto i=first;i<g.mesh.vertices.size();++i){
-            auto& v=g.mesh.vertices[i];
-            const float y=v.position.y;
-            v.color*=.91f-.34f*glm::smoothstep(1.610f,1.666f,y)-.25f*(1.f-glm::smoothstep(1.59f,1.608f,y));
-        }
     }
-    // Sweep one asymmetric fringe back toward the bun. The close crop
-    // uses a receding temple and a finer taper around the hairline.
+    // Feather the hairline into the skin across a few millimetres, keeping
+    // the first ring just under the surface as the forehead curves away.
     const unsigned cap=unsigned(g.mesh.vertices.size());
-    constexpr int sections=15,strands=96;
-    g.loft(sections,strands,hair,Matte,[&](int i,int,float a){
-        const float x=std::cos(a),z=std::sin(a);
-        const float temple=glm::smoothstep(.025f,woman?.59f:.69f,z);
-        const float part=gauss((x+.48f)/.17f);
-        const float crown=glm::smoothstep(-.73f,.015f,z);
-        float line=1.687f+.065f*crown;
-        if(woman){
-            line+=temple*(.047f+.007f*part-.016f*x-.008f*gauss((x-.24f)/.52f));
-            line-=gauss((z-.235f)/.115f)*.031f;
-        }else{
-            line+=temple*(.054f-.005f*gauss(x/.28f)+.0009f*std::sin(13*a));
-            line-=gauss((z-.25f)/.09f)*.012f;
+    const int sections=detail?20:11,strands=columns;
+    // Sample the actual head meridian. The fitted face interpolates
+    // non-uniform rings, so a second linear scalp profile used to cut
+    // through it at the temples and leave gaps at the forehead.
+    auto scalp=[&](int j,float y){
+        int lo=0,hi=faceRows-1;
+        while(hi-lo>1){
+            const int mid=(lo+hi)/2;
+            if(at(mid,j).position.y<y)lo=mid;else hi=mid;
         }
-        const float t=std::max(i-1,0)/float(sections-2);
-        const float y=glm::mix(line,1.856f,std::sin(t*1.57f));
-        int row=1;
-        while(row+1<int(std::size(rows)) && rows[row].y<y)++row;
-        auto scalp=[&](int n){
-            const auto& r=rows[n];
-            return V(width(n)*x,r.y,z>0?profile(n,width(n)*x):(r.z+r.rear)*.5f+(r.z-r.rear)*.5f*z);
-        };
-        V p=glm::mix(scalp(row-1),scalp(row),(y-rows[row-1].y)/(rows[row].y-rows[row-1].y));
+        const auto& a=at(lo,j);
+        const auto& b=at(hi,j);
+        const float t=glm::clamp((y-a.position.y)/std::max(.00001f,b.position.y-a.position.y),0.f,1.f);
+        return Vertex{glm::mix(a.position,b.position,t),glm::normalize(glm::mix(a.normal,b.normal,t)),
+                      glm::mix(a.color,b.color,t),float(Head),skinFinish};
+    };
+    g.loft(sections,strands,hair,8,[&](int i,int j,float a){
+        a=azimuth(a);
+        const float x=std::cos(a),z=std::sin(a);
+        const float line=CrewStyles::Hairline(woman,x,z);
+        const float t=std::max(i-4,0)/float(sections-5);
+        const float y=glm::mix(line+.0055f,1.856f,std::sin(t*1.57f))-.0021f*std::max(0,4-i);
+        V p=scalp(j,y).position;
         const float volume=.5f+.5f*std::sin(22*a+5*t+1.2f*std::sin(9*a+t));
-        const float sweep=temple*(1.f-part)*std::sin(t*pi)*(1.f-t);
         const auto normal=glm::normalize(V(x,2.6f*t*t,z));
-        const float thick=woman?.003f+.005f*t+.0023f*volume*(1.f-t)+.009f*sweep
-                               :.0015f+.004f*t+.0014f*volume;
-        p+=normal*(i?thick:-.002f);
-        if(woman)p.x+=.004f*sweep;
-        if(i==sections-1)p.y=woman?1.866f:1.864f;
+        const float thick=.0016f+.0028f*t+.001f*volume;
+        // Lay down fine roots before raising the denser cap. Stagger their
+        // emergence around the temple to avoid one continuous hard edge.
+        const float fuzz=.00014f*std::sin(51*a)+.00010f*std::sin(37*a);
+        const float root=i==0?-.0015f:i==1?.00029f+fuzz:i==2?.00053f+fuzz:i==3?.001f:thick;
+        p+=normal*root;
+        // Roll the ridge through a round apex so that the part never ends
+        // in a flat nub when viewed from the front or above.
+        const float close=glm::smoothstep(.4f,.91f,t);
+        p.x*=1.f-.54f*glm::smoothstep(.7f,1.f,t);
+        p.z*=1.f-.54f*glm::smoothstep(.7f,1.f,t);
+        const float r2=p.x*p.x+.68f*p.z*p.z;
+        p.y=glm::mix(p.y,1.866f-6.8f*r2,close);
+        if(!helmet && look[Appearance::Hat])p.y-=.009f*glm::smoothstep(1.79f,1.862f,p.y);
+        if(!detail && !look[Appearance::Hat]){
+            // Preserve the volume of the cut once strand simulation stops.
+            const float lift=woman?.008f:cut==2?.014f+.003f*std::sin(9*a):
+                cut==3?.012f+.006f*z:cut==1?.010f+.005f*x:.006f;
+            p+=normal*(lift*glm::smoothstep(.0f,.55f,t)+.0025f*glm::smoothstep(0.f,4.f,float(i)));
+        }
         return p;
     },false);
     for(int i=0;i<sections;++i)for(int j=0;j<strands;++j){
         auto& v=g.mesh.vertices[cap+i*strands+j];
-        float a=2*pi*j/strands,t=float(i)/(sections-1);
+        // Only loose locks follow the shoulders. Keep the fitted scalp
+        // rigid at the nape, including on the distant mesh.
+        if(!helmet && woman && cut)v.material=8.25f;
+        float a=azimuth(2*pi*j/strands),t=float(i)/(sections-1);
         float wave=22*a+5*t+1.2f*std::sin(9*a+t);
-        if(woman)v.color*=.84f+.22f*std::sin(wave-12*t)+.105f*std::cos(3.1f*wave)+.39f*std::sin(pi*t);
-        else v.color=glm::mix(.36f*skin,hair*(.98f+.16f*std::cos(3.1f*wave)),glm::smoothstep(0.f,.27f,t));
+        const float density=.81f+.11f*std::sin(wave-12*t)+.08f*std::cos(2.2f*wave);
+        const V dye=look[Appearance::HairColor]==9?hair*PearlStreak(v.position):hair;
+        v.color=dye*density;
+        if(i<=5){
+            const auto root=scalp(j,v.position.y);
+            const float fade=glm::smoothstep(.022f,woman?.225f:.26f,t+.024f*std::sin(51*a));
+            v.color=glm::mix(root.color,v.color,fade);
+            v.normal=glm::normalize(glm::mix(root.normal,v.normal,fade));
+        }
     }
-    const unsigned apex=g.vertex({0,woman?1.867f:1.865f,0},Y,hair,Matte);
+    const float crownY=g.mesh.vertices[cap+(sections-1)*strands].position.y;
+    const unsigned apex=g.vertex({0,crownY+.0003f,0},Y,hair,8);
     const unsigned rimStart=cap+(sections-1)*strands;
     for(int j=0;j<strands;++j)
         g.mesh.indices.insert(g.mesh.indices.end(),{apex,rimStart+(j+1)%strands,rimStart+j});
-    // Small surface patches follow the same sampled face as the head. Keep
-    // a single material per patch so GL and DX12 agree along the eyelids.
-    auto surfaceNormal=[&](float x,float y){
-        constexpr float e=.0007f;
-        return glm::normalize(V(face(x-e,y)-face(x+e,y),face(x,y-e)-face(x,y+e),2*e));
+    // Sample the finished loft, including its skin tones, jaw shaping and
+    // smoothed normals. Matching all three at the border avoids a cut-out
+    // edge on makeup and the lower lids, even at extreme slider positions.
+    struct Dermis {float y,z;V normal,tint;};
+    auto surface=[&](float x,float y){
+        auto blend=[](const Dermis& a,const Dermis& b,float t){
+            return Dermis{glm::mix(a.y,b.y,t),glm::mix(a.z,b.z,t),
+                          glm::mix(a.normal,b.normal,t),glm::mix(a.tint,b.tint,t)};
+        };
+        auto row=[&](int i){
+            const auto* v=g.mesh.vertices.data()+faceBegin+i*columns;
+            int l=0,r=columns/2;
+            while(r-l>1){
+                const int mid=(l+r)/2;
+                if(v[mid].position.x>x)l=mid;else r=mid;
+            }
+            const V a=v[l].position,b=v[r].position;
+            const float t=glm::clamp((a.x-x)/(a.x-b.x),0.f,1.f);
+            return blend({a.y,a.z,v[l].normal,v[l].color},{b.y,b.z,v[r].normal,v[r].color},t);
+        };
+        int l=detail?2*(int(std::size(neck))-5):8,r=faceRows-1;
+        while(r-l>1){
+            const int mid=(l+r)/2;
+            if(row(mid).y<y)l=mid;else r=mid;
+        }
+        const auto a=row(l),b=row(r);
+        auto p=blend(a,b,glm::clamp((y-a.y)/std::max(.00001f,b.y-a.y),0.f,1.f));
+        p.normal=glm::normalize(p.normal);
+        return p;
     };
     auto patch=[&](int nx,int ny,auto sample){
         for(int i=0;i<nx;++i)for(int j=0;j<ny;++j){
@@ -250,101 +554,211 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
     };
     // Each lip has a separate roll, meeting at a shaded line between
     // the corners. A subtle dip breaks up the bow of the upper lip.
-    patch(41,21,[&](float u,float t){
-        const float x=(woman?.0246f:.026f)*u,v=2.f*t-1.f;
-        const float bow=gauss((std::abs(u)-.24f)/.18f);
-        const float edge=std::pow(1.002f-u*u,.73f);
-        const float seam=1.683f+(woman?.0036f:.0046f)*u*u+.00045f*bow-.00048f*u;
-        const float y=seam+v*edge*(v>0?.0056f+.0016f*bow:.008f);
+    patch(detail?59:7,detail?23:5,[&](float u,float t){
+        const float x=mouthWidth*u,v=2.f*t-1.f;
+        const float bow=gauss((std::abs(u)-.24f)/.182f)*(woman?1.055f:.77f);
+        const float edge=std::pow(1.002f-u*u,.78f);
+        const float seam=lipLine(u);
+        const float fullness=(woman?1.18f:1.075f)+.235f*lipShape;
+        const float y=seam+v*edge*fullness*(v>0?.0063f+.002f*bow:.0086f+.0016f*gauss((std::abs(u)-.32f)/.31f));
+        const auto p=surface(x,y);
         const float roll=std::sin(std::abs(v)*pi);
-        const float z=.00052f+edge*(woman?.77f:.93f)*
-            (.0017f*(1-v*v)+(v>0?.0025f:.0031f)*roll);
-        const V lip=woman?skin*V(.92f,.389f,.457f):skin*V(.90f,.62f,.65f);
-        const float crease=gauss(v/.104f);
-        V color=lip*((v>0?.78f:1.02f)-.59f*crease+.09f*roll);
-        const float blend=glm::smoothstep(.69f,1.02f,std::max(std::abs(v),std::abs(u)));
-        color=glm::mix(color,skin*(1.f-.31f*crease),blend);
-        const float slope=std::sin(2*pi*std::abs(v)-.5f*pi)*(v>0?.56f:-.47f);
-        const V n=glm::normalize(surfaceNormal(x,y)+Y*(slope*edge*(1-blend))+.08f*x/.025f*X);
-        return g.vertex({x,y,face(x,y)+z},n,color,skinFinish);
+        const float z=.00015f+edge*fullness*(.00165f*(1-v*v)+(v>0?.00187f:.00272f)*roll);
+        const float crease=gauss(v/(.085f+.12f*u*u));
+        const float gloss=gauss((v+.485f+.025f*std::sin(27.f*u))/.116f)*gauss((u+.11f)/.35f);
+        const float grain=.038f*std::sin(66.f*u+2.f*v+std::sin(29.f*u));
+        V color=paint.lips*(v>0?.70f:1.03f)*(1.f+.095f*roll+grain*edge)*(1.f-.39f*u*u);
+        if(!makeup)color*=woman?V(1.04f,.77f,.98f):V(.93f,.88f,.93f);
+        color+=V(1.f,.8f,.76f)*gloss*(1.f+6.f*grain)*(makeup?.15f:woman?.097f:.041f);
+        const float blend=glm::smoothstep(makeup?.74f:.50f,1.f,std::max(std::abs(v),std::abs(u)));
+        color=glm::mix(color,p.tint,blend);
+        color*=1.f-.86f*crease*(1.f-glm::smoothstep(.88f,1.f,std::abs(u)));
+        const float slope=std::cos(pi*std::abs(v))*(v>0?-.59f:.5f)+.32f*v;
+        const V n=glm::normalize(p.normal+(Y*slope*edge+.16f*u*X)*(1-blend));
+        return g.vertex({x,y,p.z+z},n,color,skinFinish);
     });
     for(float s:{-1.f,1.f}){
-        const float center=s*pupilX,halfWidth=woman?.0151f:.0156f;
+        // A light, irregular dusting across the cheekbones. Sample the
+        // individual surface colour so pigment follows every complexion.
+        unsigned state=unsigned(look[Appearance::Face])*23u+(s<0?319u:547u);
+        auto sample01=[&](){
+            state=state*1664525u+1013904223u;
+            return float(state>>8)*(1.f/16777216.f);
+        };
+        for(int i=0;detail && i<39;++i){
+            const float x=s*(.016f+.034f*sample01());
+            const float y=1.713f+.16f*(std::abs(x)-.017f)+.012f*(sample01()+sample01()-1.f);
+            const float r=.00031f+.00064f*sample01();
+            const float amount=(makeup?.15f:.26f)*(.37f+.63f*sample01());
+            if(y>eyeY-.013f || std::abs(x)<wingX+.006f)continue;
+            const auto p=surface(x,y);
+            const V point(x,y,p.z+.00017f);
+            const unsigned centre=g.vertex(point,p.normal,p.tint*(V(1)-amount*V(.74f,1.f,1.07f)),skinFinish);
+            const V tangent=glm::normalize(glm::cross(Y,p.normal)),bitangent=glm::cross(p.normal,tangent);
+            for(unsigned j=0;j<6;++j){
+                const float a=j*(pi/3.f);
+                g.vertex(point+r*(std::cos(a)*tangent+.84f*std::sin(a)*bitangent),p.normal,p.tint,skinFinish);
+                g.mesh.indices.insert(g.mesh.indices.end(),{centre,centre+1+j,centre+1+(j+1)%6});
+            }
+        }
+        // Feather each nostril into the underside of the alar cartilage.
+        if(detail)patch(21,11,[&](float u,float t){
+            const float x=s*wingX*.752f+.00375f*u;
+            const float y=1.7069f+noseLift+.00099f*u*s+.00178f*(2.f*t-1.f)+.00054f*(1-u*u);
+            const auto p=surface(x,y);
+            const float d=u*u+(2*t-1)*(2*t-1);
+            const float border=glm::smoothstep(.025f,1.f,d);
+            const V color=glm::mix(skin*V(.135f,.082f,.104f),p.tint,border);
+            return g.vertex({x,y,p.z+.00018f},p.normal,color,skinFinish);
+        });
+        const float center=s*pupilX,halfWidth=woman?.0174f:.0168f;
         // An off-centre peak to the upper lid and a flatter lower arc
         // reveal part of the iris. Both lids meet the same corneal edge.
         auto eye=[&](float u,float t,int lid){
             const float x=center+halfWidth*u,out=u*s;
-            const float span=std::pow(1.003f-u*u,woman?.74f:.86f);
-            const float line=eyeY+out*(woman?.00120f:.00098f);
-            const float upper=span*(woman?.00458f:.00423f)*(1.f-(woman?.20f:.32f)*out);
-            const float lower=span*(woman?.00434f:.00398f)*(1.f+.19f*out);
+            const float span=std::pow(1.001f-u*u,woman?.81f:.87f);
+            const float line=eyeY+out*(woman?.00233f:.00152f)+.00027f*s;
+            const float upper=span*(woman?.00551f:.00457f)*(1.f-.174f*out+.028f*out*out+.029f*s);
+            const float lower=span*(woman?.00503f:.00411f)*(1.f+.248f*out-.023f*s);
             const float edge=lid<0?0.f:lid>0?1.f:t;
             const float distance=lid<0?1-t:lid>0?t:0.f;
             const float y=line+glm::mix(-lower,upper,edge)+
-                          lid*distance*(.0006f+span*(lid>0?.0067f:.0046f));
-            const float dx=x-center+.00044f*s,dy=y-eyeY-.00054f,r=std::hypot(dx,dy);
-            const V cornea=glm::normalize(V(dx/.011f,dy/.011f,1.f));
-            const float h=.00067f+.0024f*span;
+                          lid*distance*(.0013f+span*(lid>0?.0066f:.0050f));
+            const auto p=surface(x,y);
+            const float dx=x-center+.00119f*s,dy=y-eyeY+.00004f-.00027f*s;
+            const float h=.00025f+.00215f*span;
             if(!lid){
-                const V iris=woman?V(.041f,.213f,.175f):V(.245f,.109f,.035f);
-                const float spoke=std::sin(17.f*std::atan2(dy,dx)+r*1800.f);
-                V color=iris*(1.14f-88.f*dy+.13f*spoke);
-                color+=V(.067f,.031f,.007f)*gauss((r-.0034f)/.00065f);
-                color=glm::mix(V(.003f,.002f,.004f),color,glm::smoothstep(.00270f,.00342f,r));
-                color*=1.f-.77f*glm::smoothstep(.00488f,.00605f,r);
-                const V sclera=V(.76f,.729f,.68f)*(.48f+.51f*span);
-                color=glm::mix(color,sclera,glm::smoothstep(.006f,.00665f,r));
-                color=glm::mix(color,skin*V(.82f,.46f,.48f),1.f-glm::smoothstep(-1.f,-.70f,out));
-                color*=.92f-.54f*glm::smoothstep(.59f,1.f,t);
-                const float bulge=.00142f*span*4*t*(1-t);
-                return g.vertex({x,y,face(x,y)+h+bulge},cornea,color,eyeFinish);
+                // Angle-dependent fibres in a dark limbal ring. A broad
+                // upper-lid shadow leaves the lower iris in transmitted light.
+                const float r=std::hypot(dx,dy)/(woman?.00753f:.00673f);
+                const float a=std::atan2(dy,dx);
+                const float fibres=.16f*std::sin(19*a+5*r)+.12f*std::cos(31*a-6*r)+.15f*std::sin(9*a+13*r);
+                V color=iris*(.98f-141.f*dy+fibres)+V(.097f,.061f,.009f)*gauss((r-.55f)/.10f);
+                const V ink(.003f,.003f,.007f);
+                color=glm::mix(ink,color,glm::smoothstep(.445f,.535f,r)*(1-glm::smoothstep(.79f,.99f,r)));
+                const V sclera=glm::mix(V(.131f,.067f,.068f),V(.68f,.643f,.61f),span);
+                color=glm::mix(color,sclera,glm::smoothstep(.936f,1.076f,r));
+                const float duct=1.f-glm::smoothstep(-.87f,-.67f,out+.075f*t);
+                color=glm::mix(color,skin*V(.92f,.38f,.44f),duct);
+                color*=.98f-.75f*glm::smoothstep(.38f,.98f,t)-.36f*gauss(t/.146f);
+                color+=V(.142f,.076f,.055f)*gauss((t-.10f)/.061f)*gauss((out+.71f)/.12f);
+                color+=V(.014f,.023f,.030f)*gauss((dy-.002f)/.0028f)*gauss(r);
+                color+=V(1.30f,1.36f,1.45f)*gauss((dx+.0025f)/.00112f)*gauss((dy-.00205f)/.00109f);
+                color+=V(.57f,.50f,.38f)*gauss((dx-.0034f)/.00072f)*gauss((dy+.0028f)/.00068f);
+                const V cornea=glm::normalize(V(dx/.015f,dy/.015f,1.f));
+                const float bulge=.00124f*span*4*t*(1-t);
+                return g.vertex({x,y,p.z+h+bulge},cornea,color,eyeFinish);
             }
-            const float fold=gauss((distance-.58f)/.113f);
-            const float rim=gauss((distance-.21f)/.22f);
-            const float z=glm::mix(h,.00051f,distance)+span*(rim*.00084f-fold*.00034f);
-            V color=skin*(.85f+.14f*distance-(lid>0?.26f:.076f)*fold);
+            const float fold=gauss((distance-.61f-.076f*out)/.128f);
+            const float rim=gauss((distance-.21f)/.24f)*glm::smoothstep(0.f,.13f,distance);
+            const float z=glm::mix(h,.00015f,distance)+span*(rim*.00072f-fold*.00016f);
+            V color=glm::mix(p.tint,skin,.54f)*(.83f+.16f*distance);
             if(lid>0){
-                const float lashes=1.f-glm::smoothstep(.12f,(woman?.40f:.28f)+.10f*out,distance);
-                color=glm::mix(color,.44f*hair,lashes*glm::smoothstep(-1.f,-.4f,out));
-            }else color*=1.f-.32f*gauss(distance/.14f)-.10f*rim;
-            const V n=glm::normalize(surfaceNormal(x,y)+float(lid)*Y*span*(.30f*rim-.16f*fold));
-            return g.vertex({x,y,face(x,y)+z},n,color,skinFinish);
+                color=glm::mix(color,paint.shadow,(makeup?.97f:.49f)*(.85f+.15f*out));
+                color*=(1.f-.59f*fold*span+.25f*rim);
+                const float liner=(woman?.245f:.115f)+.11f*lashLength+(makeup?.16f:0.f);
+                const float lashes=1.f-glm::smoothstep(.06f,std::max(.08f,liner+.14f*out),distance);
+                color=glm::mix(color,lash,lashes*glm::smoothstep(-1.f,-.45f,out));
+            }else{
+                color=glm::mix(color,paint.shadow,(makeup?.55f:.21f)*(.67f+.329f*out));
+                color*=1.f-.48f*gauss(distance/.10f)+.13f*rim-.11f*fold;
+                color=glm::mix(color,skin*V(1.f,.61f,.58f),.67f*gauss(distance/.16f));
+                color+=V(.125f,.086f,.071f)*span*gauss((distance-.12f)/.069f)*gauss((out+.13f)/.62f);
+            }
+            const float weight=(1.f-glm::smoothstep(.55f,1.f,distance))*glm::smoothstep(.0f,.34f,span);
+            const V n=glm::normalize(p.normal+float(lid)*Y*span*(.29f*rim-.13f*fold-.22f*gauss(distance/.112f)));
+            // At full closure the upper lid covers most of the cornea,
+            // overlapping the lower rim just enough to seal the tear line.
+            // The fold stretches over the globe while the brow stays put.
+            const float gap=upper+lower;
+            const float dyClose=((lid>0?.177f:.20f)-edge)*gap*(1.f-distance);
+            const float across=glm::clamp((y+dyClose-line+lower)/gap,0.f,1.f);
+            const float bulge=span*.00124f*4.f*across*(1.f-across);
+            const float closedZ=surface(x,y+dyClose).z+z+bulge+
+                span*(lid>0?.00205f:.00112f)*glm::smoothstep(0.f,.3f,1.f-distance);
+            const auto index=g.vertex({x,y,p.z+z},n,glm::mix(p.tint,color,weight),skinFinish);
+            g.mesh.vertices[index].material=Blink::Encode(dyClose,closedZ-p.z-z);
+            return index;
         };
-        patch(41,19,[&](float u,float t){return eye(u,t,0);});
-        for(int lid:{-1,1})patch(41,8,[&](float u,float t){return eye(u,t,lid);});
+        const int eyeSamples=detail?65:7,lidRows=detail?15:3;
+        patch(eyeSamples,detail?27:3,[&](float u,float t){return eye(u,t,0);});
+        const auto lowerStart=g.mesh.vertices.size();
+        for(int lid:{-1,1})patch(eyeSamples,lidRows,[&](float u,float t){return eye(u,t,lid);});
+        // Root each tapered fibre directly in a sampled rim. Lash tips bend
+        // outward first and upward at the end, longest at the outer canthus.
+        if(detail)for(int lid:{-1,1}){
+            const bool top=lid>0;
+            const int count=top?56:20;
+            for(int i=0;i<count && lashLength>.005f;++i){
+                const float t=float(i)/count;
+                const float variation=.61f*std::sin(i*4.29f+s)+.39f*std::cos(i*.96f);
+                const int column=5+int((eyeSamples-10)*t);
+                const auto rootIndex=lowerStart+(s>0?column:eyeSamples-1-column)*lidRows+
+                                     (top?eyeSamples*lidRows:lidRows-1);
+                const V root=g.mesh.vertices[rootIndex].position;
+                const auto close=Blink::Offset(g.mesh.vertices[rootIndex].material);
+                const float length=(woman?.0096f:.0048f)*(top?1.f:.34f)*lashLength*
+                    (.29f+.78f*t+.126f*variation+.19f*std::sin(t*2.57f));
+                const float thick=(top?(woman?.00058f:.00026f):.000124f)*(.54f+lashLength);
+                patch(2,5,[&](float u,float v){
+                    const float fan=(t-.30f)*1.27f+.147f*variation;
+                    const V p=root+V(s*length*fan*v+u*thick*(1.f-.94f*v),
+                        lid*length*(.38f+.45f*v-.32f*t)*v,length*(1.36f-.72f*v)*v);
+                    const auto index=g.vertex(p,glm::normalize(V(u*.35f,-lid*.65f,1)),lash,skinFinish);
+                    g.mesh.vertices[index].material=Blink::Encode(close.x-(top?.74f:0.f)*length*v,close.y);
+                    return index;
+                });
+            }
+        }
         // Follow the brow ridge. The inner ends are full and feathered,
         // thinning to fine tails as the bone turns around the temple.
-        patch(37,7,[&](float u,float v){
+        patch(detail?105:7,detail?13:3,[&](float u,float v){
             const float t=(1+s*u)*.5f;
-            const float x=(.0115f+t*.046f)*s*scale;
-            const float raised=std::sin(pi*t)*(.57f+.80f*t);
-            const float w=(woman?.0025f:.0033f)*(.87f+.26f*raised-.8f*t*t);
-            const float y=1.7569f+(woman?.002f:0.f)+(woman?.0049f:.0042f)*raised+
-                          .00155f*(1-t)-.00068f*s*t+(2*v-1)*w;
-            const float taper=glm::smoothstep(0.f,.105f,t)*(1.f-glm::smoothstep(.91f,1.f,t));
-            const float fibre=.84f+.14f*std::sin(141*t-6*v);
-            const float density=taper*glm::smoothstep(0.f,.24f,std::min(v,1-v));
-            const V color=glm::mix(.89f*skin,hair*fibre,density);
-            return g.vertex({x,y,face(x,y)+.00054f+.00079f*density},surfaceNormal(x,y),color,skinFinish);
+            const float x=(.0104f+t*.0475f+(pupilX-.0315f)*.64f)*s*scale;
+            const float raised=std::sin(pi*t)*(.29f+1.23f*t);
+            const float w=(woman?.0041f:.00483f)*(.76f+.33f*raised-.73f*t*t)*(.5f+.5f*glm::smoothstep(0.f,.15f,t));
+            const float y=1.7551f+browLift+(woman?.0025f:-.0007f)+(woman?.0065f:.0038f)*raised+
+                          (woman?.0028f:.0045f)*t-.0012f*s*raised+(2*v-1)*w;
+            const auto p=surface(x,y);
+            const float taper=glm::smoothstep(0.f,.18f,t)*(1.f-glm::smoothstep(.85f,1.f,t));
+            const float strand=215*t-(3+23*t)*v+1.29f*std::cos(61*t)+.68f*s;
+            const float fibre=.98f+.24f*std::sin(strand)+.185f*std::sin(177*t-(4+12*t)*v+.8f*s);
+            const float edge=std::min(v,1-v)+.045f*std::sin(strand)*taper;
+            const float density=taper*glm::smoothstep(.014f,.31f,edge)*(.902f+.092f*std::sin(strand+.9f));
+            const V color=glm::mix(p.tint,brow*fibre,density);
+            return g.vertex({x,y,p.z+.00014f+.00061f*density},p.normal,color,skinFinish);
         });
         // Turn the outer ear rim inward to form the helix, a secondary
         // ridge and the recessed bowl, all in one connected surface.
+        if(!detail){
+            g.oval({s*scale*.074f,1.727f,.004f},{.009f,.028f*scale,.016f},skin,6,5,skinFinish);
+            continue;
+        }
         const auto earStart=g.mesh.vertices.size();
-        constexpr int earSides=24;
-        constexpr float radius[]={.80f,.95f,1.f,.95f,.81f,.68f,.51f,.38f,.26f,.14f};
-        constexpr float relief[]={-.013f,-.004f,.002f,.006f,.008f,.004f,.005f,.003f,.001f,0.f};
+        constexpr int earSides=48;
+        constexpr float radius[]={.75f,.94f,1.f,.975f,.905f,.827f,.76f,.69f,.61f,.52f,.43f,.34f,.26f,.18f,.10f,.035f};
+        constexpr float relief[]={-.014f,-.005f,.001f,.005f,.0075f,.0073f,.0047f,.0032f,
+            .0038f,.0056f,.0051f,.0032f,.0022f,.0019f,.0018f,.0018f};
         g.loft(int(std::size(radius)),earSides,skin,skinFinish,[&](int k,int,float a){
-            const float up=radius[k]*std::sin(a),forward=radius[k]*std::cos(a)*s;
-            const float z=.004f+.015f*forward*(1.f+.16f*up)-.005f*up;
-            // Tuck in the outer rim but keep the recessed bowl clear of
-            // the temple so the scalp cannot show through its centre.
-            const float inset=woman?.002f*radius[k]-.0026f*glm::smoothstep(5.f,9.f,float(k)):0.f;
-            return V(s*scale*(.075f+relief[k]-.26f*z+.003f*up-inset),1.727f+.029f*scale*up,z);
+            // The bowl sits forward of the helix. Pull the helix into the
+            // head by the tragus, round it at the lobe and fork the inner
+            // ridge as it sweeps up. Keep the floor outside the temple.
+            const float r=radius[k],up=r*std::sin(a)-.119f*(1.f-r);
+            const float forward=r*std::cos(a)*s+.136f*(1.f-r);
+            const float lobe=1.f-glm::smoothstep(-.82f,-.41f,up);
+            const float z=.004f+.0155f*forward*(1.f+.18f*up)-.005f*up-.002f*lobe;
+            const float tragus=gauss((forward-.54f)/.195f)*gauss((up+.17f)/.225f);
+            const float fork=gauss((forward-.17f)/.16f)*gauss((up-.45f)/.25f);
+            const float rim=glm::mix(relief[k],.004f,lobe*glm::smoothstep(2.f,4.f,float(k)));
+            const float sweep=(.0042f*up-.0045f*forward)*glm::smoothstep(.27f,.91f,r);
+            const float side=.0761f+rim+sweep+.00315f*tragus-.0019f*fork;
+            return V(s*scale*side,1.727f+.0286f*scale*up,z);
         });
         for(auto k=earStart;k<g.mesh.vertices.size();++k){
             auto& v=g.mesh.vertices[k];
-            const float depth=glm::smoothstep(4.f,9.f,float((k-earStart)/earSides));
-            v.color*=glm::mix(V(1.f,.92f,.89f),V(.56f,.39f,.35f),depth);
+            const float row=float((k-earStart)/earSides);
+            const float depth=glm::smoothstep(9.f,14.f,row)+.42f*gauss((row-7.f)/1.25f);
+            v.color*=glm::mix(V(1.f,.88f,.82f),V(.39f,.20f,.14f),depth);
         }
         if(helmet){
             g.oval({s*.112f,1.734f,.012f},{.029f,.078f,.067f},graphite,10,6,Matte);
@@ -356,7 +770,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet=true){
 // The shell starts at the perimeter of the window and ends at the rear
 // pole. A matching removable lens spans the opening. No opaque sphere or
 // painted substitute for the crew member sits directly behind the glass.
-void CrewHelmet(Suit& g,bool woman,bool detail,bool lens){
+void CrewHelmet(Suit& g,bool woman,bool detail,bool lens,const Appearance::Look& look){
     const V center(0,1.755f,0),radii(.176f,.181f,.183f);
     const int sides=detail?40:12;
     auto section=[&](float a,float t,float lift){
@@ -412,18 +826,42 @@ void CrewHelmet(Suit& g,bool woman,bool detail,bool lens){
         g.cylinder(lamp+.016f*Z,lamp+.021f*Z,.014f,white,12,Headlamp);
         if(detail)g.cylinder(pivot+X*(.032f*s),pivot+X*(.038f*s),.023f,woman?blue:red,12);
     }
-    CrewFace(g,woman,detail);
+    CrewFace(g,woman,detail,true,look);
 }
 }
 
-Mesh Wearable(bool detailed,Style style,Part part){
+Mesh Wearable(bool detailed,Style style,Part part,const Appearance::Look& look){
     Suit g(style);
     if(style!=Style::Man && style!=Style::Woman)return {};
     const bool woman=style==Style::Woman;
     g.distantLOD=!detailed;
     g.joint=Head;
     if(part==Part::UnderHelmet || part==Part::Glazing){
-        CrewHelmet(g,woman,detailed,part==Part::Glazing);
+        CrewHelmet(g,woman,detailed,part==Part::Glazing,look);
+    }else if(part==Part::RaisedVisor){
+        // Park the laminate above the crown, clear of the two headlamps
+        // and the optional rangefinders. Its backing is now opaque.
+        CrewHelmet(g,woman,detailed,true,look);
+        const V centre(0,1.755f,0);
+        const float angle=-121.f*pi/180.f;
+        const glm::mat3 turn(X,V(0,std::cos(angle),std::sin(angle)),V(0,-std::sin(angle),std::cos(angle)));
+        for(auto& v:g.mesh.vertices){
+            v.position=centre+turn*(v.position-centre)*1.058f;
+            v.normal=turn*v.normal;
+            v.material=Metal;
+        }
+        const int sides=detailed?40:12;
+        const unsigned first=unsigned(g.mesh.vertices.size())-1-sides;
+        g.loft(3,sides,graphite,Metal,[&](int row,int j,float){
+            const auto edge=g.mesh.vertices[first+j].position-centre;
+            return centre+edge*(row==0?1.008f:row==1?.975f:.877f);
+        },false);
+        if(detailed)for(float s:{-1.f,1.f}){
+            const V pivot(s*.183f,1.74f,.012f);
+            const auto edge=g.mesh.vertices[first+(s>0?0:sides/2)].position;
+            g.cylinder(pivot,edge,.012f,graphite,10,Metal);
+            g.cylinder(edge-X*(.005f*s),edge+X*(.013f*s),.014f,gold,10,Metal);
+        }
     }else if(part==Part::Survey){
         // Twin rangefinders on a rubberised instrument bridge.
         g.box({0,1.899f,.1f},{.139f,.054f,.079f},.012f,ivory);
@@ -464,10 +902,11 @@ Mesh Wearable(bool detailed,Style style,Part part){
                 g.box(panel+V(.02f*s,y,0),{.009f,.009f,.118f},0,red,Metal);
         }
     }
+    FitBody(g.mesh,style,look);
     return std::move(g.mesh);
 }
 
-Mesh BuildCrew(bool detailed,Style style){
+Mesh BuildCrew(bool detailed,Style style,const Appearance::Look& look){
     auto mesh=Build(detailed,style);
     if(style!=Style::Man && style!=Style::Woman)return mesh;
     // The legacy bake has a closed shell behind its lens. Replace that
@@ -511,18 +950,74 @@ Mesh BuildCrew(bool detailed,Style style){
         for(unsigned i:c.mesh.indices)mesh.indices.push_back(unsigned(mesh.vertices.size())+i);
         mesh.vertices.insert(mesh.vertices.end(),c.mesh.vertices.begin(),c.mesh.vertices.end());
     }
-    auto head=Wearable(detailed,style,Part::UnderHelmet);
+    TailorSuit(mesh,style,look);
+    FitBody(mesh,style,look);
+    auto head=Wearable(detailed,style,Part::UnderHelmet,look);
     for(unsigned i:head.indices)mesh.indices.push_back(unsigned(mesh.vertices.size())+i);
     mesh.vertices.insert(mesh.vertices.end(),head.vertices.begin(),head.vertices.end());
     return mesh;
 }
 
+namespace {
+// Reuse the same rest guides as the simulated groom. A joined hem substitutes
+// for the bob layers. A single swept tube replaces each plait or ponytail.
+void DistantLocks(Suit& g,unsigned cut,const Appearance::Look& look){
+    using namespace CrewGroom;
+    const V hair=HairTint(g.style,look);
+    const auto first=g.mesh.vertices.size();
+    const auto guides=CrewGroom::Build(true,false,cut);
+    std::vector<const Guide*> hem;
+    for(const auto& guide:guides){
+        const auto& path=guide.rest;
+        if(guide.bundle==Bundle::Hem){
+            hem.push_back(&guide);
+        }else if(guide.bundle==Bundle::Pony || guide.bundle==Bundle::Braid){
+            const bool pony=guide.bundle==Bundle::Pony;
+            g.loft(Nodes,6,hair,8,[&](int i,int,float a){
+                const float t=float(i)/(Nodes-1);
+                const auto tangent=glm::normalize(path[std::min(i+1,Nodes-1)]-path[std::max(0,i-1)]);
+                const auto up=glm::normalize(glm::cross(tangent,X));
+                const auto right=glm::cross(up,tangent);
+                const float taper=1.f-.65f*glm::smoothstep(.63f,1.f,t);
+                const float r=guide.width*taper*(pony?.5f:.46f-.12f*t);
+                return path[i]+r*(std::cos(a)*right-std::sin(a)*up);
+            });
+        }
+    }
+    // Each side of the bob is ordered from temple to nape. Reverse the
+    // second set to stitch the back, leaving both temples free.
+    std::reverse(hem.begin()+hem.size()/2,hem.end());
+    for(size_t j=0;j<hem.size();j+=2)for(int k=0;k<Nodes;++k){
+        const auto p=hem[j]->rest[k];
+        const V n=glm::normalize(V(p.x,p.y-1.756f,p.z));
+        const auto d=g.vertex(p+.005f*n,n,hair,8);
+        if(k && j)g.mesh.indices.insert(g.mesh.indices.end(),{d-Nodes-1,d-1,d,d-Nodes-1,d,d-Nodes});
+    }
+    for(size_t i=first;i<g.mesh.vertices.size();++i){
+        auto& v=g.mesh.vertices[i];
+        auto& p=v.position;
+        if(look[Appearance::HairColor]==9)v.color*=PearlStreak(p);
+        if(!look[Appearance::Hat])continue;
+        if(cut==2)p.y-=.064f*glm::smoothstep(.082f,.126f,-p.z)*glm::smoothstep(1.61f,1.79f,p.y);
+        const float under=glm::smoothstep(1.764f,1.80f,p.y);
+        p.x*=1.f-.30f*under;
+        p.z*=1.f-.22f*under;
+        p.y-=.41f*under*(p.y-1.77f);
+    }
+}
+}
+
 // The pod shows the fitted thermal layer on its own. Use the pressure
 // suit's joint order and vertical landmarks, but bring the limbs in to
 // their natural resting width without the rigid arm and hip bearings.
-Mesh BuildUnderlayer(Style style,int* baseIndexCount){
+Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& look,bool detailed,unsigned cut){
     if(style!=Style::Man && style!=Style::Woman)return {};
     Suit g(style);
+    g.distantLOD=!detailed;
+    if(!detailed){
+        g.mesh.vertices.reserve(4600);
+        g.mesh.indices.reserve(24000);
+    }
     const bool woman=style==Style::Woman;
     const V knit(.088f,.153f,.212f),stretch(.025f,.043f,.073f),storm(.048f,.081f,.122f);
     const V trim=woman?V(.046f,.664f,.673f):V(.99f,.341f,.061f);
@@ -544,27 +1039,88 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
         {1.552f,0,.085f,.083f,-.011f},{1.557f,0,.082f,.082f,-.012f},
         {1.579f,0,.076f,.075f,-.012f},{1.584f,0,.075f,.074f,-.011f},
         {1.594f,0,.074f,.072f,-.01f},{1.597f,0,.07f,.07f,-.01f}};
-    constexpr int width=64;
-    g.loft(int(std::size(torso)),width,knit,Fabric,[&](int i,int,float a){
-        const auto& p=torso[i];
-        // Concentrate angular samples near the quarter zip.
-        a+=.58f*std::cos(a);
+    const bool bare=Bodice(look)==1 || Bodice(look)==2;
+    const int width=bare?(detailed?faceSegments:farFaceSegments):(detailed?80:16);
+    const int span=bare?37:int(std::size(torso));
+    const int bodice=Bodice(look);
+    std::array<float,faceSegments> neckline{};
+    // Cut the shirt, seam, clavicles and lower neck from one continuous
+    // surface. Its last ring shares the head's angular parameterization.
+    g.loft(span,width,knit,Fabric,[&](int i,int j,float a){
+        a+=.56f*std::cos(a);
         float x=std::cos(a),z=std::sin(a);
+        Ring p=torso[std::min(i,int(std::size(torso))-1)];
+        const bool upper=bare && i>=15;
+        if(upper){
+            // Measure the opening across the actual chest, which narrows
+            // rapidly over the shoulders. A fixed angular cut squares off
+            // the seam when the fabric turns up towards the throat.
+            const bool round=bodice==1;
+            const float low=look[Appearance::Bottom]==flaredDress?1.479f:round?1.501f:1.429f;
+            const float high=1.542f-.005f*std::max(0.f,z);
+            // Solve once per meridian, reusing the seam along its rows.
+            if(i==15 && z>0){
+                float l=low,h=high;
+                for(int step=0;step<10;++step){
+                    const float mid=(l+h)*.5f;
+                    const float radius=.187f-.006f*glm::smoothstep(1.439f,1.506f,mid)
+                        -.091f*glm::clamp((mid-1.506f)/.040f,0.f,1.f);
+                    const float u=std::min(1.f,std::abs(x)*radius/.095f);
+                    if(mid<glm::mix(low,high,round?u*u:u))l=mid;else h=mid;
+                }
+                neckline[j]=(l+h)*.5f;
+            }
+            const float line=z>0?neckline[j]:high;
+            const float begin=1.415f-.028f*z*z;
+            const float y=i<=20?glm::mix(begin,line-.009f,(i-14)/6.f):
+                i==21?line-.0075f:i==22?line-.0015f:i==23?line:glm::mix(line,1.546f,float(i-23)/(span-24));
+            int k=14;
+            auto height=[&](int j){
+                return torso[j].y-.028f*(1.f-glm::smoothstep(1.44f,1.53f,torso[j].y))*z*z;
+            };
+            while(k<20 && height(k+1)<y)++k;
+            const auto& a0=torso[k];const auto& a1=torso[k+1];
+            const float t=glm::clamp((y-height(k))/(height(k+1)-height(k)),0.f,1.f);
+            p={y,0,glm::mix(a0.rx,a1.rx,t),glm::mix(a0.rz,a1.rz,t),glm::mix(a0.z,a1.z,t)};
+        }
         const float fit=woman?.871f+.024f*glm::smoothstep(1.21f,1.36f,p.y)
                        +.072f*glm::smoothstep(1.51f,1.55f,p.y)
                        +.098f*(1.f-glm::smoothstep(1.035f,1.17f,p.y)):1.f;
         // Keep the back and abdomen on separate curves. Shape the chest
         // around the actual seam height so the zip runs over a smooth arc.
         const float dip=glm::smoothstep(1.23f,1.415f,p.y)*(1.f-glm::smoothstep(1.44f,1.53f,p.y));
-        const float y=p.y-.028f*dip*z*z;
+        const float y=p.y-(upper?0.f:.028f*dip*z*z);
         const float chest=glm::smoothstep(1.23f,1.353f,y)*(1.f-glm::smoothstep(1.353f,1.49f,y));
         const float rise=chest*std::max(0.f,z)*(woman?.034f:.015f)*(1.f-.17f*std::cos(6*x));
         const float depth=woman?.935f+.065f*(1.f-glm::smoothstep(1.087f,1.16f,p.y)):1.f;
-        const float fold=i==6?.0035f*std::cos(5*a):0.f;
-        return V((p.rx*fit+fold)*x,y,p.z+(p.rz+fold)*z*depth+rise);
-    });
-    for(int i=0;i<int(std::size(torso));++i)for(int j=0;j<width;++j){
+        const float fold=i==6?.0035f*std::cos(5*a):upper && (i==21 || i==22)?.0029f:0.f;
+        V point((p.rx*fit+fold)*x,y,p.z+(p.rz+fold)*z*depth+rise);
+        if(!bare && i>21)
+            point.y-=(bodice>=4?.031f:.023f)*glm::smoothstep(1.546f,1.597f,y)
+                     *(.35f+.65f*std::max(z,0.f));
+        // Round the deltoid into the slope of the shoulder instead of
+        // leaving a ledge where the arm turns beneath the shirt.
+        point.y-=.012f*glm::smoothstep(.113f,.18f,std::abs(point.x))*glm::smoothstep(1.434f,1.515f,y);
+        if(upper && i>=23){
+            const float u=std::abs(point.x);
+            const float ridge=(y-1.520f-.13f*u)/.010f;
+            const float hollow=(y-1.533f)/.013f;
+            point.z+=std::max(0.f,z)*(.0032f*std::exp(-ridge*ridge)*glm::smoothstep(.009f,.038f,u)-
+                .0039f*std::exp(-hollow*hollow-2100*u*u));
+        }
+        return point;
+    },!bare);
+    const auto dye=Uniform(look,false);
+    for(int i=0;i<span;++i)for(int j=0;j<width;++j){
         auto& v=g.mesh.vertices[i*width+j];
+        if(bare && i>=21){
+            v.material=i>=23?float(skinFinish):float(Matte);
+            // A turned knit binding has a brighter rolled edge, followed
+            // by a short contact shadow where the fabric meets the skin.
+            if(i>=23)v.color=CrewSkin(woman,look)*(i==23?.79f:i==24?.956f:1.f);
+            else v.color=glm::mix(dye.shade,dye.cloth,i==21?.13f:.46f);
+            continue;
+        }
         const float y=torso[i].y,x=std::abs(v.position.x);
         if(x>torso[i].rx*(woman?.587f:.695f))v.color=storm;
         if(i<=4)v.color=i==2 || i==3?graphite:seal;
@@ -574,13 +1130,31 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
         if(v.position.z>0 && x<.005f && y>=1.1f)v.color=seal;
     }
     // Closure and rubberised waist tab.
-    const auto collar=glm::normalize(V(0,1,-.31f));
-    g.box({0,1.565f,woman?.064f:.068f},{.014f,.035f,.008f},.003f,rim,Metal,
-          glm::mat3(X,collar,glm::cross(X,collar)));
+    if(!bare && !bodice){
+        const auto collar=glm::normalize(V(0,1,-.31f));
+        g.box({0,1.559f,woman?.064f:.068f},{.014f,.024f,.008f},.003f,rim,Metal,
+              glm::mat3(X,collar,glm::cross(X,collar)));
+    }
     g.box({0,1.066f,.115f},{.081f,.032f,.01f},.004f,storm,Matte);
     g.box({0,1.066f,.12f},{.035f,.009f,.002f},0,rim,Metal);
     g.joint=Head;
-    CrewFace(g,woman,true,false);
+    const unsigned faceStart=unsigned(g.mesh.vertices.size());
+    CrewFace(g,woman,detailed,false,look,cut);
+    if(!detailed && woman && cut)DistantLocks(g,cut,look);
+    if(bare){
+        const unsigned collarStart=(span-1)*width;
+        for(unsigned i=0;i<unsigned(width);++i){
+            const unsigned next=(i+1)%width;
+            const unsigned a=collarStart+i,b=faceStart+i;
+            const unsigned c=collarStart+next,d=faceStart+next;
+            g.mesh.indices.insert(g.mesh.indices.end(),{a,b,c,c,b,d});
+            auto& lower=g.mesh.vertices[a];auto& upper=g.mesh.vertices[b];
+            const V across=g.mesh.vertices[c].position-lower.position;
+            const auto normal=glm::normalize(glm::cross(upper.position-lower.position,across));
+            lower.normal=glm::normalize(lower.normal+normal);
+            upper.normal=glm::normalize(upper.normal+normal);
+        }
+    }
 
     for(int i=0;i<2;++i){
         const float s=i?-1.f:1.f,arm=woman?.89f:1.f,leg=woman?.94f:1.f;
@@ -600,17 +1174,36 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
             {1.319f,elbow-.016f,.054f,.067f,-.015f},{1.355f,shoulder+.025f,.053f,.065f,-.018f},
             {1.36f,shoulder+.025f,.054f,.065f,-.018f},{1.38f,shoulder+.02f,.056f,.07f,-.018f},
             {1.385f,shoulder+.019f,.057f,.071f,-.018f},{1.427f,shoulder+.009f,.065f,.078f,-.019f},
-            {1.454f,shoulder,.068f,.081f,-.019f},{1.483f,shoulder-.007f,.064f,.075f,-.018f},
-            {1.507f,shoulder-.02f,.051f,.058f,-.016f},{1.524f,shoulder-.039f,.032f,.036f,-.015f},
-            {1.532f,shoulder-.061f,.013f,.022f,-.013f}};
+            {1.454f,shoulder,.068f,.081f,-.019f},{1.470f,shoulder-.003f,.067f,.079f,-.019f},
+            {1.483f,shoulder-.007f,.064f,.074f,-.018f},{1.496f,shoulder-.012f,.058f,.066f,-.017f},
+            {1.507f,shoulder-.021f,.050f,.055f,-.016f},{1.516f,shoulder-.032f,.041f,.044f,-.015f},
+            {1.522f,shoulder-.042f,.031f,.034f,-.014f},{1.526f,shoulder-.059f,.013f,.018f,-.013f}};
         auto first=g.mesh.vertices.size();
         g.joint=ArmX+2*i;
-        g.loft(int(std::size(sleeve)),24,knit,Fabric,[&](int k,int,float a){
+        // A bare wrist and the palm share one surface. The cuff still
+        // overlaps a separate hand on jackets and long-sleeved shirts.
+        const bool bareWrist=ShortSleeves(look);
+        const Ring palm[]={{.804f,0,.013f,.028f,.019f},{.828f,.003f,.019f,.043f,.018f},
+            {.851f,.005f,woman?.0215f:.0185f,.046f,.014f},{.882f,.002f,.024f,.042f,.004f},
+            {.904f,0,.023f,.032f,-.012f},bareWrist?Ring{.934f,-.004f,.026f,.031f,-.029f}
+                                                 :Ring{.922f,0,.023f,.028f,-.022f}};
+        const auto handPoint=[&](const Ring& p,float a){
+            const float x=s*p.x+p.rx*std::cos(a),z=p.z+p.rz*std::sin(a);
+            return V(s*wrist+arm*(.924f*x-.383f*s*z),p.y,.075f+arm*(.383f*s*x+.924f*z));
+        };
+        const int armSides=detailed?40:8;
+        g.loft(int(std::size(sleeve)),armSides,knit,Fabric,[&](int k,int,float a){
+            // Undo the palm's 22.5 degree phase shift at the seam.
+            if(bareWrist && k<int(std::size(palm)))return handPoint(palm[k],a-s*.39269908f);
             const auto& r=sleeve[k];
-            return V(s*r.x+arm*r.rx*std::cos(a),r.y,r.z+arm*r.rz*std::sin(a));
-        });
-        for(int k=0;k<int(std::size(sleeve));++k)for(int j=0;j<24;++j){
-            auto& v=g.mesh.vertices[first+k*24+j];
+            const float outer=s*std::cos(a);
+            const float slope=glm::smoothstep(1.438f,1.53f,r.y);
+            const float bend=.006f*std::max(0.f,outer)*std::sin(2*a+s)*glm::smoothstep(1.385f,1.45f,r.y);
+            return V(s*r.x+arm*r.rx*std::cos(a),r.y-.013f*slope,
+                     r.z+arm*r.rz*std::sin(a)+bend);
+        },false);
+        for(int k=0;k<int(std::size(sleeve));++k)for(int j=0;j<armSides;++j){
+            auto& v=g.mesh.vertices[first+k*armSides+j];
             if(k<=11)v.joint=float(ForearmX+2*i);
             if(k<6)v.color=k==3 || k==4?trim:seal;
             else if(k==16 || k==17)v.color=i==0?trim:stretch;
@@ -619,30 +1212,66 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
             else if(v.position.x*s<sleeve[k].x)v.color=stretch;
             else if(k<13)v.color=storm;
         }
+        // Share both end rings with the sleeve. Separate flat caps would
+        // keep the upper arm's transform at the wrist and split apart
+        // when the jacket's thickness offsets vertices along their normals.
+        for(int k:{0,int(std::size(sleeve))-1}){
+            const unsigned edge=unsigned(first)+k*armSides;
+            const auto& rimVertex=g.mesh.vertices[edge];
+            g.joint=int(rimVertex.joint);
+            V centre(0);
+            for(int j=0;j<armSides;++j)centre+=g.mesh.vertices[edge+j].position;
+            const unsigned cap=g.vertex(centre/float(armSides),k?Y:-Y,rimVertex.color,Fabric);
+            for(int j=0;j<armSides;++j){
+                unsigned a=edge+j,b=edge+(j+1)%armSides;
+                if(k)std::swap(a,b);
+                g.mesh.indices.insert(g.mesh.indices.end(),{cap,a,b});
+            }
+        }
         // Soft gloves. Rotate the palm so the separate fingers and bent
         // thumb read in silhouette, with the little finger nearest the hip.
         auto glove=[&](std::initializer_list<Ring> rings,V color){
             g.joint=ForearmX+2*i;
-            g.loft(int(rings.size()),12,color,Fabric,[&](int k,int,float a){
-                const auto& p=rings.begin()[k];
-                const float x=s*p.x+p.rx*std::cos(a),z=p.z+p.rz*std::sin(a);
-                return V(s*wrist+arm*(.924f*x-.383f*s*z),p.y,.075f+arm*(.383f*s*x+.924f*z));
+            g.loft(int(rings.size()),detailed?12:6,color,Fabric,[&](int k,int,float a){
+                return handPoint(rings.begin()[k],a);
             });
         };
-        glove({{.804f,0,.013f,.028f,.019f},{.828f,.003f,.019f,.043f,.018f},
-               {.851f,.005f,.022f,.046f,.014f},{.882f,.002f,.024f,.042f,.004f},
-               {.904f,0,.023f,.032f,-.012f},{.922f,0,.023f,.028f,-.022f}},graphite);
-        for(int finger=0;finger<4;++finger){
+        if(!bareWrist){
+            g.joint=ForearmX+2*i;
+            g.loft(int(std::size(palm)),detailed?12:6,graphite,Fabric,[&](int k,int,float a){
+                return handPoint(palm[k],a);
+            });
+        }
+        auto& digits=g.mesh.digits[i];
+        digits.first=unsigned(g.mesh.vertices.size());
+        if(!detailed){
+            // One tapered volume follows the knuckle curl. The thumb
+            // stays separate to preserve the silhouette of the hand.
+            const float tip=woman?.732f:.725f;
+            glove({{tip,-.027f,.005f,.012f,.024f},{tip+.016f,-.019f,.009f,.034f,.020f},
+                   {.777f,-.009f,.010f,.040f,.016f},{.811f,0,.012f,.042f,.016f},
+                   {.831f,.004f,.012f,.042f,.016f}},storm);
+        }else for(int finger=0;finger<4;++finger){
             constexpr float ends[]={.754f,.734f,.725f,.735f};
             const float z=-.015f+.021f*finger,t=ends[finger]+(woman?.007f:0.f);
-            const float curl=.04f-.005f*finger;
-            glove({{t,-curl,.004f,.005f,z*1.09f},{t+.006f,-curl+.003f,.008f,.008f,z*1.09f},
-                   {t+.023f,-curl*.52f,.0085f,.009f,z*1.08f},{.792f,-.006f,.009f,.009f,z*1.04f},
+            const float curl=.037f-.005f*finger;
+            glove({{t,-curl,.003f,.0035f,z*1.09f},{t+.003f,-curl+.001f,.006f,.006f,z*1.09f},
+                   {t+.008f,-curl+.004f,.0078f,.008f,z*1.09f},
+                   {t+.022f,-curl*.56f,.0085f,.009f,z*1.08f},
+                   {std::min(t+.035f,.790f),-curl*.37f,.009f,.0094f,z*1.055f},
+                   {finger==0?.799f:.795f,-.005f,.009f,.009f,z*1.04f},
                    {.811f,0,.01f,.01f,z},{.831f,.004f,.011f,.011f,z}},storm);
         }
-        glove({{.802f,-.027f,.006f,.007f,.069f},{.816f,-.026f,.011f,.012f,.071f},
-               {.839f,-.023f,.012f,.014f,.064f},{.859f,-.017f,.016f,.017f,.049f},
-               {.882f,-.005f,.017f,.016f,.027f}},graphite);
+        digits.thumb=unsigned(g.mesh.vertices.size());
+        // The fleshy base of the thumb sweeps back into the wrist. Bury
+        // the end cap within the palm even when the thumb is opposed.
+        glove({{.799f,-.027f,.003f,.0035f,.069f},{.803f,-.027f,.008f,.0085f,.07f},
+               {.811f,-.026f,.011f,.012f,.071f},{.821f,-.025f,.0105f,.0115f,.07f},
+               {.83f,-.024f,.012f,.0135f,.068f},{.841f,-.023f,.012f,.013f,.063f},
+               {.853f,-.019f,.0145f,.015f,.053f},{.866f,-.013f,.019f,.019f,.042f},
+               {.878f,-.007f,.021f,.02f,.028f},{.888f,-.003f,.018f,.017f,.016f},
+               {.898f,0,.009f,.008f,.006f}},graphite);
+        digits.end=unsigned(g.mesh.vertices.size());
 
         // Form the seat and trouser legs from one cut. The inside seam
         // opens at the saddle, then each leg describes half of the pelvis.
@@ -657,13 +1286,15 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
             {.532f,.111f,.056f,.062f,.02f},{.548f,.11f,.057f,.062f,.015f},
             {.566f,.109f,.06f,.067f,.013f},{.584f,.108f,.063f,.072f,.012f},
             {.644f,.104f,.071f,.084f,.01f},{.704f,.101f,.078f,.093f,.007f},
-            {.765f,.097f,.084f,.1f,.002f},{.821f,.093f,.088f,.106f,-.005f},
+            {.765f,.097f,.084f,.1f,.002f},{.793f,.095f,.086f,.103f,-.001f},
+            {.821f,.093f,.088f,.106f,-.005f},{.845f,.092f,.09f,.109f,-.009f},
             {.866f,.091f,.091f,.111f,-.012f},
             {.878f,0,.183f,.115f,-.014f},{.895f,0,.183f,.121f,-.016f},
             {.917f,0,.183f,.127f,-.016f},{.945f,0,.181f,.129f,-.013f},
             {.978f,0,.177f,.125f,-.006f},{1.017f,0,.169f,.116f,-.001f},
             {1.041f,0,.162f,.111f},{1.06f,0,.151f,.105f}};
-        constexpr int saddle=20,n=32;
+        constexpr int saddle=22;
+        const int n=detailed?32:10;
         auto pantPoint=[&](int row,int j){
             const Ring& r=trouser[row];
             const float a=pi*(2.f*j/n-1.f);
@@ -686,7 +1317,9 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
                      r.z+r.rz*fit*s*std::sin(a)+.009f*flex*(1.f-s)+.008f*knee*front*front*front);
         };
         for(int k=0;k<int(std::size(trouser));++k){
-            g.joint=(k<11?ShinX:k<=saddle?ThighX:Body)+(k<=saddle?2*i:0);
+            // Both inseams must meet on the same rigid pelvic transform.
+            // Blend the last few thigh rings into it in the civilian rig.
+            g.joint=k<saddle?(k<11?ShinX:ThighX)+2*i:Body;
             for(int j=0;j<=n;++j){
                 const auto p=pantPoint(k,j);
                 V along=pantPoint(std::min(k+1,int(std::size(trouser))-1),j)-pantPoint(std::max(k-1,0),j);
@@ -700,7 +1333,11 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
                 color=glm::mix(color,panel,glm::smoothstep(.68f,.8f,outward));
                 if(k>=15 && k<=saddle && j==n/2)color=trim;
                 if(k==3 || k==13)color*=.65f;
-                const unsigned d=g.vertex(p,glm::normalize(glm::cross(along,across)),color,Fabric);
+                const bool crotch=k==saddle && (j==0 || j==n);
+                const unsigned d=g.vertex(p,crotch?-Y:glm::normalize(glm::cross(along,across)),color,Fabric);
+                // Tag the fitted cloth only. Cargo pockets stay rigid even
+                // where they overlap the lower edge of the transition.
+                if(k>=17 && trouser[k].y<.97f)g.mesh.vertices[d].material=float(Fabric)+.125f;
                 if(k && j)g.mesh.indices.insert(g.mesh.indices.end(),{d-n-2,d-1,d-n-1,d-n-1,d-1,d});
             }
         }
@@ -719,29 +1356,38 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount){
             {.154f,0,.045f,.057f},{.164f,0,.046f,.058f},{.167f,0,.043f,.054f}};
         g.joint=BootX+i;
         first=g.mesh.vertices.size();
-        g.loft(int(std::size(shoe)),24,seal,Fabric,[&](int k,int,float a){
+        const int shoeSides=detailed?24:10;
+        g.loft(int(std::size(shoe)),shoeSides,seal,Fabric,[&](int k,int,float a){
             const auto& r=shoe[k];
-            const float z=leg*(r.z+r.rz*std::sin(a));
-            const float x=leg*r.rx*std::cos(a)*(1.f+.26f*std::sin(a)*std::sin(a));
-            return V(s*.145f+x+s*.138f*z,r.y,z-.138f*s*x);
+            const float front=std::sin(a);
+            const float z=leg*(r.z+r.rz*front);
+            const float instep=1.f-glm::smoothstep(.076f,.138f,r.y);
+            const float arch=glm::smoothstep(.015f,.055f,z)*(1.f-glm::smoothstep(.055f,.102f,z));
+            const float rocker=.012f*glm::smoothstep(.121f,.201f,z)+.004f*glm::smoothstep(.052f,.090f,-z);
+            const float x=leg*r.rx*std::cos(a)*(1.f+.26f*front*front+
+                instep*(.085f*front-.12f*arch*std::max(0.f,-s*std::cos(a))));
+            const float strap=(k==8 || k==10 || k==12)?.0032f*glm::smoothstep(.45f,.89f,front):0.f;
+            return V(s*.145f+x+s*.138f*z,r.y+instep*(rocker+.004f*arch)+strap,z-.138f*s*x+strap);
         });
-        for(int k=0;k<int(std::size(shoe));++k)for(int j=0;j<24;++j){
-            auto& v=g.mesh.vertices[first+k*24+j];
+        for(int k=0;k<int(std::size(shoe));++k)for(int j=0;j<shoeSides;++j){
+            auto& v=g.mesh.vertices[first+k*shoeSides+j];
             if(k<3)v.material=Matte;
             else if(k<=4)v.color=yoke;
             else if(k>=16)v.color=trim;
             else if(k>=7)v.color=knit;
-            if(k>=8 && k<=13 && j>=4 && j<=8)v.color=(k&1)?grey:seal;
+            if(k>=8 && k<=13 && j*6>=shoeSides && j*3<=shoeSides)v.color=(k&1)?grey:seal;
         }
     }
     // The bun is the last index range. All other cuts share the same
     // head and clothing without drawing the bun under the new strands.
+    TailorUnderlayer(g.mesh,style,look);
     if(baseIndexCount)*baseIndexCount=int(g.mesh.indices.size());
-    if(woman){
+    if(woman && !look[Appearance::Hat] && (detailed || !cut)){
         g.joint=Head;
-        const V hair(.107f,.04f,.019f);
-        g.oval({0,1.772f,-.107f},{.055f,.053f,.048f},hair,24,14,Matte);
-        g.oval({0,1.772f,-.105f},{.056f,.009f,.047f},hair*.53f,24,8,Matte);
+        const V hair=HairTint(style,look);
+        g.oval({0,1.772f,-.107f},{.055f,.053f,.048f},hair,24,14,8);
+        g.oval({0,1.772f,-.105f},{.056f,.009f,.047f},hair*.53f,24,8,8);
     }
+    FitBody(g.mesh,style,look);
     return std::move(g.mesh);
 }

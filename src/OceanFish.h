@@ -106,9 +106,19 @@ public:
             viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
         const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,float life=0,float roll=0,float bend=0){
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
+            // Share a single shoulder pose with the scanner and the shader.
+            // These two instance channels are otherwise used by drifting prey.
+            if(animal==Turtle){
+                // Linger in a shallow glide with both paddles extended.
+                // The periodic timing stays continuous across phase wraps.
+                phase-=.39f*std::sin(phase+tint*.38f-.19f);
+                const float beat=phase+tint*.38f;
+                bend=.72f*std::sin(beat)-.11f*std::cos(2.f*beat)-.054f;
+                roll=.21f*std::cos(beat)+.033f;
+            }
             // 12 m scanner plus the third-person boom and a large animal's tail.
             if(glm::dot(relative,relative)<24.f*24.f)
-                AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint,life<=0);
+                AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint,life<=0,bend,roll);
             if(life>0 && (!drift.length || glm::length(relative)<glm::length(drift.offset)))
                 drift={relative,glm::vec3(rotation*glm::dvec3(heading)),scale};
             const auto clip=viewProjection*glm::vec4(relative/static_cast<float>(Astronomy::metresPerAu),1);
@@ -244,7 +254,7 @@ public:
 private:
     WildlifeContacts bodies;
     void AddBody(unsigned animal,glm::dvec3 centre,glm::dvec3 forward,glm::dvec3 up,
-                 double scale,double phase,double tint,bool live){
+                 double scale,double phase,double tint,bool live,double lift,double roll){
         const auto capsule=[&](glm::dvec3 a,glm::dvec3 b,double radius){
             bodies.Add(a,b,radius,live?animal+1:0);
         };
@@ -263,12 +273,20 @@ private:
                 capsule(line-forward*(.25*scale),line+forward*(.15*scale),.145*scale);
             }
             capsule(centre+forward*(.19*scale),centre+forward*(.44*scale),.085*scale);
-            const double beat=phase-.31*1.58+tint*.38;
-            const double lift=.72*std::sin(beat)-.11*std::cos(2.*beat);
-            for(double side:{-1.,1.})
-                capsule(centre+(forward*.21+across*(side*.123)-vertical*.02)*scale,
-                    centre+(forward*.15+across*(side*(.123+.43*std::cos(lift)))
-                    +vertical*(-.02+.43*std::sin(lift)))*scale,.063*scale);
+            // Trace the leading arm and the flexible outer paddle separately.
+            // Positive lift moves both sides upward in the swim frame.
+            const double wrist=lift-.32*std::cos(phase+tint*.38-.31);
+            const auto lateral=across*std::cos(roll);
+            const auto drag=forward*std::sin(roll);
+            for(double side:{-1.,1.}){
+                const auto root=centre+(forward*.225+across*(side*.123)-vertical*.02)*scale;
+                const auto reach=lateral*side-drag;
+                const auto elbow=root+(reach*std::cos(lift)+vertical*std::sin(lift))*(.222*scale);
+                const auto tip=elbow+(reach*(.262*std::cos(wrist))+
+                    vertical*(.262*std::sin(wrist)-.052)-forward*.109)*scale;
+                capsule(root,elbow,.073*scale);
+                capsule(elbow,tip,.064*scale);
+            }
             return;
         }
         // Use the same body sections and swimming phase as the model. The
@@ -278,9 +296,9 @@ private:
         double previousRadius=0;
         for(float x:{-.436f,-.257f,-.07f,.13f,.30f,.458f}){
             const auto shape=MarineAnimalGeometry::Detail::Shape(dolphin,x);
-            const double u=std::max(0.,.19-x);
-            const auto shift=(dolphin?vertical:across)*(.238*u*u*std::sin(phase+5.8*x));
-            const auto point=centre+(forward*double(x)+vertical*double(shape.x)+shift)*scale;
+            const auto spine=MarineAnimalGeometry::Detail::CaudalOffset(x,phase,.238*(dolphin?1-.76*roll:1.));
+            const auto shift=(dolphin?vertical:across)*spine.y;
+            const auto point=centre+(forward*spine.x+vertical*double(shape.x)+shift)*scale;
             const double radius=.5*(shape.y+shape.z)*scale;
             if(previousRadius>0)capsule(previous,point,.5*(previousRadius+radius));
             previous=point;
@@ -391,22 +409,20 @@ private:
             const auto frame=Frame(up);
             for(unsigned i=0;i<3;++i){
                 const unsigned member=key+37*i;
-                const double period=22+16*Wildlife::Unit(member+4), leap=1.58;
+                const double period=22+16*Wildlife::Unit(member+4);
                 double cycle=std::fmod(seconds+period*Wildlife::Unit(member+5),period);
                 if(cycle<0)cycle+=period;
                 const double angle=std::remainder(seconds*.27+6.28*Wildlife::Unit(member+6),glm::two_pi<double>());
                 const double r=15+9*Wildlife::Unit(member+7);
-                const bool breach=cycle<leap;
-                const double stage=cycle/leap, swim=(cycle-leap)/(period-leap);
-                const double height=breach?-.79+12.2*stage*(1-stage):-.79-3.7*std::sin(swim*glm::pi<double>());
-                const double rise=breach?12.2*(1-2*stage)/leap:-3.7*glm::pi<double>()*std::cos(swim*glm::pi<double>())/(period-leap);
+                const auto [height,rise,airborne]=MarineAnimalGeometry::Detail::DolphinDive(cycle,period);
                 const auto direction=glm::normalize(up+frame*glm::dvec3(r*std::cos(angle),0,r*std::sin(angle))/surfaceRadius);
                 const double depth=waterDepth(glm::vec3(direction));
-                if(depth<5.4 || (!submerged && height<.05))continue;
+                if(depth<5.4 || (!submerged && height< -1.55))continue;
                 const auto location=direction*(surfaceRadius+height);
                 const auto velocity=frame*glm::dvec3(-r*.27*std::sin(angle),rise,r*.27*std::cos(angle));
                 queue(Dolphin,location,glm::vec3(glm::normalize(velocity)),2.15f+.67f*Wildlife::Unit(member+8),
-                    static_cast<float>(std::remainder(seconds*3.7+Wildlife::Unit(member+9)*6.28,glm::two_pi<double>())),Wildlife::Unit(member+10));
+                    static_cast<float>(std::remainder(seconds*3.7+Wildlife::Unit(member+9)*6.28,glm::two_pi<double>())),
+                    Wildlife::Unit(member+10),0,airborne);
             }
         }
     }

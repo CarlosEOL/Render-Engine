@@ -53,6 +53,7 @@ void WindowManager::ForgetShip(unsigned slot){
     if(!fleetSlots.IsShip(slot))return;
     const auto id=LocalShipId(slot);
     mooringPending[id]=0;
+    if(surfacePad.ship==id)ClearInteractionTarget();
     for(auto& child:unattended)if(child.body>=0 && child.stationParent==id)StationDock::Release(child);
     if(pilot.stationParent==id)pilot.stationParent=Multiplayer::MaxShips;
     // Offline slots have no generation counter and can be reused before
@@ -82,16 +83,62 @@ void WindowManager::StoreShip(){
     }else session.PublishShip(saved);
 }
 
-void WindowManager::DismissOldest(){
-    const auto slot=fleetSlots.Oldest();
-    if(slot>=VehicleSlots::capacity){ShowStatusToast("No vehicles deployed");return;}
-    if(MarketLocked(slot)){ShowStatusToast("Wait for the pending sale");return;}
-    if(!fleetSlots.IsShip(slot))DismissVehicle(slot);
-    else if(pilot.Active() && riding==Multiplayer::MaxShips && activeShipSlot==slot)
-        LeaveHull(true);
-    else ForgetShip(slot);
+bool WindowManager::OtherCrewAboard(unsigned id)const{
+    using namespace Multiplayer;
+    if(!session.Active())return false;
+    const auto self=session.Self();
+    if(const auto ship=session.ShipById(id);ship && ship->pilot<MaxPlayers && ship->pilot!=self)return true;
+    for(const auto& peer:session.Visitors())
+        if(peer.pose.mode==Pose::Suit && peer.pose.walking==id+1)return true;
+    for(unsigned i=0;i<MaxPlayers;++i)
+        if(i!=self && (session.SeatedShip(i)==id || session.CompanionOf(i).walking==id+1))return true;
+    return false;
+}
+
+void WindowManager::UndoSpawn(){
+    using namespace Multiplayer;
+    // Look at live local objects only. Selection swaps the active prop with
+    // stored ones, so neither the hand nor the end of the vector is newest.
+    const auto slot=fleetSlots.Newest();
+    const auto& active=surfaceVehicles[cargoSlot];
+    const auto fleetOrder=fleetSlots.SpawnOrder(slot);
+    const auto handOrder=active.model<0?0:active.spawnOrder;
+    auto latest=std::max(fleetOrder,handOrder);
+    auto stored=placedProps.end();
+    for(auto it=placedProps.begin();it!=placedProps.end();++it){
+        if(it->model<0 || it->spawnOrder<=latest)continue;
+        latest=it->spawnOrder;
+        stored=it;
+    }
+    if(!latest){ShowStatusToast("Nothing to undo");return;}
+    // A protected target blocks undo. Never fall through to an older object.
+    if(MarketLocked() || (latest==fleetOrder && MarketLocked(slot))){
+        ShowStatusToast("Wait for the pending sale");return;
+    }
+    if(stored!=placedProps.end()){
+        gearBag.Return(stored->model,stored->modMask);
+        placedProps.erase(stored);
+        placedDirty=true;
+    }else if(latest==handOrder)DismissVehicle(cargoSlot);
+    else if(!fleetSlots.IsShip(slot)){
+        const auto& vehicle=surfaceVehicles[slot];
+        if((vehicle.driver<MaxPlayers && vehicle.driver!=session.Self()) ||
+           (vehicle.passenger<MaxPlayers && vehicle.passenger!=session.Self())){
+            ShowStatusToast("Another player is using this vehicle");return;
+        }
+        DismissVehicle(slot);
+    }else{
+        const auto id=LocalShipId(slot);
+        const bool aboard=pilot.Active() && riding==MaxShips && activeShipSlot==slot;
+        if(concourse.hub==id || concourse.InTransit() || OtherCrewAboard(id) ||
+           (aboard && (replica || pilotPending || pilot.passage.Active()))){
+            ShowStatusToast("Ship or station in use   Undo unavailable");return;
+        }
+        if(aboard)LeaveHull(true);
+        else ForgetShip(slot);
+    }
     sceneCacheValid=false;
-    ShowStatusToast("Oldest vehicle removed");
+    ShowStatusToast("Latest spawn removed");
     nextFlightStatus=glfwGetTime()+1.4;
 }
 
@@ -141,7 +188,7 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     if(!pilot.Active() && !fromSuit){ToggleShip(fighter,carrier,variant);return;}
     if(!ShipQuotaAvailable(!fromSuit && pilot.grounded))return;
     const unsigned slot=fleetSlots.Next();
-    if(slot>=VehicleSlots::capacity){ShowStatusToast("Vehicle slots full   Z removes the oldest");return;}
+    if(slot>=VehicleSlots::capacity){ShowStatusToast("Vehicle slots full   Z undoes the latest spawn");return;}
     const auto ships=WorldShips();
     auto next=fromSuit?Multiplayer::ShipState{}:ShipSnapshot();
     if(fromSuit){
@@ -161,21 +208,23 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     next.pilot=Multiplayer::MaxPlayers;
     next.health=1;next.wear=0;
     next.fuel=Multiplayer::ShipState{}.fuel;
-    next.open=0;next.hatch=0;next.rampEnabled=0;next.ramp=0;next.gravity=0;next.rotor={};
+    next.open=0;next.hatch=0;next.rampEnabled=0;next.ramp=0;next.rotor={};
+    next.gravity=variant==Multiplayer::StationHub;
     next.assist=0;next.stabilizing=next.landingMode=0;
     next.gearUp=!next.grounded;
     next.thrust={};next.throttle=0;
     next.angularVelocity={};
     const bool mouth=next.body==WormholeTransit::MouthBody;
     const bool ring=variant==Multiplayer::EnduranceHull,fromRing=shipVariant==Multiplayer::EnduranceHull;
-    const bool widePair=(ring || carrier) && (fromRing || carrierHull);
-    const double spacing=widePair?72.:ring || fromRing?50.:carrier || carrierHull?49.:
+    const double spacing=ring && fromRing?2.*ShipDeployment::ringEnvelope+2.:
+                         ring || fromRing?ShipDeployment::ringEnvelope+(carrier || carrierHull?37.:15.):
+                         carrier && carrierHull?72.:carrier || carrierHull?49.:
                          variant==Multiplayer::RangerHull || shipVariant==Multiplayer::RangerHull?26.:22.;
     bool clear=false;
     for(unsigned i=0;i<VehicleSlots::capacity*2 && !clear;++i){
         // Place the aft approach ahead of a drifting suit, matching its
         // velocity. The player remains in EVA until crossing the ramp.
-        if(fromSuit)next.position=fallingSuit.position+axes[2]*((carrier?80.:ring?40.:15.)+i*spacing);
+        if(fromSuit)next.position=fallingSuit.position+axes[2]*((carrier?80.:ring?ShipDeployment::ringEnvelope+5.:15.)+i*spacing);
         else next.position=pilot.position+heading[0]*((i%2?-1.:1.)*spacing*(1+i/2));
         if(carrierHull && !carrier && !ring && next.grounded && i<8)
             next.position=pilot.position+heading*glm::dvec3(i%2?-9.:9.,0.,-87.-22.*(i/2));
@@ -189,7 +238,7 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
                 next.rampFoot=float(FlightSurface(next.body,shipFrame*glm::normalize(foot))-glm::length(foot));
                 if(std::abs(next.rampFoot)>9)continue;
             }else if(glm::length(next.position)<floor+ExplorerFlight::clearance+1)continue;
-            if(ring && glm::length(next.position)-floor<60.){
+            if(ring && glm::length(next.position)-floor<ShipDeployment::ringEnvelope+25.){
                 if(!ShipDeployment::ClearRim(next.position,axes,[&](glm::dvec3 radial){
                     return FlightSurface(next.body,frame*radial);
                 }))continue;

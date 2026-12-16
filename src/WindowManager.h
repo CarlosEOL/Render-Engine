@@ -15,12 +15,16 @@
 #include "EnduranceEva.h"
 #include "ModelPhysics.h"
 #include "Astronaut.h"
+#include "AppearanceEditor.h"
+#include "CrewMetabolism.h"
+#include "CrewHealth.h"
 #include "SurfaceCollision.h"
 #include "ExplorerFlight.h"
 #include "WormholePassageRenderer.h"
 #include "WormholeSightline.h"
 #include "ExplorerCabin.h"
 #include "ShipDocking.h"
+#include "ShipCollision.h"
 #include "ExplorerDrop.h"
 #include "VehiclePhysics.h"
 #include "WheelTerrain.h"
@@ -155,6 +159,7 @@ private:
     static void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
     CameraMotion::VerticalKeys cameraLift;
     bool FreeSpaceCamera() const;
+    bool InPlayerMode() const;
     int SuitLift(bool swimming=false) const;
     void SelectAtScreen(double x, double y);
     bool HasSelection() const;
@@ -181,11 +186,13 @@ private:
     Astronaut astronaut;
     int HandViewModel() const;
     struct ParkedVehicle : VehiclePhysics::State {
+        VehicleSlots::Stamp spawnOrder=0;
         int model=-1,system=0,body=-1;
         GearMods::Set modMask=0;
         float propMotion=0;
         unsigned seed=0,driver=Multiplayer::MaxPlayers,passenger=Multiplayer::MaxPlayers;
-        bool held=false,cabinProp=false;
+        bool held=false,cabinProp=false,drifting=false;
+        double orbitRadius=0,orbitMu=0,orbitDensity=0;
         unsigned deckSerial=0;
         glm::vec3 deckSpawn{};
         float deckYaw=0;
@@ -207,6 +214,9 @@ private:
     bool placedDirty=true;
     double nextPropSync=0;
     void StoreProp();
+    ParkedVehicle& NewPropSlot();
+    bool SurfacePlacementAllowed(int id)const;
+    double PropFloorRadius(int body,glm::dvec3 direction)const;
     void SelectPlacedProp();
     double nextTableCheck=0;
     void SelectPlacedTable();
@@ -262,10 +272,15 @@ private:
     void UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset);
     void ConfirmPlacement();
     bool PlacementContext()const;
+    unsigned PropDeck()const{return concourse.Inside()?concourse.hub:ShipOwner();}
+    glm::dvec2 MoveAmongHubProps(glm::dvec2 start,double previousHeight,glm::dvec2 step);
     const char* CabinPropBlock(int id)const;
     bool ClearCabinProp(const SpawnPlacement& target)const;
     bool FitCabinProp(SpawnPlacement& target,bool aimed,glm::vec3 seatOffset={})const;
     void SpawnCabinProp(const SpawnPlacement& target);
+    bool FitEvaProp(SpawnPlacement& target)const;
+    void SpawnEvaProp(const SpawnPlacement& target);
+    void AdvanceEvaProp(ParkedVehicle& item,double dt);
     bool FitSpawn(SpawnPlacement& target,bool aimed);
     bool FitOrbitalShip(SpawnPlacement& target)const;
     bool SnapStation(SpawnPlacement& target,const std::vector<Multiplayer::ShipState>& ships)const;
@@ -285,6 +300,28 @@ private:
         bool restoreMouse=false;
         unsigned texture=0;
     } inventoryHud;
+    Appearance::Editor appearance;
+    Appearance::Look baseLook;
+    CrewMetabolism::State metabolism;
+    CrewHealth::State condition;
+    struct VitalHud {
+        bool open=false,back=false;
+        int selected=0,hot=-1;
+        double refresh=0;
+    } vitalHud;
+    struct BodyActivity {
+        float saveTime=0,workout=0,ambientAge=0,temperature=20,wind=0;
+        bool low=false,dirty=false,wet=false;
+    } activity;
+    void UpdateCondition(float dt);
+    void RecordImpact(double speed,bool landing);
+    void Consume(double calories,bool alcohol=false);
+    bool Serve(float dt,bool allowed,glm::vec2 input);
+    void FitAppearance();
+    void SaveCondition();
+    float AthleticScale()const;
+    void AppearanceAction(int hit,float x);
+    void ApplyAppearance();
     GearMods::Bag gearBag;
     struct ModPanel {
         unsigned texture=0;
@@ -311,6 +348,7 @@ private:
     bool driving=false,drivingRemote=false;
     glm::vec3 riderMotion{1,1,0};
     struct RemoteDriver {
+        Appearance::Look look{};
         glm::vec3 motion{1,1,0};
         AstronautMesh::Style style=AstronautMesh::Style::Man;
         std::uint8_t haircut=0;
@@ -365,6 +403,17 @@ private:
         double noticeUntil=0;
         std::string notice;
         bool Inside()const{return hub<Multiplayer::MaxShips;}
+        int transitPort=-1;
+        int fixture=-1;
+        glm::dvec3 standPoint{};
+        float restSeconds=0;
+        unsigned berth=Multiplayer::MaxShips,berthGeneration=0;
+        glm::dmat3 endAxes{1};
+        glm::dvec3 endCentre{};
+        double progress=0,duration=0;
+        float shutter=0;
+        bool towardShip=false,departed=false;
+        bool InTransit()const{return transitPort>=0;}
     } concourse;
     struct SuitKit {
         unsigned owned=0;
@@ -375,7 +424,13 @@ private:
     std::uint8_t StationOutfit()const;
     float StrideScale();
     bool StationKey(int key,int mods);
-    void EnterHub(const Multiplayer::ShipState& hub,int dockPort=-1);
+    bool UseHubFixture();
+    const char* HubFixtureLabel()const;
+    bool AtStationAirlock()const;
+    bool UseStationAirlock(bool walking=false);
+    void StartStationPassage(const Multiplayer::ShipState& hub,const Multiplayer::ShipState& ship,int port,bool fromShip);
+    void WalkStationPassage(const Multiplayer::ShipState& hub,float dt,glm::vec2 input,bool run);
+    void EnterHub(const Multiplayer::ShipState& hub,int dockPort=-1,bool transit=false);
     void WalkHub(const Multiplayer::ShipState& hub,float dt,glm::vec2 input,bool run);
     void TransferHub(const Multiplayer::ShipState& hub,int port,bool toSpace);
     void StationOrder(unsigned item);
@@ -399,6 +454,7 @@ private:
     bool suitFlight=false;
     bool orbitAutoPack=false;
     SuitPack::Attitude evaTurn;
+    bool evaDoorPress=false;
     void RotateEva(float dt);
     float packThrust=0;
     glm::vec3 packDrive{};
@@ -407,6 +463,7 @@ private:
     VehiclePhysics::Condition hullCondition;
     VehicleSlots fleetSlots;
     std::array<Multiplayer::ShipState,Multiplayer::VehiclesPerPlayer> unattended{};
+    std::array<ShipCollision::Previous,Multiplayer::VehiclesPerPlayer> fleetStarts{};
     unsigned activeShipSlot=0,riding=Multiplayer::MaxShips,boardedGeneration=0;
     unsigned LocalShipId(unsigned slot) const;
     ShipDocking dock;
@@ -450,7 +507,8 @@ private:
     std::vector<Multiplayer::Visitor> renderVisitors;
     void SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)const;
     std::vector<Multiplayer::ShipState> WorldShips() const;
-    void DismissOldest();
+    void UndoSpawn();
+    bool OtherCrewAboard(unsigned id)const;
     void ForgetShip(unsigned slot);
     void StoreShip();
     void DeployShip(bool fighter,bool carrier=false,unsigned variant=0);
@@ -562,9 +620,11 @@ private:
         unsigned ship=Multiplayer::MaxShips,generation=0;
         bool focused=false,open=false,rampEnabled=false;
         ExplorerInteraction::ExteriorPad aim;
+        bool blastDoor=false,cargoOpen=false;
     } surfacePad;
     void FindSurfacePad(const std::vector<Multiplayer::ShipState>& ships,glm::dvec3 eye);
     void PressSurfacePad(ShipAction action);
+    bool OpenNearbyDoor();
     bool HasCrewCard() const;
     unsigned NearbyReader() const;
     bool ReaderKey(int key,int mods);
@@ -632,7 +692,10 @@ private:
     void ClickFlightNav();
     static constexpr int ShipMarkersCommand=1395;
     static constexpr int ShipGearCommand=1462;
+    static constexpr int VisorCommand=1498;
+    void SetVisorRaised(bool raised);
     static constexpr int AstronautCommand=1499;
+    static constexpr int AppearanceCommand=1497;
     bool showShipMarkers=true;
     void ToggleShipMarkers();
     struct ShipContact {
@@ -655,6 +718,7 @@ private:
     glm::vec4 flightSticks{};
     bool holographicSticks=false;
     bool shipFocus=false,shipPowered=false;
+    bool interactionClicked=false;
     bool itemFocus=false;
     glm::vec2 pickupUV{-1.f};
     glm::dvec3 SuitInteractionPoint() const;
@@ -702,7 +766,10 @@ private:
     glm::vec3 interactionOffset{};
     ShipAction heldGrip=ShipAction::None;
     unsigned shipPointer=0;
+    bool InteractionView()const{return shipFocus || contextSearch.held;}
+    void BeginInteractionView();
     void BeginShipFocus();
+    void ClearInteractionTarget();
     void EndShipFocus();
     struct ContextSearch {
         bool held=false,preferCompanion=false;
@@ -753,6 +820,7 @@ private:
     bool CarryShip(Multiplayer::ShipState& s,float dt=0);
     void FollowCargo();
     void ToggleCargoRamp();
+    void OperateCargoGate(const Multiplayer::ShipState& ship,glm::dvec3 pelvis,bool helm);
     int NearbyChair()const;
     void UpdatePassenger();
     void MoveToChair(int seat);
@@ -937,12 +1005,25 @@ private:
     SystemFlight flight;
     struct FlightView {
         bool fixed=false,surface=false,saturnApproach=false;
+        double ignitionDeadline=0;
+        // Keep the helm reserved for the flight computer until the server
+        // confirms the arrival body, even if its owner is walking on deck.
+        unsigned awaitingArrival=Multiplayer::MaxShips;
         int craft=0;
         NavigationEntry site;
         glm::dvec3 eye{};
         glm::dmat3 axes{1};
         float startFov=0,endFov=0;
     } flightView;
+    // The pilot simulates the route. Crew keep their deck coordinates in the
+    // departure frame until the authoritative ship arrives in its new frame.
+    struct PassengerWarp {
+        unsigned owner=Multiplayer::MaxShips;
+        float strength=0,elapsed=0;
+    } passengerWarp;
+    bool PassengerWarping()const{
+        return pilot.Active() && replica && riding<Multiplayer::MaxShips && passengerWarp.owner==riding;
+    }
     SystemLoader systemLoader;
     std::unique_ptr<StarSystem> arrivingSystem;
     float wormholeCooldown=0;
@@ -1010,6 +1091,7 @@ private:
     glm::vec3 audioVelocity{0};
     double lastAudioTime=0;
     bool weatherEnabled = true;
+    Multiplayer::WeatherOverride localForecast{};
     CameraOptics optics;
     bool opticsReady = false;
     int visionProfile = LensCalibration::defaultProfile;

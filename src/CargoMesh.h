@@ -204,11 +204,14 @@ inline void Nozzle(Builder& b,V center,V direction,float r,bool main=false)
 {
     const ExplorerNozzles::Jet jet{center,direction,r};
     constexpr V copper(.54f,.301f,.14f), liner(.092f,.077f,.064f);
+    // Only the main and lift banks have independent power channels.
+    // Auxiliary ports show their dark liner until the plume pass fires.
+    const int finish=main?ExplorerNozzles::mainGlow:direction.y<0?ExplorerNozzles::liftGlow:Metal;
     if(!b.detail || !main) {
         ExplorerNozzles::detail::Shell(b.vertices,jet,b.detail?18:10,{
             {1.26f*r,-.95f*r,steel},{1.12f*r,-.58f*r,graphite},
             {1.24f*r,-.095f*r,ash},{1.19f*r,0,ceramic},{r,0,steel},
-            {.55f*r,-.384f*r,liner},{0,-.388f*r,cyan,Lamp}});
+            {.55f*r,-.384f*r,liner},{0,-.388f*r,finish==Metal?graphite:cyan,finish}});
         return;
     }
     ExplorerNozzles::detail::Shell(b.vertices,jet,32,{
@@ -220,8 +223,8 @@ inline void Nozzle(Builder& b,V center,V direction,float r,bool main=false)
         {1.222f*r,-.037f*r,ceramic},{1.081f*r,0,ash},{r,0,copper},
         {.984f*r,-.045f*r,tile},{.791f*r,-.189f*r,liner},
         {.688f*r,-.249f*r,copper},{.556f*r,-.389f*r,graphite},
-        {.493f*r,-.431f*r,cyan,Lamp},{.398f*r,-.452f*r,steel},
-        {0,-.462f*r,cyan,Lamp}},true);
+        {.493f*r,-.431f*r,cyan,finish},{.398f*r,-.452f*r,steel},
+        {0,-.462f*r,cyan,finish}},true);
     for(int j=0;j<16;++j) {
         const V v=Builder::circle(j,16);
         b.beam(center+r*(1.097f*v+.592f*Z),center+r*(1.256f*v+.087f*Z),

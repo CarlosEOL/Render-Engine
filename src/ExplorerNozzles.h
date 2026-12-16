@@ -11,6 +11,9 @@ using V=glm::vec3;
 struct Jet {V outlet,direction;float radius;};
 inline constexpr V direction{0,0,-1},liftDirection{0,-1,0};
 inline constexpr float radius=.76f,liftRadius=.34f;
+// The flight instruments and outlet cores use the same thrust channels
+// in the ship shader, including on stationary parts of a moving hull.
+inline constexpr int mainGlow=5,liftGlow=8;
 inline constexpr V Outlet(float sign){return {sign*2.52f,.03f,-5.56f};}
 // Keep the downward jets clear of the landing feet, including their bevels.
 inline constexpr V LiftOutlet(float sign,bool front){return {sign*2.52f,-1.28f,front?.33f:-2.11f};}
@@ -95,11 +98,10 @@ inline void Shell(std::vector<AstronautMesh::Vertex>& batch,Jet jet,int sides,
 }
 
 inline void Main(std::vector<AstronautMesh::Vertex>& batch,Jet jet,bool detailed){
-    constexpr int exhaust=5;
     if(!detailed){
         Shell(batch,jet,12,{{.94f,-1.27f,steel},{.82f,-.71f,graphite},
             {1.054f,-.12f,steel},{.98f,0,ceramic},{jet.radius,0,titanium},
-            {.43f,-.42f,cobalt},{0,-.43f,core,exhaust}});
+            {.43f,-.42f,cobalt},{0,-.43f,core,mainGlow}});
         return;
     }
     // Axial datum at the bell mouth. The first ring continues the pod's
@@ -114,8 +116,8 @@ inline void Main(std::vector<AstronautMesh::Vertex>& batch,Jet jet,bool detailed
         {.846f,-.004f,bronze},{.824f,0,titanium},{jet.radius,0,liner},
         {.742f,-.030f,graphite},{.697f,-.135f,liner},{.636f,-.237f,bronze},
         {.56f,-.336f,cobalt},{.47f,-.414f,liner},{.432f,-.438f,titanium},
-        {.395f,-.446f,core,exhaust},{.368f,-.456f,graphite},
-        {.345f,-.482f,cobalt},{0,-.497f,core,exhaust}},true);
+        {.395f,-.446f,core,mainGlow},{.368f,-.456f,graphite},
+        {.345f,-.482f,cobalt},{0,-.497f,core,mainGlow}},true);
     // Individual overlapping heat shields cover the darker backing bell.
     // Raised spines and contrasting retaining tabs remain visible from aft.
     for(int i=0;i<18;++i){
@@ -138,16 +140,15 @@ inline void Main(std::vector<AstronautMesh::Vertex>& batch,Jet jet,bool detailed
 }
 
 inline void Lift(std::vector<AstronautMesh::Vertex>& batch,Jet jet,bool detailed){
-    constexpr int lift=8;
     if(detailed){
         Shell(batch,jet,24,{{.46f,-.68f,steel},{.51f,-.26f,graphite},
             {.51f,-.194f,ceramic},{.46f,-.154f,titanium},{.42f,-.142f,graphite},
             {.456f,-.062f,steel},{.455f,-.036f,titanium},{.42f,0,liner},
             {.391f,0,bronze},{jet.radius,0,titanium},{.273f,-.092f,liner},
-            {.206f,-.134f,cobalt},{0,-.152f,core,lift}},true);
+            {.206f,-.134f,cobalt},{0,-.152f,core,liftGlow}},true);
     }else{
         Shell(batch,jet,8,{{.46f,-.68f,steel},{.445f,-.032f,steel},
-            {jet.radius,0,titanium},{0,-.105f,core,lift}});
+            {jet.radius,0,titanium},{0,-.105f,core,liftGlow}});
     }
 }
 

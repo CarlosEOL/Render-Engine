@@ -33,7 +33,7 @@ Multiplayer::ShipState WindowManager::MarketShip(unsigned slot)const{
 const char* WindowManager::SaleBlock(const Multiplayer::ShipState& ship,bool hull)const{
     using namespace Multiplayer;
     const auto id=ship.owner;
-    if(id>=MaxShips || ship.body<0 || ship.health<=0 || ship.InPassage())return "Ship unavailable";
+    if(id>=MaxShips || ship.body<0 || ship.health<=0 || ship.InTransit())return "Ship unavailable";
     const bool aboard=pilot.Active() && ShipOwner()==id;
     if((aboard && (replica || pilotPending)) || (ship.pilot<MaxPlayers && ship.pilot!=session.Self()))
         return "Another pilot is aboard";

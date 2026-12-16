@@ -101,8 +101,9 @@ inline void LiftSpoke(Mesh& mesh,int first,bool detailed){
             b.box({mid,h+s*1.095f,t*1.095f},{half,.055f,.055f},steel,Fleet::Metal);
             b.box({mid,h+s*1.079f,t*1.03f},{half,.027f,.009f},warm,Fleet::Light);
         }
-        constexpr float span=(end-1.62f)/12;
-        for(int j=0;j<12;++j){
+        constexpr int panels=24;
+        constexpr float span=(end-1.62f)/panels;
+        for(int j=0;j<panels;++j){
             const float x=1.62f+(j+.5f)*span;
             const auto mark=j%3==2?gold:ice;
             b.box({x,h+s*1.126f,0},{span*.48f,.024f,1.027f},paint,6,.02f);

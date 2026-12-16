@@ -1,6 +1,7 @@
 #include "PlanetMammals.h"
 #include "MammalGait.h"
 #include "MammalMesh.h"
+#include "MammalFur.h"
 #include "MammalSkin.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
@@ -20,6 +21,7 @@ unsigned int compileShaderProgram(const char*,const char*);
 namespace {
 using namespace Mammal;
 constexpr double pitch=38.,range=139.;
+constexpr size_t animalLimit=96;
 constexpr float remainsLifetime=180.f;
 constexpr double feedingReach=1.5;
 float Health(Species s){return 20+9*std::sqrt(Info(s).mass);}
@@ -43,6 +45,7 @@ bool Social(Species s){
 }
 
 void PlanetMammals::Reset(){
+    fur.Release();
     animals.clear();drops.clear();ClearContacts();batch.clear();
     lastTime=-1;streamed=false;hasObserver=false;splatter=0;
 }
@@ -75,7 +78,7 @@ void PlanetMammals::Populate(D camera){
     for(int ring=0;ring<=5;++ring)
     for(int x=-ring;x<=ring;++x)for(int y=-ring;y<=ring;++y)for(int z=-ring;z<=ring;++z){
         if(std::max({std::abs(x),std::abs(y),std::abs(z)})!=ring)continue;
-        if(animals.size()>=96)return;
+        if(animals.size()>=animalLimit)return;
         const auto cell=current+glm::ivec3(x,y,z);
         const unsigned key=Wildlife::Hash(habitat.seed,cell);
         if(Wildlife::Unit(key)>.69f)continue;
@@ -89,7 +92,7 @@ void PlanetMammals::Populate(D camera){
         const bool family=Wildlife::Unit(key+16)<.57f;
         const int count=Social(species)?2+int(Wildlife::Unit(key+2)*2):family?2:1;
         const D east=glm::normalize(glm::cross(std::abs(up.y)>.95?D(1,0,0):D(0,1,0),up));
-        for(int member=0;member<count;++member){
+        for(int member=0;member<count && animals.size()<animalLimit;++member){
             if(std::any_of(animals.begin(),animals.end(),[&](const Animal& a){return a.cell==cell && a.member==unsigned(member);}))continue;
             Animal a;
             a.cell=cell;a.member=member;a.species=species;a.seed=key+member*1531u;
@@ -363,29 +366,72 @@ layout(location=0) in vec3 point;
 layout(location=1) in vec3 pointNormal;
 layout(location=2) in vec3 coat;
 layout(location=3) in float ao;
+layout(location=4) in vec3 bindPoint;
 uniform mat4 vp;
-out vec3 relativeMetres,n,tint;
+out vec3 relativeMetres,n,tint,fibres;
+out vec2 tuft;
 out float shade;
 void main(){
     relativeMetres=point;n=pointNormal;tint=coat;shade=ao;
+    int corner=gl_VertexID%3;
+    tuft=corner==2?vec2(0.,1.):vec2(corner==0?-1.:1.,0.);
+    fibres=bindPoint;
     gl_Position=vp*vec4(point/149597870700.,1);
 })";
     const auto fs=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+R"(
-in vec3 relativeMetres,n,tint;
+in vec3 relativeMetres,n,tint,fibres;
+in vec2 tuft;
 in float shade;
 uniform vec3 light,up;
 out vec4 color;
+vec4 coatCells(vec3 cell){
+    vec4 h=dot(cell,vec3(.1031,.1099,.1473))+vec4(0.,.1099,.1473,.2572);
+    h=fract(h)*31.27;
+    return fract(h*h*(h+1.));
+}
+float coatGrain(vec3 p){
+    vec3 c=floor(p),t=fract(p);
+    t=t*t*(3.-2.*t);
+    vec4 row=mix(coatCells(c),coatCells(c+vec3(1,0,0)),t.x);
+    vec2 pair=mix(row.xy,row.zw,t.z);
+    return mix(pair.x,pair.y,t.y)-.5;
+}
 void main(){
     vec3 v=normalize(-relativeMetres),normal=normalize(n);
-    if(dot(normal,v)<0.)normal=-normal;
+    bool wool=shade>3.5;
+    float layer=wool?shade-4.:shade;
+    bool hair=layer>1.5;
+    float ao=hair?layer-2.:abs(layer);
+    // Keep outward normals continuous over a grazing coat. Flipping a
+    // smooth normal here creates a white line on the shadow side of a ruff.
+    bool coated=dot(fibres,fibres)>0.;
+    if(!coated && dot(normal,v)<0.)normal=-normal;
     float elevation=dot(light,up);
     float day=smoothstep(-.16,.18,elevation);
     vec3 sunlight=mix(vec3(1.,.59,.34),vec3(1.,.98,.93),smoothstep(.0,.39,elevation));
     vec3 sky=mix(vec3(.19,.155,.117),vec3(.28,.32,.38),dot(normal,up)*.5+.5);
-    float rough=shade<0.?.36:.86;
-    vec3 base=pbrAmbient(tint,rough,0.,.035,normal,v)*abs(shade)*(.024+sky*day);
-    base+=pbrDirect(tint,rough,0.,.035,normal,v,light)*sunlight*.82*smoothstep(-.025,.095,elevation);
-    base+=tint*day*.11*pow(max(0.,1.-dot(normal,v)),3.);
+    // One continuous fibre field spans the undercoat and its moving locks.
+    // Resolve long combed fibres on the flank and shorter curls on fleece.
+    vec3 p=wool?fibres*28.:vec3(fibres.x*39.,(fibres.y-.47*fibres.x)*271.,fibres.z*271.);
+    float footprint=length(fwidth(p));
+    if(hair){
+        // The outer edge is a rounded tuft, including at grazing angles.
+        vec2 cap=(tuft-vec2(0.,.28))*(wool?vec2(1.86,2.46):vec2(2.98,1.97));
+        if(dot(cap,cap)>1.)discard;
+    }
+    vec3 albedo=tint;
+    if(coated && footprint<1.6){
+        p+=.38*sin(fibres.zxy*65.+fibres.yzx*31.);
+        float grain=coatGrain(p);
+        if(wool)grain+=.48*coatGrain(p*2.65)*(1.-smoothstep(.18,.57,footprint));
+        albedo*=1.+grain*(wool?.34:.32)*(1.-smoothstep(.30,1.6,footprint));
+    }
+    float rough=shade<0.?.36:hair?.84:.86;
+    vec3 base=pbrAmbient(albedo,rough,0.,.035,normal,v)*ao*(.024+sky*day);
+    base+=pbrDirect(albedo,rough,0.,.035,normal,v,light)*sunlight*.82*smoothstep(-.025,.095,elevation);
+    float rim=pow(clamp(1.-dot(normal,v),0.,1.),3.);
+    base+=albedo*day*rim*(hair?.135:.10);
+    if(hair)base+=sunlight*day*albedo*(.04+.14*rim)*max(0.,-dot(v,light));
     color=vec4(base,0);
     gl_FragDepth=log2(1.+length(relativeMetres)*(1e12/149597870700.))/log2(1.+20000.*1e12);
 })";
@@ -395,8 +441,8 @@ void main(){
     glGenVertexArrays(1,&vao);glBindVertexArray(vao);
     glGenBuffers(1,&vbo);glBindBuffer(GL_ARRAY_BUFFER,vbo);
     const size_t offsets[]={offsetof(DrawVertex,position),offsetof(DrawVertex,normal),
-                            offsetof(DrawVertex,color),offsetof(DrawVertex,shade)};
-    for(unsigned i=0;i<4;++i){
+                            offsetof(DrawVertex,color),offsetof(DrawVertex,shade),offsetof(DrawVertex,coat)};
+    for(unsigned i=0;i<5;++i){
         glVertexAttribPointer(i,i==3?1:3,GL_FLOAT,GL_FALSE,sizeof(DrawVertex),reinterpret_cast<void*>(offsets[i]));
         glEnableVertexAttribArray(i);
     }
@@ -410,10 +456,11 @@ void PlanetMammals::Release(){
     program=vao=vbo=0;
 }
 
-void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool detailed){
-    static std::array<std::vector<Vertex>,Count*2> meshes;
-    auto& mesh=meshes[unsigned(a.species)+(detailed?Count:0)];
-    if(mesh.empty())mesh=Build(a.species,detailed);
+void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool detailed,float coverage,V wind){
+    struct Model {std::vector<Vertex> mesh;std::array<V,2> earRoots;};
+    static std::array<Model,Count*2> meshes;
+    auto& [mesh,earRoots]=meshes[unsigned(a.species)+(detailed?Count:0)];
+    if(mesh.empty())mesh=Build(a.species,detailed,true,&earRoots);
     const auto& pose=a.Joints();
     const Growth size(a.species,a.maturity);
     const Skin skin(a.species,pose,size);
@@ -422,33 +469,93 @@ void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool 
     const float variation=.88f+.22f*Wildlife::Unit(a.seed+102);
     // Transform once per joint, keeping CPU-skinned triangles usable as
     // actual DXR geometry in camera-relative metres.
-    std::array<glm::mat3,JointCount> basis;
-    Pose offsets;
+    Skin world=skin;
     for(unsigned j=0;j<JointCount;++j){
-        basis[j]=frame*skin.basis[j];
-        offsets[j]=relative+frame*skin.offset[j];
+        world.basis[j]=frame*skin.basis[j];
+        world.offset[j]=relative+frame*skin.offset[j];
     }
+    const auto& basis=world.basis;
+    const auto& offsets=world.offset;
+    // Use the same head transform for ear skin and guard hairs, including
+    // juvenile head scaling. The collision skeleton stays unchanged.
+    struct Ear {glm::mat3 axes;V origin;};
+    Ear ears[2];
+    const float speed=glm::length(a.motion)/std::sqrt(size.legs);
+    for(int i=0;i<2;++i){
+        const auto rotation=a.health>0?Gait::EarRotation(a.species,i?1.f:-1.f,a.age,a.phase,speed,a.alert):glm::mat3(1);
+        auto& ear=ears[i];
+        ear.axes=basis[Nose]*rotation;
+        ear.origin=offsets[Nose]+(basis[Nose]-ear.axes)*earRoots[i];
+    }
+    // At full flexion the stifle slides along the flank. Ease its light
+    // response toward the torso tangent just within the contact patch.
+    // The guard hairs use the same correction as their skin underneath.
+    const V hip=relative+frame*pose[Hip];
+    const V spine=frame*(pose[Chest]-pose[Hip]);
+    const float inverseSpine=1.f/glm::max(1e-8f,glm::dot(spine,spine));
+    const float inverseWidth=1.f/(size.body*b.width);
+    const auto contactNormal=[&](unsigned j,V point,V n){
+        if(!detailed || j<Leg0 || j>=Withers || (j-Leg0)%4>1 ||
+           (a.body.detached&(1u<<((j-Leg0)/4))))return n;
+        const V p=point-hip;
+        const V radial=(p-spine*glm::clamp(glm::dot(p,spine)*inverseSpine,0.f,1.f))*inverseWidth;
+        const float r2=glm::dot(radial,radial);
+        const float softness=.69f*(1.f-glm::smoothstep(.20f,.39f,r2));
+        const V smooth=glm::mix(n,radial*(2.f*size.body),softness);
+        return glm::dot(smooth,smooth)>.001f?smooth:n;
+    };
     for(const auto& v:mesh){
         if(v.horn && size.horns<.01f)continue;
         V p=v.position;
         if(v.horn && size.horns<1)p=glm::mix(rest[Head],p,size.horns);
-        const float ao=.71f+.29f*glm::smoothstep(0.f,.65f*b.height,p.y);
         const unsigned j=v.bone;
+        const float ao=.71f+.29f*glm::smoothstep(0.f,.65f*b.height,p.y)+(Wool(a.species,j)?4.f:0.f);
+        const V bind=v.horn || v.bare?V(0):p;
         V paint=v.color*variation;
         if(a.body.detached && j>=Leg0 && j<Withers && (a.body.detached&(1u<<((j-Leg0)/4))) &&
            glm::distance(p,rest[Leg((j-Leg0)/4)])<.21f*b.width)
             paint=V(.57f,.041f,.039f);
-        if(skin.horse && j>=Leg0 && j<Withers){
-            const auto [first,last,t]=skin.LegWeights(p.y,j);
-            const V point=glm::mix(offsets[first]+basis[first]*p,offsets[last]+basis[last]*p,t);
-            const V normal=glm::mix(basis[first]*v.normal,basis[last]*v.normal,t);
-            batch.push_back({point,normal,paint,ao});
-        }else batch.push_back({offsets[j]+basis[j]*p,basis[j]*v.normal,paint,ao});
+        const Ear* ear=v.ear?&ears[v.ear-1]:nullptr;
+        const V point=ear?ear->origin+ear->axes*p:world.Point(p,j,v.Weight());
+        const V normal=ear?ear->axes*v.normal:contactNormal(j,point,world.Normal(v.normal,j,v.Weight()));
+        batch.push_back({point,normal,paint,ao,bind});
+    }
+    if(!detailed || !tuftBudget || coverage<=0)return;
+    const auto& hairs=Mammal::Coat(a.species);
+    const auto count=std::min(tuftBudget,unsigned(hairs.size()*coverage));
+    tuftBudget-=count;
+    CrewHair::Input input{a.seed,false,false};
+    input.axes=skin.basis[Chest]*(1.f/size.body);
+    input.pivot=pose[Chest]-a.centre;
+    const V air=glm::transpose(glm::mat3(a.frame))*wind-a.motion;
+    input.gravity=V(0,-habitat.gravity,0)+air*glm::min(1.7f,.18f*glm::length(air));
+    const auto response=fur.Fur(input);
+    for(unsigned i=0;i<count;++i){
+        const auto& h=hairs[i];
+        const unsigned j=h.bone;
+        const Ear* ear=h.ear?&ears[h.ear-1]:nullptr;
+        glm::mat3 m=ear?ear->axes:basis[j];
+        V origin=ear?ear->origin:offsets[j];
+        V root=origin+m*h.root;
+        if(h.second!=j){
+            root+=(offsets[h.second]-origin)*h.weight+(basis[h.second]-m)*h.moment;
+            m+=(basis[h.second]-m)*h.weight;
+        }
+        const float fade=glm::smoothstep(0.f,.15f,1.f-float(i)/count);
+        const V reach=h.axis*(h.length*fade);
+        const V tip=root+m*(reach+response.Bend(h.normal)*(h.length*fade));
+        const V side=m*h.side;
+        const V n=contactNormal(j,root,m*h.normal);
+        const V tint=h.color*variation;
+        const float ao=2.71f+.29f*glm::smoothstep(0.f,.65f*b.height,h.root.y)+(Wool(a.species,j)?4.f:0.f);
+        batch.push_back({root-side,n,tint*.971f,ao,h.root-h.side});
+        batch.push_back({root+side,n,tint*.971f,ao,h.root+h.side});
+        batch.push_back({tip,contactNormal(j,tip,m*h.tipNormal),tint*1.057f,ao,h.root+reach});
     }
 }
 
 void PlanetMammals::Render(unsigned seed,double radius,double temperature,float sea,float gravity,bool earth,bool layered,
-    const glm::dmat3& rotation,D cameraAu,const glm::mat4& vp,V light,double seconds){
+    const glm::dmat3& rotation,D cameraAu,const glm::mat4& vp,V light,double seconds,V wind){
     habitat={seed,radius,temperature,sea,glm::clamp(gravity,.2f,60.f),earth,layered};
     const D camera=glm::transpose(rotation)*cameraAu*Astronomy::metresPerAu;
     const double distance=glm::length(camera);
@@ -470,6 +577,12 @@ void PlanetMammals::Render(unsigned seed,double radius,double temperature,float 
 #else
     constexpr bool ray=false;
 #endif
+    // Allocate the close-up budget by projected size, irrespective of the
+    // order in which the habitat cells were populated. Keep the original
+    // simulation order for parent/young movement and contacts.
+    struct View {const Animal* animal;V origin;glm::mat3 frame;float ratio;bool detailed;};
+    std::array<View,animalLimit> visibleAnimals;
+    size_t count=0;
     for(auto& a:animals){
         if(a.deadTime>remainsLifetime && !a.held)continue;
         Move(a,dt);
@@ -490,8 +603,18 @@ void PlanetMammals::Render(unsigned seed,double radius,double temperature,float 
         const auto clip=vp*glm::vec4(centre/float(Astronomy::metresPerAu),1);
         const float pad=4*focal/float(Astronomy::metresPerAu);
         if(!a.body.detached && !ray && (clip.w< -pad || std::abs(clip.x)>clip.w+pad || std::abs(clip.y)>clip.w+pad))continue;
-        Draw(a,relative,frame,d<glm::clamp(Info(a.species).length*size.body*focal*21.f,9.f,48.f));
+        const float span=Info(a.species).length*size.body*focal;
+        visibleAnimals[count++]={&a,relative,frame,span/std::max(d,.01f),d<glm::clamp(span*21.f,9.f,48.f)};
     }
+    std::sort(visibleAnimals.begin(),visibleAnimals.begin()+count,[](const View& a,const View& b){
+        return a.ratio>b.ratio;
+    });
+    tuftBudget=42000;
+    for(size_t i=0;i<count;++i){
+        const auto& visible=visibleAnimals[i];
+        Draw(*visible.animal,visible.origin,visible.frame,visible.detailed,glm::smoothstep(.075f,.32f,visible.ratio),wind);
+    }
+    fur.Submit(seconds);
     hasObserver=false;
     // Short faceted droplets with a hard particle budget. They use the same
     // logarithmic depth as fur so nearby terrain occludes the splash.

@@ -57,6 +57,12 @@ inline Pose Rest(Species s){
     const bool rabbit=s==Rabbit||s==Hare;
     const bool tall=s==Deer||s==Horse||s==Elk||s==Ibex||s==Sheep||s==MountainGoat;
     const bool low=s==Bison||s==Boar||s==Badger;
+    const bool ungulate=tall || s==Moose || s==Bison || s==Boar;
+    const bool predator=s==Wolf || s==Fox || s==Lynx || s==Cougar || s==Coyote;
+    // Keep the hock above the hoof in a standing ungulate. Dogs and
+    // cats carry a deeper bend, with the stifle forward of the flank.
+    const float stifle=rabbit?.47f:ungulate?.137f:predator?.176f:.218f;
+    const float hock=rabbit?-.29f:ungulate?-.117f:predator?-.139f:-.16f;
     const float h=b.height,w=b.width;
     Pose p{};
     p[Hip]={-.5f*b.length,h*(rabbit?1.17f:s==Bison?.88f:.99f),0};
@@ -81,8 +87,8 @@ inline Pose Rest(Species s){
         const V socket=p[fore?Chest:Hip]+V(0,0,flank*.344f);
         const float x=socket.x,y=socket.y;
         p[Leg(i)]=socket;
-        p[Leg(i,1)]={x+y*(fore?-.116f:rabbit?.47f:.218f),y*.64f,flank*.37f};
-        p[Leg(i,2)]={x+y*(fore?.019f:rabbit?-.29f:-.16f),y*(fore?.266f:rabbit?.215f:.35f),flank*.366f};
+        p[Leg(i,1)]={x+y*(fore?-.116f:stifle),y*.64f,flank*.37f};
+        p[Leg(i,2)]={x+y*(fore?.019f:hock),y*(fore?.266f:rabbit?.215f:predator?.307f:.35f),flank*.366f};
         p[Leg(i,3)]={x+y*(fore?.084f:rabbit?.203f:-.089f),Radius(s,Leg(i,3)),flank*.374f};
         if(s==Horse){
             // The hock and cannon sit just inside the plumb line from

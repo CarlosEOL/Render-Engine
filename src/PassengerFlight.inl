@@ -93,11 +93,14 @@ bool WindowManager::UseChair(){
         return true;
     }
     const bool helm=cabin.CanSitAtHelm();
+    if(helm && PassengerWarping()){ShowStatusToast("Helm occupied during FTL");return true;}
     if(helm && RescueBusy())return true;
     const int seat=helm?int(Multiplayer::HelmSeat):NearbyChair();
     if(seat<0)return false;
     if(!ShipAllowed(ShipOwner())){ShowStatusToast("Seat access required   Scan at the hatch");return true;}
-    if(session.Self()>=Multiplayer::MaxPlayers){
+    // During an automated jump the owner retains authority over the ship.
+    // The server only accepts passenger seat requests after helm release.
+    if(session.Self()>=Multiplayer::MaxPlayers || flight.Piloted() || flightView.awaitingArrival==ShipOwner()){
         MoveToChair(seat);
     }else{
         session.RequestSeat(ShipOwner(),unsigned(seat+(cabin.GrandSalon()?PassengerSeats::count:0)));
@@ -110,6 +113,15 @@ bool WindowManager::UseChair(){
 }
 
 void WindowManager::UpdatePassenger(){
+    if(leaveSeatStart>=0){
+        if(!isFocused || EditingText() || shipFocus || engineMenu.Open() || (cabin.walking && !cabin.helmSeated))leaveSeatStart=-1;
+        else if(glfwGetTime()-leaveSeatStart>=.55)UseShipControl(ShipAction::Leave);
+    }
+    if(flight.Piloted() || flightView.awaitingArrival==ShipOwner())return;
+    if(cabin.seatTimeout>0 && (cabin.helmSeated || cabin.passenger>=0) && cabin.pendingSeat<0){
+        if(session.SeatedShip(session.Self())!=ShipOwner() && glfwGetTime()<cabin.seatTimeout)return;
+        cabin.seatTimeout=0;
+    }
     if(cabin.helmSeated || cabin.pendingSeat==Multiplayer::HelmSeat){
         // Seat and pilot snapshots can arrive a frame apart during handoff.
         if(pilotPending)return;
@@ -154,55 +166,70 @@ void WindowManager::UpdatePassenger(){
 
 void WindowManager::ToggleCargoRamp(){
     if(!pilot.Active() || !carrierHull)return;
+    if(flight.Piloted() || PassengerWarping()){ShowStatusToast("Ship sealed during FTL");return;}
     nextFlightStatus=glfwGetTime()+1.6;
-    if(replica || cabin.walking){
-        ShowStatusToast("Take flight control to operate the cargo ramp");
+    const bool helm=!cabin.walking && !replica;
+    if(!helm && (!cabin.walking || cabin.upper || cabin.downed || !CargoDeck::NearGate(cabin.Pelvis()))){
+        ShowStatusToast("Approach the aft blast door or take flight control");
         return;
     }
-    if(DockEngaged()){ShowStatusToast("Alt+D   Release the dock first");return;}
-    if(!pilot.grounded && !cargoOpen && (!cabin.open || !cabin.rampEnabled)){
+    if(helm && !pilot.grounded && !cargoOpen && (!cabin.open || !cabin.rampEnabled)){
         ShowStatusToast("Open crew doors and enable the ramp to receive a docking ship");return;
     }
-    const auto inverse=glm::transpose(heading);
-    // Test the complete swing from the ground to the upright gate, including
-    // wing tips and bumpers even when the centre is already on the deck.
-    auto inSweep=[&](glm::dvec3 world,const glm::dmat3& axes,glm::dvec3 half){
-        const auto point=inverse*(world-pilot.position);
-        const auto local=inverse*axes;
-        const auto extent=glm::abs(local[0])*half.x+glm::abs(local[1])*half.y+glm::abs(local[2])*half.z;
-        if(std::abs(point.x)>CargoDeck::rampWidth*.5+extent.x ||
-           point.z-extent.z>CargoDeck::rear || point.y+extent.y<CargoDeck::ground-.15)return false;
-        const double aft=std::max(0.,CargoDeck::rear-point.z-extent.z);
-        const double high=std::max(0.,point.y-extent.y-CargoDeck::floor);
-        return std::hypot(aft,high)<=CargoDeck::rampLength+.15;
-    };
+    OperateCargoGate(ShipSnapshot(),cabin.Pelvis(),helm);
+}
+
+void WindowManager::OperateCargoGate(const Multiplayer::ShipState& ship,glm::dvec3 pelvis,bool helm){
+    const auto id=ship.owner;
+    if(!ship.carrier || !ship.health || id>=Multiplayer::MaxShips || !ShipAllowed(id))return;
+    const auto slot=Multiplayer::ShipSlot(id);
+    const bool aboard=pilot.Active() && id==ShipOwner();
+    const bool mine=id==LocalShipId(slot);
+    if(mine && MarketLocked(slot)){ShowStatusToast("Wait for the pending sale");return;}
+    if((aboard && DockEngaged()) || ship.Moored() || session.Docking(id).phase>=Multiplayer::DockPhase::Approved ||
+       (mine && visitingDocks[slot].Active())){
+        ShowStatusToast("Release the dock first");return;
+    }
+    if(!helm){
+        if(!CargoDeck::NearGate(pelvis))return;
+        if(CargoDeck::SuitInSweep(pelvis)){
+            ShowStatusToast("Step beside the blast door or back past the end of the ramp");return;
+        }
+    }
+    const auto inverse=glm::transpose(glm::dmat3(ship.axes));
     auto vehicleBlocks=[&](const ParkedVehicle& car){
-        return VehicleHere(car,pilot.body) && inSweep(car.position+car.axes[1]*car.half.y,car.axes,car.half);
+        if(!VehicleHere(car,ship.body) || car.held)return false;
+        const auto local=inverse*car.axes;
+        const auto extent=glm::abs(local[0])*car.half.x+glm::abs(local[1])*car.half.y+glm::abs(local[2])*car.half.z;
+        return CargoDeck::InGateSweep(inverse*(car.position-ship.position)+local[1]*car.half.y,extent);
     };
     if(std::any_of(surfaceVehicles.begin(),surfaceVehicles.end(),vehicleBlocks) ||
-       std::any_of(remoteVehicles.begin(),remoteVehicles.end(),vehicleBlocks)){
+       std::any_of(remoteVehicles.begin(),remoteVehicles.end(),vehicleBlocks) || AnyPlaced(vehicleBlocks)){
         ShowStatusToast("Move the vehicle clear of the loading ramp");return;
     }
-    const auto system=ShipSnapshot().system;
-    for(const auto& visitor:WorldVisitors()){
+    for(const auto& visitor:session.Visitors()){
         const auto& pose=visitor.pose;
-        if(pose.system!=system || pose.body!=pilot.body)continue;
-        const auto world=pose.position*Astronomy::metresPerAu;
-        const glm::dmat3 axes(pose.axes);
-        if(pose.mode==Multiplayer::Pose::Suit && inSweep(world,axes,{.42,1.,.42})){
+        if(pose.mode!=Multiplayer::Pose::Suit || pose.system!=ship.system || pose.body!=ship.body)continue;
+        const auto local=pose.walking==id+1?glm::dvec3(pose.crew):
+            inverse*(pose.position*Astronomy::metresPerAu-ship.position);
+        if(CargoDeck::SuitInSweep(local)){
             ShowStatusToast("Wait for the crew to clear the loading ramp");return;
         }
-        if(pose.mode!=Multiplayer::Pose::Ship || visitor.id==ShipOwner())continue;
-        const CargoFlight::Footprint hull(world,axes,pose.fighter!=0,pose.variant);
-        const bool blocked=pose.carrier?
-            inSweep(world-axes[2]*32.,axes,{32.,6.,39.}):
-            inSweep(hull.center,axes,{hull.w,CargoFlight::gear,hull.h});
-        if(blocked){
-            ShowStatusToast("Move the spacecraft clear of the loading ramp");return;
-        }
     }
-    cargoOpen=!cargoOpen;
-    cabin.ConsoleSwitch(1);
-    PublishShip();
-    ShowStatusToast(cargoOpen?"Opening blast door and lowering ramp":"Sealing the hangar blast door");
+    for(const auto& other:WorldShips())if(CargoFlight::BlocksGate(ship,other)){
+        ShowStatusToast("Move the spacecraft clear of the loading ramp");return;
+    }
+    const bool open=!ship.cargoOpen;
+    if(session.Active())session.SetCargoGate(id,open);
+    if(aboard){
+        cargoOpen=open;
+        if(helm)cabin.ConsoleSwitch(1);
+        else cabin.gesture.Wrist();
+        PublishShip();
+    }else{
+        if(!session.Active() && mine)unattended[slot].cargoOpen=open;
+        astronaut.panelGesture.Wrist();
+    }
+    sceneCacheValid=false;
+    ShowStatusToast(open?"Opening blast door and lowering ramp":"Sealing the hangar blast door");
 }

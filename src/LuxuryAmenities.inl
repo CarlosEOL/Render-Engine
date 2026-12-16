@@ -50,7 +50,7 @@ bool WindowManager::UseAmenity(ShipAction action){
     const int item=ExplorerInteraction::ServingIndex(action);
     if(!RescueDeck() || !ShipAllowed(ShipOwner()) || !cabin.Inside() || cabin.seatTime>0 || service.Busy() ||
        !cabin.CanReachAmenity(item))return true;
-    if(RescueBusy() || socialStatus!=Multiplayer::SocialStatus::None){
+    if(RescueBusy() || socialStatus!=Multiplayer::SocialStatus::None || surfaceVehicles[cargoSlot].held){
         ShowStatusToast("Finish the current interaction first");
         nextFlightStatus=glfwGetTime()+1.5;
         return true;
@@ -96,14 +96,15 @@ void WindowManager::ResolveBedSpot(){
 }
 
 bool WindowManager::AmenityStatus(){
-    if(!cabin.walking || (!cabin.luxury && !cabin.GrandSalon()) || cabin.downed || cabin.passenger>=0)return false;
+    if(!cabin.walking || cabin.downed || cabin.passenger>=0)return false;
     auto& service=cabin.amenities;
     if(service.Sleeping()){
         ShowStatusToast("Resting   Mouse to look   V  Change view   E, Space or WASD to wake");
     }else if(service.Busy()){
         static constexpr const char* messages[]{
             "Sipping champagne","Eating a strawberry","Eating a pistachio macaron","Eating a chocolate square",
-            "Drinking orange soda","Drinking cola","Drinking lime soda","Enjoying a chocolate-dipped strawberry"
+            "Drinking orange soda","Drinking cola","Drinking lime soda","Enjoying a chocolate-dipped strawberry",
+            "Sipping tea","Eating a praline","Eating a macaron","Drinking water","Eating a ration"
         };
         static_assert(std::size(messages)==LuxuryAmenities::bed);
         ShowStatusToast(messages[service.active]);
@@ -111,6 +112,8 @@ bool WindowManager::AmenityStatus(){
         const auto aim=ShipControls(false,true);
         if(!ExplorerInteraction::Amenity(aim))return false;
         ShowStatusToast(aim==ShipAction::Sleep?"Hold F   Sleep in bed":
+            aim>=ShipAction::Water?"Hold F   Flask and rations":
+            aim>=ShipAction::Tea?"Hold F   Tea and sweets":
             aim==ShipAction::Champagne?"Hold F   Sip champagne":
             aim<ShipAction::OrangeSoda?"Hold F   Choose a snack":
             "Hold F   Sodas and chocolate fountain");

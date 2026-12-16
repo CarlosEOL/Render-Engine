@@ -44,7 +44,7 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     auto& suit=cabin.suit;
     dt=glm::clamp(dt,0.f,.1f);
     suit.style=astronaut.style;
-    if(cabin.amenities.Busy())cabin.amenities.Advance(dt,ShipAllowed(ShipOwner()) && !cabin.downed,input);
+    if(cabin.amenities.Busy())Serve(dt,ShipAllowed(ShipOwner()) && !cabin.downed,input);
     const float startHeight=suit.Height();
     const auto frame=ring.Frame();
     const bool flying=CabinEva();
@@ -55,9 +55,7 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     glm::vec2 flat(look.x,look.z);
     flat=glm::length(flat)>.001f?glm::normalize(flat):glm::vec2(0,1);
     const auto acceleration=DeckAcceleration();
-    float gravity=std::max(0.f,-acceleration.y);
-    if(gravity<.04f && MagneticBoots::OnDeck(suit,0,suitFlight,CabinBootsAllowed()))
-        gravity=MagneticBoots::traction;
+    const float gravity=cabin.WalkingGravity(acceleration,suitFlight,pilot.passage.Active());
     glm::vec2 step{};
     if(gravity<.04f){
         const auto input3=PackInput(input,run);
@@ -71,12 +69,12 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
         const auto travel=.5f*(initial+speed)*dt;
         step=glm::vec2(travel.x,travel.z);
         const float h=suit.Height()+travel.y;
-        if(h<.88f || h>2.f)speed.y=0;
-        suit.SetAirborneMotion(glm::clamp(h,.88f,2.f),speed);
+        if(h<.88f || h>RingDeck::maxHeight)speed.y=0;
+        suit.SetAirborneMotion(glm::clamp(h,.88f,RingDeck::maxHeight),speed);
     }else{
         step=suit.Advance(dt,input,flat,run,gravity,0,[](glm::vec2){return 0.f;},
                           !cabin.thirdPerson,std::asin(glm::clamp(look.y,-1.f,1.f)));
-        if(suit.Height()>2.f)suit.ConstrainHeight(2.f);
+        if(suit.Height()>RingDeck::maxHeight)suit.ConstrainHeight(RingDeck::maxHeight);
     }
     // Sweep placed items in the suit's tangent frame, not the stationary
     // ship axes. Keep the same collision hull during spin-up and freeflight.

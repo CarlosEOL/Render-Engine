@@ -125,7 +125,7 @@ Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& 
     auto& entry=ships[id];
     auto& ship=entry.current.ship;
     if(entry.current.generation!=order.generation || requests[seller].spawned[order.slot]!=order.generation ||
-       ship.owner!=id || ship.health<=0 || ship.InPassage())return finish(Result::Missing);
+       ship.owner!=id || ship.health<=0 || ship.InTransit())return finish(Result::Missing);
     if(order.action==Action::Ore){
         if(!MineralCapacity(ship.variant) || order.item>3 || (order.item==3 && order.quantity))
             return finish(Result::Invalid);

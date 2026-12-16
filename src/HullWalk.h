@@ -47,34 +47,57 @@ inline glm::vec2 Flat(glm::vec3 look){
     return glm::length(horizontal)>.001f?glm::normalize(horizontal):glm::vec2(0,1);
 }
 
-// Test under the soles after the ordinary EVA sweep. A wall struck
-// shoulder-first, a moving hatch and empty space cannot become a floor.
+// Prefer the face under the soles. Switching the pack off also arms a
+// turn toward a nearby solid face, independent of camera roll and pitch.
 inline bool Attach(ExplorerDrop& drop,const Ship& ship,unsigned generation,int system,bool pack,
                    const Frame& frame,glm::vec3 front,glm::vec3 up,AstronautMesh::Style style){
     if(pack || drop.downed || drop.boots.Locked() ||
        ship.owner>=Multiplayer::MaxShips || !FleetCollision::Present(ship,system,drop.body))return false;
     const V offset=drop.position-ship.position;
     if(!FleetCollision::Near(ship,offset,1.1) || !MagneticBoots::Allowed(drop,ship,ship.grounded))return false;
+    if(FleetCollision::CrewApproach(ship,glm::transpose(Frame(ship.axes))*offset))return false;
     const auto view=ExplorerDrop::ViewAxes(up,front);
     for(bool rotor:{false,true}){
         if(rotor && ship.variant!=Multiplayer::EnduranceHull)continue;
         const Frame inverse=glm::transpose(Support(ship,rotor));
-        const Frame tangent=inverse*glm::transpose(frame)*Frame(view);
-        const V pelvis=inverse*offset;
+        const Frame approach=inverse*glm::transpose(frame)*Frame(view);
+        const auto speed=inverse*(drop.velocity-Velocity(ship,rotor,offset));
+        if(glm::length(speed)>3.6)continue;
+        Frame tangent=approach;
+        V pelvis=inverse*offset;
         SurfaceCollision skin(pelvis,{},SurfaceCollision::Shape::Standing,{},0,tangent[1]);
         Skin(ship,rotor).Collect(skin,Frame(1),{});
         V normal{};
-        const double h=skin.Floor({},-2.,&normal);
-        if(h< -ExplorerDrop::clearance-MagneticBoots::reach || h>-.70)continue;
-        const V speed=inverse*(drop.velocity-Velocity(ship,rotor,offset));
-        if(glm::dot(speed,normal)>.08 || glm::length(speed)>3.6)continue;
+        constexpr double range=ExplorerDrop::clearance+MagneticBoots::reach;
+        double h=skin.Floor({},-2.,&normal);
+        double standOff=0;
+        const bool align=h< -range || h>-.70;
+        if(align){
+            if(!drop.boots.seekHull)continue;
+            const double distance=skin.NearestSupport(range,normal);
+            if(distance<.28)continue;
+            // A sideways suit may already have its shoulder against the
+            // wall. Only stand up if the helmet has space to swing clear.
+            standOff=std::max(0.,ExplorerDrop::clearance-distance);
+            const auto rise=normal*(standOff+.78);
+            SurfaceCollision clearance(pelvis,rise,SurfaceCollision::Shape::Camera);
+            Skin(ship,rotor).Collect(clearance,Frame(1),{});
+            if(glm::distance(clearance.Sweep(rise),rise)>1.e-5)continue;
+            tangent=glm::mat3_cast(glm::dquat(glm::normalize(approach[1]),normal))*approach;
+            pelvis+=normal*standOff;
+            h=-distance-standOff;
+        }
+        if(glm::dot(speed,normal)>(drop.boots.seekHull?.35:.08))continue;
         auto& b=drop.boots;
         b={};
         b.owner=int(ship.owner);b.generation=generation;b.rotor=rotor;
         b.pelvis=pelvis;b.tangent=tangent;b.view=view;
+        b.standOff=standOff;
+        if(align)b.tilt=glm::normalize(glm::quat_cast(glm::mat3(glm::transpose(tangent)*approach)));
+        b.supportUp=glm::vec3(frame*Support(ship,rotor)*tangent[1]);
         b.suit.style=style;
         b.suit.Advance(0,{},glm::vec2(0,1),false,MagneticBoots::traction,0,
-            [&](glm::vec2 p){return float(skin.Floor(tangent*V(p.x,0,p.y),h-.3));});
+            [&](glm::vec2 p){return float(align?h:skin.Floor(tangent*V(p.x,0,p.y),h-.3));});
         // Settle from the actual approach height and preserve lateral drift.
         b.suit.SetAirborneMotion(0,glm::vec3(glm::transpose(tangent)*speed));
         return true;
@@ -102,7 +125,7 @@ inline bool Step(ExplorerDrop& drop,const Ship& ship,unsigned generation,int sys
     Skin(ship,b.rotor).Collect(skin,Frame(1),{});
     V normal{};
     const double h=skin.Floor({},-2.,&normal);
-    if(h< -1.18 || h>-.48){
+    if(h< -1.18 || h>-.48+b.suit.StanceDrop()){
         b.Release();
         return false;
     }
@@ -132,6 +155,8 @@ inline bool Step(ExplorerDrop& drop,const Ship& ship,unsigned generation,int sys
     const auto localStep=glm::transpose(basis)*actual;
     const double floorHeight=skin.Floor(localStep,-2.);
     b.view=glm::mat3(frame*walking);
+    b.supportUp=b.view[1];
+    if(b.contact<1)b.view*=glm::mat3_cast(glm::slerp(b.tilt,glm::quat(1,0,0,0),b.Weight()));
     front=glm::normalize(b.view*look);
     up=b.view[1];
     const auto moved=glm::transpose(walking)*actual;
@@ -140,7 +165,7 @@ inline bool Step(ExplorerDrop& drop,const Ship& ship,unsigned generation,int sys
     if(std::abs(moved.y-(b.suit.Height()-height))>1.e-5)b.suit.ConstrainHeight(height+float(moved.y));
     b.gait=std::fmod(b.gait+4.f*glm::length(accepted),RingDrive::turn);
     b.pelvis+=localStep;
-    const V offset=basis*b.pelvis;
+    const V offset=basis*b.pelvis-walking[1]*(b.standOff*(1.-b.Weight()));
     const auto speed=b.suit.Velocity();
     drop.position=ship.position+offset;
     drop.velocity=Velocity(ship,b.rotor,offset)+walking*V(speed.x,b.suit.VerticalSpeed(),speed.y);

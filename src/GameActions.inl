@@ -58,6 +58,12 @@ void WindowManager::ApplyGameHit(const Multiplayer::ActionEvent& event){
     if(hit.kind==HitKind::Suit && hit.id==self && RescueSurface() &&
        event.system==(inStarSystem?activeSystemTarget:0) &&
        event.body==(inStarSystem?starSystem.LandingBody():landedPlanet)){
+        // This event has no limb hitbox. Record only a general suit breach.
+        if(unsigned(astronaut.style)<2 && event.health<1){
+            condition.Hit(CrewHealth::Chest,CrewHealth::Injury::Puncture,
+                          std::clamp(.10+.25*(1.-event.health),.10,.35));
+            activity.dirty=true;
+        }
         if(event.health<=0){
             if(RescueBusy())session.ReleaseCarry();
             EndShipFocus();

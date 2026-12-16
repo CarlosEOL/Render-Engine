@@ -75,6 +75,12 @@ The server prints local addresses. Add `--public-address` to check the router fo
 2. Open **Planetorium**, choose **Solar System**, then select **Multiplayer → Join by IP**. Paste the address and press **Enter**. You can also choose **Join IP address from clipboard** or launch with `--join 192.168.1.10:27841`. An explicit port in the address overrides the default or `--port`.
 3. Wait for the window title to change from **Connecting...** to **Online**. Press **Enter**, type `/players` and press **Enter** again. Use [chat and teleport commands](../README.md#meet-players-and-chat) to meet another player.
 
+## Local weather
+
+As the in-game host, enter a planet’s atmosphere and use `/weather rain`, `/weather snow`, `/weather thunderstorm`, `/weather blizzard` or `/weather clear`. The area extends 20 km around your location when you send the command. It stays fixed on that planet when you move. Players joining later receive the same setting.
+
+A new command replaces the previous area. Use `/weather auto` or `/weather reset` from anywhere to restore the forecast. This command is reserved for the in-game host. Moderators and dedicated server clients can’t set weather.
+
 ## Market and moderators
 
 Open **Multiplayer > Market** in solo play or on a server to see your credits, tokens, sale prices and ship numbers. Sales pay credits.
@@ -127,7 +133,7 @@ Other players can see your companion on your suit or the vehicle you drive. Vehi
 
 Hold **Tab** to browse the [spawn menu](MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to pin the menu. Press **Tab** or **Esc** to close it. Search by name or combine tags such as `#vehicle #rover` or `#prop #storage`. Left-click a thumbnail to deploy immediately, or use the **arrow keys** and **Enter**. While standing on dry ground, right-click a thumbnail to aim a hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
-The host enforces separate spawn limits of **10 grounded ships** and **3 ships in space** per player. The shared fleet also has 20 slots for ships, vehicles and active surface stations. Loose props use separate storage and sync to joining players. Local placements have no fixed count. Multiplayer limits each owner’s serialized prop data to 16 MiB. The host sends changes in small batches, so players joining a large scene may see props appear gradually. Press **Z** to remove your oldest remaining vehicle. Reusing an empty slot puts the new vehicle at the end of the queue. If you remove a ship during flight, everyone aboard enters free fall with their motion at release. A player's objects leave the session when that player disconnects.
+The host enforces separate spawn limits of **10 grounded ships** and **3 ships in space** per player. The shared fleet also has 20 slots for ships, vehicles and active surface stations. Loose props use separate storage and sync to joining players. Local placements have no fixed count. Multiplayer limits each owner’s serialized prop data to 16 MiB. The host sends changes in small batches, so players joining a large scene may see props appear gradually. Press **Z** to undo your latest spawn, including loose props and cabin items. Using a table or picking up a prop preserves the original spawn order. If another player is aboard your ship, they must leave before you can undo it. Undoing your own ship in flight puts you in free fall with your velocity at release. A player's objects leave the session when that player disconnects.
 
 Search **casino** under **Tab → Props**. Hold **F** near a game to see its controls. Each machine shares one spin at a time. Each card table supports four players. Choose free practice or a 10-credit stake, then wait for friends to join before dealing. Paid five-card draw needs at least two players. The host deals the cards, keeps poker hands private until showdown and settles the hand after 45 seconds. Walking away forfeits the hand.
 
@@ -145,9 +151,9 @@ Use matching builds on the host and clients. Anyone can walk through open doors 
 
 - **Shared flight** - Hold **F** at either helm and choose **Docked pair** on the centre display. When the ships have different owners, the other owner approves flight separately with **Alt+Y** or declines with **Alt+N**. The requester can select **Cancel request** while waiting. One pilot at a time can steer both ships. Select **Own ship** at either helm or leave the controlling helm to coast together.
 
-See the [docking guide](MODELS.md#docking) for approach distances, port controls and passage locations. Both players must be off their ships to use `/tp` or **Ctrl+J**.
+See the [docking guide](MODELS.md#docking) for approach distances, port controls and passage locations. Both players must be off their ships to use `/tp` or **Ctrl+J**. **Ctrl+J** requires free camera. On foot, use `/tp` to meet someone on the same planet.
 
-On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. Park vehicles fully inside the marked bays, then press **I** again to seal the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
+On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. You can also hold **F** at that ship’s blast door from inside, outside or in EVA. Stand beside a hinge or beyond the end of the ramp and keep the sweep clear. Park vehicles fully inside the marked bays before sealing the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
 
 Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to ride the elevator to the upper salon. The ride takes about four seconds. Press **E** at the upper landing to descend.
 
@@ -162,7 +168,7 @@ When a Ranger docks with Endurance, walk aft onto the centre of the Ranger’s f
 
 To hand over control, hold **Y** or hold **F** and click **Exit seat**. Another approved player can then sit down and take control, even in flight.
 
-At the rear hatch in flight, press **E** to toggle just the doors. Hold **F** to choose **Open doors**, **Close doors**, **Enable ramp** or **Disable ramp**. Keep the doorway clear when closing and step off the ramp before retracting it. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Press **Shift+V** to return to the free camera.
+At the rear hatch in flight, press **E** to toggle just the doors. Hold **F** to choose **Open doors**, **Close doors**, **Enable ramp** or **Disable ramp**. Keep the doorway clear when closing and step off the ramp before retracting it. Step off the end or side of the deployed ramp to enter free fall. Your suit inherits the ship's motion and your walking or floating velocity. Gravity and atmospheric drag shape your trajectory. At orbital speed you may stay in orbit. Choose **Player > Leave astronaut or flight controls** to return to the free camera.
 
 ### Spacecraft markers
 

@@ -9,6 +9,7 @@ class Atmosphere {
 public:
     ShadowQuality shadowQuality=ShadowQuality::Medium;
     bool reducedFlightDetail=false;
+    Precipitation::Shelters& WeatherShelters(){return precipitation.shelters;}
     enum class Scattering { Standard, Earth, DetailedEarth, Mars, Stellar, Venus, RuggedGround };
     static constexpr Scattering EarthScattering(double cameraDistanceAu) {
         return cameraDistanceAu <= .5 ? Scattering::DetailedEarth : Scattering::Earth;
@@ -54,7 +55,7 @@ private:
         int giantUpperDeck,giantMiddleDeck,giantLowerDeck,earthAtmosphere,detailedScattering,depthBelowWater;
         int earthClouds,orbitalCloudHeightKm,oceanReflections,reflectionOnly,deferWaterAtmosphere;
         int cloudClimate,waveTime,waterSpecularScale,waterOriginMetres,waterParticleDrift,cloudFrame,lowerAir;
-        int precipitationCloud,localPrecipitation,lightningOffset,scene,sceneDepth,diskForegroundPass;
+        int precipitationCloud,forecastArea,localPrecipitation,lightningOffset,scene,sceneDepth,diskForegroundPass;
         int logarithmicDepth,weatherMapMode,weatherMap,weatherMapFrame,shaftGridWeight,shaftGrid;
         int previousDiskForeground;
     } airUniform{};

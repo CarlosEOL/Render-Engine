@@ -194,6 +194,7 @@ uniform vec2 marineHazeLight; // radius and radiance of the extended source
 uniform float depthBelowWater;
 uniform vec3 localPrecipitation; // rain, snow, lightning flash
 uniform vec3 precipitationCloud; // amount, base km, humid boundary-layer coverage
+uniform vec4 forecastArea; // radial direction, signed radius in metres (negative clears)
 uniform vec3 lightningOffset;
 
 const float auToKm=149597870.7;
@@ -336,6 +337,12 @@ float cloudDensity(vec3 p,vec3 layers){
     float radius=length(p);
     float height=(radius-planetRadius)*auToKm;
     if(height<cloudBottom || height>cloudTop)return 0.0;
+    float region=0.;
+    if(forecastArea.w!=0.){
+        float distanceToCentre=length(p/radius-forecastArea.xyz)*weatherParameters.w;
+        region=1.-smoothstep(abs(forecastArea.w)*.94,abs(forecastArea.w),distanceToCentre);
+        if(forecastArea.w<0.)layers*=1.-region;
+    }
     float deck=smoothstep(.79,1.23,height)*(1.0-smoothstep(2.25,3.8,height));
     deck*=smoothstep(.08,.45,layers.x);
     float top=mix(3.4,12.6,smoothstep(.34,.86,layers.y));
@@ -348,7 +355,7 @@ float cloudDensity(vec3 p,vec3 layers){
     float localWeight=0.0;
     if(precipitationCloud.x>.012 && weatherHeight>0.0 && weatherHeight<1.71){
         float range=length(p/radius-normalize(cameraPosition-planetCenter))*weatherParameters.w;
-        localWeight=1.0-smoothstep(3500.0,19000.0,range);
+        localWeight=forecastArea.w>0.?region:1.0-smoothstep(3500.0,19000.0,range);
     }
     // Shallow, broken banks can form in saturated air before rain starts.
     float humidHeight=height-lowerAir.z;
@@ -594,7 +601,11 @@ vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
     // spurious slopes and let the continuous material waves supply fine detail.
     if(dot(n,radial)<.995)n=radial;else n=normalize(mix(radial,n,.15));
     vec3 surface=waterOriginMetres+cloudFrame*(direction*distance*149597870700.0);
-    if(puddle)n=transpose(cloudFrame)*puddleNormal(surface,normalize(cloudFrame*radial));
+    if(puddle){
+        float splash;
+        n=transpose(cloudFrame)*puddleNormal(surface,normalize(cloudFrame*radial),
+            localPrecipitation.x,distance*149597870700.0,splash);
+    }
     else{
         vec3 gradient=weatherWaveGradient(surface,normalize(cloudFrame*radial),true);
         gradient=transpose(cloudFrame)*gradient;gradient-=radial*dot(gradient,radial);
@@ -1408,7 +1419,7 @@ void main() {
             .cloudClimate=loc("cloudClimate"), .waveTime=loc("waveTime"),
             .waterSpecularScale=loc("waterSpecularScale"), .waterOriginMetres=loc("waterOriginMetres"),
             .waterParticleDrift=loc("waterParticleDrift"), .cloudFrame=loc("cloudFrame"),
-            .lowerAir=loc("lowerAir"), .precipitationCloud=loc("precipitationCloud"),
+            .lowerAir=loc("lowerAir"), .precipitationCloud=loc("precipitationCloud"), .forecastArea=loc("forecastArea"),
             .localPrecipitation=loc("localPrecipitation"), .lightningOffset=loc("lightningOffset"),
             .scene=loc("scene"), .sceneDepth=loc("sceneDepth"), .diskForegroundPass=loc("diskForegroundPass"),
             .logarithmicDepth=loc("logarithmicDepth"), .weatherMapMode=loc("weatherMapMode"),
@@ -1594,6 +1605,15 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     if(localWeather && earthClouds && weather && renderAir && depthBelowWater<=0)
         conditions=PlanetWeather::ConditionsAtView(*weather,camera-center,radius,rotation,seconds);
     const float amount=conditions.rain+conditions.snow;
+    glm::vec4 forecastArea(0);
+    if(weather && localWeather && weather->forecast.mode!=Multiplayer::WeatherOverride::Auto){
+        const auto& command=weather->forecast;
+        const double radiusMetres=glm::length(command.center);
+        if(radiusMetres>0 && glm::distance(glm::normalize(camera-center),rotation*(command.center/radiusMetres))*radiusMetres<=command.radius)
+            forecastArea=glm::vec4(glm::vec3(rotation*(command.center/radiusMetres)),
+                command.mode==Multiplayer::WeatherOverride::Clear?-float(command.radius):float(command.radius));
+    }
+    glUniform4fv(airUniform.forecastArea,1,glm::value_ptr(forecastArea));
     float driftSpeed=weather?weather->parameters.x:0.f;
     if(localWeather && weather && weather->dustWind>0 && scattering==Scattering::Mars){
         driftSpeed=weather->dustWind;

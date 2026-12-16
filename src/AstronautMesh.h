@@ -1,4 +1,5 @@
 #pragma once
+#include "Appearance.h"
 
 #include <glm/glm.hpp>
 #include <array>
@@ -23,10 +24,65 @@ struct Vertex {
     float joint,material;
 };
 
+// Lid and lash morphs need only two displacements. The skin material's
+// fractional range [27.5,28) holds exactly 18 free bits in a float, so
+// the shared fleet vertex and the network pose need no extra attributes.
+namespace Blink {
+inline float Encode(float dy,float dz){
+    const int y=glm::clamp(int(glm::round(dy*20000.f))+400,0,511);
+    const int z=glm::clamp(int(glm::round(dz*32000.f))+256,0,511);
+    return 27.5f+float(y*512+z)/524288.f;
+}
+inline bool IsLid(float tag){return tag>=27.5f && tag<28.f;}
+inline glm::vec2 Offset(float tag){
+    const int bits=int((tag-27.5f)*524288.f);
+    return {float(bits/512-400)/20000.f,float(bits%512-256)/32000.f};
+}
+// Give each wearer a staggered cadence, with a faster downstroke and
+// occasional second blink. Use animation seconds, independent of time warp.
+inline float Closure(double seconds,unsigned wearer){
+    const float phase=float(glm::mod(seconds+wearer*2.791,18.75));
+    for(float start:{1.83f,6.61f,9.82f,10.17f,15.88f}){
+        const float t=phase-start;
+        if(t>=0.f && t<.226f)return glm::smoothstep(0.f,.076f,t)*(1.f-glm::smoothstep(.101f,.226f,t));
+    }
+    return 0.f;
+}
+// Hold each fixation between short eye movements. The two eyes share
+// a target in head space, independent of the camera and the time scale.
+inline glm::vec3 Motion(double seconds,unsigned wearer){
+    struct Fixation { float start,x,y; };
+    constexpr Fixation points[]={
+        {0.f,0,0},{1.13f,.38f,-.12f},{1.55f,.19f,-.09f},{2.87f,-.52f,.08f},
+        {4.98f,-.28f,.03f},{5.34f,.08f,-.05f},{7.61f,.61f,.14f},
+        {8.26f,.06f,-.03f},{10.79f,-.23f,-.16f},{11.22f,-.39f,-.12f},{12.38f,0,0}
+    };
+    const float phase=float(glm::mod(seconds+wearer*3.193,13.87));
+    int i=0;
+    while(i+1<int(std::size(points)) && phase>=points[i+1].start)++i;
+    const auto& from=points[std::max(i-1,0)];
+    const auto& to=points[i];
+    const float t=.001f*glm::smoothstep(0.f,.068f,phase-to.start);
+    return {Closure(seconds,wearer),.001f*from.x+t*(to.x-from.x),.001f*from.y+t*(to.y-from.y)};
+}
+}
+
+// The digit lofts are contiguous in each bind mesh, including their end
+// caps. Keep their identity through seam remapping without expanding Vertex.
+struct Digits {
+    enum Part : unsigned char { Palm, Little, Ring, Middle, Index, Thumb };
+    unsigned first=0,thumb=0,end=0;
+    Part At(unsigned vertex,bool detailed)const{
+        if(vertex<first || vertex>=end)return Palm;
+        if(vertex>=thumb)return Thumb;
+        return detailed?Part(Little+4*(vertex-first)/(thumb-first)):Middle;
+    }
+};
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<unsigned> indices;
     std::array<unsigned,2> sleeveCount{};
+    std::array<Digits,2> digits{};
 };
 
 // The wrist is the end of the arm IK chain. The hand bone can rotate
@@ -40,13 +96,49 @@ struct HandRig {
 };
 Mesh BuildCompactGloves(bool detailed);
 Mesh Build(bool detailed=true,Style style=Style::Man);
-Mesh BuildCrew(bool detailed=true,Style style=Style::Man);
-Mesh BuildUnderlayer(Style style,int* baseIndexCount=nullptr);
+Mesh BuildCrew(bool detailed=true,Style style=Style::Man,const Appearance::Look& look={});
+Mesh BuildUnderlayer(Style style,int* baseIndexCount=nullptr,const Appearance::Look& look={},
+                     bool detailed=true,unsigned cut=0);
+Mesh Wardrobe(bool detailed,Style style,const Appearance::Look& look);
+void FitBody(Mesh& mesh,Style style,const Appearance::Look& look);
+glm::vec3 FittedAnchor(glm::vec3 base,Style style,const Appearance::Look& look);
+glm::vec3 CrewSkin(bool woman,const Appearance::Look& look);
+// The pressure collar holds the helmet higher than everyday clothing.
+// Compress the throat gradually, then move all head attachments together.
+inline float CasualHeadDrop(float y,glm::vec3* normal=nullptr){
+    constexpr float base=1.554f,length=.077f,drop=.024f;
+    const float t=glm::clamp((y-base)/length,0.f,1.f);
+    // The throat shortens more than the skull. Transform its normal by
+    // the inverse transpose of that same vertical compression.
+    if(normal && t>0 && t<1){
+        normal->y/=1.f-(6.f*drop/length)*t*(1.f-t);
+        *normal=glm::normalize(*normal);
+    }
+    return drop*t*t*(3.f-2.f*t);
+}
+
+// The cap and independently simulated locks share one dye palette.
+inline glm::vec3 HairTint(Style style,const Appearance::Look& look){
+    static constexpr glm::vec3 dyes[]={
+        {.042f,.020f,.012f},{.011f,.010f,.015f},{.104f,.040f,.019f},
+        {.267f,.054f,.023f},{.618f,.357f,.125f},{.803f,.693f,.541f},
+        {.432f,.461f,.50f},{.015f,.192f,.201f},{.287f,.173f,.391f},{.010f,.009f,.014f}
+    };
+    static_assert(std::size(dyes)==Appearance::options[Appearance::HairColor].Max()+1);
+    const unsigned dye=look[Appearance::HairColor];
+    return dye && dye<std::size(dyes)?dyes[dye]:style==Style::Woman?glm::vec3(.107f,.04f,.019f):dyes[0];
+}
+// This forelock is dyed in the rest pose so it moves with the strands.
+inline glm::vec3 PearlStreak(glm::vec3 p){
+    const float across=p.x-.25f*(1.85f-p.y);
+    const float band=glm::smoothstep(.004f,.018f,across)*(1.f-glm::smoothstep(.062f,.079f,across));
+    return glm::mix(glm::vec3(1),glm::vec3(75,73,40),band*glm::smoothstep(.012f,.057f,p.z));
+}
 
 // Independent indexed sections let the crew swap equipment without rebuilding
 // the body mesh or duplicating a full rig for each possible outfit.
 enum class Part { UnderHelmet, Glazing, Survey, Elite, ScoutX, ScoutNegX,
-                  HeavyX, HeavyNegX, Insignia, Count };
-Mesh Wearable(bool detailed,Style style,Part part);
+                  HeavyX, HeavyNegX, Insignia, RaisedVisor, Count };
+Mesh Wearable(bool detailed,Style style,Part part,const Appearance::Look& look={});
 
 }

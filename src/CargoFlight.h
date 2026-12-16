@@ -1,6 +1,7 @@
 #pragma once
 #include "CargoDeck.h"
 #include "CargoGravity.h"
+#include "RingDeck.h"
 #include <algorithm>
 #include <array>
 
@@ -16,7 +17,7 @@ constexpr double gear=2.25;
 struct Envelope {double z,width,length;};
 inline constexpr Envelope Dimensions(bool fighter,unsigned variant){
     if(fighter)return {1.60,8.25,8.12};
-    if(variant==Multiplayer::EnduranceHull)return {0.,32.,32.};
+    if(variant==Multiplayer::EnduranceHull)return {0.,RingDrive::outerRadius,RingDrive::outerRadius};
     if(variant==Multiplayer::RangerHull)return {1.75,6.7,8.25};
     if(variant==1 || variant==2)return {0.,9.25,6.8};
     if(variant==4)return {2.1,7.85,8.90};
@@ -116,6 +117,20 @@ struct Footprint {
         return open && aft<CargoDeck::rear && out>CargoDeck::rampWidth*.5 && in<CargoDeck::rampWidth*.5;
     }
 };
+
+// A loading gate can catch another ship's wings long before its origin
+// enters the ramp. Use the same test at the console and on the host.
+inline bool BlocksGate(const Ship& carrier,const Ship& other){
+    if(carrier.owner==other.owner || other.health<=0 || other.InTransit() ||
+       carrier.system!=other.system || carrier.body!=other.body || Multiplayer::Station(other.variant))return false;
+    const auto inverse=glm::transpose(Axes(carrier.axes));
+    const auto axes=inverse*Axes(other.axes);
+    const auto shape=Dimensions(other.fighter!=0,other.variant);
+    const V half=other.carrier?V(32.,6.,39.):V(shape.width,gear,shape.length);
+    const auto center=inverse*(other.position-carrier.position)+axes[2]*(other.carrier?-32.:shape.z);
+    const auto extent=glm::abs(axes[0])*half.x+glm::abs(axes[1])*half.y+glm::abs(axes[2])*half.z;
+    return CargoDeck::InGateSweep(center,extent);
+}
 
 inline bool Latch(const Ship& s,const Ship& carrier,Mount& mount,unsigned generation){
     if(s.carrier || !s.grounded || !carrier.carrier || !carrier.health ||

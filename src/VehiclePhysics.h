@@ -20,9 +20,9 @@ struct Condition {
         wear=std::clamp(used,0.,1.);
         damage=std::clamp(1.-wear-health,0.,1.-wear);
     }
-    void Impact(double deltaSpeed){
+    void Impact(double deltaSpeed,double energyShare=1.){
         // Specific impact energy above the suspension's 4 m/s allowance.
-        damage=std::min(1.-wear,damage+std::max(0.,deltaSpeed*deltaSpeed-16.)/(30.*30.-16.));
+        damage=std::min(1.-wear,damage+energyShare*std::max(0.,deltaSpeed*deltaSpeed-16.)/(30.*30.-16.));
     }
     void Travel(double metres,double poweredSeconds){
         wear=std::min(1.-damage,wear+std::max(0.,metres)/100000.+std::max(0.,poweredSeconds)/36000.);

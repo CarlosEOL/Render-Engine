@@ -1,5 +1,6 @@
 #include "ExplorerDrop.h"
 #include "ExplorerInteraction.h"
+#include "ShipDocking.h"
 #include <stdexcept>
 
 void CheckExplorerDrop(){
@@ -129,6 +130,25 @@ void CheckExplorerDrop(){
             crew.Walk(1.f/60,{0,1},{0,1},false,MagneticBoots::traction,[](glm::vec2){return -2.25f;});
         }
         check(crew.feet.y> -1.2f && !crew.gravity && !crew.suit.Airborne(),"Boots failed to walk in zero g");
+        // Switching off the pack above reach must settle, without teleporting
+        // the astronaut or adding gravity to the rest of the cabin.
+        crew.feet={0,-2.5f};
+        crew.suit.SetAirborneMotion(crew.deck+1.38f,{0,.12f,.08f});
+        check(crew.WalkingGravity({},true,false)==0 && crew.WalkingGravity({},false,true)==0 &&
+              crew.WalkingGravity({0,-1.62f,0},false,false)==1.62f,"Boots overrode flight or natural gravity");
+        for(int i=0;i<100;++i){
+            const float height=crew.suit.Height();
+            crew.Walk(1.f/60,{}, {0,1},false,crew.WalkingGravity({},false,false),[](glm::vec2){return -2.25f;});
+            check(std::abs(crew.suit.Height()-height)<.04f,"Boots snapped to cabin floor");
+        }
+        check(!crew.suit.Airborne() && boots() && !crew.gravity,"Unpowered suit stranded above deck");
+        crew.ramp=1;crew.feet={0,-7.f};
+        crew.suit.SetAirborneMotion(crew.deck+1.38f,{});
+        check(crew.WalkingGravity({},false,false)==0,"Exposed ramp pulled distant EVA suit");
+        crew.ring.aboard=true;
+        crew.suit.SetAirborneMotion(1.5f,{});
+        check(crew.WalkingGravity({},false,false)>0 && crew.WalkingGravity({},true,false)==0,
+              "Stopped centrifuge did not use its local deck");
     }
     ExplorerCabin cabin;
     cabin.walking=true;
@@ -301,6 +321,37 @@ void CheckExplorerDrop(){
         crew.feet={0,-.24f};
         check(!crew.CanSitAtHelm(),"Out-of-reach helm interaction");
     }
+    // The Endurance aft entrance mates with Ranger's independent floor
+    // hatch. Start beside the helm, then return from each actual lift pad.
+    for(bool outbound:{true,false})for(bool pack:{true,false})for(unsigned hull:{
+        Multiplayer::EnduranceHull,Multiplayer::RangerHull}){
+        Multiplayer::ShipState docked;
+        docked.variant=hull;
+        docked.rampFoot=ExplorerCabin::deck;
+        ShipDocking::SetPort(docked,true);
+        const auto pad=ShipDocking::Lift::Pad(docked);
+        ExplorerCabin crew;
+        crew.walking=crew.chairs=crew.enclosedBridge=true;
+        crew.endurance=hull==Multiplayer::EnduranceHull;
+        crew.open=crew.rampEnabled=crew.endurance;
+        crew.door=crew.ramp=crew.endurance?1.f:0.f;
+        crew.floorDock=docked.floorDock!=0;
+        crew.rampFoot=docked.rampFoot;
+        crew.feet=outbound?glm::vec2(.94f,PilotSeat::stand):glm::vec2(crew.endurance?.60f:0.f,pad.z);
+        const float dir=outbound?-1.f:1.f;
+        const auto floor=[](glm::vec2){return ExplorerCabin::deck;};
+        crew.Walk(0,{},{0,dir},false,6.5f,floor);
+        if(pack)crew.suit.SetAirborneMotion(outbound?.4f:pad.y,{});
+        const auto reached=[&](){return outbound?crew.feet.y<pad.z-.03f:crew.AtControls();};
+        for(int i=0;i<1200 && !reached();++i){
+            const auto before=crew.Pelvis();
+            if(pack)crew.Float(1.f/120,{0,0,1},glm::normalize(glm::vec3(.12f,.08f,dir)),false);
+            else crew.Walk(1.f/120,{0,1},glm::normalize(glm::vec2(.12f,dir)),false,6.5f,floor);
+            check(!crew.SteppedOffRamp(false) && glm::distance(before,crew.Pelvis())<.06f,
+                  "Docking corridor lost support or snapped the passenger");
+        }
+        check(reached(),"Endurance/Ranger crew stuck between helm and docking lift");
+    }
     ExplorerInteraction controls;
     const glm::vec2 screen{1600,900};
     controls.Layout(cabin,false,true,false,false,{0,0,-1},68,screen);
@@ -335,6 +386,13 @@ void CheckExplorerDrop(){
         bridge.ReleaseControl();
         check(bridge.walking && bridge.GrandSalon() && bridge.Eye()==eye && bridge.Pelvis()==pelvis,
               "Upper bridge release changed decks or moved the pilot");
+        bridge.feet={GrandDeck::spaX-.24f,GrandDeck::origin+GrandDeck::spaZ};
+        for(const auto& point:{GrandDeck::showerValve,GrandDeck::showerPlate}){
+            controls.Layout(bridge,false,true,false,false,glm::normalize(point-bridge.Eye()),68,screen);
+            check(controls.count && controls.targets[controls.count-1].action==Action::Shower,
+                  "Spa valve or overhead plate missing shower switch");
+            bridge.shower=!bridge.shower;
+        }
     }
     bool crossed=false;
     for(int i=0;i<350 && !cabin.SteppedOffRamp(false);++i){

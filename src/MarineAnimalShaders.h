@@ -35,18 +35,35 @@ void main(){
         if(bodyPart==2 || bodyPart==3){
             bool front=bodyPart==2;
             float side=sign(point.z);
-            vec2 joint=vec2(-.020,(front?.123:.100)*side);
-            float span=abs(point.z-joint.y);
-            float beat=phase-span*1.58+motion.z*.38;
-            // Ease into the glide and feather the leading edge on recovery.
-            float lift=front?.72*sin(beat)-.11*cos(2.*beat):.22*sin(beat+1.4);
-            float twist=(front?.32:.12)*cos(beat)*smoothstep(.025,.32,span);
-            vec2 pivot=vec2(front?.227:-.31,joint.x);
-            point.xy=pivot+rotation(twist)*(point.xy-pivot);
-            n.xy=rotation(twist)*n.xy;
-            mat2 stroke=rotation(side*lift);
-            point.yz=joint+stroke*(point.yz-joint);
+            vec3 joint=vec3(front?.225:-.31,-.020,(front?.123:.100)*side);
+            float span=abs(point.z-joint.z);
+            float beat=phase+motion.z*.38;
+            // The paddle bends behind the wrist on the power stroke and
+            // rolls edge-on on recovery. Keep the collar buried in the shell.
+            float reach=smoothstep(0.,front?.113:.072,span);
+            float lift=front?heading.w:.22*sin(beat+1.4);
+            float sweep=front?motion.w:.115*cos(beat+1.4);
+            mat2 twist=rotation((front?.39:.13)*cos(beat-1.28*span)*smoothstep(.02,.34,span));
+            point.xy=joint.xy+twist*(point.xy-joint.xy);
+            n.xy=twist*n.xy;
+            if(front && span>.222){
+                vec2 wrist=vec2(-.030,side*.345);
+                mat2 bend=rotation(side*.32*cos(beat-.31)*smoothstep(.222,.347,span));
+                point.yz=wrist+bend*(point.yz-wrist);
+                n.yz=bend*n.yz;
+            }
+            mat2 stroke=rotation(-side*lift*reach);
+            point.yz=joint.yz+stroke*(point.yz-joint.yz);
             n.yz=stroke*n.yz;
+            mat2 pull=rotation(side*sweep*reach);
+            point.xz=joint.xz+pull*(point.xz-joint.xz);
+            n.xz=pull*n.xz;
+        }else if(bodyPart!=1 && point.x>.277){
+            // Keep the eyelids, bill and nostrils rigid on the moving skull.
+            float neck=smoothstep(.277,.394,point.x);
+            mat2 gaze=rotation(.081*neck*sin(phase+motion.z*6.28-.6));
+            point.xz=vec2(.277,0.)+gaze*(point.xz-vec2(.277,0.));
+            n.xz=gaze*n.xz;
         }
         mat2 pitch=rotation(.041*sin(phase-.34));
         point.xy=pitch*point.xy;n.xy=pitch*n.xy;
@@ -57,26 +74,59 @@ void main(){
         bool large=dolphin || animalKind==1;
         if(bodyPart==9){
             float side=sign(point.z);
-            float fan=large?.07:.29;
-            mat2 stroke=rotation(side*fan*sin(phase+side*.45));
+            float fan=large?.07:animalKind==5?.39:animalKind==0?.19:.31;
+            float cycle=phase+side*.45;
             vec2 hinge=vec2(large?.16:.114,side*.066);
+            float spread=large?smoothstep(.074,dolphin?.173:.225,abs(point.z)):
+                smoothstep(.025,.167,length(point.xz-hinge));
+            mat2 stroke=rotation(side*fan*sin(cycle)*spread);
             point.xz=hinge+stroke*(point.xz-hinge);
             n.xz=stroke*n.xz;
+            if(!large){
+                mat2 cup=rotation(side*.28*cos(cycle)*spread);
+                vec2 root=vec2(-.014,hinge.y);
+                point.yz=root+cup*(point.yz-root);
+                n.yz=cup*n.yz;
+            }
         }
         // The wave travels towards the tail. Transform normals by the
         // inverse transpose of the same local shear as the spine.
-        float u=max(0.,.19-point.x);
-        float k=large?5.8:7.4;
-        float amplitude=large?.238:.205;
-        float wave=phase+k*point.x;
+        // Follow the spine up to the tail stock. Beyond it, rotate the
+        // tail fan as a foil so the lobes cannot stretch with every beat.
+        bool streamer=animalKind==6 && bodyPart==5 && point.y>.28;
+        float spine=streamer?point.x:max(point.x,large?-.36:-.259);
+        float u=max(0.,.19-spine);
+        float k=large?5.8:animalKind==0?6.8:7.4;
+        float amplitude=large?.238:animalKind==5?.247:animalKind==6?.175:.205;
+        if(dolphin)amplitude*=1.-.76*motion.w;
+        float wave=phase+k*spine;
         float shift=amplitude*u*u*sin(wave);
         float slope=amplitude*u*(k*u*cos(wave)-2.*sin(wave));
-        if(dolphin){point.y+=shift;n.x-=n.y*slope;}
+        if(point.x<spine){
+            float trailing=spine-point.x;
+            float flex=(large?.076:.094)*sin(wave-.86)*smoothstep(0.,.24,trailing);
+            vec2 tangent=normalize(vec2(1.,slope));
+            mat2 tail=rotation(flex)*mat2(tangent,vec2(-tangent.y,tangent.x));
+            float join=smoothstep(0.,.076,trailing);
+            vec2 foil=dolphin?point.xy:point.xz;
+            vec2 axis=dolphin?n.xy:n.xz;
+            vec2 swept=tail*vec2(-trailing,foil.y);
+            foil=vec2(spine,shift)+mix(vec2(-trailing,foil.y-trailing*slope),swept,join);
+            axis=mix(vec2(axis.x-axis.y*slope,axis.y),tail*axis,join);
+            if(dolphin){point.xy=foil;n.xy=axis;}
+            else{point.xz=foil;n.xz=axis;}
+        }else if(dolphin){point.y+=shift;n.x-=n.y*slope;}
         else{point.z+=shift;n.x-=n.z*slope;}
-        if(animalKind==6 && bodyPart==5){
-            float pennant=max(0.,point.y-.28);
+        if(streamer){
+            float pennant=point.y-.28;
             point.z+=pennant*.18*sin(wave-.9);
-            n.y-=n.z*.18*sin(wave-.9)*step(.28,point.y);
+            n.y-=n.z*.18*sin(wave-.9);
+            n.x-=n.z*pennant*.18*k*cos(wave-.9);
+        }
+        if(!large && bodyPart==0){
+            // Local operculum motion, fading out before the eye socket.
+            float gill=smoothstep(.082,.155,position.x)*(1.-smoothstep(.155,.213,position.x));
+            point.z+=position.z*gill*.041*sin(phase+motion.z*6.28);
         }
         mat2 roll=rotation((large?.033:.067)*sin(phase+motion.z));
         point.yz=roll*point.yz;n.yz=roll*n.yz;
@@ -250,7 +300,7 @@ vec3 fish(vec3 p,float footprint,out float relief){
     float detail=(1.-smoothstep(.003,.014,footprint))*(1.-smoothstep(.131,.196,x));
     float edge=band(arc-.54,.044,.027+footprint*9.)*detail;
     float gill=band(x-.157-3.2*p.y*p.y,.004,aa)*(1.-smoothstep(.041,.095,abs(p.y)));
-    float mouth=band(p.y+(animalKind==6?.064:animalKind==5?0.:.013)+(.394-x)*.22,.003,aa)*smoothstep(.333,.381,x);
+    float mouth=band(p.y+(animalKind==6?.064:animalKind==5?-.003:.013)+(.394-x)*.17,.0018,aa)*smoothstep(.333,.381,x);
     relief=.0009*edge-.0017*gill;
     pigment*=.94+.12*noise+.15*edge-.44*gill-.63*mouth;
     return pigment;
@@ -296,9 +346,11 @@ void main(){
     if(eye){
         vec2 uv=modelNormal.xy;
         float r=length(uv);
-        float iris=.54+.46*skinNoise(vec2(atan(uv.y,uv.x)*17.,r*3.));
-        vec3 rim=fishScales?vec3(.88,.405,.068):vec3(.25,.119,.036);
-        albedo=mix(vec3(.002,.003,.006),rim*iris,smoothstep(.41,.52,r)*(1.-smoothstep(.78,.94,r)));
+        float iris=.42+.58*skinNoise(vec2(atan(uv.y,uv.x)*17.,r*3.));
+        vec3 rim=animalKind==0?vec3(.44,.54,.49):animalKind==4?vec3(.12,.18,.23):
+            animalKind==5?vec3(.55,.196,.030):animalKind==6?vec3(.26,.21,.073):vec3(.21,.091,.030);
+        float pupil=fishScales?.56:.49;
+        albedo=mix(vec3(.002,.003,.006),rim*iris,smoothstep(pupil-.04,pupil+.025,r)*(1.-smoothstep(.81,.93,r)));
     }else if(bodyPart!=8){
         if(animalKind==3)albedo=turtle(p,footprint,relief);
         if(fishScales)albedo=fish(p,footprint,relief);

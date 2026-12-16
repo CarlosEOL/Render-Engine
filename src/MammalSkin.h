@@ -7,7 +7,6 @@ namespace Mammal {
 struct Skin {
     std::array<glm::mat3,JointCount> basis;
     Pose offset;
-    bool horse=false;
     static V Unit(V v,V fallback){
         const float d=glm::dot(v,v);
         return d>1.e-10f?v/std::sqrt(d):fallback;
@@ -20,7 +19,6 @@ struct Skin {
         return glm::mat3(x,y,glm::cross(x,y));
     }
     Skin(Species s,const Pose& pose,const Growth& growth={}){
-        horse=s==Horse;
         const auto rest=Rest(s);
         const V right=Unit(glm::cross(pose[Chest]-pose[Hip],pose[Withers]-pose[Chest]),V(0,0,1));
         const auto torso=Frame(pose[Chest]-pose[Hip],right)*glm::transpose(Frame(rest[Chest]-rest[Hip],V(0,0,1)));
@@ -33,28 +31,13 @@ struct Skin {
             offset[j]=pose[j]-basis[j]*rest[j];
         }
     }
-    // A single rigid weight would put a sharp fold across the haunch at
-    // mid-stride. Blend adjacent segments of the same leg only, preserving
-    // the independent transform of a separated limb.
-    struct Blend { unsigned a,b; float weight; };
-    Blend LegWeights(float height,unsigned bone)const{
-        static const auto bind=Rest(Horse);
-        const unsigned j=bone-(bone-Leg0)%4;
-        const bool hind=j>=Leg(2);
-        const float thigh=bind[j].y-height;
-        if(thigh<.28f)return {j,j+1,glm::smoothstep(-.06f,.28f,thigh)};
-        const float knee=bind[j+1].y-height;
-        if(knee<.126f)return {j+1,j+2,glm::smoothstep(hind?-.174f:-.094f,.126f,knee)};
-        const float ankle=bind[j+2].y-height;
-        return {j+2,j+3,glm::smoothstep(-.078f,.082f,ankle)};
+    V Point(V p,unsigned bone,float weight=0) const {
+        const V point=basis[bone]*p+offset[bone];
+        return weight>0?glm::mix(point,basis[bone+1]*p+offset[bone+1],weight):point;
     }
-    V Point(V p,unsigned bone) const {
-        if(horse && bone>=Leg0 && bone<Withers){
-            const auto [a,b,t]=LegWeights(p.y,bone);
-            return glm::mix(basis[a]*p+offset[a],basis[b]*p+offset[b],t);
-        }
-        return basis[bone]*p+offset[bone];
+    V Normal(V n,unsigned bone,float weight=0) const {
+        const V normal=basis[bone]*n;
+        return weight>0?glm::mix(normal,basis[bone+1]*n,weight):normal;
     }
-    V Normal(V n,unsigned bone) const {return basis[bone]*n;}
 };
 }

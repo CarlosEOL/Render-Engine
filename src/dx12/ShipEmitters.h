@@ -1,6 +1,7 @@
 #pragma once
 #include "Dx12SceneBridge.h"
 #include "../ExplorerNozzles.h"
+#include "../EnduranceModel.h"
 #include <cmath>
 
 namespace NativeDX12 {
@@ -30,17 +31,18 @@ struct ShipEmitters {
     }
     void endurance() const {
         for(float s:{-1.f,1.f}){
-            ring({25*s,0,-1.3f},1.55f,1);
+            ring({EnduranceModel::moduleRadiusMetres*s,0,-1.3f},1.55f,1);
             ring({0,0,s>0?4.f:-5.1f},1.68f,s);
         }
         for(int module=0;module<12;++module){
-            const float angle=.523598776f*(module+.5f);
-            V x(std::cos(angle),std::sin(angle),0),y(-x.y,x.x,0);
+            V x=EnduranceModel::ModuleAxis(module),y(-x.y,x.x,0);
             for(float s:{-1.f,1.f}){
                 if(module%3==0)
-                    emit(24.85f*x+.8f*y+V(0,0,s*4.52f),{0,0,s},gold*3.f,.48f,.68f,4.f);
-                if(module==11)
-                    emit((20.42f+s*.47f)*x+1.65f*y+V(0,0,4.32f),V(0),guide*3.f,.18f,.27f,3.f);
+                    emit(EnduranceModel::planScale*(24.85f*x+.8f*y)+V(0,0,s*4.52f),{0,0,s},gold*3.f,.48f,.68f,4.f);
+                if(module==EnduranceModel::accessModule){
+                    constexpr auto hatch=EnduranceModel::accessHatch;
+                    emit((EnduranceModel::moduleRadiusMetres+hatch.x+s*.47f)*x+hatch.y*y+V(0,0,4.32f),V(0),guide*3.f,.18f,.27f,3.f);
+                }
             }
         }
     }

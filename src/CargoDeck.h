@@ -17,6 +17,21 @@ inline float GateAngle(float opening){
     const float lowered=std::atan2(float(ground)-floor,rampLength);
     return glm::mix(1.57079633f,lowered,glm::smoothstep(0.f,1.f,opening));
 }
+// Reach is measured from the hangar, not the flight deck 59 m forward.
+// Allow a suit to stand beyond the ramp toe or beside either hinge.
+inline bool NearGate(glm::dvec3 p){
+    return std::abs(p.x)<=halfWidth+1.7 && p.y>ground-1. && p.y<floor+GateLength()+1. &&
+           p.z>=rear-rampLength-4. && p.z<=rear+3.5;
+}
+inline bool InGateSweep(glm::dvec3 p,glm::dvec3 extent){
+    if(std::abs(p.x)>rampWidth*.5+extent.x || p.z-extent.z>rear || p.y+extent.y<ground-.15)return false;
+    const double aft=std::max(0.,rear-p.z-extent.z);
+    const double high=std::max(0.,p.y-extent.y-floor);
+    return std::hypot(aft,high)<=rampLength+.15;
+}
+inline bool SuitInSweep(glm::dvec3 pelvis){
+    return InGateSweep(pelvis,{.42,1.,.42});
+}
 inline bool Inside(glm::dvec3 p,double margin=0){
     return std::abs(p.x)<=halfWidth-margin && p.z>=rear+margin && p.z<=front-margin;
 }

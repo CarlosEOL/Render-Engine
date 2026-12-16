@@ -5,6 +5,27 @@
 #include <cstddef>
 
 namespace PickupMesh {
+// A cosmetic pass on both baked and procedural props. Work in the rest
+// frame so highlights stay put when a prop is carried or displayed.
+inline void FinishArtwork(std::vector<AstronautMesh::Vertex>& out,size_t firstVertex,int model){
+    const bool luminous=Blaster(model) || model==Id(Kind::Pulse) || model==Id(Kind::Arc);
+    if(!luminous && !(model>=Id(Kind::Heritage) && model<=Id(Kind::Vector)))return;
+    for(auto i=firstVertex;i<out.size();++i){
+        auto& v=out[i];
+        if(luminous && v.material==float(Fleet::Light)){
+            // The model shader reserves this fraction for animated enamel.
+            v.material=3.25f;
+        }else if(v.material==float(Fleet::Metal) || v.material==float(Fleet::Paint)){
+            // Slightly brighten the rolled edges, preserving the artist's dye.
+            const auto n=glm::abs(v.normal);
+            const float edge=glm::smoothstep(.015f,.26f,1.f-std::max({n.x,n.y,n.z}));
+            const float satin=.5f+.5f*std::sin(glm::dot(v.position,V(22.f,9.f,13.f)));
+            const float gloss=v.material==float(Fleet::Metal)?.085f:.036f;
+            v.color=glm::mix(v.color*(.93f+.10f*satin),V(.73f,.81f,.89f),edge*gloss);
+        }
+    }
+}
+
 // Centre of each illuminated glyph in the original palm-space artwork.
 inline constexpr V ViewMark(Kind kind){
     if(kind==Kind::Pulse)return {0,.197f,.034f};

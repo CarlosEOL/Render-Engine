@@ -8,11 +8,13 @@
 #include "CabinMotion.h"
 #include "CrewHair.h"
 #include "CrewStyles.h"
+#include "Appearance.h"
 #include "ShadowQuality.h"
 #include "SuitRagdoll.h"
 #include "Multiplayer.h"
 #include "CameraOptics.h"
 #include "ExplorerExhaust.h"
+#include "Precipitation.h"
 #include "ShipLandingGear.h"
 #include "FighterEffects.h"
 #include "VehicleBuilder.h"
@@ -50,7 +52,7 @@ private:
 
 struct ShipLifts {
     float floorCycle=0;
-    bool arriving=false;
+    bool arriving=false,stationFloor=false;
     glm::vec3 cradle{};
     float crewOffset=0,skyOffset=0,tramZ=0;
     bool ringActive=false;
@@ -60,9 +62,11 @@ struct ShipLifts {
 class Astronaut {
 public:
     AstronautMesh::Style style=AstronautMesh::Style::Man;
+    Appearance::Look look{};
     std::array<std::uint8_t,2> haircuts{};
     std::uint8_t Haircut(unsigned body)const{return body<haircuts.size()?haircuts[body]:0;}
     std::uint8_t outfit=0;
+    bool visorRaised=false;
     bool Prepare();
     bool Begin(glm::vec3 localFront,glm::vec3 localUp,double water,double initialDepth,double radiusAu);
     void Jump(){if(swim<.5f && !limp && !recovering)physics.Jump();}
@@ -70,6 +74,7 @@ public:
     float Height() const {return Carried()?carryHeight:(limp || recovering)?ragdoll.Height():physics.Height();}
     const SuitPhysics& Gait() const {return physics;}
     void SetStrideScale(float scale){physics.strideScale=scale;}
+    void SetStance(bool low,bool quiet){crouching=low;sneaking=quiet;}
     void SetDescent(float density,bool enabled){physics.SetDescent(density,enabled);}
     glm::vec3 EvaVelocity() const {
         auto v=physics.Velocity();
@@ -94,6 +99,8 @@ public:
     void Detach();
     static void CarryPose(Multiplayer::Pose& passenger,const Multiplayer::Pose& carrier,unsigned style);
     bool SwimmingFully() const {return swim>=.99f;}
+    bool HelmetView() const {return helmetView;}
+    glm::vec3 RootOffset() const {return glm::vec3(root[3]);}
     void ConstrainVertical(double rejected,bool swimming){
         if(Carried() || std::abs(rejected)<1e-6)return;
         if(swimming){
@@ -119,7 +126,7 @@ public:
     using CameraSweep=std::function<double(glm::dvec3,glm::dvec3)>;
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
-                     bool placementView=false,bool drifting=false);
+                     bool placementView=false,bool drifting=false,bool interactionView=false);
     void TrackHead(glm::vec3 gaze){
         if(!limp && !recovering && !Carried())
             SuitPhysics::TrackHead(pose,glm::transpose(glm::mat3(root))*gaze);
@@ -132,7 +139,10 @@ public:
         // One bit per port, with zero reserving the inactive route.
         portGuide=int(occupied&0xfff) | ((destination+1)<<12);
     }
+    glm::mat4 pressureCar{0};
+    glm::vec2 pressureDoors{};
     void ClearVisitors(){
+        pressureCar=glm::mat4(0);
         portGuide=0;
         visitors.clear();ships.clear();rocks.clear();pulses.Clear();
         handSockets.fill(std::nullopt);
@@ -165,7 +175,7 @@ public:
     std::array<GearMods::Set,2> wornMods{};
     void ShowInventory(int held=-1){
         if(active){
-            AddWorn(inventory,wornMods,root,pose,helmetView);
+            AddWorn(inventory,wornMods,root,pose,unsigned(style),look,helmetView);
             if(PickupMesh::Pair(held))AddPair(held,root,pose);
         }
     }
@@ -173,13 +183,20 @@ public:
     void ExtractBeam(glm::vec3 origin,glm::mat3 axes,glm::vec3 end,bool industrial,float age);
     void AddPulse(glm::vec3 origin,glm::mat3 axes,glm::vec3 endpoint,float age,bool hit);
     void AddExplosion(glm::vec3 relativeMetres,float ageSeconds,float hullRadius=7.f);
-    static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f);
+    CabinMotion::ArmRig PilotRig()const{
+        using Rig=CabinMotion::ArmRig;
+        if(!look[Appearance::Mode])return Rig::Suit;
+        return style==AstronautMesh::Style::Man?Rig::Man:
+               style==AstronautMesh::Style::Woman?Rig::Woman:Rig::Suit;
+    }
+    static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f,
+                                       CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit);
     void AddFittingModel(glm::mat4 transform,AstronautMesh::Style body,unsigned haircut);
     void AddCrew(const Multiplayer::Pose& visitor,glm::vec3 relative,unsigned player,float gravity);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
                     glm::vec3 thrust={0,0,1},float density=0,float groundDistance=1.e6f,float cargoRamp=0,
                     glm::vec4 sticks={},bool holographic=false,ShipLifts lifts={},bool access=true,float spin=0,bool tunnel=false,
-                    glm::vec4 swivel={},unsigned video=0,float gearUp=0.f,bool dockRequest=false);
+                    glm::vec4 swivel={},unsigned video=0,float gearUp=0.f,bool dockRequest=false,bool shower=false);
     bool ShipFootprint(glm::vec3 delta,float radius)const;
     void Export(Multiplayer::Pose& target)const;
     float Speed() const;
@@ -210,6 +227,10 @@ private:
         unsigned player=Multiplayer::MaxPlayers;
         float gravity=9.81f;
         unsigned haircut=0;
+        bool visorRaised=false;
+        Appearance::Look look{};
+        struct Helm {glm::vec4 sticks;glm::vec3 crew;};
+        std::optional<Helm> helm;
     };
     struct FittingRange {int start=0,baseCount=0,totalCount=0;};
     std::array<FittingRange,2> underlayers{};
@@ -237,18 +258,20 @@ private:
         glm::vec4 swivel;
         unsigned video;
         float gearUp;
+        bool shower=false;
     };
     struct Rock {glm::mat4 transform;int material;float radius;};
     std::vector<Rock> rocks;
     std::vector<Ship> ships;
     void AddPair(int model,const glm::mat4& transform,const SuitPhysics::Pose& bones);
     void AddWorn(const SuitInventory& items,const std::array<GearMods::Set,2>& mods,
-                 const glm::mat4& transform,const SuitPhysics::Pose& bones,bool helmet=false);
+                 const glm::mat4& transform,const SuitPhysics::Pose& bones,unsigned form,
+                 const Appearance::Look& wardrobe,bool helmet=false);
     void WearCompanion(unsigned companion,const glm::mat4& torso);
     void AddInfant(unsigned form,const glm::mat4& transform,bool seated,float gait);
-    void AddHybrid(unsigned form,const glm::mat4& feet);
+    void AddHybrid(unsigned form,const glm::mat4& feet,float gait=0);
     void QueueMesh(unsigned index,const glm::mat4& transform,float wear,float health,
-                   const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0);
+                   const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0,float companionGait=0);
     // A nearby carrier can contribute four crew displays, three readers and
     // a cargo display. Allocate instance storage only for meshes in use.
     struct VehicleInstance {
@@ -256,6 +279,7 @@ private:
         float wear,damage;
         int wheels=-1;
         float propMotion=0;
+        float companionGait=0;
         glm::vec3 up{};
     };
     struct Bounds {
@@ -268,6 +292,7 @@ private:
         glm::vec3 halfSize{};
         Bounds bounds{};
         std::array<std::vector<Fleet::WheelPart>,2> sections;
+        std::vector<AstronautMesh::Vertex> companionFur;
         std::array<int,2> shellStart{}; // Absolute start in the shared VBO, per LOD.
         float shellTravel=0;
         std::vector<VehicleInstance> instances;
@@ -292,6 +317,7 @@ private:
     void DrawPreview(const glm::mat4& vp) const;
     unsigned parkedCount=0;
     ExplorerExhaust exhaust;
+    mutable Precipitation::Renderer shower;
     FighterEffects pulses;
     struct SuitRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
@@ -300,6 +326,29 @@ private:
         std::array<int,3> signGloves{};
         std::array<int,unsigned(AstronautMesh::Part::Count)+1> parts{};
     };
+    struct DressedSuit {
+        Appearance::Look look{};
+        unsigned style=0,cut=0;
+        bool detailed=false;
+        unsigned vao=0,vbo=0,ebo=0;
+        unsigned long long lastUse=0;
+        SuitRanges ranges{};
+        std::vector<AstronautMesh::Vertex> seams;
+        std::vector<AstronautMesh::Digits::Part> digits;
+        unsigned seamVao=0,seamBase=0,seamElements=0;
+        int seamCount=0,bodyCount=0;
+        size_t bodyVertices=0;
+        void Release();
+    };
+    mutable std::vector<DressedSuit> dressed;
+    mutable unsigned long long suitUse=0;
+    struct SeamMotion {glm::vec3 position,normal;};
+    mutable std::vector<SeamMotion> animatedSeams;
+    mutable unsigned seamMotion=0;
+    static bool PackSuit(SuitRanges& range,AstronautMesh::Mesh mesh,unsigned type,bool detailed,
+                         const Appearance::Look& look,std::vector<AstronautMesh::Vertex>& batch,
+                         std::vector<unsigned>& indices);
+    const DressedSuit* Outfit(unsigned form,unsigned cut,bool detailed,const Appearance::Look& choice)const;
     struct ModelRanges {
         std::array<SuitRanges,unsigned(AstronautMesh::Style::Count)> suits{};
         struct Hull {
@@ -319,19 +368,22 @@ private:
         std::array<Deposit,3> deposits{};
         Deposit compactGloves{};
         int platform=0,console=0,leftGrip=0,rightGrip=0,gripEnd=0,hall=0,hallEnd=0,carEnd=0;
-        int collar=0,shutter=0,sleeve=0,cradle=0,cradleEnd=0;
+        int collar=0,shutter=0,sleeve=0,cradle=0,cradleEnd=0,pressureDoor=0,pressureEnd=0;
     } closeModel,farModel;
     unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
     mutable CrewHair::Animator hair;
+    mutable std::vector<AstronautMesh::Vertex> animatedFur;
     mutable unsigned hairVao=0,hairVbo=0;
     struct DrawUniforms {
         int wovenNormal,viewProjection,light,radial,bone,solenne,spaTime,wayfarer,projectionSide;
-        int headlamp,visorLight,shipModel,vehicleSize,fixtureType,fixtureFrame,fixtureThrust,fixtureGain;
+        int headlamp,visorLight,shipModel,pressureFrame,vehicleSize,fixtureType,fixtureFrame,fixtureThrust,fixtureGain;
         int suitBlood,suitWater,vehicleWearDamage,enginePower,liftPower;
-        int spaVideo,spaScreen,suitPaint,fittingFrame,portGuide;
+        int spaVideo,spaScreen,spaShower,suitPaint,fittingFrame,portGuide,eyeMotion;
+        int hairTurn,hairOffset;
     } drawUniform{};
     struct PreviewUniforms {int viewProjection,bone,projectionColor,sweep;} previewUniform{};
     SuitPhysics physics;
+    bool crouching=false,sneaking=false;
     HeldMotion heldMotion;
     float localGravity=9.81f;
     SuitRagdoll ragdoll;

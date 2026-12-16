@@ -8,7 +8,9 @@
 // Rotor state in the hull snapshot. One turn uses the full 16-bit range.
 // Keep the pressure deck, controls and docking collar in the stationary frame.
 struct RingDrive {
-    static constexpr float radius=27.f,axisHeight=9.1f,earthG=9.80665f;
+    static constexpr float moduleRadius=50.f,radius=54.f,axisHeight=9.1f,earthG=9.80665f;
+    static constexpr float outerRadius=64.f,envelope=67.f;
+    static constexpr float deckHeight=4.25f,halfWidth=2.66f;
     static constexpr float turn=glm::two_pi<float>();
     static constexpr double rampSeconds=8.;
     // Integrate the ramp only until it reaches its target. Mission playback
@@ -38,7 +40,7 @@ struct RingDrive {
     glm::mat3 Rotation()const{return glm::mat3(glm::rotate(glm::mat4(1),-Angle(),glm::vec3(0,1,0)));}
     static bool InRing(glm::vec3 crew){
         const float r=glm::length(glm::vec2(crew.x,crew.z));
-        return r>radius-3.25f && r<radius && std::abs(crew.y-axisHeight)<1.8f;
+        return r>radius-deckHeight-.1f && r<radius && std::abs(crew.y-axisHeight)<halfWidth+.14f;
     }
 };
 static_assert(sizeof(RingDrive)==6);
@@ -49,6 +51,8 @@ struct RingDeck {
     float arc=0,lane=0;
     static constexpr float circumference=RingDrive::turn*RingDrive::radius;
     static constexpr float pitch=circumference/12.f;
+    static constexpr float wall=RingDrive::halfWidth-.09f;
+    static constexpr float maxHeight=RingDrive::deckHeight-1.15f;
     static float BayArc(int module){return -(module+.5f)*pitch;}
     static float Along(float a,float b){return std::remainder(a-b,circumference);}
     static glm::mat3 Basis(float a){
@@ -70,14 +74,15 @@ struct RingDeck {
         const float centre=BayArc(m);
         for(float s:{-1.f,1.f}){
             if(m%3==0){
-                for(float t:{-1.f,1.f})emit(Bay{Fixture::Bench,s*1.29f,centre+t*2.94f,.32f,1.08f});
+                for(float t:{-1.f,1.f})emit(Bay{Fixture::Bench,s*(wall-.28f),centre+t*4.65f,.32f,1.08f});
             }else if(m%3==1)
-                emit(Bay{s>0?Fixture::Galley:Fixture::Garden,s*1.27f,centre,.35f,1.44f});
-            else emit(Bay{s>0?Fixture::Bunk:Fixture::Medical,s*1.25f,centre,.37f,1.26f});
+                emit(Bay{s>0?Fixture::Galley:Fixture::Garden,s*(wall-.30f),centre,.35f,1.44f});
+            else for(float t:{-1.f,1.f})
+                emit(Bay{s>0?Fixture::Bunk:Fixture::Medical,s*(wall-.32f),centre+t*3.8f,.37f,1.26f});
         }
     }
     static bool Clear(float lane,float arc,float margin=.48f){
-        if(std::abs(lane)>1.57f-margin)return false;
+        if(std::abs(lane)>wall-margin)return false;
         bool clear=true;
         Furnish(Module(arc),[&](Bay f){
             // Arc lengths shorten towards the ceiling.
@@ -139,7 +144,7 @@ struct RingDeck {
     }
     glm::vec2 Move(glm::vec2 delta){
         const float old=lane;
-        const float next=glm::clamp(lane+delta.x,-1.09f,1.09f);
+        const float next=glm::clamp(lane+delta.x,.48f-wall,wall-.48f);
         if(Clear(next,arc))lane=next;
         const float along=Along(arc+delta.y,0);
         if(Clear(lane,along))arc=along;

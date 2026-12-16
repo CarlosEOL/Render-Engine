@@ -25,6 +25,8 @@ constexpr float chairReach=1.68f;
 constexpr int officeSeats=4,seatCount=officeSeats+3;
 constexpr float benchZ=spaZ-1.275f,tvZ=-2.164f,tvHeight=1.65f,tvWidth=4.40f;
 constexpr V television{spaX,floor+tvHeight,origin+tvZ};
+constexpr V showerValve{spaX+tubHalf-.176f,floor+.968f,origin+spaZ};
+constexpr V showerPlate{spaX,floor+2.95f,origin+spaZ};
 inline bool InSpa(glm::vec2 p){
     return p.x>1.18f && p.x<width && p.y<origin-2.08f && p.y>origin-length;
 }

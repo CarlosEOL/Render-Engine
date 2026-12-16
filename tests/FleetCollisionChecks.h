@@ -28,7 +28,7 @@ inline void CheckFleetCollision(){
             ship.position={0,6771000,0};ship.velocity={7600,0,0};ship.gearUp=1;
             const bool rotor=kind==8;
             const V vertical=kind==0?up:V(1,0,0);
-            const V start=rotor?V(28.5,RingDrive::axisHeight,0):kind==6?V(24.2,4.,-22.):V(.32,3.32,.3);
+            const V start=rotor?V(RingDrive::radius+1.5,RingDrive::axisHeight,0):kind==6?V(24.2,4.,-22.):V(.32,3.32,.3);
             SurfaceCollision approach(start,-vertical*.64,SurfaceCollision::Shape::Flying,{},0,vertical);
             Geometry(ship).Collect(approach,ship,Frame(1),{});
             const V foot=start+approach.Sweep(-vertical*.64);
@@ -80,6 +80,35 @@ inline void CheckFleetCollision(){
             drop.position=ship.position+local;
             drop.velocity=speed+axes*vertical*1.5;
             check(!attach(false),"Boots stopped push-off");
+            // Switch off the pack while looking straight into a moving
+            // hull, with the torso against it and both feet pointing away.
+            if(!rotor){
+                auto tilted=drop;
+                tilted.boots.seekHull=true;
+                glm::vec3 gaze(-normal),suitUp(front);
+                const auto lock=[&](bool pack){
+                    return HullWalk::Attach(tilted,ship,4,ship.system,pack,Frame(1),gaze,suitUp,AstronautMesh::Style::Man);
+                };
+                tilted.velocity=speed;
+                tilted.position+=axes*vertical;
+                check(!lock(false),"Boots pulled the suit through empty space");
+                tilted.position=drop.position-axes*vertical*.53;
+                check(!lock(true),"Pack-on suit attached sideways");
+                tilted.velocity+=axes*vertical*1.5;
+                check(!lock(false),"Hull alignment cancelled an outward impulse");
+                tilted.velocity=speed;
+                check(lock(false),"Switching off the pack did not align a sideways suit");
+                for(int i=0;i<30;++i){
+                    tilted.boots.Animate(1.f/60);
+                    const auto old=tilted.position;
+                    check(HullWalk::Step(tilted,ship,4,ship.system,false,Frame(1),gaze,suitUp,{},false,true,
+                                         1.f/60,{ship},1) && tilted.boots.Locked(),"Boots lost sideways support");
+                    check(glm::distance(tilted.position,old)<.1 && std::abs(glm::dot(gaze,suitUp))<.001f,
+                          "Boot alignment snapped or distorted the view");
+                }
+                check(glm::dot(suitUp,normal)>.95f && glm::distance(tilted.position,drop.position)<.12,
+                      "Boots did not settle on the exterior");
+            }
             drop.velocity=speed;
             check(attach(false) && drop.boots.rotor==rotor,"No hull contact");
             auto step=[&](glm::vec2 input,unsigned generation,bool pack){
@@ -195,7 +224,7 @@ inline void CheckFleetCollision(){
                 check(!place(.8f),"Cargo blocked the ring lift");
                 c.ring.arc=RingDeck::BayArc(1)+2.2f;
                 c.ring.lane=.22f;
-                place(RingDeck::BayArc(1));d.position.y+=.5;
+                place(RingDeck::BayArc(1));d.position.y+=1.5;
                 check(!CabinProps::Fits(c,d.position,d.axes,item.half),"Cargo overlapped the galley");
             }
             {
@@ -222,10 +251,10 @@ inline void CheckFleetCollision(){
                 check(air && walk && c.ring.aboard && std::abs(c.ring.arc)>.2f,"Sled lost rider offset");
             }
             clearShaft({0,.55,0},{0,axis,0});
-            clearShaft({0,axis,0},{25,axis,0});
+            clearShaft({0,axis,0},{RingDrive::radius-2,axis,0});
             for(double side:{-.45,.45})for(double end:{-.55,.55}){
                 clearShaft({side,.55,end},{side,axis,end});
-                clearShaft({0,axis+side,end},{25,axis+side,end});
+                clearShaft({0,axis+side,end},{RingDrive::radius-2,axis+side,end});
             }
             for(bool stopped:{false,true}){
                 ExplorerCabin c;
@@ -243,7 +272,8 @@ inline void CheckFleetCollision(){
                         const auto eye=c.Eye(),upBefore=ring.Frame()[1];
                         ring.drive.Advance(1.f/60);
                         c.RideLift(1.f/60);
-                        check(glm::distance(eye,c.Eye())<.32f && glm::dot(upBefore,ring.Frame()[1])>.998f,
+                        const float maxStep=RingDrive::radius*RingDrive::FullSpeed()/60.f+.05f;
+                        check(glm::distance(eye,c.Eye())<maxStep && glm::dot(upBefore,ring.Frame()[1])>.998f,
                               "Ring elevator jumped or flipped");
                         if(ring.riding){
                             const auto signal=c.LiftSignal();
@@ -477,6 +507,21 @@ inline void CheckFleetCollision(){
         check(!OnBridge(s,{0,-.35,-6.}),"Boarded without the ramp");
         check(ThroughHatch(s,{0,-.08,-4.71}) && !ThroughHatch(s,{.75,-.08,-4.71}) &&
               !ThroughHatch(s,{0,.35,-4.71}),"Open airlock must admit EVA only inside the frame");
+        if(kind==0){
+            V approach(.59,.24,-6.12),speed=axes*V(0,0,1.5);
+            check(CrewApproach(s,approach),"Jamb could capture boots during boarding");
+            for(int i=0;i<80 && approach.z<ExplorerCabin::sill;++i){
+                auto travel=speed/60.;
+                GuideCrew(s,axes,axes*approach,axes[0],travel,speed);
+                check(glm::length(travel)<.025001,"Airlock guide exceeded available travel");
+                approach+=glm::transpose(axes)*travel;
+            }
+            check(ThroughHatch(s,approach) && std::abs(approach.x)<.01,"Rolled suit missed hatch clearance");
+            V back=axes*V(0,0,-.02);
+            const V original=back;
+            GuideCrew(s,axes,axes*V(.59,.24,-5.2),axes[0],back,speed);
+            check(back==original,"Airlock dragged departing EVA suit");
+        }
         s.rampEnabled=1;s.ramp=1;
         check(!through(),"Open airlock blocked");
         check(OnBridge(s,{0,-.35,-6.}) && !OnBridge(s,{0,3.,-6.}),"EVA boarding height is wrong");
@@ -526,11 +571,12 @@ inline void CheckFleetCollision(){
             for(int k=0;k<12;++k){
                 const auto a=k*glm::two_pi<double>()/12.;
                 const V r(std::cos(a),0,std::sin(a)),hub(0,RingDrive::axisHeight,0);
-                auto end=s.position+axes*(hub+25.*r),v=s.velocity-axes*r*200.;
-                check(Sweep(s,previous.position+axes*(hub+35.*r),end,v,axes*up,.05,&previous),
+                auto end=s.position+axes*(hub+double(RingDrive::moduleRadius)*r);
+                auto v=s.velocity-axes*r*((RingDrive::envelope-RingDrive::moduleRadius)/.05);
+                check(Sweep(s,previous.position+axes*(hub+double(RingDrive::envelope)*r),end,v,axes*up,.05,&previous),
                       "Suit missed moving exterior");
                 const auto local=glm::transpose(axes)*(end-s.position)-hub;
-                check(glm::length(glm::dvec2(local.x,local.z))>27.2,"Suit entered rotating deck");
+                check(glm::length(glm::dvec2(local.x,local.z))>RingDrive::radius+.2,"Suit entered rotating deck");
             }
         }
         check(!OnBridge(s,{1.,-.35,-6.}) && !OnBridge(s,{0,-.35,-10.8}),"Ramp release caused immediate reboarding");

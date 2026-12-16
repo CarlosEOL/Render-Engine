@@ -79,6 +79,36 @@ inline void Inlay(Builder& b,V centre,V x,V y,V tint,int mat=Light){
     b.quad(centre-x-y,centre+x-y,centre+x+y,centre-x+y,tint,mat);
 }
 
+inline void PressureCar(Builder& b){
+    b.box({0,-.064f,3.45f},{1,.069f,1.88f},alloy,Metal);
+    b.box({0,2.415f,3.45f},{1,.06f,1.88f},ink,Cabin);
+    for(float s:{-1.f,1.f}){
+        b.box({s*.988f,1.18f,3.45f},{.063f,1.2f,1.88f},ink,Cabin);
+        for(int i=0;i<4;++i){
+            const float z=2.07f+.92f*i;
+            b.box({s*.93f,1.17f,z},{.041f,.91f,.445f},alloy,Metal,.028f);
+            b.box({s*.886f,1.49f,z},{.009f,.26f,.433f},ink,Cabin);
+            b.box({s*.88f,1.244f,z},{.009f,.012f,.428f},cyan,Light);
+            b.box({s*.65f,2.35f,z},{.06f,.014f,.421f},white,Light);
+        }
+        b.box({s*.825f,.99f,3.45f},{.037f,.033f,1.62f},brass,Polished,.02f);
+        for(float z:{1.9f,3.45f,5.f})b.box({s*.865f,.99f,z},{.06f,.03f,.036f},brass,Metal);
+        b.box({s*.72f,.009f,3.45f},{.017f,.004f,1.81f},mint,Light);
+        Label(b,{s*.87f,1.51f,3.45f},"PORT TRANSIT",.146f,white,s*front);
+    }
+}
+inline void PressureDoor(Builder& b){
+    b.box({0,1.18f,0},{.472f,1.18f,.044f},ink,Metal);
+    b.box({0,1.16f,0},{.424f,1.08f,.049f},alloy,Cabin,.034f);
+    b.box({0,1.55f,0},{.415f,.134f,.053f},ink,Metal);
+    for(float s:{-1.f,1.f}){
+        Label(b,{0,1.576f,s*.056f},"AIRLOCK",.078f,white,s*right);
+        for(int j=-5;j<=5;++j)
+            b.box({.07f*j,1.475f,s*.057f},{.026f,.011f,.004f},j%3?amber:brass,Light);
+        for(int j=0;j<5;++j)
+            b.box({0,.42f+.064f*j,s*.052f},{.235f,.017f,.005f},ink,Metal);
+    }
+}
 inline void Terminal(Builder& b,unsigned i,V tone){
     const char number[]={char('0'+(i+1)/10),char('0'+(i+1)%10),0};
     constexpr V petrol(.026f,.087f,.106f),ceramic(.495f,.57f,.61f),champagne(.82f,.585f,.32f);
@@ -219,13 +249,40 @@ inline void Exhibit(Builder& b,unsigned i,V tone){
                 V tint=(n+j)%2?tone:amber;
                 if(i==1){
                     slab(p.x,y+.013f,p.z,.216f,.013f,.18f,ink);
-                    b.cone(center+p+up*.026f,center+p+up*.197f,.109f,.173f,enamel,Cabin,12);
-                    column(p+up*.197f,.018f,.176f,brass,Polished);
-                    column(p+up*.215f,.012f,.154f,V(.82f,.23f,.045f),Cabin);
-                    for(int k=0;k<4;++k){
-                        const V v=Builder::circle(k+j,4);
-                        const V garnish=p+V(.081f*v.x,.226f,.081f*v.y);
-                        b.box(center+garnish,{.044f,.031f,.034f},k%2?V(.28f,.5f,.094f):amber,Cabin,.018f);
+                    const V soup=(n+j)%2?V(.768f,.136f,.032f):V(.876f,.393f,.064f);
+                    // Recess the broth under the bowl's lip. The profile
+                    // rolls back on itself to show the glazed inner wall.
+                    const int sides=b.detail?20:10;
+                    b.sweep<6>(sides,6,false,[&](auto& row,V q){
+                        const V r(q.x,0,-q.y);
+                        auto rim=[&](int k,float h,float radius,V normal,V color,int finish){
+                            row[k]={center+p+h*up+radius*r,glm::normalize(normal),color,0,float(finish)};
+                        };
+                        rim(0,.026f,.091f,r-up,enamel,Cabin);
+                        rim(1,.054f,.126f,r-.65f*up,enamel,Cabin);
+                        rim(2,.144f,.167f,r-.2f*up,enamel,Cabin);
+                        rim(3,.157f,.17f,r,brass,Polished);
+                        rim(4,.162f,.165f,up,brass,Polished);
+                        rim(5,.157f,.159f,-r,brass,Polished);
+                        rim(6,.137f,.155f,-r,enamel,Cabin);
+                    });
+                    b.tube(center+p+up*.135f,center+p+up*.143f,.157f,soup,Fleet::Paint,sides);
+                    if(!b.detail)continue;
+                    // A spiral of cream, toasted croutons and folded basil.
+                    const V surface=center+p+.143f*up;
+                    auto cream=[&](int k,float w){
+                        const V a=Builder::circle(k+3*n+j,23);
+                        return surface+V(a.x,0,a.y)*(.012f+.0029f*k+w)+.0006f*up;
+                    };
+                    for(int k=0;k<33;++k)
+                        b.quad(cream(k,0),cream(k+1,0),cream(k+1,.006f),cream(k,.006f),V(.975f,.859f,.597f),Fleet::Matte);
+                    for(int k=0;k<3;++k){
+                        const V a=Builder::circle(5*k+n+2*j,14),r(a.x,0,a.y),t(-a.y,0,a.x);
+                        b.box(surface+.088f*r+.004f*up,{.019f,.013f,.016f},V(.76f,.402f,.114f),
+                              Fleet::Matte,.005f,glm::mat3(r,up,t));
+                        const V tip=surface+.064f*r+.005f*up,mid=surface+.033f*r+.012f*up;
+                        b.tri(surface,mid+.014f*t,tip,V(.211f,.426f,.048f),Fleet::Matte);
+                        b.tri(surface,tip,mid-.014f*t,V(.138f,.327f,.031f),Fleet::Matte);
                     }
                 }else{
                     column(p,.282f,.111f,tint,Fleet::Paint);

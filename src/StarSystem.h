@@ -104,6 +104,8 @@ class StarSystem
     void SetEarthShoreDetail(bool enabled){earthShoreDetail=enabled;}
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
+    void SetForecast(const Multiplayer::WeatherOverride& value){forecast=value;weatherSamples.clear();}
+    Precipitation::Shelters& WeatherShelters(){return atmosphere.WeatherShelters();}
     void SetShadowQuality(ShadowQuality quality){atmosphere.shadowQuality=quality;wormholeSkyCache.Invalidate();}
     void SetReducedFlightDetail(bool reduced){atmosphere.reducedFlightDetail=reduced;}
     void SetAurorasEnabled(bool enabled){aurorasEnabled=enabled;}
@@ -148,6 +150,7 @@ class StarSystem
     float ConsumeAnimalSplatter(){return mammals.ConsumeSplatter();}
     bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
     float LandingFloor(glm::dvec3 direction) const;
+    double WaterDepth(int planet,const glm::vec3& localDirection,double seconds) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
     void SetBirdsEnabled(bool value){birdsEnabled=value;}
@@ -285,7 +288,6 @@ class StarSystem
     glm::mat4 Rotation(int planet, double seconds) const;
     glm::dmat3 RotationDouble(int planet, double seconds) const;
     double SurfaceRadius(int planet, const glm::dvec3 &direction, double seconds, bool waves=true) const;
-    double WaterDepth(int planet,const glm::vec3& localDirection,double seconds) const;
     struct Immersion {
         int planet=-1;
         double depthMetres=0;
@@ -320,6 +322,7 @@ class StarSystem
     bool UrbanArea(glm::dvec3 location,double radius) const;
     glm::ivec2 earthDetailOrigin{0};
     bool weatherEnabled=true;
+    Multiplayer::WeatherOverride forecast{};
     bool oceanReflectionsEnabled=true;
     bool waterRefractionEnabled=true;
     bool earthShoreDetail=true;

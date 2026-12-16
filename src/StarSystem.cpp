@@ -468,6 +468,7 @@ const PlanetWeather::State& StarSystem::SampleWeather(int planet,double seconds)
         body.metalCore,body.magneticField && aurorasEnabled,body.atmosphere && !body.wormhole,false,body.earthPoles,!solarSystem,
         body.HasSurfaceLiquid()};
     sample.state=PlanetWeather::Make(profile,seconds,wind,storm);
+    if(weatherEnabled && planet==forecast.body)sample.state.forecast=forecast;
     sample.time=seconds;
     sample.wind=wind;
     sample.storm=storm;
@@ -1833,7 +1834,12 @@ void main() {
             if(wetness<1.0)groundDetail(material,normal,patchDeltaMetres,0.0,cameraDistance,phase);
             normal=normalize(mix(normal,waterNormal,wetness));
         }else groundDetail(material,normal,patchDeltaMetres,water,cameraDistance,phase);
-        if(puddle>.001)normal=normalize(mix(normal,puddleNormal(patchTextureOrigin+patchDeltaMetres,radial),sqrt(puddle)));
+        if(puddle>.001){
+            float splash;
+            vec3 film=puddleNormal(patchTextureOrigin+patchDeltaMetres,radial,groundRain,cameraDistance,splash);
+            normal=normalize(mix(normal,film,sqrt(puddle)));
+            material=mix(material,vec3(.70,.79,.84),min(.68,puddle*splash));
+        }
         if(waterRefraction && water>.5){
             // The relief atlas can be centimetres deep across an entire
             // tidal flat. Keep its actual depth for diving and ray hits.
@@ -2578,7 +2584,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         if(body.atmosphere && divePlanet<0 && !urban)
             mammals.Render(body.seed,radiusMetres,body.temperature,body.seaLevel,
                 float(9.81*body.massEarth/(body.radiusEarth*body.radiusEarth)),body.earthPoles,!solarSystem,
-                rotation,camera-centre,vp,light,seconds);
+                rotation,camera-centre,vp,light,seconds,
+                PlanetWeather::SurfaceWind(weather,glm::vec3(glm::normalize(glm::transpose(rotation)*(camera-centre)))));
         else mammals.Drop();
         if(birdsEnabled && body.atmosphere && divePlanet<0)
             birds.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.earthPoles,!solarSystem},

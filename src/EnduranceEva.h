@@ -1,5 +1,6 @@
 #pragma once
 #include "EnduranceModel.h"
+#include "MagneticBoots.h"
 #include "SuitImpact.h"
 
 // Metres in TargetRotation(9)'s rotating frame. Magnetic boots constrain
@@ -91,7 +92,7 @@ struct EnduranceEva {
         pelvis+=travel.z;
         if(!landing)return;
         const float resting=Floor({})+glm::max(bootHeight,.4f-.62f*suitUp.z);
-        if(boots && suitUp.z>.85f && pelvis<=resting+.055f && velocity.z<=0 && (!thrust || drive.z<-.99f)){
+        if(boots && pelvis<=resting+MagneticBoots::reach && velocity.z<=0 && (!thrust || drive.z<-.99f)){
             if(impact)impact->Record(-velocity.z,velocity);
             drifting=false;
             velocity={};
@@ -109,9 +110,10 @@ struct EnduranceEva {
             const auto d=glm::abs(p)-halfSize;
             return 1.f-glm::smoothstep(0.f,.24f,glm::max(d.x,d.y));
         };
-        float height=3.9f+.255f*pad(p,{3.92f,2.99f});
-        height=glm::max(height,3.9f+.31f*pad(p+glm::vec2(.15f,0),{3.45f,2.62f}));
-        height=glm::max(height,3.9f+.23f*pad(p-glm::vec2(4.65f,-1.65f),{.37f,.88f}));
+        const auto local=p/EnduranceModel::planScale;
+        float height=3.9f+.255f*pad(local,{3.92f,2.99f});
+        height=glm::max(height,3.9f+.31f*pad(local+glm::vec2(.15f,0),{3.45f,2.62f}));
+        height=glm::max(height,3.9f+.23f*pad(local-glm::vec2(4.65f,-1.65f),{.37f,.88f}));
         const auto hatch=EnduranceModel::accessHatch;
         return glm::max(height,3.9f+(hatch.z-3.9f)*pad(p-glm::vec2(hatch),{.63f,.98f}));
     }
@@ -140,7 +142,7 @@ struct EnduranceEva {
 
 private:
     static constexpr float bootHeight=.88f;
-    static constexpr glm::vec2 deckLimit{4.8f,3.12f};
+    static constexpr glm::vec2 deckLimit{4.8f*EnduranceModel::planScale,3.12f*EnduranceModel::planScale};
     bool drifting=false;
     float pelvis=0;
     glm::vec3 velocity{};
@@ -161,7 +163,7 @@ private:
     }
     static float Clearance(glm::vec3 p){
         const float distance=glm::length(p);
-        if(distance>36.f)return distance-32.f;
+        if(distance>RingDrive::outerRadius+4.f)return distance-RingDrive::outerRadius;
         const float r=glm::length(glm::vec2(p));
         // Central pressure cylinder, docking lips and trussed spine.
         const float z=p.z+.55f;
@@ -170,7 +172,7 @@ private:
         const glm::vec3 span(std::abs(p.x),std::abs(p.y),p.z+2.2f);
         d=glm::min(d,Box(span-glm::vec3(2.5f,0,0),{1.14f,2.6f,1.06f}));
         d=glm::min(d,Strut(span,{3.25f,2.2f,0},{.75f,7.f,0},.2f));
-        d=glm::min(d,Box(span,{1.03f,25.f,.28f}));
+        d=glm::min(d,Box(span,{1.03f,EnduranceModel::moduleRadiusMetres,.28f}));
         // Only the closest radial sector and adjacent link can meet the suit.
         // Fold each into its own frame so gaps in the wheel remain traversable.
         const float step=glm::two_pi<float>()/12.f;
@@ -182,16 +184,17 @@ private:
         };
         const int module=(sector+12)%12;
         const auto m=local(EnduranceModel::ModuleAxis(module));
-        const float bevel=(std::abs(m.x)+std::abs(m.y)-8.5f)*.70710678f;
-        d=glm::min(d,glm::max(bevel,Box(m,{5.4f,3.75f,3.9f})));
-        d=glm::min(d,Box(m,{3.92f,2.99f,module%3==0?4.465f:4.235f}));
-        d=glm::min(d,Box(m,{5.61f,2.88f,2.8f}));
+        constexpr float scale=EnduranceModel::planScale;
+        const float bevel=(std::abs(m.x)+std::abs(m.y)-8.5f*scale)*.70710678f;
+        d=glm::min(d,glm::max(bevel,Box(m,{5.4f*scale,3.75f*scale,3.9f})));
+        d=glm::min(d,Box(m,{3.92f*scale,2.99f*scale,module%3==0?4.465f:4.235f}));
+        d=glm::min(d,Box(m,{5.61f*scale,2.88f*scale,2.8f}));
         if(module==EnduranceModel::accessModule)
             d=glm::min(d,Box(m-EnduranceModel::accessHatch+Up()*.18f,{.63f,.98f,.18f}));
         if(module==7){
-            const auto mast=m-glm::vec3(-4.62f,-.62f,4.3f);
-            d=glm::min(d,Strut(mast,{0,0,0},{0,0,5.35f},.18f));
-            d=glm::min(d,glm::max(glm::length(glm::vec2(mast))-1.55f,std::abs(mast.z-4.2f)-.28f));
+            const auto mast=m-glm::vec3(-4.62f*scale,-.62f*scale,4.3f);
+            d=glm::min(d,Strut(mast,{0,0,0},{0,0,5.35f},.18f*scale));
+            d=glm::min(d,glm::max(glm::length(glm::vec2(mast))-1.55f*scale,std::abs(mast.z-4.2f)-.28f));
         }
         const int link=int(std::round(angle/step));
         const auto q=local({std::cos(step*link),std::sin(step*link),0});
@@ -202,8 +205,9 @@ private:
             return glm::min(d,glm::max(std::abs(glm::length(glm::vec2(q))-1.545f)-.205f,std::abs(q.z+2.05f)-.75f));
         }
         for(float side:{-1.f,1.f}){
-            d=glm::min(d,Strut(q,{0,-4.6f,side*1.8f},{0,4.6f,side*1.8f},.37f));
-            d=glm::min(d,Strut(q,{-.5f,-4.6f,side*1.8f},{-.5f,4.6f,-side*1.8f},.15f));
+            constexpr float rail=EnduranceModel::railHalf;
+            d=glm::min(d,Strut(q,{0,-rail,side*1.8f},{0,rail,side*1.8f},.37f));
+            d=glm::min(d,Strut(q,{-.5f,-rail,side*1.8f},{-.5f,rail,-side*1.8f},.15f));
         }
         return glm::min(d,glm::max(glm::length(glm::vec2(q)-glm::vec2(.8f,0))-1.36f,std::abs(q.z+.15f)-2.65f));
     }

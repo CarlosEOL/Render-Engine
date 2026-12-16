@@ -211,6 +211,19 @@
     </ClCompile>
     <ClInclude Include="src\CrewGroom.h" />
     <ClInclude Include="src\CrewStyles.h" />
+    <ClInclude Include="src\Appearance.h" />
+    <ClInclude Include="src\AppearancePreset.h" />
+    <ClInclude Include="src\AppearanceEditor.h" />
+    <ClInclude Include="src\AppearancePanel.h" />
+    <ClInclude Include="src\CrewOutfit.h" />
+    <ClInclude Include="src\CrewGrip.h" />
+    <ClInclude Include="src\CrewPortrait.h" />
+    <ClInclude Include="src\BodyPresets.h" />
+    <ClInclude Include="src\CrewHealth.h" />
+    <ClInclude Include="src\CrewHealthPanel.h" />
+    <ClInclude Include="src\CrewMetabolism.h" />
+    <ClInclude Include="src\CrewCondition.inl" />
+    <ClInclude Include="src\CrewWardrobe.inl" />
     <ClInclude Include="src\CrewHair.h" />
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
@@ -226,6 +239,7 @@
     <ClInclude Include="src\MarketMenu.inl" />
     <ClInclude Include="src\InteractionList.h" />
     <ClInclude Include="src\MissionMesh.h" />
+    <ClInclude Include="src\ShipCollision.h" />
     <ClInclude Include="src\ShipDeployment.h" />
     <ClInclude Include="src\ShipDocking.h" />
     <ClInclude Include="src\DockNotice.inl" />

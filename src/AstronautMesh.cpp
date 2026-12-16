@@ -1,4 +1,6 @@
 #include "AstronautMesh.h"
+#include "CrewStyles.h"
+#include "CrewGroom.h"
 #include "FleetArt.h"
 
 #include <algorithm>
@@ -869,6 +871,7 @@ void Suit::finish(){
 }
 }
 
+#include "CrewWardrobe.inl"
 #include "CrewEquipment.inl"
 
 Mesh BuildCompactGloves(bool detailed){
