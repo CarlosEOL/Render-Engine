@@ -254,6 +254,39 @@ struct FleetPage {
     std::array<PropPose,PageSlots> vehicles;
 };
 static_assert(sizeof(PropPose)==104 && sizeof(FleetPage)==1048);
+// Keep a hostile count from reserving memory. Only validated contiguous
+// pages grow the staging vector. The limit is per owner on the wire.
+constexpr unsigned placedBudget=(16u<<20)/sizeof(PropPose);
+struct PlacedHeader {
+    unsigned occupant=0,revision=0,total=0,offset=0;
+    unsigned base=0,prefix=0;
+    unsigned Count()const{return std::min(PageSlots,total-offset);}
+};
+struct PlacedPage {
+    PlacedHeader header{};
+    std::array<PropPose,PageSlots> items{};
+};
+struct PlacedArchive {
+    std::vector<PropPose> items,staging;
+    unsigned revision=0,prior=0,common=0;
+    unsigned receiving=0,total=0;
+    void Commit(unsigned version){
+        prior=revision;
+        revision=version;
+        common=0;
+        // Acknowledged unchanged prefixes need no retransmission on append.
+        const auto limit=std::min(items.size(),staging.size());
+        while(common<limit && !std::memcmp(&items[common],&staging[common],sizeof(PropPose)))++common;
+        items.swap(staging);
+        receiving=total=0;
+    }
+};
+struct PlacedCursor {
+    unsigned revision=0,base=0,prefix=0,acked=0,next=0;
+    double retry=0,progress=0;
+    std::shared_ptr<const std::vector<PropPose>> sending;
+    bool complete=false;
+};
 static_assert(offsetof(PropPose,childSeat)==100 && offsetof(PropPose,modMask)==101 && offsetof(PropPose,wornMods)==102);
 constexpr float Turn=2.f*std::numbers::pi_v<float>;
 float WheelAngle(float angle){
@@ -296,8 +329,12 @@ constexpr unsigned largePropBit=deckPropBit<<1;
 constexpr unsigned tvBit=largePropBit<<1;
 constexpr unsigned sandboxMarketBit=tvBit<<1;
 constexpr unsigned dockBit=sandboxMarketBit<<1;
-enum class DockVerb : std::uint8_t { Request,Accept,Decline,Cancel };
+constexpr unsigned approachBit=dockBit<<1;
+constexpr unsigned placedBit=approachBit<<1;
+enum class DockVerb : std::uint8_t { Request,Accept,Decline,Cancel,Pair,Self };
 struct DockCommand {
+    // Requests have no token yet. Use that word for the selected flight
+    // mode (0 manual, 1 auto), keeping the packet size and replies intact.
     unsigned serial=0,fromGeneration=0,toGeneration=0,token=0;
     std::uint8_t from=MaxShips,to=MaxShips;
     DockVerb verb=DockVerb::Request;
@@ -439,6 +476,20 @@ struct ShipBroadcast {
     CardStatus cards{};
 };
 struct DockBroadcast {ShipBroadcast hull; DockStatus dock;};
+// Only negotiated approach packets carry this visual frame. World-space
+// motion stays in the ordinary frame for contact tests and authority.
+struct DockPose {
+    unsigned token=0,target=MaxShips,generation=0;
+    glm::vec3 offset{};
+    glm::quat rotation{1,0,0,0};
+    bool ValidFor(unsigned source)const{
+        return token && target<MaxShips && target!=source && generation &&
+               glm::length(offset)<=ShipDocking::range+20. &&
+               std::abs(glm::dot(rotation,rotation)-1.f)<.001f;
+    }
+};
+struct ApproachFrame {ShipFrame motion; DockPose pose;};
+struct ApproachBroadcast {DockBroadcast snapshot; DockPose pose;};
 // A sparse page per owner keeps names out of the high-frequency motion packets.
 // A revision with empty text explicitly restores the catalogue name.
 bool ValidShipName(const std::string& text){
@@ -502,7 +553,8 @@ enum Kind : unsigned { Hello=1,Challenge,Update,Snapshot,Goodbye,Observe,AnimalS
                        ShipUpdate,ShipSnapshot,FleetUpdate,FleetSnapshot,PingProbe,PingEcho,
                        CompanionUpdate,CompanionSnapshot,SocialUpdate,SocialSnapshot,WheelUpdate,WheelSnapshot,
                        ActionUpdate,ActionSnapshot,TvWatch,TvChange,TvSnapshot,TvAck,MiningUpdate,MiningStock,ShipNames,
-                       TableAction,TableSnapshot,DockUpdate,DockSnapshot };
+                       TableAction,TableSnapshot,DockUpdate,DockSnapshot,ApproachUpdate,ApproachSnapshot,
+                       PlacedUpdate,PlacedSnapshot,PlacedAck };
 struct Message {
     unsigned magic=0x414c5052,kind=Hello; // RPLA: independent pressure doors and crew ramp
     Token nonce=0,ticket=0;
@@ -532,6 +584,8 @@ struct Message {
             case MiningStock:return offsetof(Message,payload)+sizeof(MineField::Stock);
             case ShipSnapshot:return offsetof(Message,payload)+sizeof(ShipBroadcast);
             case DockSnapshot:return offsetof(Message,payload)+sizeof(DockBroadcast);
+            case ApproachUpdate:return offsetof(Message,payload)+sizeof(ApproachFrame);
+            case ApproachSnapshot:return offsetof(Message,payload)+sizeof(ApproachBroadcast);
             case DockUpdate:return offsetof(Message,payload)+sizeof(DockCommand);
             case ShipNames:{
                 const auto mask=Get<unsigned>();
@@ -539,6 +593,13 @@ struct Message {
                 return int(offsetof(Message,payload)+offsetof(NamePage,labels)+std::popcount(mask)*sizeof(HullLabel));
             }
             case FleetUpdate:case FleetSnapshot:return offsetof(Message,payload)+sizeof(FleetPage);
+            case PlacedAck:return offsetof(Message,payload)+sizeof(PlacedHeader);
+            case PlacedUpdate:case PlacedSnapshot:{
+                const auto page=Get<PlacedHeader>();
+                if(!page.revision || page.total>placedBudget || page.prefix>page.offset ||
+                   (page.total?page.offset>=page.total:page.offset!=0))return 0;
+                return int(offsetof(Message,payload)+offsetof(PlacedPage,items)+page.Count()*sizeof(PropPose));
+            }
             case WheelUpdate:case WheelSnapshot:{
                 const auto mask=Get<unsigned>();
                 if(!mask || mask>=companionBit)return 0;
@@ -602,7 +663,7 @@ bool SupportsSeat(const ShipState& ship,unsigned seat){
 bool (*bodyCheck)(int,int,double,bool)=nullptr;
 Session::LocationLookup locationLookup=nullptr;
 bool BodyClearance(int system,int body,double distance,bool mining=false){
-    if(body<0 || body>=40 || !bodyCheck)return false;
+    if(body<0 || (body>=40 && body!=StellarBody) || !bodyCheck)return false;
     if(system!=-2 && system!=0 && !(system>=4 && system<=8) && !Universe::IsStar(system))return false;
     return bodyCheck(system,body,distance,mining);
 }
@@ -653,6 +714,11 @@ bool Valid(const PropPose& v,bool allowDeck=false){
 bool ValidFleetItem(const PropPose& v){
     return Valid(v) && (v.model<0 || (unsigned(v.model)<Fleet::models.size() &&
            Fleet::models[v.model].kind!=Fleet::Kind::Prop));
+}
+bool ValidPlaced(const PropPose& prop){
+    return prop.driver>=MaxPlayers && !prop.childSeat && Valid(prop,true) &&
+        (SharedProp::IsId(prop.model) || (unsigned(prop.model)<Fleet::models.size() &&
+         Fleet::models[prop.model].kind!=Fleet::Kind::Vehicle));
 }
 void ClearProp(PropPose& prop){
     const auto worn=prop.wornMods;
@@ -829,7 +895,7 @@ struct CompanionRecord {
 };
 struct Peer {
     TvLink tv;
-    bool supportsTv=false,supportsDock=false;
+    bool supportsTv=false,supportsDock=false,supportsApproach=false,supportsPlaced=false;
     Address address{};
     Token nonce=0,ticket=0;
     double last=0;
@@ -863,6 +929,8 @@ struct Peer {
         acceptsLargeProps=(surfaces&largePropBit)!=0;
         supportsTv=(surfaces&tvBit)!=0;
         supportsDock=(surfaces&dockBit)!=0;
+        supportsApproach=(surfaces&approachBit)!=0;
+        supportsPlaced=(surfaces&placedBit)!=0;
         if(pose.companion>Hybrid::lastForm)pose.companion=0;
         companionPresent=(surfaces&companionBit) && !pose.companion;
         if(!companionPresent)companion={};
@@ -1101,11 +1169,37 @@ struct Rescue {
         }
     }
 };
+struct DockTrack {
+    DockPose current{},previous{};
+    double received=0,interval=PoseInterval;
+    DockPose Sample(double now)const{
+        const float t=float(std::clamp((now-received)/interval,0.,1.));
+        auto result=current;
+        result.offset=glm::mix(previous.offset,current.offset,t);
+        result.rotation=glm::slerp(previous.rotation,current.rotation,t);
+        return result;
+    }
+    void Update(const DockPose& next,double now){
+        // A host can broadcast a pilot's last sample more than once. Do not
+        // restart interpolation or jump to its endpoint on a repeat.
+        if(current.token==next.token && current.target==next.target && current.generation==next.generation){
+            if(current.offset==next.offset && current.rotation==next.rotation)return;
+            previous=Sample(now);
+            interval=std::clamp(now-received,PoseInterval,2*PoseInterval);
+        }else{
+            previous=next;
+            interval=PoseInterval;
+        }
+        current=next;
+        received=now;
+    }
+};
 struct ShipRecord {
     ShipFrame current{};
     HullLabel label{};
     CardStatus cards{};
     DockStatus dock{};
+    DockTrack approach{};
     double dockUntil=0;
     bool Allows(unsigned player)const{
         const unsigned id=current.ship.owner;
@@ -1125,18 +1219,22 @@ struct ShipRecord {
         copy.pulse.age=float(std::max(0.,now-firedAt));
         return copy;
     }
-    void Update(const ShipFrame& next,unsigned sequence,double now){
+    void Update(const ShipFrame& next,unsigned sequence,double now,const DockPose* visual=nullptr){
         if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;cards={};dock={};offerUntil=0;label={};}
-        previous=current.generation==next.generation && current.authority==next.authority &&
+        const bool continuous=current.generation==next.generation && current.authority==next.authority &&
+            current.ship.pilot==next.ship.pilot &&
             current.ship.body==next.ship.body && current.ship.system==next.ship.system &&
-            current.ship.InPassage()==next.ship.InPassage()?
-            current.ship:next.ship;
+            current.ship.InPassage()==next.ship.InPassage();
+        previous=continuous?current.ship:next.ship;
+        if(approach.current.token && (!continuous || !visual))approach={};
+        if(visual)approach.Update(*visual,now);
         current=next;
         seq=sequence;
         received=now;
     }
     void Assign(unsigned pilot){
         current.ship.pilot=pilot;
+        approach={};
         ++current.authority;
         previous=current.ship;
         seq=0; // The new pilot has a different source sequence.
@@ -1217,6 +1315,9 @@ struct Session::State {
     double handoffUntil=0;
     unsigned hatchAck=0,gravityAck=0,rampAck=0,dockAck=0;
     std::array<FleetRecord,MaxPlayers> fleets{};
+    std::array<PlacedArchive,MaxPlayers> placed{};
+    std::array<unsigned,MaxPlayers> placedChanges{},nextPlacedOwner{};
+    std::array<std::array<PlacedCursor,MaxPlayers>,MaxPlayers> placedCursors{};
     std::array<ShipRecord,MaxShips> ships{};
     double nextNames=0;
     void ReceiveNames(unsigned player,const NamePage& page){
@@ -1253,11 +1354,12 @@ struct Session::State {
         if(ships[id].current.generation)membershipChanged=true;
         ships[id]={};
     }
-    void StoreShip(unsigned id,const ShipFrame& frame,unsigned seq,double now){
+    void StoreShip(unsigned id,const ShipFrame& frame,unsigned seq,double now,const DockPose* visual=nullptr){
         if(!ships[id].current.generation)membershipChanged=true;
-        ships[id].Update(frame,seq,now);
+        ships[id].Update(frame,seq,now,visual);
     }
     std::array<ShipFrame,MaxShips> outgoing{};
+    DockPose outgoingApproach{};
     unsigned miningShip=MaxShips;
     MineField::SurveyPose miningSurvey{};
     MineField::Stock stock{};
@@ -1500,6 +1602,142 @@ struct Session::State {
             }
         }
     }
+    void ForgetPlaced(unsigned owner){
+        if(!placed[owner].items.empty())++placedChanges[owner];
+        placed[owner]={};
+        placedCursors[owner]={};
+        for(auto& dest:placedCursors)dest[owner]={};
+    }
+    unsigned PlacedOccupant(unsigned owner)const{
+        // The ticket authenticates uploads. Forwarded snapshots also pin
+        // their source player so delayed pages cannot cross slot reuse.
+        return owner?peers[owner].occupant:1u;
+    }
+    void CommitPlaced(unsigned owner,unsigned version){
+        auto& archive=placed[owner];
+        archive.Commit(version);
+        ++placedChanges[owner];
+        // Moving cabin cargo can change faster than a large snapshot can
+        // cross the link. Finish the in-flight revision, then skip directly
+        // to the latest one. Slow peers share the old storage without copies.
+        std::shared_ptr<const std::vector<PropPose>> previous;
+        for(auto& dest:placedCursors){
+            auto& cursor=dest[owner];
+            if(!cursor.revision || cursor.complete || cursor.revision!=archive.prior)continue;
+            if(!previous)previous=std::make_shared<std::vector<PropPose>>(std::move(archive.staging));
+            cursor.sending=previous;
+        }
+        archive.staging.clear();
+    }
+    void SendPlaced(unsigned dest,const Address& to,Message m,double now){
+        if(!peers[dest].supportsPlaced)return;
+        // One datagram per peer per pose interval, round-robin across
+        // owners. Keep several pages in flight while waiting for ACKs.
+        for(unsigned i=0;i<(host?MaxPlayers:1u);++i){
+            const unsigned owner=host?nextPlacedOwner[dest]++%MaxPlayers:self;
+            const auto& archive=placed[owner];
+            if(owner==dest || !archive.revision)continue;
+            auto& cursor=placedCursors[dest][owner];
+            if(cursor.sending && (archive.items.empty() || now-cursor.progress>2.))cursor={};
+            const auto& items=cursor.sending?*cursor.sending:archive.items;
+            const unsigned total=unsigned(items.size());
+            if(!cursor.sending && cursor.revision!=archive.revision){
+                const bool reuse=cursor.complete && cursor.revision==archive.prior && archive.common;
+                cursor={};
+                cursor.revision=archive.revision;
+                cursor.progress=now;
+                if(reuse){
+                    cursor.base=archive.prior;
+                    cursor.prefix=cursor.next=std::min(total-1,archive.common);
+                }
+            }
+            if(cursor.complete)continue;
+            if(cursor.retry && now>=cursor.retry){
+                cursor.next=cursor.acked?cursor.acked:cursor.prefix;
+                cursor.retry=0;
+            }
+            if(cursor.next>=total && cursor.retry)continue;
+            PlacedPage page{};
+            page.header={host?PlacedOccupant(owner):0u,cursor.revision,total,cursor.next,cursor.base,cursor.prefix};
+            const auto count=page.header.Count();
+            if(count)std::copy_n(items.begin()+cursor.next,count,page.items.begin());
+            m.kind=host?PlacedSnapshot:PlacedUpdate;
+            m.slot=owner;m.Set(page);Send(to,m);
+            cursor.next+=count;
+            if(!cursor.retry)cursor.retry=now+.3;
+            break;
+        }
+    }
+    void AckPlaced(unsigned dest,const Message& m,double now){
+        const auto h=m.Get<PlacedHeader>();
+        auto& cursor=placedCursors[dest][m.slot];
+        const auto total=cursor.sending?cursor.sending->size():placed[m.slot].items.size();
+        if(!h.revision || h.revision!=cursor.revision || h.occupant!=(host?PlacedOccupant(m.slot):0u) ||
+           h.total!=total || h.offset>cursor.next || h.offset>h.total)return;
+        if(h.offset>cursor.acked){cursor.acked=h.offset;cursor.retry=now+.3;cursor.progress=now;}
+        if(h.offset==h.total){cursor.complete=true;cursor.sending.reset();}
+    }
+    bool AcceptPlaced(unsigned owner,PropPose& prop,unsigned index)const{
+        if(!ValidPlaced(prop))return false;
+        const auto& models=chat.Props();
+        const auto custom=size_t(prop.model-SharedProp::first);
+        if(SharedProp::IsId(prop.model) && custom>=models.size())return false;
+        const auto id=prop.DeckShip();
+        if(!host){
+            if(id==MaxShips)return true;
+            // A joining player can receive the archive before the hull.
+            // Wait for that generation before publishing the new revision.
+            return prop.seed==(ShipPlayer(id)==self?input.spawned[ShipSlot(id)]:ships[id].current.generation);
+        }
+        if(id==MaxShips){
+            Pose placement{};
+            placement.prop=prop;
+            return AllowProp(owner,placement,peers[owner].pose);
+        }
+        if(!FollowDeck(prop))return false;
+        const auto& entry=ships[id];
+        if(!entry.Allows(owner)){
+            const auto& prior=placed[owner].items;
+            if(index>=prior.size())return false;
+            const auto& last=prior[index];
+            return prop.model==last.model && prop.seed==last.seed && prop.driver==last.driver &&
+                   prop.position==last.position && prop.axes==last.axes;
+        }
+        const glm::dvec3 half(custom<models.size()?chat.PropHalfSize(custom):Fleet::models[prop.model].halfSize);
+        return CabinProps::Contained(CabinProps::Layout(entry.current.ship,glm::vec3(prop.position)),
+                                     prop.position,glm::dmat3(prop.axes),half);
+    }
+    void ReceivePlaced(const Address& from,const Message& m){
+        const unsigned owner=m.slot;
+        auto page=m.Get<PlacedPage>();
+        auto& h=page.header;
+        auto& archive=placed[owner];
+        if(h.occupant!=(host?0u:PlacedOccupant(owner)) || (!host && !h.occupant) ||
+           h.revision<archive.revision || h.revision<archive.receiving)return;
+        if(h.revision!=archive.revision){
+            if(h.revision!=archive.receiving){
+                if(h.offset!=h.prefix || h.prefix>archive.items.size() ||
+                   (h.prefix && h.base!=archive.revision))return;
+                archive.staging.assign(archive.items.begin(),archive.items.begin()+h.prefix);
+                archive.receiving=h.revision;
+                archive.total=h.total;
+            }
+            if(h.total!=archive.total)return;
+            if(h.offset==archive.staging.size()){
+                const auto count=h.Count();
+                for(unsigned i=0;i<count;++i)if(!AcceptPlaced(owner,page.items[i],h.offset+i))return;
+                archive.staging.insert(archive.staging.end(),page.items.begin(),page.items.begin()+count);
+                if(archive.staging.size()==h.total){
+                    CommitPlaced(owner,h.revision);
+                }
+            }
+        }
+        h.offset=h.revision==archive.revision?h.total:unsigned(archive.staging.size());
+        Message reply{};
+        reply.kind=PlacedAck;reply.nonce=m.nonce;reply.ticket=m.ticket;
+        reply.slot=owner;reply.recipient=host?owner:0u;
+        reply.Set(h);Send(from,reply);
+    }
     int Read(Address& from,Message& m){
 #ifdef RENDER_STEAMWORKS
         if(steam){
@@ -1541,6 +1779,7 @@ struct Session::State {
         requests[slot]={};
         lastDock[slot]=0;
         fleets[slot]={};
+        ForgetPlaced(slot);
         for(unsigned i=0;i<VehiclesPerPlayer;++i)ClearShip(ShipId(slot,i));
         for(auto& entry:ships){
             if(entry.current.ship.pilot==slot)entry.Assign(MaxPlayers);
@@ -1555,13 +1794,14 @@ struct Session::State {
         sandboxMarket=false;miningShip=MaxShips;stockSeq=0;stock={};
         peers={};ticket=0;clockSeq=pingSeq=0;lastServer=0;nextNames=0;
         pendingPlay={};tableView={};tableSequence=tableSerial=0;
-        dockCommand={};dockRepeat=0;seenDock=0;
+        dockCommand={};dockRepeat=0;seenDock=0;outgoingApproach={};
         rescue={};
         social={};
         seats={};
         input={};hatchAck=gravityAck=rampAck=dockAck=0;ships={};outgoing={};membershipChanged=true;
         action={};repeatActionUntil=0;effects.clear();
         fleets={};
+        for(unsigned i=0;i<MaxPlayers;++i)ForgetPlaced(i);
         fireOwner=MaxShips;
         nonce=RandomToken();
     }
@@ -1708,7 +1948,8 @@ struct Session::State {
         ClearProp(pose.prop);
     }
     bool CanDepart(unsigned slot,const ShipState& ship)const{
-        if(slot!=ShipPlayer(ship.owner) || ship.pilot!=slot || !FtlReady(ship))return false;
+        if(slot!=ShipPlayer(ship.owner) || ship.pilot!=slot || !FtlReady(ship) ||
+           ships[ship.owner].dock.phase>=DockPhase::Approved)return false;
         for(const auto& seat:seats)if(seat.ship==ship.owner)return false;
         // The pilot now sends a suit as well. Only other attached crew
         // prevent a solo departure.
@@ -1819,6 +2060,9 @@ struct Session::State {
         return false;
     }
     bool DockOccupied(const ShipState& ship)const{
+        const auto& link=ships[ship.owner].dock;
+        if(link.phase==DockPhase::Linked)
+            return BridgeOccupied(ship) || BridgeOccupied(ships[link.Other(ship.owner)].current.ship);
         if(!ShipDocking::Ready(ship))return false;
         for(unsigned id:ActiveShipIds()){
             const auto& other=ships[id].current.ship;
@@ -2086,8 +2330,16 @@ struct Session::State {
         const int rock=field.Aim(ship.position,glm::dvec3(ship.axes[2]));
         field.Extract(rock,ship.variant,float(elapsed),ship.minerals);
     }
+    bool ShipQuotaAvailable(unsigned player,bool grounded)const{
+        unsigned count=0;
+        for(unsigned i=0;i<VehiclesPerPlayer;++i){
+            const auto& frame=ships[ShipId(player,i)].current;
+            if(frame.generation && bool(frame.ship.grounded)==grounded)++count;
+        }
+        return count<ShipLimit(grounded);
+    }
     void ApplyShip(unsigned slot,const ShipFrame& update,unsigned seq,double now,
-                   const MineField::SurveyPose* extraction=nullptr){
+                   const MineField::SurveyPose* extraction=nullptr,const DockPose* visual=nullptr){
         const auto owner=update.ship.owner;
         const auto player=ShipPlayer(owner);
         if(!update.generation || !Valid(update.ship) || requests[player].spawned[ShipSlot(owner)]!=update.generation)return;
@@ -2095,8 +2347,11 @@ struct Session::State {
         auto& entry=ships[owner];
         const auto& frame=entry.current;
         auto accepted=update;
-        if(!frame.generation){
-            if(slot!=player)return;
+        const bool spawning=!frame.generation;
+        if(spawning){
+            // Charge a new hull to its owner, never its pilot. Existing
+            // generations may continue to land, launch or change hands.
+            if(slot!=player || !ShipQuotaAvailable(player,update.ship.grounded))return;
             const auto& request=requests[player];
             accepted.ship.SetGravity(update.ship.gravity!=0);
             accepted.ship.minerals={};
@@ -2109,6 +2364,8 @@ struct Session::State {
             const auto& ship=frame.ship;
             if(frame.generation!=update.generation || frame.authority!=update.authority ||
                seq<=entry.seq || slot!=(ship.pilot==MaxPlayers?player:ship.pilot))return;
+            if(entry.dock.phase==DockPhase::Linked &&
+               (ship.system!=update.ship.system || ship.body!=update.ship.body || update.ship.grounded))return;
             const bool enteringPassage=update.ftlOrigin==-1 && ship.body!=127 &&
                 ship.system==update.ship.system && update.ship.InPassage();
             const bool transit=update.ftlOrigin==-1 && update.ship.body==127 &&
@@ -2129,7 +2386,8 @@ struct Session::State {
             accepted.ship.rampEnabled=ship.rampEnabled;
             // A receiving port belongs to the host switch. A follower pilot
             // controls its own coupler, subject to the same lift interlock.
-            if(ship.pilot==MaxPlayers || (entry.dock.token && entry.dock.target==owner) ||
+            if(ship.pilot==MaxPlayers || entry.dock.phase==DockPhase::Linked ||
+               (entry.dock.token && entry.dock.target==owner) ||
                (ship.floorDock && !update.ship.floorDock && DockOccupied(ship)))
                 accepted.ship.floorDock=ship.floorDock;
             // Snapshots in flight before a switch was accepted must not
@@ -2163,7 +2421,23 @@ struct Session::State {
                 ExtractOre(slot,accepted.ship,*extraction,entry.received,now);
         }
         accepted.ftlOrigin=-1;
-        StoreShip(owner,accepted,seq,now);
+        const auto& link=entry.dock;
+        if(link.phase==DockPhase::Linked){
+            // Preserve local engineering state, but never let a second motion
+            // stream pull the captured port away from the selected anchor.
+            accepted.ship.rampFoot=frame.ship.rampFoot;
+            if(owner!=link.Controller()){
+                accepted.ship.thrust={};
+                accepted.ship.throttle=0;
+            }
+            if(owner==link.Follower())
+                ShipDocking::Follow(accepted.ship,ships[link.Anchor()].current.ship);
+        }
+        const bool track=visual && link.phase==DockPhase::Approved && owner==link.source && slot==link.pilot &&
+           accepted.ship.pilot==slot && visual->token==link.token && visual->target==link.target &&
+           visual->ValidFor(owner) && ships[link.target].current.generation==visual->generation;
+        StoreShip(owner,accepted,seq,now,track?visual:nullptr);
+        if(spawning)RegisterMountedRanger(owner);
         if(accepted.ship.pilot<MaxPlayers)seats[accepted.ship.pilot]={};
         DisableBroken(entry,now);
         ApplyFire(entry,slot,now);
@@ -2221,7 +2495,8 @@ struct Session::State {
             Address from{};Message m{};
             int n=Read(from,m);
             if(n<0)break;
-            const auto limit=m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ShipSnapshot || m.kind==DockSnapshot?MaxShips:MaxPlayers;
+            const auto limit=m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ShipSnapshot ||
+                m.kind==DockSnapshot || m.kind==ApproachUpdate || m.kind==ApproachSnapshot?MaxShips:MaxPlayers;
             if(m.magic!=Message{}.magic || !m.nonce || m.slot>=limit ||
                n!=m.Size())continue;
             if(host){
@@ -2246,6 +2521,11 @@ struct Session::State {
                 auto& p=peers[slot];
                 if(p.ticket!=m.ticket || p.nonce!=m.nonce)continue;
                 if(m.kind==Goodbye){Forget(slot);continue;}
+                if(m.kind==PlacedAck){if(slot!=m.slot)AckPlaced(slot,m,now);continue;}
+                if(m.kind==PlacedUpdate){
+                    if(m.slot==slot && p.seq && now-p.last<.6 && p.supportsPlaced)ReceivePlaced(from,m);
+                    continue;
+                }
                 if(m.kind==DockUpdate){
                     if(m.slot==slot && p.seq && now-p.last<.6)ApplyDock(slot,m.Get<DockCommand>(),now);
                     continue;
@@ -2308,8 +2588,11 @@ struct Session::State {
                     ApplySocial(slot,m.Get<SocialIntent>(),now);
                 if(m.kind==ActionUpdate && m.slot==slot && m.seq==p.seq && p.seq && now-p.last<=.5)
                     ApplyAction(slot,m.Get<ActionIntent>(),now);
-                if((m.kind==ShipUpdate || m.kind==MiningUpdate) && p.seq && now-p.last<.6){
-                    if(m.kind==MiningUpdate){
+                if((m.kind==ShipUpdate || m.kind==MiningUpdate || m.kind==ApproachUpdate) && p.seq && now-p.last<.6){
+                    if(m.kind==ApproachUpdate){
+                        const auto op=m.Get<ApproachFrame>();
+                        if(m.slot==op.motion.ship.owner)ApplyShip(slot,op.motion,m.seq,now,nullptr,&op.pose);
+                    }else if(m.kind==MiningUpdate){
                         const auto op=m.Get<MiningFrame>();
                         if(m.slot==op.motion.ship.owner)ApplyShip(slot,op.motion,m.seq,now,&op.survey);
                     }else{
@@ -2322,6 +2605,11 @@ struct Session::State {
                 if(m.kind==Challenge && !ticket){ticket=m.ticket;self=m.recipient;lastServer=now;lastSend=0;continue;}
                 if(m.ticket!=ticket || m.recipient!=self)continue;
                 if(m.kind==Goodbye){ResetClient();continue;}
+                if(m.kind==PlacedAck){if(m.slot==self)AckPlaced(0,m,now);continue;}
+                if(m.kind==PlacedSnapshot){
+                    if(m.slot!=self && clockSeq)ReceivePlaced(from,m);
+                    continue;
+                }
                 if(m.kind==TableSnapshot){
                     if(m.seq>tableSequence){
                         tableSequence=m.seq;tableView=m.Get<Lounge::View>();
@@ -2375,15 +2663,16 @@ struct Session::State {
                     }
                     continue;
                 }
-                if(m.kind==ShipSnapshot || m.kind==DockSnapshot){
+                if(m.kind==ShipSnapshot || m.kind==DockSnapshot || m.kind==ApproachSnapshot){
                     auto& entry=ships[m.slot];
-                    const auto broadcast=m.kind==DockSnapshot?m.Get<DockBroadcast>():DockBroadcast{m.Get<ShipBroadcast>(),{}};
+                    const auto broadcast=m.kind==ShipSnapshot?DockBroadcast{m.Get<ShipBroadcast>(),{}}:m.Get<DockBroadcast>();
                     const auto& packet=broadcast.hull;
                     const auto& frame=packet.frame;
                     if(m.seq<=entry.seq || frame.ship.owner!=m.slot || !frame.generation ||
                        (ShipPlayer(m.slot)==self && frame.generation!=input.spawned[ShipSlot(m.slot)]) ||
                        !Valid(frame.ship))continue;
-                    StoreShip(m.slot,frame,m.seq,now);
+                    const auto visual=m.kind==ApproachSnapshot?m.Get<ApproachBroadcast>().pose:DockPose{};
+                    StoreShip(m.slot,frame,m.seq,now,visual.ValidFor(m.slot)?&visual:nullptr);
                     entry.cards=packet.cards;
                     entry.dock=broadcast.dock;
                     auto& pending=outgoing[m.slot];
@@ -2428,6 +2717,7 @@ struct Session::State {
                         social.Forget(i);
                         rescue.offers[i]=0;
                         fleets[i]={};
+                        ForgetPlaced(i);
                     }
                     // A repeated presence mask removes dismissed ships even
                     // when the first snapshot after dismissal was lost.
@@ -2718,7 +3008,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     for(unsigned i=0;i<MaxPlayers;++i){
         auto& p=s.peers[i];
         if(p.last && now-p.last>(p.seq?6.:2.)){
-            if(s.host)s.Forget(i);else {p={};s.fleets[i]={};}
+            if(s.host)s.Forget(i);else {p={};s.fleets[i]={};s.ForgetPlaced(i);}
         }
         if(!s.dedicated && i!=s.self && s.fleets[i].mask)s.fleets[i].Sample(now);
     }
@@ -2762,10 +3052,12 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
     }
     if(const auto offer=IncomingDock();offer.token && offer.token!=s.seenDock){
         s.seenDock=offer.token;
-        auto name=ShipNickname(offer.target);
-        if(name.empty())name="ship "+std::to_string(ShipSlot(offer.target)+1);
-        s.chat.AppendLocal(PlayerName(ShipPlayer(offer.source))+" requests docking with "+name+
-            "   Share clearance while docked?   /dock accept   /dock decline");
+        auto name=ShipNickname(offer.Recipient());
+        if(name.empty())name="ship "+std::to_string(ShipSlot(offer.Recipient())+1);
+        const bool pair=offer.phase==DockPhase::Linked;
+        s.chat.AppendLocal(PlayerName(offer.pilot)+(pair?" requests flight control of the docked pair including ":
+            " requests docking with ")+name+(pair?"   Allow until released?":"   Share clearance while docked?")+
+            "   /dock accept   /dock decline");
     }
     s.SyncWildlife(seconds,now);
     s.SyncTv(now);
@@ -2791,10 +3083,11 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         auto avatar=local;
         s.peers[0].FilterMods(avatar.prop);
         ResolveProp(avatar.prop,s.self,s.chat.Props(),s.peers[0].acceptsProps);
-        PlayerUpdate inputPacket{avatar,s.input,s.rescue.commands[s.self],mask|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|dockBit};
+        PlayerUpdate inputPacket{avatar,s.input,s.rescue.commands[s.self],mask|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|dockBit|approachBit|placedBit};
         m.Set(inputPacket);
         s.Send(s.server,m);
         if(s.ticket)s.SendObjects(s.server,m,s.self,mask);
+        if(s.clockSeq)s.SendPlaced(0,s.server,m,now);
         if(s.clockSeq && now<s.dockRepeat){
             m.kind=DockUpdate;m.slot=s.self;m.Set(s.dockCommand);s.Send(s.server,m);
         }
@@ -2809,10 +3102,14 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
             if(s.miningShip==m.slot){
                 m.kind=MiningUpdate;m.Set(MiningFrame{update,s.miningSurvey});
                 s.miningShip=MaxShips;
+            }else if(s.peers[0].supportsApproach && s.outgoingApproach.token &&
+                     s.ships[m.slot].dock.source==m.slot && s.ships[m.slot].dock.token==s.outgoingApproach.token){
+                m.kind=ApproachUpdate;m.Set(ApproachFrame{update,s.outgoingApproach});
             }else{m.kind=ShipUpdate;m.Set(update);}
             s.Send(s.server,m);
             if(m.slot!=s.input.handoff && update.ftlOrigin==-1)update={};
         }
+        s.outgoingApproach={};
         return;
     }
     if(!s.dedicated){
@@ -2824,9 +3121,10 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
         s.rampAck=s.input.ramp.serial;
         s.dockAck=s.input.dockPort.serial;
         for(auto& update:s.outgoing)if(update.generation){
-            s.ApplyShip(0,update,m.seq,now,s.miningShip==update.ship.owner?&s.miningSurvey:nullptr);
+            s.ApplyShip(0,update,m.seq,now,s.miningShip==update.ship.owner?&s.miningSurvey:nullptr,&s.outgoingApproach);
             update={};
         }
+        s.outgoingApproach={};
         s.miningShip=MaxShips;
     }
     ShipMask mask{};
@@ -2879,7 +3177,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
                 if(missing){pose.mode=Pose::Hidden;ClearProp(pose.prop);}
                 objects[j]=missing?0u:s.ObjectMask(j,now);
                 snapshot={pose,mask,s.rescue.offers[j],s.rescue.links,
-                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|
+                          objects[j]|cosmeticBit|sharedPropBit|deckPropBit|largePropBit|tvBit|approachBit|placedBit|
                           (s.sandboxMarket?sandboxMarketBit:0u)|(active?socialBit:0u),occupants,s.seats};
                 packedFor[j]=profile;
             }
@@ -2887,6 +3185,7 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
             s.Send(dst.address,m);
             if(objects[j])s.SendObjects(dst.address,m,j,objects[j]);
         }
+        s.SendPlaced(i,dst.address,m,now);
         if(active){
             m.kind=SocialSnapshot;m.slot=0;m.Set(activities);s.Send(dst.address,m);
         }
@@ -2899,8 +3198,12 @@ void Session::Tick(const Pose& local,double& seconds,int& rate,bool& playing){
                                      s.requests[i].ramp.serial,s.requests[i].dockPort.serial,
                                      s.ships[j].Recent(now),cards};
             const auto dock=s.ships[j].dock;
-            if(dst.supportsDock && dock.token && (dock.phase==DockPhase::Linked || i==dock.pilot ||
-               i==ShipPlayer(dock.source) || i==ShipPlayer(dock.target))){
+            const bool showDock=dst.supportsDock && dock.token && (dock.phase==DockPhase::Linked || i==dock.pilot ||
+               i==ShipPlayer(dock.source) || i==ShipPlayer(dock.target));
+            const auto& visual=s.ships[j].approach.current;
+            if(dst.supportsApproach && dock.phase==DockPhase::Approved && visual.token==dock.token){
+                m.kind=ApproachSnapshot;m.Set(ApproachBroadcast{{hull,showDock?dock:DockStatus{}},visual});
+            }else if(showDock){
                 m.kind=DockSnapshot;m.Set(DockBroadcast{hull,dock});
             }else{m.kind=ShipSnapshot;m.Set(hull);}
             s.Send(dst.address,m);
@@ -3026,6 +3329,26 @@ CompanionPose Session::CompanionOf(unsigned player)const{
     if(!state->CompanionVisible(player,now))return {};
     const auto& record=state->peers[player].companion;
     return player==state->self?record.current.pose:record.Sample(now);
+}
+void Session::PublishPlacedProps(const std::vector<PropPose>& props){
+    const unsigned owner=Self();
+    if(owner>=MaxPlayers)return;
+    auto& archive=state->placed[owner];
+    archive.staging.clear();
+    for(const auto& prop:props){
+        if(archive.staging.size()>=placedBudget)break;
+        if(ValidPlaced(prop))archive.staging.push_back(prop);
+    }
+    if(archive.staging.size()==archive.items.size() && (archive.items.empty() ||
+       !std::memcmp(archive.items.data(),archive.staging.data(),archive.items.size()*sizeof(PropPose))))return;
+    state->CommitPlaced(owner,archive.revision+1);
+}
+const std::vector<PropPose>& Session::PlacedProps(unsigned owner)const{
+    static const std::vector<PropPose> empty{};
+    return state && owner<MaxPlayers?state->placed[owner].items:empty;
+}
+unsigned Session::PlacedRevision(unsigned owner)const{
+    return state && owner<MaxPlayers?state->placedChanges[owner]:0;
 }
 void Session::PublishVehicles(const SurfaceFleet& vehicles){
     const auto self=Self();
@@ -3154,8 +3477,8 @@ ShipState Session::SampleShip(unsigned owner,double now)const{
     const auto& entry=s.ships[owner];
     auto sample=entry.Sample(s.self,now);
     const auto& link=entry.dock;
-    if(link.source==owner && link.phase==DockPhase::Linked && link.target<MaxShips){
-        const auto& receiver=s.ships[link.target];
+    if(link.phase==DockPhase::Linked && link.Follower()==owner && link.Anchor()<MaxShips){
+        const auto& receiver=s.ships[link.Anchor()];
         if(receiver.dock.token==link.token)ShipDocking::Follow(sample,receiver.Sample(s.self,now));
     }
     // Mirror unacknowledged local controls in both individual and fleet views.
@@ -3187,6 +3510,56 @@ void Session::SampleShips(std::vector<ShipState>& result)const{
     const auto active=state->ActiveShipIds();
     result.reserve(active.size());
     for(unsigned id:active)result.emplace_back(SampleShip(id,now));
+}
+void Session::SetDockApproach(const ShipState& follower,const ShipState& receiver){
+    if(Self()>=MaxPlayers || follower.owner>=MaxShips || receiver.owner>=MaxShips)return;
+    const auto& link=state->ships[follower.owner].dock;
+    if(link.phase!=DockPhase::Approved || link.pilot!=state->self ||
+       link.source!=follower.owner || link.target!=receiver.owner)return;
+    // The receiver may move again before the next network tick. Take the
+    // difference here in double precision, before packing the small offset.
+    const auto inverse=glm::transpose(glm::dmat3(receiver.axes));
+    state->outgoingApproach={link.token,link.target,ShipGeneration(link.target),
+        glm::vec3(inverse*(follower.position-receiver.position)),
+        glm::normalize(glm::quat_cast(glm::mat3(inverse)*follower.axes))};
+}
+void Session::AlignDockingView(std::vector<ShipState>& ships,const ShipState& local)const{
+    if(Self()>=MaxPlayers || ships.empty())return;
+    const double now=Now();
+    for(auto& ship:ships){
+        if(ship.owner>=MaxShips || ship.pilot==state->self)continue;
+        const auto& entry=state->ships[ship.owner];
+        const auto& pose=entry.approach.current;
+        const auto& link=entry.dock;
+        const bool linked=link.phase==DockPhase::Linked && link.Follower()==ship.owner;
+        if(!linked && !pose.token)continue;
+        const unsigned target=linked?link.Anchor():pose.target;
+        if(target>=MaxShips)continue;
+        if(linked && state->ships[target].dock.token!=link.token)continue;
+        if(!linked && ShipGeneration(target)!=pose.generation)continue;
+        auto receiver=std::find_if(ships.begin(),ships.end(),[&](const auto& other){return other.owner==target;});
+        if(receiver==ships.end())continue;
+        const auto& anchor=local.owner==target?local:*receiver;
+        const bool aboard=ship.owner==local.owner;
+        if(!ShipDocking::Compatible(aboard?local:ship,anchor))continue;
+        if(linked){
+            if(aboard)ShipDocking::Follow(*receiver,local);
+            else ShipDocking::Follow(ship,anchor);
+            continue;
+        }
+        // Interpolate only motion between the ships. Applying the receiver's
+        // translation twice would make the gap depend on its orbital speed.
+        const auto relative=entry.approach.Sample(now);
+        if(aboard){
+            // A passenger's camera is attached to the follower. Invert the
+            // same transform so the cabin stays fixed around that camera.
+            receiver->axes=local.axes*glm::transpose(glm::mat3_cast(relative.rotation));
+            receiver->position=local.position-glm::dmat3(receiver->axes)*glm::dvec3(relative.offset);
+        }else{
+            ship.position=anchor.position+glm::dmat3(anchor.axes)*glm::dvec3(relative.offset);
+            ship.axes=anchor.axes*glm::mat3_cast(relative.rotation);
+        }
+    }
 }
 void Session::SyncSurvey(MineField::Field& field)const{
     if(!state)return;
@@ -3294,8 +3667,18 @@ DockStatus Session::Docking(unsigned ship)const{
     const auto& entry=state->ships[ship];
     return entry.current.generation==ShipGeneration(ship)?entry.dock:DockStatus{};
 }
-unsigned Session::RequestDock(unsigned from,unsigned to){
-    return Self()<MaxPlayers?state->SendDock(DockVerb::Request,from,to,0):0;
+bool Session::SetDockControl(unsigned ship,bool whole){
+    const auto link=Docking(ship);
+    if(link.phase!=DockPhase::Linked || link.Other(ship)>=MaxShips ||
+       state->input.helm!=ship || state->ships[ship].current.ship.pilot!=Self() ||
+       whole!=(link.control==DockStatus::Control::Local))return false;
+    return state->SendDock(whole?DockVerb::Pair:DockVerb::Self,ship,link.Other(ship),link.token)!=0;
+}
+unsigned Session::RequestDock(unsigned from,unsigned to,bool automatic){
+    if(Self()>=MaxPlayers || from>=MaxShips)return 0;
+    const auto& hull=state->ships[from].current.ship;
+    if(automatic && !ShipDocking::AutoEquipped(hull.carrier,hull.variant))return 0;
+    return state->SendDock(DockVerb::Request,from,to,unsigned(automatic));
 }
 void Session::CancelDock(unsigned from,unsigned to,unsigned request){
     if(Self()<MaxPlayers && request)state->SendDock(DockVerb::Cancel,from,to,request);
@@ -3305,7 +3688,7 @@ DockStatus Session::IncomingDock()const{
     // The host allows one pending request per owner, including unattended ships.
     for(const auto id:state->ActiveShipIds()){
         const auto& link=state->ships[id].dock;
-        if(link.target!=id || !link.OfferedTo(Self()) || !Docking(id).token)continue;
+        if(link.Recipient()!=id || !link.OfferedTo(Self()) || !Docking(id).token)continue;
         const auto& reply=state->dockCommand;
         if(reply.token==link.token && (reply.verb==DockVerb::Accept || reply.verb==DockVerb::Decline) &&
            Now()<state->dockRepeat)return {};
@@ -3320,7 +3703,9 @@ bool Session::AnswerDock(const DockStatus& offer,bool accept){
     if(!link.token || link.token!=offer.token || link.source!=offer.source || link.target!=offer.target ||
        link.request!=offer.request)return false;
     if(!state->SendDock(accept?DockVerb::Accept:DockVerb::Decline,link.source,link.target,link.token))return false;
-    state->chat.AppendLocal(accept?"Docking approval sent":"Docking declined");
+    if(link.phase==DockPhase::Linked)
+        state->chat.AppendLocal(accept?"Shared flight approval sent":"Shared flight declined");
+    else state->chat.AppendLocal(accept?"Docking approval sent":"Docking declined");
     return true;
 }
 bool Session::CanAccess(unsigned ship,unsigned player)const{
@@ -3509,6 +3894,45 @@ int Session::Server(int argc,char** argv){
 }
 int Session::Check(){
     {
+        auto host=std::make_unique<State>();
+        host->host=true;
+        const auto spawn=[&](unsigned player,unsigned slot,bool ground){
+            ShipState hull;
+            hull.owner=ShipId(player,slot);
+            hull.body=ground?2:StellarBody;
+            hull.position={double(slot)*30.,ground?6371002.:Astronomy::metresPerAu,0.};
+            hull.grounded=ground;
+            host->requests[player].spawned[slot]=1;
+            host->ApplyShip(player,{hull,1,0},1,1.);
+            return host->ships[hull.owner].current.generation!=0;
+        };
+        for(unsigned i=0;i<10;++i)if(!spawn(1,i,true))return 509;
+        for(unsigned i=10;i<13;++i)if(!spawn(1,i,false))return 510;
+        if(spawn(1,13,true) || spawn(1,14,false) || !spawn(2,0,false) || !spawn(2,1,true))return 511;
+        host->ClearShip(ShipId(1,10));
+        if(!spawn(1,15,false) || spawn(1,16,true))return 512;
+        std::cout<<"Per-owner limits of ten landed and three airborne hulls passed\n";
+    }
+    {
+        // Duplicate relays must not finish a blend. A new docking attempt
+        // or a different target generation must not inherit the last pose.
+        DockTrack track;
+        DockPose pose{1,2,3,{0,0,10}};
+        track.Update(pose,1.);
+        pose.offset.z=6;
+        track.Update(pose,1.1);
+        track.Update(pose,1.13);
+        if(std::abs(track.Sample(1.15).offset.z-8.f)>.001f)return 503;
+        pose.offset.z=30;
+        ++pose.token;
+        track.Update(pose,1.16);
+        if(track.Sample(1.16).offset.z!=30)return 504;
+        ++pose.generation;
+        pose.offset.z=0;
+        track.Update(pose,1.17);
+        if(track.Sample(1.17).offset.z!=0)return 505;
+    }
+    {
         // An owner's consent permits approach. Only a physical lock shares clearance.
         auto host=std::make_unique<State>();
         host->host=true;
@@ -3529,11 +3953,15 @@ int Session::Check(){
         auto phase=[&](DockPhase expected){
             return source.dock.phase==expected && target.dock.phase==expected && source.dock.token==target.dock.token;
         };
+        source.current.ship.variant=0;
+        send(pilot,DockVerb::Request,.5,1);
+        if(!phase(DockPhase::Idle))return 506; // A base hull cannot request auto by forging its flight mode.
         send(pilot,DockVerb::Request,1.);
         send(other,DockVerb::Accept,2.,target.dock.token);
         if(!phase(DockPhase::Requested) || source.Allows(receiver) || target.Allows(pilot))return 493;
         send(receiver,DockVerb::Decline,3.,target.dock.token);
         if(!phase(DockPhase::Idle) || target.current.ship.open)return 494;
+        source.current.ship.variant=RangerHull;
         send(pilot,DockVerb::Request,4.);
         send(receiver,DockVerb::Accept,35.,target.dock.token);
         host->AdvanceDocks(35.);
@@ -3543,13 +3971,14 @@ int Session::Check(){
         const auto delayed=host->dockCommand;
         host->ClearShip(to);
         host->StoreShip(to,{ring,3},2,37.);
-        send(pilot,DockVerb::Request,38.);
+        send(pilot,DockVerb::Request,38.,1);
         host->ApplyDock(receiver,delayed,39.);
         if(!phase(DockPhase::Requested) || target.current.ship.open)return 496;
         send(receiver,DockVerb::Accept,40.,target.dock.token);
         auto& a=source.current.ship;
         auto& b=target.current.ship;
         if(!phase(DockPhase::Approved) || !b.open || !b.rampEnabled)return 497;
+        if(source.dockUntil!=75.)return 507;
         ShipDocking::SetPort(a,true);b.hatch=b.ramp=1;
         if(!a.floorDock || a.open || a.rampEnabled)return 502;
         host->AdvanceDocks(41.);
@@ -3558,19 +3987,47 @@ int Session::Check(){
         path.Begin(a,b,target.current.generation);
         glm::dmat3 axes;
         path.Pose(b,path.duration,a.position,axes);a.axes=glm::mat3(axes);
+        a.velocity.z=1.;
+        host->AdvanceDocks(41.8);
+        if(!phase(DockPhase::Approved) || source.Allows(receiver) || target.Allows(pilot))return 508;
+        a.velocity={};
         host->AdvanceDocks(42.);
         if(!phase(DockPhase::Linked) || !source.Allows(receiver) || !target.Allows(pilot) ||
            source.Allows(other) || target.Allows(other))return 499;
+        host->requests[pilot].helm=from;
+        host->requests[pilot].helmGeneration=source.current.generation;
+        send(other,DockVerb::Pair,42.1,source.dock.token);
+        if(source.dock.Requester()!=MaxShips)return 514;
+        a.powered=0;
+        send(pilot,DockVerb::Pair,42.15,source.dock.token);
+        if(source.dock.Requester()!=MaxShips)return 520;
+        a.powered=1;
+        send(pilot,DockVerb::Pair,42.2,source.dock.token);
+        const auto vote=source.dock;
+        send(pilot,DockVerb::Accept,42.3,vote.token);
+        if(!vote.OfferedTo(receiver) || source.dock.Controller()!=MaxShips)return 515;
+        host->AdvanceDocks(73.);
+        if(!phase(DockPhase::Linked) || source.dock.Requester()!=MaxShips)return 516;
+        send(pilot,DockVerb::Pair,74.,source.dock.token);
+        send(receiver,DockVerb::Accept,74.1,vote.token);
+        if(source.dock.Controller()!=MaxShips || source.dock.Requester()!=from)return 517;
+        send(receiver,DockVerb::Accept,74.2,target.dock.token);
+        if(source.dock.Controller()!=from || target.dock.Anchor()!=from)return 518;
+        source.Assign(MaxPlayers);
+        host->AdvanceDocks(75.);
+        if(source.dock.Controller()!=MaxShips || !phase(DockPhase::Linked))return 519;
         target.cards.grants=1u<<pilot;
-        send(pilot,DockVerb::Cancel,43.,source.dock.request);
-        if(!phase(DockPhase::Idle) || source.Allows(receiver) || !target.Allows(pilot))return 500;
+        send(pilot,DockVerb::Cancel,76.,source.dock.request);
+        if(!phase(DockPhase::Idle) || source.Allows(receiver) || !target.Allows(pilot) ||
+           ShipDocking::Deployed(a) || ShipDocking::Deployed(b))return 500;
         host->ClearShip(to);
         ring.owner=ShipId(pilot,7);
-        host->StoreShip(ring.owner,{ring,4},1,44.);
-        host->StoreShip(from,{ranger,1},2,44.);
+        host->StoreShip(ring.owner,{ring,4},1,77.);
+        host->StoreShip(from,{ranger,1},2,77.);
         host->SendDock(DockVerb::Request,from,ring.owner,0);
-        host->ApplyDock(pilot,host->dockCommand,45.);
-        if(source.dock.phase!=DockPhase::Approved || !host->ships[ring.owner].current.ship.open)return 501;
+        host->ApplyDock(pilot,host->dockCommand,78.);
+        if(source.dock.phase!=DockPhase::Approved || !host->ships[ring.owner].current.ship.open ||
+           source.dockUntil!=318.)return 501;
     }
     {
         Session solo;
@@ -4202,7 +4659,9 @@ int Session::Check(){
         invalid=source;
         invalid.velocity.x=10;
         if(tryJump(invalid) || tryJump(source,0,3) || tryJump(source,9,0) ||
-           tryJump(source,47,40) || BodyClearance(-2,20,1.e9) || BodyClearance(-2,5,1.e9))return 153;
+           tryJump(source,47,40) || BodyClearance(-2,20,1.e9) || BodyClearance(-2,5,1.e7))return 153;
+        if(!BodyClearance(-2,5,1.e9) || !BodyClearance(-2,StellarBody,Astronomy::metresPerAu) ||
+           BodyClearance(-2,StellarBody,1.e7))return 513;
         auto low=source;
         low.position.y=6400000.;
         if(tryJump(low))return 404; // Inside Miller's atmosphere on arrival.
@@ -4973,7 +5432,7 @@ int Session::Check(){
         std::cout<<"Fighter pulse and persistent health replicated to pilot and target\n";
 
         // Both classes share one per-player slot budget. Use both surface
-        // pages, swap them for twenty hulls, and take a high-index seat.
+        // pages, mix vehicles with both ship quotas, and take a high-index seat.
         fleet.fill(fleet.back());
         a.PublishVehicles(fleet);settle();
         if(b.Vehicles(slot).front().model!=-1 || b.Ships().size()!=1)return 83;
@@ -4993,18 +5452,29 @@ int Session::Check(){
                car.wheels[5].angle!=0)return 235;
         }
         std::cout<<"Wheel rotation, steering and suspension for drivers, passengers and observers passed\n";
-        a.PublishVehicles({});
-        for(unsigned i=0;i<VehiclesPerPlayer;++i){
+        constexpr unsigned hulls=GroundShipLimit+SpaceShipLimit;
+        constexpr unsigned vehicles=VehiclesPerPlayer-hulls;
+        fleet={};
+        for(unsigned i=0;i<vehicles;++i){fleet[i].model=3;fleet[i].body=2;}
+        a.PublishVehicles(fleet);
+        for(unsigned i=vehicles;i<VehiclesPerPlayer;++i){
             hull.owner=ShipId(slot,i);
             hull.position.x=200.+30.*i;
-            a.PublishShip(hull);
+            auto deployed=hull;
+            if(i<vehicles+GroundShipLimit){
+                deployed.grounded=1;
+                deployed.position.y=6371002.;
+                deployed.velocity={};
+            }
+            a.PublishShip(deployed);
         }
         settle();
         const auto last=hull.owner;
         const auto oldGeneration=b.ShipGeneration(last);
         if(!oldGeneration || oldGeneration!=a.ShipGeneration(last) || ShipId(slot,20)!=MaxShips)return 86;
         for(auto* viewer:{&host,&a,&b}){
-            if(viewer->Ships().size()!=VehiclesPerPlayer || viewer->Vehicles(slot).back().model!=-1)return 87;
+            if(viewer->Ships().size()!=hulls || viewer->Vehicles(slot).back().model!=-1)return 87;
+            for(unsigned i=0;i<vehicles;++i)if(viewer->Vehicles(slot)[i].model!=3)return 87;
         }
         auto cabinPet=pet;
         cabinPet.form=Hybrid::babyGirl;cabinPet.walking=last+1;
@@ -5024,9 +5494,9 @@ int Session::Check(){
         b.PublishCompanion(cabinPet);
         if(host.CompanionOf(b.Self()).form || a.CompanionOf(b.Self()).form || b.CompanionOf(b.Self()).form)return 196;
         b.PublishCompanion({});
-        a.DismissShip(ShipId(slot,10));fleet={};fleet[10].model=3;fleet[10].body=2;
+        a.DismissShip(ShipId(slot,10));fleet[10].model=3;fleet[10].body=2;
         a.PublishVehicles(fleet);settle();
-        if(b.Ships().size()!=19 || b.ShipGeneration(ShipId(slot,10)) || b.Vehicles(slot)[10].model!=3)return 90;
+        if(b.Ships().size()!=hulls-1 || b.ShipGeneration(ShipId(slot,10)) || b.Vehicles(slot)[10].model!=3)return 90;
         std::cout<<"Twenty mixed vehicle slots, high-index piloting and safe slot reuse passed\n";
 
         // Use the final ship slot so a player-index/ship-index mixup cannot

@@ -92,6 +92,7 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     };
     collect(surfaceVehicles[cargoSlot]);
     for(const auto& object:remoteVehicles)collect(object);
+    VisitPlaced(collect);
     const auto free=contacts.Sweep(delta);
     if(std::abs(free.y-delta.y)>.00001)suit.ConstrainHeight(startHeight+float(free.y));
     const auto accepted=ring.Move({free.x,free.z});

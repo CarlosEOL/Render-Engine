@@ -10,7 +10,19 @@ struct ExplorerInteraction {
                         CarryBack, CarryShoulder, SetDown, Sticks, TranslateGrip, SteerGrip, Markers,
                         GrabItem, StowItem, PlaceItem, DropItem, ItemInventory, UseVehicle, FlightNav, ScanCard, Table,
                         Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate, Sleep, Lift, Television, Rename, Dock, Gear,
-                        AcceptDock, DeclineDock };
+                        AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair };
+    enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
+    static bool ControlChoice(Action action){
+        return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;
+    }
+    static Action ControlChange(DockControl scope){
+        switch(scope){
+        case DockControl::Own:return Action::ControlPair;
+        case DockControl::Pair:case DockControl::Busy:return Action::ControlOwn;
+        case DockControl::Pending:return Action::CancelPair;
+        default:return Action::None;
+        }
+    }
     static bool Amenity(Action action){return action>=Action::Champagne && action<=Action::Sleep;}
     // Losing clearance must not strand a visitor in a seat, bed or upper deck.
     // At the inside pad they can still open the way out, never close it.
@@ -30,9 +42,10 @@ struct ExplorerInteraction {
         const char* label;
         bool enabled;
         int panel=-1,row=0;
+        bool selected=false;
     };
     static constexpr std::array panelRows{4,4,4};
-    static constexpr int maxTargets=panelRows[0]+panelRows[1]+panelRows[2]+2; // plus both stick grips
+    static constexpr int maxTargets=panelRows[0]+panelRows[1]+panelRows[2]+3; // grips and optional auto dock
     std::array<Target,maxTargets> targets{};
     int count=0;
     // A stationary cursor must not override the wheel on the next frame.
@@ -79,7 +92,8 @@ struct ExplorerInteraction {
         count=2;
     }
     bool AddDockReply(const ExplorerCabin& cabin,unsigned ship,unsigned player,const Multiplayer::DockStatus& offer){
-        if(!offer.OfferedTo(player) || offer.target!=ship || !cabin.walking || !cabin.Inside() ||
+        if(offer.phase!=Multiplayer::DockPhase::Requested || !offer.OfferedTo(player) ||
+           offer.target!=ship || !cabin.walking || !cabin.Inside() ||
            !cabin.AtDoor() || cabin.downed || cabin.passenger>=0 || cabin.liftTime>0 ||
            count<2 || count+2>maxTargets || targets[0].action!=Action::Hatch || targets[1].action!=Action::Ramp)return false;
         const auto pad=targets[0].pixel;
@@ -133,27 +147,48 @@ struct ExplorerInteraction {
     }
     struct Glass {
         glm::vec2 origin{},size{};
+        int extraRows=0;
         glm::vec2 Center()const{return origin+size*.5f;}
         bool Contains(glm::vec2 p)const{
             const auto d=p-origin;
             return d.x>=0 && d.y>=0 && d.x<size.x && d.y<size.y;
         }
         Glass Button(int panel,int row)const{
-            const float pitch=size.y*.80f/panelRows[panel];
+            const float pitch=size.y*.80f/(panelRows[panel]+extraRows);
             return {origin+glm::vec2(size.x*.025f,size.y*.18f+row*pitch),
                     {size.x*.95f,pitch*.94f}};
         }
     };
     std::array<Glass,3> screens{};
+    Glass orbitGlass{};
     void Helm(const ExplorerCabin& cabin,bool grounded,bool powered,bool landing,bool drift,
-              glm::vec2 size,bool holographic,bool markers,bool showFtl,bool canRename,glm::vec4 sticks){
-        const auto look=PanelLook();
-        const auto up=glm::vec3(0,look.z,-look.y);
-        const float focal=.5f*size.y/std::tan(glm::radians(.5f*PanelFov(size.x/size.y)));
+              glm::vec2 size,bool holographic,bool markers,bool showFtl,bool canRename,glm::vec4 sticks,
+              glm::vec3 look,glm::vec3 viewUp,float fov,bool autoDock,DockControl scope=DockControl::None){
+        const bool linked=!grounded && scope!=DockControl::None;
+        if(linked)autoDock=false;
+        look=glm::dot(look,look)>.001f?glm::normalize(look):PanelLook();
+        const auto across=glm::cross(look,viewUp);
+        if(glm::dot(across,across)<.0001f)return;
+        const auto right=glm::normalize(across),up=glm::cross(right,look);
+        const float focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
+        // The yacht's remote bridge repeats the same controls at arm's reach.
+        const auto eye=CockpitEye();
         const auto project=[&](glm::vec3 p){
-            const auto d=p-CockpitEye();
-            return .5f*size-glm::vec2(d.x,glm::dot(d,up))*(focal/glm::dot(d,look));
+            const auto d=p-eye;
+            const float z=glm::dot(d,look);
+            if(z<.06f)return glm::vec2(-100000.f);
+            return .5f*size+glm::vec2(glm::dot(d,right),-glm::dot(d,up))*(focal/z);
         };
+        // The hologram rises from the centre bezel and follows the helm as
+        // the player looks around. Its tabs share these exact canvas bounds.
+        const auto base=PilotSeat::Screen(0,{0,.14f});
+        const auto at=project(base);
+        const float depth=glm::dot(base-eye,look);
+        if(depth>.15f){
+            const float w=std::min(.96f*size.x,.97f*focal/depth);
+            const glm::vec2 extent(w,w*.365f);
+            orbitGlass={at-glm::vec2(.5f*extent.x,extent.y),extent};
+        }
         for(int i=0;i<3;i++){
             // Inset the touch area inside all four projected bezel edges.
             auto a=project(PilotSeat::Screen(1-i,{.242f,.108f},.01f));
@@ -162,10 +197,14 @@ struct ExplorerInteraction {
             auto d=project(PilotSeat::Screen(1-i,{.242f,-.108f},.01f));
             const glm::vec2 topLeft(std::max(a.x,d.x),std::max(a.y,c.y));
             const glm::vec2 bottomRight(std::min(c.x,b.x),std::min(d.y,b.y));
-            screens[i]={glm::floor(topLeft),glm::floor(bottomRight-topLeft)};
+            if(glm::min(glm::min(a.x,b.x),glm::min(c.x,d.x))<=-100000.f ||
+               bottomRight.x<=0 || bottomRight.y<=0 || topLeft.x>=size.x || topLeft.y>=size.y ||
+               bottomRight.x-topLeft.x>size.x*1.5f || bottomRight.y-topLeft.y>size.y)continue;
+            screens[i]={glm::floor(topLeft),glm::max(glm::floor(bottomRight-topLeft),glm::vec2(0)),
+                        int(autoDock && i==2 && !grounded && !cabin.helmSeated)};
         }
-        const auto key=[&](int panel,int row,Action action,const char* name,bool enabled=true){
-            targets[count++]={action,screens[panel].Button(panel,row).Center(),name,enabled,panel,row};
+        const auto key=[&](int panel,int row,Action action,const char* name,bool enabled=true,bool selected=false){
+            targets[count++]={action,screens[panel].Button(panel,row).Center(),name,enabled,panel,row,selected};
         };
         const auto gravity=cabin.gravity?"Disable gravity":"Enable gravity";
         if(cabin.helmSeated){
@@ -179,7 +218,16 @@ struct ExplorerInteraction {
         key(0,0,grounded?Action::Power:Action::Mode,
             grounded?(powered?"Power off":"Flight ready"):(drift?"Assist on":"Drift mode"));
         key(1,3,Action::Leave,cabin.consolePilot?"Release control":"Exit seat");
-        if(!grounded)key(1,1,Action::Land,landing?"Cancel landing":"Auto land");
+        if(linked){
+            // Reuse the FTL and landing rows. Keep the same physical controls
+            // under the cursor when the other pilot claims or releases flight.
+            const bool paired=ControlChange(scope)==Action::ControlOwn;
+            key(1,0,Action::ControlOwn,"Own ship",true,!paired);
+            if(scope==DockControl::Pending)key(1,1,Action::CancelPair,"Cancel request");
+            else if(scope==DockControl::Offered)key(1,1,Action::ControlPair,"Pair requested",false);
+            else key(1,1,Action::ControlPair,scope==DockControl::Busy?"Pair in use":"Docked pair",
+                     scope!=DockControl::Busy,paired);
+        }else if(!grounded)key(1,1,Action::Land,landing?"Cancel landing":"Auto land");
         key(2,0,Action::Hatch,grounded && powered?"Power off first":DoorLabel(cabin.open),!grounded || !powered);
         key(0,1,Action::Gravity,gravity);
         key(0,2,Action::Sticks,holographic?"Analogue sticks":"Holographic sticks");
@@ -190,19 +238,23 @@ struct ExplorerInteraction {
         }
         key(2,2,Action::Markers,MarkerLabel(markers));
         key(2,1,Action::Ramp,RampLabel(cabin.rampEnabled),!grounded || !powered);
-        if(showFtl)key(1,0,Action::FlightNav,"FTL");
+        if(showFtl && !linked)key(1,0,Action::FlightNav,"FTL");
         if(canRename)key(0,3,Action::Rename,"Rename ship");
-        if(!grounded)key(2,3,Action::Dock,"Dock nearest");
+        if(!grounded)key(2,3,Action::Dock,linked?"Undock":"Manual dock");
         if(!grounded)key(1,2,Action::Gear,"Extend gear");
+        if(!grounded && autoDock)key(2,4,Action::AutoDock,"Auto dock");
     }
 
     void Layout(const ExplorerCabin& cabin, bool grounded, bool powered, bool landing, bool drift,
                 glm::vec3 look, float fov, glm::vec2 size,bool holographic=false,bool markers=true,
-                bool showFtl=false,bool canRename=false,glm::vec4 sticks={},glm::vec3 viewUp={0,1,0}){
+                bool showFtl=false,bool canRename=false,glm::vec4 sticks={},glm::vec3 viewUp={0,1,0},bool autoDock=false,
+                DockControl scope=DockControl::None){
         count=0;
+        screens={};orbitGlass={};
         if(size.x<=0 || size.y<=0 || cabin.liftTime>0 || cabin.seatTime>0)return;
         if(!cabin.walking || cabin.helmSeated){
-            Helm(cabin,grounded,powered,landing,drift,size,holographic,markers,showFtl,canRename,sticks);
+            Helm(cabin,grounded,powered,landing,drift,size,holographic,markers,showFtl,canRename,sticks,
+                 look,viewUp,fov,autoDock,scope);
             return;
         }
         if(cabin.walking && cabin.amenities.Sleeping()){

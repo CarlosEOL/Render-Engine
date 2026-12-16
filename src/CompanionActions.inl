@@ -61,6 +61,7 @@ bool WindowManager::MoveCompanion(glm::dvec3 from,glm::dvec3 step){
         if(!cabin.CanStand(glm::vec2(from.x,from.z)+glm::vec2(step.x,step.z)*.5f))return false;
         next.y=cabin.Floor(feet,cabin.rampFoot);
     }else{
+        if(OrbitalBody(p.body) || p.body==WormholeTransit::MouthBody || !ValidShipBody(p.body))return false;
         up=glm::normalize(next);
         if(inStarSystem){
             const double datum=starSystem.Planets()[p.body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;

@@ -40,6 +40,47 @@ void run(bool dedicated){
     };
     settle(90);check(a.Connected() && b.Connected() && a.Self()!=b.Self(),"two clients");
     {
+        const unsigned owner=a.Self();
+        std::vector<PropPose> props(27);
+        for(unsigned i=0;i<props.size();++i){
+            auto& item=props[i];
+            item.model=i==0?PickupMesh::end:Fleet::firstGame+int(i%3);
+            item.body=p.body;item.system=p.system;
+            item.position=hull.position+V(i*4.,0,14.);
+        }
+        auto invalid=props.back();invalid.driver=owner;
+        props.push_back(invalid);
+        invalid.driver=MaxPlayers;invalid.model=0;
+        props.push_back(invalid);
+        a.PublishPlacedProps(props);
+        props.resize(27);
+        settle(90);
+        check(host.PlacedProps(owner).size()==27 && b.PlacedProps(owner).size()==27 &&
+              b.PlacedProps(owner).back().position==props.back().position,"paged ground scenery");
+        const unsigned version=b.PlacedRevision(owner);
+        a.PublishPlacedProps(props);
+        check(a.PlacedRevision(owner)==1 && version==1,"duplicate scenery revisions");
+        Session late;
+        check(late.Join("127.0.0.1",host.BoundPort()),"late scenery join");
+        double t=0;int r=0;bool live=true;
+        for(int i=0;i<140 && late.PlacedProps(owner).size()!=27;++i){
+            late.Tick(q,t,r,live);settle(1);
+            check(late.PlacedProps(owner).empty() || late.PlacedProps(owner).size()==27,
+                  "partial scenery published during join");
+        }
+        check(late.PlacedProps(owner).size()==27,"late scenery snapshot");
+        props.resize(13);
+        a.PublishPlacedProps(props);settle();
+        check(b.PlacedProps(owner).size()==13 && b.PlacedRevision(owner)==version+1,"remove archived props");
+        props.push_back(props.back());props.back().position.x+=42.;
+        a.PublishPlacedProps(props);settle();
+        check(b.PlacedProps(owner).size()==14 && b.PlacedProps(owner).back().position==props.back().position,
+              "append archived prop");
+        a.PublishPlacedProps({});settle();
+        check(host.PlacedProps(owner).empty() && b.PlacedProps(owner).empty() &&
+              b.PlacedRevision(owner)==version+3,"clear archived props");
+    }
+    {
         const auto before=p,other=q;
         SurfaceFleet games{};
         for(unsigned i=0;i<3;++i){
@@ -95,19 +136,19 @@ void run(bool dedicated){
         const auto prior=p;
         auto from=hull,to=hull;
         from.owner=ShipId(a.Self(),12);from.variant=RangerHull;from.pilot=a.Self();from.powered=1;
-        to.owner=ShipId(b.Self(),13);to.variant=EnduranceHull;to.position.z+=80.;
+        to.owner=ShipId(b.Self(),13);to.variant=EnduranceHull;to.position.z+=80.;to.powered=1;
         p.walking=from.owner+1;p.crew={0,-.17f,PilotSeat::stand};
         p.position=(from.position+V(p.crew))/Astronomy::metresPerAu;
         a.PublishShip(from);b.PublishShip(to);settle();
-        auto request=[&](){
-            check(a.RequestDock(from.owner,to.owner)!=0,"send dock request");
+        auto request=[&](bool automatic){
+            check(a.RequestDock(from.owner,to.owner,automatic)!=0,"send dock request");
             settle();
             const auto offer=b.IncomingDock();
             check(offer.token && offer.target==to.owner && offer.source==from.owner &&
                   !host.IncomingDock().token && !a.IncomingDock().token,"owner-only notification");
             return offer;
         };
-        const auto first=request();
+        const auto first=request(false);
         check(!a.AnswerDock(first,true) && !host.AnswerDock(first,true),"non-owner accepted request");
         ExplorerCabin cabin;
         cabin.walking=true;cabin.feet={0,-4.f};cabin.StandOn(ExplorerCabin::deck);
@@ -123,7 +164,7 @@ void run(bool dedicated){
         check(b.AnswerDock(first,false) && !b.IncomingDock().token,"decline popup");
         settle();
         check(host.Docking(to.owner).phase==DockPhase::Idle && !host.ShipById(to.owner)->open,"decline opened port");
-        const auto second=request();
+        const auto second=request(true);
         check(!b.AnswerDock(first,true) && b.IncomingDock().token==second.token,"stale popup accepted replacement");
         check(b.AnswerDock(second,true) && !b.AnswerDock(second,false),"door response duplicated");
         settle();
@@ -135,18 +176,112 @@ void run(bool dedicated){
         ShipDocking path;
         path.Begin(from,to,b.ShipGeneration(to.owner),false);
         glm::dmat3 axes;
+        // A descending receiver can travel 19 m in the time its pose takes
+        // to reach the pilot and the pilot's sample takes to come back.
+        path.Pose(to,path.duration*.63,from.position,axes);
+        from.axes=glm::mat3(axes);
+        p.position=(from.position+axes*V(p.crew))/Astronomy::metresPerAu;
+        a.SetDockApproach(from,to);
+        a.PublishShip(from);settle();
+        auto displayed=to;
+        displayed.position.y-=19.;
+        displayed.axes=glm::mat3_cast(glm::angleAxis(.018f,glm::vec3(1,0,0)));
+        V expected;
+        path.Pose(displayed,path.duration*.63,expected,axes);
+        for(auto* viewer:{&host,&b}){
+            auto poses=viewer->Ships();
+            // Exercise both the local helm and the merged unattended hull.
+            if(viewer==&host)for(auto& other:poses)if(other.owner==to.owner)other=displayed;
+            viewer->AlignDockingView(poses,viewer==&b?displayed:ShipState{});
+            bool seen=false;
+            for(const auto& other:poses)if(other.owner==from.owner){
+                seen=true;
+                check(glm::distance(other.position,expected)<.0001 &&
+                      glm::distance(V(other.axes[1]),axes[1])<.00001 &&
+                      glm::distance(V(other.axes[2]),axes[2])<.00001,"approach drifted off receiver");
+            }
+            check(seen && glm::distance(viewer->ShipById(from.owner)->position,from.position)<.0001 &&
+                  viewer->Docking(to.owner).phase==DockPhase::Approved &&
+                  !viewer->CanAccess(to.owner,a.Self()),"visual alignment changed authority");
+        }
+        auto ownView=a.Ships();
+        a.AlignDockingView(ownView,displayed);
+        for(const auto& other:ownView)if(other.owner==from.owner)
+            check(glm::distance(other.position,from.position)<.0001,"pilot pose double corrected");
+        auto aboard=from;
+        aboard.position=expected;
+        aboard.axes=glm::mat3(axes);
+        auto passengerView=host.Ships();
+        host.AlignDockingView(passengerView,aboard);
+        for(const auto& other:passengerView)if(other.owner==to.owner)
+            check(glm::distance(other.position,displayed.position)<.0001 &&
+                  glm::distance(other.axes[2],displayed.axes[2])<.00001,"passenger receiver drift");
         path.Pose(to,path.duration,from.position,axes);
         from.axes=glm::mat3(axes);from.floorDock=1;
         p.position=(from.position+axes*V(p.crew))/Astronomy::metresPerAu;
+        a.SetDockApproach(from,to);
         a.PublishShip(from);settle();
         for(auto* peer:{&host,&a,&b})
             check(peer->Docking(to.owner).phase==DockPhase::Linked && peer->CanAccess(to.owner,a.Self()) &&
                   peer->CanAccess(from.owner,b.Self()),"approved dock did not share both owners' clearance");
+        const auto priorQ=q;
+        q.walking=to.owner+1;q.crew={0,-.17f,PilotSeat::stand};
+        q.position=(to.position+V(q.crew))/Astronomy::metresPerAu;
+        check(!b.SetDockControl(to.owner,true) && !host.SetDockControl(from.owner,true),"unseated flight claim");
+        b.RequestPilot(to.owner);settle();
+        const auto verifyPair=[&](unsigned controller){
+            for(auto* peer:{&host,&a,&b}){
+                const auto left=peer->Docking(from.owner),right=peer->Docking(to.owner);
+                const auto x=peer->ShipById(from.owner),y=peer->ShipById(to.owner);
+                check(left.phase==DockPhase::Linked && left.token==right.token &&
+                      left.Controller()==controller && right.Controller()==controller &&
+                      x && y && ShipDocking::Joined(*x,*y) && ShipDocking::Stable(*x,*y),
+                      "pair helm or port motion diverged");
+            }
+        };
+        verifyPair(MaxShips);
+        check(a.SetDockControl(from.owner,true),"request pair flight");settle();
+        const auto declined=b.IncomingDock();
+        check(declined.Requester()==from.owner && declined.Recipient()==to.owner &&
+              !a.IncomingDock().token && !a.AnswerDock(declined,true) &&
+              b.AnswerDock(declined,false),"pair owner decline");settle();
+        verifyPair(MaxShips);
+        check(a.SetDockControl(from.owner,true),"request again");settle();
+        const auto cancelled=b.IncomingDock();
+        check(cancelled.token && !b.AnswerDock(declined,true) && a.SetDockControl(from.owner,false),
+              "pair cancellation or old reply");settle();
+        check(!b.IncomingDock().token && a.SetDockControl(from.owner,true),"retry pair flight");settle();
+        check(!b.AnswerDock(cancelled,true) && b.AnswerDock(b.IncomingDock(),true),"approve source helm");settle();
+        verifyPair(from.owner);
+        check(!b.SetDockControl(to.owner,true),"occupied pair control was stolen");
+        from=*a.ShipById(from.owner);
+        from.position+=V(14,0,-3);
+        from.velocity={3,-90,8};from.angularVelocity={0,.06,0};
+        from.axes=glm::mat3_cast(glm::angleAxis(.08f,glm::vec3(0,1,0)))*from.axes;
+        a.PublishShip(from);
+        // A stale receiver motion packet must not steer the pair or break the seal.
+        to.position.x-=20;b.PublishShip(to);settle();
+        verifyPair(from.owner);
+        check(glm::distance(host.ShipById(from.owner)->position,from.position)<.0001 &&
+              b.SetDockControl(to.owner,false),"receiver veto or source motion");settle();
+        verifyPair(MaxShips);
+        check(b.SetDockControl(to.owner,true),"request receiver helm");settle();
+        const auto reverse=a.IncomingDock();
+        check(reverse.Requester()==to.owner && reverse.Recipient()==from.owner && a.AnswerDock(reverse,true),
+              "approve receiver helm");settle();
+        verifyPair(to.owner);
+        to=*b.ShipById(to.owner);to.position+=V(2,1,0);b.PublishShip(to);settle();
+        verifyPair(to.owner);
+        check(glm::distance(host.ShipById(to.owner)->position,to.position)<.0001,"receiver motion lost");
+        b.RequestPilot(MaxShips);settle();verifyPair(MaxShips);
+        q=priorQ;
         a.CancelDock(from.owner,to.owner,second.request);settle();
         check(!a.CanAccess(to.owner,a.Self()) && !b.CanAccess(from.owner,b.Self()) &&
               !b.IncomingDock().token,"undocking retained access or revived an invitation");
+        for(auto* peer:{&host,&a,&b})check(!ShipDocking::Deployed(*peer->ShipById(from.owner)) &&
+              !ShipDocking::Deployed(*peer->ShipById(to.owner)),"undock left a deployed port");
         a.RequestPilot(MaxShips);a.DismissShip(from.owner);b.DismissShip(to.owner);p=prior;settle();
-        std::cout<<"Owner popup, door controls, decline, stale response and approval passed"<<std::endl;
+        std::cout<<"Dock responses, receiver-relative rendering, approval, paired flight and release passed"<<std::endl;
     }
     hull.owner=ShipId(a.Self(),0);a.PublishShip(hull);settle();
     auto ship=[&](Session& peer){
@@ -263,7 +398,7 @@ void run(bool dedicated){
     auto ranger=station;
     ranger.variant=RangerHull;ranger.owner=ShipId(a.Self(),2);
     ranger.hatch=ranger.ramp=0;ranger.open=ranger.rampEnabled=0;
-    ranger.floorDock=1;
+    ranger.powered=ranger.floorDock=1;
     ranger.position.z-=80;
     ShipDocking link;
     link.Begin(ranger,station,a.ShipGeneration(station.owner));
@@ -281,6 +416,10 @@ void run(bool dedicated){
     p.crew.z=PilotSeat::stand;
     p.position=(ranger.position+glm::dmat3(ranger.axes)*V(p.crew))/Astronomy::metresPerAu;
     a.RequestPilot(ranger.owner);settle();
+    check(host.Docking(ranger.owner).phase==DockPhase::Linked && a.SetDockControl(ranger.owner,true),
+          "premounted Ranger did not register");settle();
+    check(host.Docking(station.owner).Controller()==ranger.owner && !a.IncomingDock().token &&
+          a.SetDockControl(ranger.owner,false),"same-owner helm needs no approval");settle();
     guest(station,{0,-.17,-8},true);
     ranger.pilot=a.Self();ranger.floorDock=0;a.PublishShip(ranger);a.SetDockPort(station.owner,false);
     settle();
@@ -311,6 +450,11 @@ void run(bool dedicated){
     yacht.variant=MeridianHull;
     yacht.open=yacht.rampEnabled=0;yacht.hatch=yacht.ramp=0;yacht.cargoOpen=1;
     a.PublishShip(yacht);settle();
+    check(!host.ShipById(yacht.owner) && !b.ShipById(yacht.owner),"fourth ship in space was accepted");
+    a.DismissShip(yacht.owner);
+    a.DismissShip(hull.owner);settle();
+    a.PublishShip(yacht);settle();
+    check(host.ShipById(yacht.owner).has_value(),"space quota did not free a replacement berth");
     guest(yacht,{0,-1,CargoDeck::rear-2},true);
     yacht.cargoOpen=0;a.PublishShip(yacht);settle();
     check(host.ShipById(yacht.owner)->cargoOpen,"closed occupied loading gate");
@@ -338,7 +482,11 @@ void run(bool dedicated){
     p.prop.SetDeckShip(yacht.owner,a.ShipGeneration(yacht.owner));
     settle(66);
     check(a.TableView().ship==deckGameBase+a.Self() && a.TableView().station==0,"deck blackjack");
+    a.PublishPlacedProps({p.prop});
     p.prop={};settle(66);
+    check(b.PlacedProps(a.Self()).size()==1 && b.PlacedProps(a.Self()).front().DeckShip()==yacht.owner,
+          "archive a deck fixture without occupying the active slot");
+    a.PublishPlacedProps({});
     check(!a.TableView().generation,"packed table retained focus");
     std::cout<<"Yacht boardroom reservation and release passed"<<std::endl;
     std::cout<<(dedicated?"Dedicated":"Player hosted")<<" two clients: permission, hatch, ramp, cabin, close passed"<<std::endl;

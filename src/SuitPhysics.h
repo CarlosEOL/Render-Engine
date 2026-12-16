@@ -27,6 +27,7 @@ public:
     Pose Bones(float swim,float phase,float effort,float divePitch) const;
     static Pose EvaPose(float thrust=0);
     static void AimHead(Pose& pose,glm::vec3 look);
+    static void TrackHead(Pose& pose,glm::vec3 look);
     const Foot& Boot(int side) const {return feet[side];}
     // Per-step events are reset once per Advance, outside the 120 Hz substeps.
     int Footfall() const {return footfall;}

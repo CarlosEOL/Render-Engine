@@ -7,6 +7,23 @@ void CheckExplorerDrop(){
     constexpr double earth=6371000;
     const auto sea=[](glm::dvec3){return earth;};
     {
+        ExplorerDrop suit;
+        const glm::dvec3 eye(0,earth+400000.,0),up(0,0,1);
+        constexpr double mu=3.986004418e14;
+        check(!suit.BeginOrbit(2,earth,mu,1.225,{0,earth+100.,0},{1,0,0},up) && !suit.Active(),
+              "Near-surface entry must retain walking and swimming");
+        check(suit.BeginOrbit(2,earth,mu,1.225,eye,{0,-1,0},up) && suit.FreeFlight(),
+              "Planet-facing camera could not enter orbital EVA");
+        const double r=glm::length(suit.position);
+        check(glm::distance(eye,suit.position+up*.78)<1.e-8 && suit.velocity.z>0 &&
+              std::abs(glm::dot(glm::normalize(suit.position),suit.velocity))<1.e-8 &&
+              std::abs(glm::length(suit.velocity)-std::sqrt(mu/r))<1.e-8,
+              "Orbital entry should preserve the eye and use circular tangential velocity");
+        suit.Advance(120.,sea,true);
+        check(std::abs(glm::length(suit.position)-r)<.01 && suit.position.z>800000.,
+              "An idle suit should orbit rather than hover or fall");
+    }
+    {
         ExplorerCabin visitor;
         visitor.open=visitor.walking=true;visitor.door=1;
         glm::vec3 previous(.94f,-1.37f,-6.22f);

@@ -11,6 +11,7 @@
 #include "UniverseCatalog.h"
 #include "glad/glad.h"
 #include <GLFW/glfw3.h>
+#include "Keybinds.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -415,6 +416,14 @@ double StarSystem::GravityFor(int planet) const
                                             : planets[planets[planet].parent].massEarth * 5.97217e24 / 1.98847e30);
 }
 
+glm::dvec3 StarSystem::OrbitalVelocity(int planet,double seconds) const
+{
+    glm::dvec3 velocity{};
+    for(int i=planet;i>=0;i=planets[i].parent)
+        velocity+=OrbitalMechanics::StateAtTime(planets[i].orbit,GravityFor(i),seconds).velocity;
+    return {velocity.x,velocity.z,-velocity.y};
+}
+
 glm::dvec3 StarSystem::RelativePosition(int planet, double seconds) const
 {
     const auto p = OrbitalMechanics::PositionAtTimeDouble(planets[planet].orbit, GravityFor(planet), seconds);
@@ -740,27 +749,29 @@ void StarSystem::Update(double seconds, glm::vec3 &front, glm::vec3 &up)
     lastTime = seconds;
 }
 
-void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift)
+void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift,
+                      const Keybinds* bindings)
 {
+    const auto read=[&](int key){return bindings?bindings->Get(window,key):glfwGetKey(window,key);};
     double distance = speedAu * realSeconds;
     if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
         distance *= 5;
     const auto right = glm::normalize(glm::cross(front, up));
     glm::dvec3 movement(0);
-    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+    if (read(GLFW_KEY_W) == GLFW_PRESS)
         movement += glm::dvec3(front);
-    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+    if (read(GLFW_KEY_S) == GLFW_PRESS)
         movement -= glm::dvec3(front);
-    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+    if (read(GLFW_KEY_D) == GLFW_PRESS)
         movement += glm::dvec3(right);
-    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+    if (read(GLFW_KEY_A) == GLFW_PRESS)
         movement -= glm::dvec3(right);
     if(landed)
     {
         const bool modifiers=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
             || glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS;
         const double down=!modifiers?
-            ((glfwGetKey(window,GLFW_KEY_F)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_R)==GLFW_PRESS)):0;
+            ((read(GLFW_KEY_F)==GLFW_PRESS)-(read(GLFW_KEY_R)==GLFW_PRESS)):0;
         const glm::dvec3 radial(up);
         movement-=radial*glm::dot(radial,movement);
         const double inputLength=std::hypot(glm::length(movement),down);
@@ -771,7 +782,7 @@ void StarSystem::Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, g
     }
     const bool shift=glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS
         || glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS || glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS;
-    if(!shift)lift+=(glfwGetKey(window,GLFW_KEY_R)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_F)==GLFW_PRESS);
+    if(!shift)lift+=(read(GLFW_KEY_R)==GLFW_PRESS)-(read(GLFW_KEY_F)==GLFW_PRESS);
     movement+=glm::dvec3(up)*double(glm::clamp(lift,-1,1));
     auto displacement=distance*movement;
     const double freeDistance=glm::length(displacement);

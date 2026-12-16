@@ -40,7 +40,7 @@ void WindowManager::UpdateFighter(){
     ui.queued=false;
     if(!CanFire())return;
     const auto now=glfwGetTime();
-    const bool key=glfwGetKey(window,GLFW_KEY_J)==GLFW_PRESS &&
+    const bool key=engineMenu.bindings.Get(window,GLFW_KEY_J)==GLFW_PRESS &&
                    glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)!=GLFW_PRESS &&
                    glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)!=GLFW_PRESS;
     if(now<ui.nextFire || !(tap || key ||

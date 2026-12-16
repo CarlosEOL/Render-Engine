@@ -9,6 +9,7 @@ bool WindowManager::SpawnAtMouth(){
     const auto offset=(inStarSystem?starSystem.camera:cameraPos)-centre;
     const double distance=glm::length(offset)/WormholePhysics::ThroatRadiusAu();
     if(distance>100)return false;
+    if(!ShipQuotaAvailable(false))return true;
     if(distance<=1){
         ShowStatusToast("Move outside the throat to spawn the Explorer");
         return true;

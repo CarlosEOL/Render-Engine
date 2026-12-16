@@ -31,6 +31,7 @@
 #include "CargoFlight.h"
 #include "MineField.h"
 #include "ExplorerInteraction.h"
+#include "HelmAim.h"
 #include "ObjectEditor.h"
 #include "ControlsPanel.h"
 #include "NavigationPanel.h"
@@ -195,6 +196,30 @@ private:
     unsigned cabinSpawnSerial=0;
     static constexpr unsigned surfaceStride=cargoSlot+1;
     std::array<ParkedVehicle,surfaceStride> surfaceVehicles;
+    // One interactive cargo slot feeds the suit and input protocol. Other
+    // placements keep their own transforms without occupying fleet slots.
+    std::vector<ParkedVehicle> placedProps;
+    struct PlacedPage {
+        unsigned revision=0;
+        std::vector<ParkedVehicle> objects;
+    };
+    std::array<PlacedPage,Multiplayer::MaxPlayers> peerProps;
+    bool placedDirty=true;
+    double nextPropSync=0;
+    void StoreProp();
+    void SelectPlacedProp();
+    double nextTableCheck=0;
+    void SelectPlacedTable();
+    void SyncPlacedProps(double now);
+    template<class Test> bool AnyPlaced(Test test)const{
+        if(std::any_of(placedProps.begin(),placedProps.end(),test))return true;
+        for(const auto& page:peerProps)if(std::any_of(page.objects.begin(),page.objects.end(),test))return true;
+        return false;
+    }
+    template<class Visit> void VisitPlaced(Visit visit)const{
+        for(const auto& item:placedProps)visit(item);
+        for(const auto& page:peerProps)for(const auto& item:page.objects)visit(item);
+    }
     std::array<WheelTerrain,surfaceStride> wheelTerrain;
     std::vector<ParkedVehicle> remoteVehicles=std::vector<ParkedVehicle>(surfaceStride*Multiplayer::MaxPlayers);
     SpawnCatalog spawnMenu;
@@ -218,15 +243,15 @@ private:
     void RefreshSpawnProps();
     struct SpawnHud {
         unsigned texture=0;
-        int width=0,height=0,columns=0,rows=0,hover=-1,pressed=-1,slots=-1;
+        int width=0,height=0,columns=0,rows=0,hover=-1,pressed=-1,groundShips=-1,spaceShips=-1;
         bool held=false,restoreMouse=false,dirty=true;
         double wheel=0;
     } spawnHud;
     struct SpawnPlacement {
         int id=SpawnCatalog::None,body=-1,system=-1;
         unsigned hull=Multiplayer::MaxShips,generation=0;
-        bool valid=false,restoreMouse=false;
-        glm::dvec3 origin{},radial{},gaze{},position{};
+        bool valid=false,restoreMouse=false,orbital=false;
+        glm::dvec3 origin{},radial{},gaze{},position{},velocity{};
         glm::dmat3 axes{1};
         float rampFoot=0;
         bool Active()const{return id!=SpawnCatalog::None;}
@@ -241,6 +266,7 @@ private:
     bool FitCabinProp(SpawnPlacement& target,bool aimed,glm::vec3 seatOffset={})const;
     void SpawnCabinProp(const SpawnPlacement& target);
     bool FitSpawn(SpawnPlacement& target,bool aimed);
+    bool FitOrbitalShip(SpawnPlacement& target)const;
     void ParkShip(const SpawnPlacement& target);
     void SpawnSurfaceAt(const SpawnPlacement& target,unsigned slot,bool dropping,bool aimed);
     void OpenSpawnMenu(bool held);
@@ -337,6 +363,7 @@ private:
     bool CabinBootsAllowed()const;
     bool EvaBootsAllowed()const;
     bool suitFlight=false;
+    bool orbitAutoPack=false;
     SuitPack::Attitude evaTurn;
     void RotateEva(float dt);
     float packThrust=0;
@@ -359,8 +386,14 @@ private:
     // A local follower stays attached while its pilot visits a remote deck.
     std::array<ShipDocking,Multiplayer::VehiclesPerPlayer> visitingDocks{};
     bool DockEngaged()const;
+    bool DockControlAvailable()const;
+    bool DockControlWhole()const;
+    bool DockControlBusy()const;
+    bool DockControlPending()const;
+    void ToggleDockControl();
+    void SyncDockedMate();
     bool ShowDockStatus();
-    void ToggleDock();
+    void ToggleDock(bool automatic=false);
     void ReleaseDock();
     void ToggleCentrifuge();
     void TransferRing();
@@ -384,6 +417,8 @@ private:
     void ForgetShip(unsigned slot);
     void StoreShip();
     void DeployShip(bool fighter,bool carrier=false,unsigned variant=0);
+    unsigned DeployedShips(bool grounded)const;
+    bool ShipQuotaAvailable(bool grounded,bool silent=false);
     void AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float dt,
                         const std::vector<Multiplayer::ShipState>& ships);
     bool pilotPending=false,replica=false;
@@ -391,6 +426,10 @@ private:
     unsigned ShipOwner()const;
     bool CanRenameShip()const;
     bool ValidShipBody(int body)const;
+    bool OrbitalBody(int body)const;
+    bool OrbitAtCamera(ExplorerDrop& orbit)const;
+    double PrimaryRadius()const;
+    double PrimaryMass()const;
     glm::dvec3 ShipCenter(int body,double time)const;
     glm::dmat3 ShipFrame(int body,double time)const;
     void SelectShipSystem(int system);
@@ -465,6 +504,7 @@ private:
     struct DockNotice {
         ShipPrompt panel;
         Multiplayer::DockStatus displayed{},door{};
+        ExplorerInteraction::DockControl scope=ExplorerInteraction::DockControl::None;
         glm::vec2 origin{},size{};
         int Hit(glm::vec2 cursor)const;
     } dockNotice;
@@ -540,6 +580,14 @@ private:
         glm::vec2 origin{},size{};
         glm::vec2 Center(int control)const;
     } flightNav;
+    struct HelmMap {
+        bool system=false,dragging=false,visible=false;
+        glm::vec2 last{},angles{};
+        double refresh=0;
+        int body=-1,host=-1,hot=-1;
+    } helmMap,suitMap;
+    ShipAction OrbitPanel(const ExplorerInteraction::Glass& glass,bool draw,bool suit=false);
+    bool SuitMapAvailable()const;
     bool CanUseFlightNav()const;
     void PrepareFlightNav();
     bool FlightNavPanel(glm::vec2 viewport,bool draw);
@@ -610,6 +658,7 @@ private:
     void UseItemControl(ShipAction action,bool requireAim=true);
     double shipFocusStart=0,leaveSeatStart=-1;
     glm::vec2 shipCursor{},gripStart{},gripInput{};
+    HelmAim helmAim{};
     ExplorerInteraction::Choice interactionChoice;
     glm::vec3 interactionOffset{};
     ShipAction heldGrip=ShipAction::None;
@@ -621,6 +670,7 @@ private:
         double started=0,next=0;
     } contextSearch;
     void ScanInteractions(double now);
+    ExplorerInteraction::DockControl DockControlScope()const;
     void UseShipControl(ShipAction action);
     ShipAction ShipControls(bool draw,bool quick=false);
     struct Rescue {

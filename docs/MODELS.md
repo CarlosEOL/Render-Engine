@@ -103,16 +103,25 @@ Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufa
 Hold **Tab** and search **#dock** for all 11 flyable spacecraft. Any two can dock, including two of the same model. The practice target cannot dock.
 
 1. Take flight control. Both ships must be airborne near the same body. Fly at least 55 m above the surface with your doors closed and all ramps retracted.
-2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Dock nearest** on the right display, or press **Alt+D**.
+2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Manual dock** on the right display, or press **Alt+D**. Follow the port alignment guide and close to within 35 cm at less than 0.5 m/s with the ports aligned. For assisted approach, carriers, Ranger, Endurance, Borealis and luxury yachts can use **Auto dock** or **Alt+Shift+D**.
 3. Ships with the same owner skip the request. The receiving owner has 30 seconds to respond. Click **Accept** or **Decline** in the popup, press **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel and select **Accept docking** or **Decline docking**. The receiving owner can also use **Alt+D** at the helm or type `/dock accept` or `/dock decline` in chat. A keycard alone cannot approve docking.
-4. Wait for **Docked**, then hold **Y** to leave the controls. Use the passage for your ship pair below.
+4. Wait for **Docked**. To board the other ship, hold **Y** to leave the controls and use the passage below. To stay at the helm, choose a flight mode on the centre display.
 5. Select **Cancel docking** during approach or **Undock** at either helm once the passage is clear. **Alt+D** performs the same action.
 
 | Ship pair | How to cross |
 | --- | --- |
-| Either ship is Explorer, Vesper or Ranger | Stand on the floor hatch in one of these ships, or at the end of the other ship's rear ramp. Press **F** or **E** to ride the docking lift. One rider at a time. |
+| Either ship is Explorer, Vesper or Ranger | Walk aft onto the centre of the floor hatch or to the end of the other ship’s rear ramp. The lift boards one rider automatically. You can also press **F** or **E** at the pad. Look around during the ride and walk forward into the next cabin. |
 | Two carriers (Wayfarer, Meridian or Vespera) | Walk through the full-width cargo opening. |
 | All other pairs | Walk through the enclosed passage at the rear. |
+
+**Flying while docked**
+
+Hold **F** at either helm. **Own ship** and **Docked pair** replace FTL and auto landing on the centre display. A filled circle marks the selected mode.
+
+- **Own ship** keeps each helm in charge of its own systems. The ships coast together while the ports are locked. Undock to fly separately.
+- **Docked pair** lets one pilot steer and accelerate both ships. If the ships have different owners, the other owner gets a separate flight request. Press **Alt+Y** to accept or **Alt+N** to decline. The controlling ship supplies thrust against the combined mass of both hulls, fuel and mineral cargo. The helm shows the total in tonnes and the available acceleration in m/s². Both ships turn around their shared centre of mass. Hull masses and engine ratings are gameplay estimates.
+
+While waiting for the other owner, select **Cancel request** to withdraw. Once approved, the opposite helm shows **Pair in use**. Either pilot can choose **Own ship** to return to coasting without breaking the connection. Leaving the controlling helm also ends shared flight.
 
 Ranger and Endurance fly independently and each has four passenger seats. Spawning Endurance in flight also spawns a docked Ranger if a fleet slot is free and the shuttle fits clear of other ships at least 40 m above the terrain. Endurance has a walkable central cabin and a [centrifuge you can reach from a docked Ranger](SERVER_SETUP.md#board-and-fly-a-shared-ship). Allow 64 m of clear space for the ring when placing it on the ground.
 
@@ -194,7 +203,7 @@ Each paired pulse counts as one hit and removes 12.5 percentage points of hull h
 
 ## Surface vehicles
 
-On foot, face a clear, fairly level patch of dry ground and press **M** to deploy a vehicle about seven metres ahead. Press **M** again to cycle through models or **Shift+M** to pack up. Hold **Tab** to browse the catalog. Approach the deployed vehicle and press **E** to drive. Use **WASD** to steer and move, **Space** to brake and **E** to leave the vehicle.
+On dry, level ground, hold **Tab** and select a vehicle. Click to deploy or right-click to preview. Press **Shift+M** to pack up. Approach the deployed vehicle and press **E** to drive. Use **WASD** to steer and move, **Space** to brake and **E** to leave the vehicle.
 
 ![Meridian expedition rover and Pioneer survey rover](models/Rovers.png)
 ![Kestrel trail bike and Flux speeder](models/Bikes.png)

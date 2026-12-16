@@ -21,6 +21,11 @@ constexpr unsigned short DefaultPort=27840;
 constexpr unsigned MaxPlayers=8;
 constexpr unsigned VehiclesPerPlayer=20;
 constexpr unsigned MaxShips=MaxPlayers*VehiclesPerPlayer;
+constexpr unsigned GroundShipLimit=10,SpaceShipLimit=3;
+constexpr unsigned ShipLimit(bool grounded){return grounded?GroundShipLimit:SpaceShipLimit;}
+static_assert(GroundShipLimit+SpaceShipLimit<=VehiclesPerPlayer);
+// System-centred, non-rotating metre frame for ships and suits in deep space.
+constexpr int StellarBody=126;
 // Lounge fixtures are keyed by hull. Placed stations use separate ranges
 // for a player's surface fleet and their single deck attachment.
 constexpr unsigned surfaceGameBase=MaxShips,deckGameBase=2*MaxShips,gameLimit=deckGameBase+MaxPlayers;
@@ -57,15 +62,38 @@ constexpr unsigned ShipPlayer(unsigned id){return id<MaxShips?id%MaxPlayers:MaxP
 constexpr unsigned ShipSlot(unsigned id){return id<MaxShips?id/MaxPlayers:VehiclesPerPlayer;}
 enum class DockPhase : std::uint8_t { Idle, Requested, Approved, Linked };
 struct DockStatus {
+    enum class Control : std::uint8_t { Local, Source, Target, AskSource, AskTarget };
     unsigned token=0,request=0;
-    std::uint8_t source=MaxShips,target=MaxShips,pilot=MaxPlayers;
+    std::uint8_t source=MaxShips,target=MaxShips;
+    // Keep the original wire footprint. The low nibble identifies the
+    // requester during approach, then the pilot holding the shared helm.
+    std::uint8_t pilot:4=MaxPlayers;
+    Control control:4=Control::Local;
     DockPhase phase=DockPhase::Idle;
     unsigned Other(unsigned id)const{return id==source?target:id==target?source:MaxShips;}
+    unsigned Controller()const{
+        if(phase!=DockPhase::Linked)return MaxShips;
+        return control==Control::Source?source:control==Control::Target?target:MaxShips;
+    }
+    unsigned Anchor()const{return Controller()==source?source:target;}
+    unsigned Follower()const{return Other(Anchor());}
+    unsigned Requester()const{
+        if(phase==DockPhase::Requested)return source;
+        if(phase!=DockPhase::Linked)return MaxShips;
+        return control==Control::AskSource?source:control==Control::AskTarget?target:MaxShips;
+    }
+    unsigned Recipient()const{
+        const auto id=Requester();
+        // A borrowed helm must not allow either owner to grant themselves
+        // flight control over the other player's hull.
+        return phase==DockPhase::Linked && ShipPlayer(Other(id))==pilot?id:Other(id);
+    }
     bool OfferedTo(unsigned owner)const{
-        return token && phase==DockPhase::Requested && source<MaxShips && target<MaxShips &&
-               ShipPlayer(target)==owner && ShipPlayer(source)!=owner;
+        return token && owner<MaxPlayers && ShipPlayer(Recipient())==owner &&
+               ShipPlayer(source)!=ShipPlayer(target);
     }
 };
+static_assert(sizeof(DockStatus)==12 && MaxPlayers<16);
 struct Forward {
     unsigned short local,external;
     bool operator==(const Forward&)const=default;
@@ -83,7 +111,7 @@ struct PropPose {
     // Preserve the passenger ID + 1 in the low byte of the old seat word.
     std::uint8_t childSeat=0,modMask=0;
     std::array<std::uint8_t,2> wornMods{}; // Chest and back, even with an empty hand.
-    // In the avatar's prop slot only, higher driver IDs encode a deck
+    // In prop slots only, higher driver IDs encode a deck
     // attachment. The pose is hull-local in metres and seed pins the hull generation.
     unsigned DeckShip()const{
         const auto code=driver&255u;
@@ -283,6 +311,10 @@ public:
     bool CancelSocial(unsigned serial=0);
     bool ConsumeNewBaby(); // Only the initiator receives a completed family event.
     void PublishVehicles(const SurfaceFleet& fleet);
+    // Settled scenery only. The actively held or moving item stays in Pose.
+    void PublishPlacedProps(const std::vector<PropPose>& props);
+    const std::vector<PropPose>& PlacedProps(unsigned owner)const;
+    unsigned PlacedRevision(unsigned owner)const;
     const SurfaceFleet& Vehicles(unsigned player) const;
     // Replicated deck cargo outlives a hidden avatar. Valid until the next update.
     const PropPose* DeckProp(unsigned player) const;
@@ -307,6 +339,10 @@ public:
     // Only the pilot (or owner of an empty ship) publishes motion. The host
     // arbitrates seat requests and the door target, including for its own ship.
     void PublishShip(const ShipState& ship,const MineField::SurveyPose* extraction=nullptr);
+    // Capture the exact receiver frame used by the docking controller. Only
+    // the presentation copy is adjusted, after local hull overrides.
+    void SetDockApproach(const ShipState& follower,const ShipState& receiver);
+    void AlignDockingView(std::vector<ShipState>& ships,const ShipState& local) const;
     void SyncSurvey(MineField::Field& field)const;
     void FirePulse(unsigned owner);
     std::vector<Pulse> Pulses() const;
@@ -332,7 +368,8 @@ public:
     // Docking also actuates the other locally owned ship in the same tick.
     void SetDockPort(unsigned owner,bool enabled);
     DockStatus Docking(unsigned ship)const;
-    unsigned RequestDock(unsigned from,unsigned to);
+    bool SetDockControl(unsigned ship,bool whole);
+    unsigned RequestDock(unsigned from,unsigned to,bool automatic=false);
     void CancelDock(unsigned from,unsigned to,unsigned request);
     DockStatus IncomingDock()const;
     bool AnswerDock(const DockStatus& offer,bool accept);

@@ -14,6 +14,12 @@ struct ExplorerFlight {
     enum class Assist { Manual, Orbit, Escape, Landing };
     static constexpr double dryKg=22000, capacityKg=16000;
     static constexpr double thrustN=2800000, exhaustMps=100000;
+    // A rigid tow changes the mass accelerated by a burn, but only the
+    // controlling hull supplies thrust and propellant. Recomputed on link changes.
+    struct Load {
+        double fixedKg=dryKg, driveN=thrustN, steeringAuthority=1.;
+        glm::dvec3 centre{}; // Helm-local arm to the combined centre of mass.
+    } load;
     static constexpr double clearance=2.25,terrainBand=30000.,atmosphereTop=240000.;
     int body=-1;
     double radius=0,mu=0,density=0,fuel=capacityKg;
@@ -55,11 +61,11 @@ struct ExplorerFlight {
     glm::dvec3 CabinAcceleration(const Field& field,glm::dvec3 offset,
                                  glm::dvec3 relativeSpeed,glm::dvec3 spin)const{
         if(grounded)return field.At(offset);
-        const double mass=dryKg+fuel;
+        const double mass=load.fixedKg+fuel;
         const double rho=density>0?density*DensityFraction(Altitude()):0.;
         auto result=field.At(offset)-field.At();
         if(rho>0)result+=velocity*(.5*rho*3.*Speed()/mass);
-        if(throttle>0)result-=thrustDirection*(throttle*thrustN/mass);
+        if(throttle>0)result-=thrustDirection*(throttle*load.driveN/mass);
         // Centrifugal and Coriolis terms use speed relative to the deck.
         return result-glm::cross(spin,glm::cross(spin,offset)+2.*relativeSpeed);
     }
@@ -92,16 +98,16 @@ struct ExplorerFlight {
 
     double AvailableAcceleration(double dt)const{
         if(!(dt>0 && fuel>0))return 0.;
-        return std::min(thrustN*(boost?2.25:1.),fuel*exhaustMps/dt)/(dryKg+fuel);
+        return std::min(load.driveN*(boost?2.25:1.),fuel*exhaustMps/dt)/(load.fixedKg+fuel);
     }
     struct Impulse {glm::dvec3 first{},second{};};
     Impulse Burn(glm::dvec3 drive,double dt){
         const double acceleration=glm::length(drive),limit=AvailableAcceleration(dt);
         if(!(acceleration>0 && limit>0)){CutThrust();return {};}
-        const double mass=dryKg+fuel;
+        const double mass=load.fixedKg+fuel;
         const double force=std::min(acceleration,limit)*mass;
         thrustDirection=drive/acceleration;
-        throttle=float(std::min(1.,force/thrustN));
+        throttle=float(std::min(1.,force/load.driveN));
         const double burned=std::min(fuel,force*dt/exhaustMps);
         fuel-=burned;
         // Tsiolkovsky's rocket equation, split at the midpoint of a finite
@@ -113,7 +119,7 @@ struct ExplorerFlight {
     }
 
     BodyPhysics::Body RigidBody()const{
-        auto result=BodyPhysics::Ship(position,velocity,dryKg+fuel);
+        auto result=BodyPhysics::Ship(position,velocity,load.fixedKg+fuel);
         result.angularVelocity=angularVelocity;
         return result;
     }
@@ -188,7 +194,7 @@ struct ExplorerFlight {
         if(grounded){steering={};rollRate=0;return;}
         const double response=1-std::exp(-12.*dt);
         auto turn=steering*response;
-        turn*=std::min(1.,dt*1.85/std::max(1e-12,glm::length(turn)));
+        turn*=std::min(1.,dt*1.85*load.steeringAuthority/std::max(1e-12,glm::length(turn)));
         steering-=turn;
         const auto right=glm::normalize(glm::cross(nose,up));
         const auto axis=up*turn.x+right*turn.y;
@@ -198,7 +204,7 @@ struct ExplorerFlight {
             nose=glm::normalize(rotation*nose);
             up=rotation*up;
         }
-        const double target=roll*1.75;
+        const double target=roll*1.75*load.steeringAuthority;
         const double bank=target*dt+(rollRate-target)*response/12.;
         rollRate+=(target-rollRate)*response;
         const auto side=glm::normalize(glm::cross(nose,up));
@@ -332,7 +338,7 @@ struct ExplorerFlight {
             double height=r-radius;
             if(height<terrainBand && (stabilizing || assist==Assist::Landing))
                 height=std::max(0.,r-surface(up)-clearance);
-            const double mass=dryKg+fuel;
+            const double mass=load.fixedKg+fuel;
             const auto burn=Burn(Guidance(input,up,r,limit,height),dt);
             // Split gravity and quadratic drag around the drift so a long
             // burn does not lead the actual trajectory by half a tick.
@@ -346,7 +352,7 @@ struct ExplorerFlight {
             drag(r,mass);
             position+=velocity*dt;
             double next=glm::length(position);
-            drag(next,dryKg+fuel);
+            drag(next,load.fixedKg+fuel);
             velocity+=burn.second-position*(.5*dt*mu/(next*next*next));
             // Retract only on liftoff. A manual selection survives subsequent
             // thrust changes and approach guidance until surface contact.

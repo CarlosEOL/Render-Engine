@@ -99,7 +99,101 @@ void CheckBerthAndEva(){
     const auto bones=SuitPhysics::EvaPose(1);
     for(const auto& bone:bones)Require(std::abs(glm::determinant(bone)-1.f)<.001f,"EVA pose lost a joint");
 }
+void CheckManualDocking(){
+    using D=ShipDocking;
+    using V=glm::dvec3;
+    Require(!D::AutoEquipped(false,0) && !D::AutoEquipped(false,3) &&
+            D::AutoEquipped(true,0),"Docking computer tier mismatch");
+    for(unsigned variant:{1u,2u,4u,5u,6u,7u,8u})
+        Require(D::AutoEquipped(false,variant),"Higher-tier ship lost automatic docking");
+    // Base Explorer, inverted for a floor-to-floor seal. No command may
+    // steer the ship or close the distance before the pilot requests it.
+    Multiplayer::ShipState a,b;
+    a.owner=0;b.owner=1;a.body=b.body=2;
+    a.velocity=b.velocity={7600,0,0};
+    b.position={0,6900000,0};
+    a.axes=glm::mat3(D::MatingFrame(a,b));
+    a.position=D::Port(b)-glm::dmat3(a.axes)*D::Tip(a,a.rampFoot)-V(0,2.,0);
+    D link;
+    link.manual=true;
+    link.Begin(a,b,5);
+    Require(link.ManualApproach() && !link.CanLatch(a),"Manual pilot skipped final approach");
+    ExplorerFlight flight;
+    flight.body=a.body;flight.radius=6371000.;flight.mu=3.986e14;
+    flight.position=a.position;flight.velocity=a.velocity;
+    auto receiver=flight;
+    receiver.position=b.position;
+    const double dt=1./60.;
+    bool captured=false;
+    for(int i=0;i<480;++i){
+        receiver.Advance(dt,{},[&](V){return receiver.radius;});
+        b.velocity=receiver.velocity;b.position=receiver.position;
+        link.AimAt(b);
+        auto atStep=a;
+        atStep.position+=a.velocity*dt;
+        if(link.CanLatch(atStep)){
+            Require(i>=30 && D::Stable(atStep,b) && glm::distance(D::Port(atStep),D::Port(b))<.35,
+                    "Manual capture outside seal tolerance");
+            auto bad=atStep;bad.velocity.z+=2.;
+            Require(!link.CanLatch(bad),"Manual latch allowed excessive closing speed");
+            bad=atStep;bad.axes=glm::mat3(1);
+            Require(!link.CanLatch(bad),"Manual latch allowed wrong orientation");
+            captured=true;
+            break;
+        }
+        const auto thrust=link.ManualThrust(flight,V(a.axes[2]),V(a.axes[1]),
+            i<30?V{}:V(0,-1,0),false,false,dt);
+        flight.Advance(dt,thrust,[&](V){return flight.radius;});
+        a.position=flight.position;a.velocity=flight.velocity;
+        if(i==29)Require(std::abs(glm::distance(D::Port(a),D::Port(b))-2.)<.01,
+                         "Idle manual approach closed the gap");
+    }
+    Require(captured && !link.Locked(),"Manual pilot could not reach moving port");
+}
+void CheckDockedFlight(){
+    using D=ShipDocking;
+    D::Ship light,heavy;
+    light.owner=0;light.body=2;light.variant=Multiplayer::RangerHull;
+    light.floorDock=1;light.position={0,6900000.,0};
+    heavy.owner=1;heavy.body=2;heavy.carrier=1;
+    heavy.open=heavy.cargoOpen=heavy.rampEnabled=1;heavy.hatch=heavy.ramp=1;
+    D::Follow(heavy,light);
+    const auto lightDrive=D::TowLoad(light,heavy),heavyDrive=D::TowLoad(heavy,light);
+    const double total=lightDrive.fixedKg+light.fuel;
+    Require(total==heavyDrive.fixedKg+heavy.fuel && lightDrive.driveN<heavyDrive.driveN &&
+            lightDrive.steeringAuthority<heavyDrive.steeringAuthority,"Paired drive ignored active helm");
+    auto loaded=heavy;
+    loaded.minerals={5000,2000,1000};loaded.fuel-=2000;
+    Require(D::TowLoad(light,loaded).fixedKg==lightDrive.fixedKg+6000,"Tow omitted minerals or propellant");
+    ExplorerFlight flight;
+    flight.body=2;flight.load=lightDrive;flight.position=light.position;flight.inertial=true;
+    Require(std::abs(flight.AvailableAcceleration(.1)-lightDrive.driveN/total)<1.e-10,"Incorrect towing acceleration");
+    const auto com=flight.position+flight.load.centre;
+    const double dt=1./60.;
+    auto axes=glm::dmat3(1.);
+    for(int i=0;i<240;++i){
+        const auto next=glm::mat3_cast(glm::angleAxis((i+1)*.003,glm::dvec3(0,1,0)));
+        D::AdvancePair(flight,axes,next,dt,{},[](auto){return 0.;});
+        axes=next;
+        light.axes=axes;light.position=flight.position;light.velocity=flight.velocity;
+        light.angularVelocity=flight.angularVelocity;
+        D::Follow(heavy,light);
+        Require(D::Joined(heavy,light) && D::Stable(heavy,light) &&
+                glm::distance(com,light.position+axes*lightDrive.centre)<1.e-6 &&
+                glm::length(D::VelocityAt(light,axes*lightDrive.centre))<1.e-8,
+                "A steering command translated the docked centre of mass or broke the seal");
+    }
+    D::AdvancePair(flight,axes,axes,dt,{0,0,1},[](auto){return 0.;});
+    const double burned=lightDrive.driveN*dt/ExplorerFlight::exhaustMps;
+    Require(std::abs(flight.fuel-light.fuel+burned)<1.e-8 &&
+            std::abs(flight.Speed()+ExplorerFlight::exhaustMps*std::log1p(-burned/total))<1.e-8,
+            "Docked burn used the partner's propellant or incorrect inertial mass");
+    flight.fuel=0;
+    Require(flight.AvailableAcceleration(dt)==0.,"Partner fuel enabled an empty drive");
+}
 void CheckDocking(){
+    CheckDockedFlight();
+    CheckManualDocking();
     using S=SpawnCatalog;
     Multiplayer::ShipState a,b;
     a.owner=0;b.owner=1;a.body=b.body=1;
@@ -180,6 +274,10 @@ void CheckDocking(){
             Require(glm::distance(ship.position+glm::dmat3(ship.axes)*glm::dvec3(lift.Position(ship)),
                                   other.position+glm::dmat3(other.axes)*glm::dvec3(lift.Position(other)))<.0001,
                     "Lift passenger jumped at the seal");
+            const auto outward=ship.axes*ShipDocking::Lift::Basis(ShipDocking::Bottom(ship)?1.f:0.f,false);
+            const auto inward=other.axes*ShipDocking::Lift::Basis(ShipDocking::Bottom(other)?1.f:0.f,true);
+            Require(glm::dot(outward[1],inward[1])>.99999f && glm::dot(outward[2],inward[2])>.99999f,
+                    "Docking transition reversed the camera at the seal");
         }else{
             const glm::vec2 atTip(.37f,ShipDocking::Edge(ship.carrier)-.18f);
             const auto there=ShipDocking::Across(atTip,ship.carrier,other.carrier,roll);
@@ -533,8 +631,9 @@ void CheckExplorerFlight(){
             controls.targets[11].pixel.y<controls.targets[1].pixel.y && controls.Quick({width,900})!=Action::Gear,
             "Landing gear has its own flight control between auto land and seat exit");
         controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900},
-                        false,true,true,true);
+                        false,true,true,true,{},{0,1,0},true);
         Require(controls.count==ExplorerInteraction::maxTargets && controls.targets[12].action==Action::Dock &&
+            controls.targets[14].action==Action::AutoDock &&
             controls.targets[13].action==Action::Gear &&
             controls.targets[10].action==Action::FlightNav &&
             controls.targets[11].action==Action::Rename &&
@@ -550,6 +649,42 @@ void CheckExplorerFlight(){
             for(int j=0;j<controls.count;++j)if(i!=j)
                 Require(!rect.Contains(controls.targets[j].pixel),"Overlapping helm buttons");
         }
+        const auto center=controls.orbitGlass.Center(),button=controls.screens[1].Center();
+        Require(controls.orbitGlass.size.x>0 && center.y<controls.screens[1].origin.y &&
+                !controls.orbitGlass.Contains(button),"Map obscures the flight console");
+        using Scope=ExplorerInteraction::DockControl;
+        for(auto scope:{Scope::Own,Scope::Pair,Scope::Busy,Scope::Pending,Scope::Offered}){
+            controls.Layout(cabin,false,true,false,false,{},ExplorerInteraction::PanelFov(width/900),{width,900},
+                            false,true,true,true,{},{0,1,0},true,scope);
+            const bool paired=scope==Scope::Pair || scope==Scope::Busy;
+            Require(ExplorerInteraction::ControlChange(scope)==(paired?Action::ControlOwn:
+                    scope==Scope::Pending?Action::CancelPair:scope==Scope::Offered?Action::None:Action::ControlPair),
+                    "Wrong dock control operation");
+            int options=0,selected=0;
+            for(int i=0;i<controls.count;++i){
+                const auto& t=controls.targets[i];
+                Require(t.action!=Action::FlightNav && t.action!=Action::Land && t.action!=Action::AutoDock,
+                        "Locked pair still offers independent travel");
+                if(!ExplorerInteraction::ControlChoice(t.action))continue;
+                const bool second=t.action!=Action::ControlOwn;
+                const auto rect=controls.screens[1].Button(1,int(second));
+                const bool disabled=second && (scope==Scope::Busy || scope==Scope::Offered);
+                Require(t.panel==1 && rect.Contains(t.pixel) && t.enabled!=disabled &&
+                        (t.action==Action::CancelPair)==(second && scope==Scope::Pending) &&
+                        t.selected==(second==paired),"Invalid helm control scope");
+                for(int j=0;j<controls.count;++j)if(i!=j)
+                    Require(!rect.Contains(controls.targets[j].pixel),"Overlapping docked flight controls");
+                ++options;
+                selected+=t.selected;
+            }
+            Require(options==2 && selected==1 && !ExplorerInteraction::ControlChoice(controls.Quick({width,900})),
+                    "Dock control requires an explicit flight display click");
+        }
+        controls.Layout(cabin,false,true,false,false,{.16f,-.48f,1},ExplorerInteraction::PanelFov(width/900),{width,900});
+        Require(controls.orbitGlass.Center().x>center.x && controls.screens[1].Center().x>button.x,
+                "Map and cockpit buttons must follow the same free-look camera");
+        controls.Layout(cabin,false,true,false,false,{0,0,-1},68,{width,900});
+        Require(controls.orbitGlass.size.x==0 && controls.screens[1].size.x==0,"Helm behind camera");
     }
     cabin.ReleaseControl();
     Require(cabin.walking && cabin.Pelvis()==entry && cabin.Eye()==eye && !cabin.consolePilot,
@@ -1105,6 +1240,7 @@ void CheckSuitPhysics();
 void CheckBodyPhysics();
 void CheckExplorerDrop();
 void CheckExplorerOrbit();
+void CheckHelmOrbit();
 void CheckWormholeTransit();
 void CheckVehiclePhysics();
 void CheckWheelTerrain();
@@ -1134,6 +1270,7 @@ int main()
     CheckExplorerFlight();
     CheckExplorerDrop();
     CheckExplorerOrbit();
+    CheckHelmOrbit();
     CheckWormholeTransit();
     CheckVehiclePhysics();
     CheckWheelTerrain();

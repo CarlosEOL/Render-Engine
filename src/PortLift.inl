@@ -3,6 +3,10 @@ void WindowManager::ChangeDeck(const Multiplayer::ShipState& own,const Multiplay
     using namespace Multiplayer;
     const auto savedLens=priorLens;
     const auto savedField=priorField;
+    const auto look=cameraFront,up=cameraUp;
+    const auto fov=fieldOfView;
+    const auto align=deckAlignTime;
+    const auto gesture=cabin.gesture;
     const bool bothLocal=dock.Locked() && dock.automaticPort && riding==MaxShips &&
         ShipDocking::Automatic(s,LocalShipId(ShipSlot(s.owner)));
     if(dock.Locked() && !bothLocal && !replica && riding==MaxShips)
@@ -11,6 +15,10 @@ void WindowManager::ChangeDeck(const Multiplayer::ShipState& own,const Multiplay
     dock={};
     EnterCabin(s,feet,cabin.thirdPerson);
     priorLens=savedLens;priorField=savedField;
+    fieldOfView=fov;
+    cabin.gesture=gesture;
+    cameraFront=look;cameraUp=up;
+    deckAlignTime=align;
     if(bothLocal){
         dock.Begin(s,own,session.ShipGeneration(own.owner));
         dock.elapsed=dock.duration;
@@ -18,12 +26,12 @@ void WindowManager::ChangeDeck(const Multiplayer::ShipState& own,const Multiplay
 }
 
 bool WindowManager::PortLiftAvailable()const{
-    if(!pilot.Active() || pilot.grounded || !cabin.walking || cabin.upper || cabin.ring.aboard ||
-       cabin.downed || cabin.inPortLift || cabin.passenger>=0 || cabin.helmSeated || cabin.seatTime>0 ||
-       cabin.liftTime>0 || (carrierHull && !cabin.loading))return false;
+    if(!pilot.Active() || pilot.grounded || !cabin.FreeToFly() || cabin.upper || cabin.ring.aboard ||
+       (carrierHull && !cabin.loading))return false;
     const auto own=ShipSnapshot();
     const auto delta=cabin.Pelvis()-ShipDocking::Lift::Pad(own);
-    if(std::abs(delta.x)>.52f || std::abs(delta.z)>(ShipDocking::Bottom(own)?.65f:1.1f) ||
+    const bool bottom=ShipDocking::Bottom(own);
+    if(std::abs(delta.x)>(bottom?.52f:.61f) || std::abs(delta.z)>(bottom?.65f:1.1f) ||
        std::abs(delta.y)>.65f)return false;
     const auto ships=WorldShips();
     const auto* target=ShipDocking::Partner(own,ships);
@@ -52,11 +60,11 @@ bool WindowManager::CallPortLift(){
     portLift.start=cabin.Pelvis();
     portLift.partner=target->owner;
     portLift.generation=session.ShipGeneration(target->owner);
-    portLift.look=glm::transpose(shipAxes)*cameraFront;
+    cabin.portAxes=ShipDocking::Lift::Basis(0,false);
+    portLift.look=glm::normalize(glm::transpose(shipAxes*cabin.portAxes)*cameraFront);
     cabin.portPelvis=portLift.start;
     cabin.inPortLift=true;
-    cabin.gesture.Wrist();
-    ShowStatusToast("Cycling docking lift");
+    ShowStatusToast("Docking lift   Transferring to connected ship");
     return true;
 }
 
@@ -83,14 +91,14 @@ void WindowManager::RidePortLift(float dt){
     }
     const float t=portLift.t;
     cabin.portPelvis=portLift.Position(own);
-    cabin.portAxes=ShipDocking::Bottom(own)?Lift::Basis(t,portLift.arriving):
-        glm::mat3_cast(glm::angleAxis(portLift.arriving?0.f:glm::pi<float>()*glm::smoothstep(0.f,.55f,t),glm::vec3(0,1,0)));
+    cabin.portAxes=Lift::Basis(ShipDocking::Bottom(own)?t:0.f,portLift.arriving);
     cameraUp=shipAxes*cabin.portAxes[1];
     cameraFront=shipAxes*cabin.portAxes*portLift.look;
     if(t>0 || (!portLift.arriving && !abort))return;
     cabin.inPortLift=false;
     cabin.feet={cabin.portPelvis.x,cabin.portPelvis.z};
     cabin.suit.SetAirborneMotion(cabin.portPelvis.y,{});
+    SyncCameraAngles();
     portLift={};nextFlightStatus=glfwGetTime()+1.25;
     ShowStatusToast(abort?"Lift returned   Docking link lost":"Airlock sealed   Deck clear");
 }
@@ -98,6 +106,7 @@ void WindowManager::RidePortLift(float dt){
 bool WindowManager::AttachRanger(Multiplayer::ShipState& ring,ShipDocking& link){
     using namespace Multiplayer;
     if(!ShipDocking::Ring(ring) || ring.grounded || ring.body==WormholeTransit::MouthBody || ring.body<0)return false;
+    if(!ShipQuotaAvailable(false,true))return false;
     const auto slot=fleetSlots.Next();
     if(slot>=VehicleSlots::capacity || ring.owner==LocalShipId(slot))return false;
     ShipState shuttle;

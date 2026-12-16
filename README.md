@@ -236,7 +236,11 @@ On dry ground or the same ship deck, face a standing player within **2.5 metres*
 
 See the [model gallery and collision notes](docs/MODELS.md) for side, top and studio views. For the separate [Endurance mission](docs/ENDURANCE_MODEL.md) in Gargantua, choose **Navigation > Endurance exterior**, press **V** and walk to the marked hatch. Press **F** to board. Stand at the forward console, hold **F** and click **Flight control**.
 
-Choose **Planetorium → Solar System**. Press **F3**, find **Mars** and choose **Go to**. Press **V** to land and follow your astronaut in third person. This also works on other solid or ocean worlds, including the Moon. If you already landed with **L**, press **V** to start walking.
+Choose **Planetorium → Solar System**, press **F3** and travel to a planet. Press **V** in space to enter an orbital spacewalk at the camera position. The suit starts with a tangential velocity for a circular orbit around the local body, or around the host star in deep space. Use **Shift+V** to return to the free camera. To explore the surface, land with **L** first, then press **V**.
+
+Press **M** for the suit’s orbital map. **Alt+M** switches between the nearest world and the system. The plot predicts an unpowered coast. Thrust, drag and changes in gravity can alter the path.
+
+Open **Settings → Keybinds** next to **Performance**, select an action and press the new key or shortcut. If a swap is available, **Enter** confirms it. **Esc** cancels. Bindings are saved for your next session.
 
 | Action | Controls |
 | --- | --- |
@@ -276,15 +280,21 @@ On a direct server, confirming shares the processed prop with everyone in the se
 
 Hold **Tab** to browse the [spawn menu](docs/MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close it. Left-click a thumbnail to spawn immediately. Click its star to add or remove a favourite.
 
+Each player can spawn up to **10 ships on the ground** and **3 in space**. These limits apply when deploying ships. Ships already flying can still land. In orbit, right-click a ship to preview its position, then left-click to place it or right-click to cancel. Ships you deploy during EVA inherit your velocity.
+
 Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack Table**, or **Poker Table**. Each one works on dry ground or a clear ship deck. Meridian and Vespera also have games in their sky lounges. Walk up and hold **F** to play. At a card table, have everyone join before clicking **Deal**.
 
 Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
 
-Search **#dock** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity, then hold **F** at the helm and choose **Dock nearest**, or press **Alt+D**. For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel. Once docked, hold **Y** and walk across or press **F** at the docking lift. Use **Undock** or **Alt+D** at either helm to separate.
+Search **#dock** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
+
+Once docked, hold **Y** to leave the helm. Walk through the rear passage into the next cabin. For a vertical connection, walk aft onto the centre of the floor hatch or out to the end of the adjoining ramp. The lift picks you up automatically. Use **Undock** or **Alt+D** at either helm once the passage is clear.
+
+To fly together, hold **F** at either helm and choose **Docked pair** on the centre display. A different owner must approve this separately with **Alt+Y** or decline with **Alt+N**. The pilot’s engines move both ships, so a heavier partner means slower acceleration. Choose **Own ship** to release shared flight and coast together while each helm manages its own systems.
 
 While standing on dry ground, right-click a thumbnail to preview a hologram. Look where you want to place it, then left-click to confirm. Right-click or press **Esc** to cancel.
 
-You can place **props** on clear deck space inside a ship where you have [clearance](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). Hold **Tab** and left-click for a nearby spot or right-click to aim at the deck. Your cargo slot holds one prop. Cabin gravity affects loose props. Objects placed in Endurance's ring fasten to the rotating floor and stay attached when the centrifuge stops. **Shift+M** packs your prop when you're aboard that ship.
+You can place **props** on clear deck space inside a ship where you have [clearance](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). Hold **Tab** and left-click for a nearby spot or right-click to aim at the deck. You can place multiple props without using ship slots. Cabin gravity affects loose props. Objects placed in Endurance's ring fasten to the rotating floor and stay attached when the centrifuge stops. **Shift+M** packs one of your props when you're aboard that ship.
 
 Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** removes your oldest deployed vehicle.
 
@@ -293,8 +303,10 @@ Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Ex
 3. Walk or float up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
 4. Hold **F** and click **Flight ready** on the left display, or press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
 5. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. Use the left display to change flight mode. On the centre display, click **Retract gear** or **Extend gear** to operate the landing gear. **Shift+G** does the same while piloting. Gear retracts at liftoff. Landing assist extends it below 30 m unless you override it.
-6. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
-7. Once grounded, press **U** to power down. Hold **Y** for just over half a second or hold **F** and click **Exit seat** to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
+
+6. While holding **F** at the helm, use the **Planet** and **System** tabs to see orbit status, speed and the predicted trajectory. The system view uses a logarithmic distance scale. When a ship is bound to a planet, the map labels the planet’s path around its star. Drag the plot to rotate it. Look around with the right mouse button or **Alt** while choosing controls.
+7. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
+8. Once grounded, press **U** to power down. Hold **Y** for just over half a second or hold **F** and click **Exit seat** to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
 
 Press **E** on a marked elevator pad to change decks. Use **WASD** to move on the platform. Walk off or press **Space** while moving to hop off beside an open landing. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the [standing controls on the upper bridge](#inside-the-solenne-yachts). On Endurance, the amber pad leads through the hub to the [rotating crew quarters](docs/MODELS.md#endurance-crew-quarters). Return at the amber bay.
 
@@ -319,7 +331,7 @@ While piloting, press **V** for cockpit view. Hold **F** to use the three cockpi
 | Display | Controls |
 | --- | --- |
 | Left · Systems | Power on the ground, flight mode in the air, gravity, grip style and ship naming for the owner |
-| Centre · Flight | Take control, stand up, toggle landing gear, land automatically or use [FTL](#assisted-interstellar-flight) on equipped ships |
+| Centre · Flight | Take control, stand up, toggle landing gear, land automatically or use [FTL](#assisted-interstellar-flight) on equipped ships. While docked, choose **Own ship** or **Docked pair**. |
 | Right · Access | Doors, ramp, ship markers and [docking](docs/MODELS.md#docking) |
 
 Hold **F** and use the left display to switch between analogue and holographic grips. Keep **F** held and drag the amber grip to move or the cyan grip to steer. Release the mouse to centre the grip.

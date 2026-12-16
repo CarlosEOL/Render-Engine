@@ -8,7 +8,9 @@ bool WindowManager::DockNoticeVisible()const{
 void WindowManager::ReplyToDock(Multiplayer::DockStatus offer,bool accept){
     const bool sent=session.AnswerDock(offer,accept);
     dockNotice.displayed=dockNotice.door={};
-    ShowStatusToast(!sent?"Docking request no longer available":
+    const bool pair=offer.phase==Multiplayer::DockPhase::Linked;
+    ShowStatusToast(!sent?"Request no longer available":
+                    pair?(accept?"Paired flight approved":"Paired flight declined   Still docked"):
                     accept?"Docking approved   Aligning ports":"Docking request declined");
     nextFlightStatus=glfwGetTime()+1.5;
     sceneCacheValid=false;
@@ -57,9 +59,10 @@ void WindowManager::DrawDockNotice(const Multiplayer::DockStatus& offer){
         }
         return name+" #"+std::to_string(Multiplayer::ShipSlot(id)+1);
     };
-    const auto from=session.PlayerName(Multiplayer::ShipPlayer(offer.source))+"   /   "+hull(offer.source);
-    const auto to=hull(offer.target);
-    const auto key=from+'\n'+to+'\n'+std::to_string(hot);
+    const bool pair=offer.phase==Multiplayer::DockPhase::Linked;
+    const auto from=session.PlayerName(offer.pilot)+"   /   "+hull(offer.Requester());
+    const auto to=hull(offer.Other(offer.Requester()));
+    const auto key=(pair?"flight ":"dock ")+from+'\n'+to+'\n'+std::to_string(hot);
     auto& tag=notice.panel;
     if(!tag.texture || tag.width!=pw || tag.height!=ph || tag.label!=key){
         std::vector<unsigned char> pixels;
@@ -68,10 +71,11 @@ void WindowManager::DrawDockNotice(const Multiplayer::DockStatus& offer){
             const Color ink(5,22,32),border(55,97,112),amber(255,191,104);
             Box(g,{1,1,dockWidth-2,dockHeight-2},11,Color(247,6,22,34),border);
             Box(g,{18,17,7,7},3,amber);
-            Text(g,L"DOCKING REQUEST",34,20,215,14,amber);
+            Text(g,pair?L"PAIRED FLIGHT REQUEST":L"DOCKING REQUEST",34,20,374,14,amber);
             Text(g,ChatPanel::Wide(from),18,47,404,20,white);
-            Text(g,L"Receiving ship    "+ChatPanel::Wide(to),18,73,404,16,cyan);
-            Text(g,L"Both owners share clearance until undocking.",18,98,404,15,sub);
+            Text(g,(pair?L"Docked with    ":L"Receiving ship    ")+ChatPanel::Wide(to),18,73,404,16,cyan);
+            Text(g,pair?L"Allow this pilot to steer and move both ships?":
+                L"Both owners share clearance until undocking.",18,98,404,15,sub);
             for(int i=0;i<2;++i){
                 const auto p=replyOrigin(i);
                 const auto accent=i?white:cyan;

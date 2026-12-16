@@ -4,7 +4,8 @@ DockCommand dockCommand{};
 std::array<unsigned,MaxPlayers> lastDock{};
 unsigned nextDock=0,seenDock=0;
 double dockRepeat=0;
-struct PortSample {glm::dvec3 position;double time;};
+std::array<bool,MaxShips> automaticDock{};
+struct PortSample {glm::dvec3 position,velocity;double time;};
 std::array<std::vector<PortSample>,MaxShips> portHistory;
 
 unsigned SendDock(DockVerb verb,unsigned from,unsigned to,unsigned token){
@@ -15,14 +16,107 @@ unsigned SendDock(DockVerb verb,unsigned from,unsigned to,unsigned token){
     dockRepeat=Now()+1.5;
     return dockCommand.serial;
 }
-void ReleaseDock(DockStatus link){
+unsigned DockToken(){
+    if(!++nextDock)++nextDock;
+    return nextDock;
+}
+// An Endurance may be deployed with its Ranger attached. Register only at
+// creation, never by proximity after an intentional undock.
+void RegisterMountedRanger(unsigned id){
+    const auto& added=ships[id].current.ship;
+    if((added.variant!=RangerHull && added.variant!=EnduranceHull) || !ShipDocking::Ready(added))return;
+    for(unsigned other:ActiveShipIds()){
+        if(other==id || ShipPlayer(other)!=ShipPlayer(id) || ships[other].dock.token)continue;
+        const auto& partner=ships[other].current.ship;
+        if(partner.variant!=(added.variant==RangerHull?EnduranceHull:RangerHull) ||
+           !ShipDocking::Joined(added,partner) || !ShipDocking::Stable(added,partner))continue;
+        DockStatus link;
+        link.token=link.request=DockToken();
+        link.source=std::uint8_t(added.variant==EnduranceHull?id:other);
+        link.target=std::uint8_t(added.variant==RangerHull?id:other);
+        link.phase=DockPhase::Linked;
+        ships[id].dock=ships[other].dock=link;
+        return;
+    }
+}
+bool DockPromptBusy(unsigned player)const{
+    for(unsigned id:ActiveShipIds())if(ships[id].dock.OfferedTo(player))return true;
+    return false;
+}
+bool Piloting(unsigned player,unsigned id)const{
+    if(id>=MaxShips || player>=MaxPlayers)return false;
+    const auto& record=ships[id];
+    return record.current.ship.pilot==player && record.Allows(player) &&
+        requests[player].helm==id && requests[player].helmGeneration==record.current.generation;
+}
+void SetPairControl(DockStatus link,DockStatus::Control next){
+    auto& source=ships[link.source];
+    auto& target=ships[link.target];
+    const auto old=link.Controller();
+    link.control=next;
+    if(next==DockStatus::Control::Local)link.pilot=MaxPlayers;
+    if(old!=link.Controller()){
+        // Resolve the old constraint before reversing it. In-flight packets
+        // from the last helm must not rewind the newly driving hull.
+        ShipDocking::Follow(ships[source.dock.Follower()].current.ship,ships[source.dock.Anchor()].current.ship);
+        for(auto* record:{&source,&target}){
+            ++record->current.authority;
+            record->current.ship.thrust={};
+            record->current.ship.throttle=0;
+            record->previous=record->current.ship;
+        }
+    }
+    source.dock=target.dock=link;
+}
+void PairCommand(unsigned slot,const DockCommand& cmd,DockStatus link,double now){
+    using Control=DockStatus::Control;
+    if(cmd.token!=link.token || link.Other(cmd.from)!=cmd.to)return;
+    if(cmd.verb==DockVerb::Self){
+        // Either occupied helm can veto shared flight at any time.
+        if(link.control!=Control::Local && Piloting(slot,cmd.from))SetPairControl(link,Control::Local);
+        return;
+    }
+    if(cmd.verb==DockVerb::Pair){
+        if(link.control!=Control::Local || !Piloting(slot,cmd.from) || !ships[cmd.from].current.ship.powered)return;
+        link.pilot=std::uint8_t(slot);
+        const bool source=cmd.from==link.source;
+        if(ShipPlayer(cmd.from)==ShipPlayer(cmd.to)){
+            SetPairControl(link,source?Control::Source:Control::Target);
+            return;
+        }
+        link.control=source?Control::AskSource:Control::AskTarget;
+        if(DockPromptBusy(ShipPlayer(link.Recipient())))return;
+        // A fresh nonce for each vote binds the owner's click to this
+        // pilot, this link and this request. The docking serial stays put.
+        link.token=DockToken();
+        ships[link.source].dock=ships[link.target].dock=link;
+        ships[link.source].dockUntil=now+30.;
+        return;
+    }
+    if(!link.OfferedTo(slot))return;
+    if(cmd.verb==DockVerb::Decline)SetPairControl(link,Control::Local);
+    else if(cmd.verb==DockVerb::Accept && now<ships[link.source].dockUntil && Piloting(link.pilot,link.Requester()) &&
+            ships[link.Requester()].current.ship.powered)
+        SetPairControl(link,link.Requester()==link.source?Control::Source:Control::Target);
+}
+void ReleaseDock(DockStatus link,bool withdraw=false){
     portHistory[link.source].clear();
+    automaticDock[link.source]=false;
     for(auto id:{link.source,link.target}){
         auto& record=ships[id];
         if(record.dock.token!=link.token)continue;
         record.dock={};
+        record.approach={};
         if(link.phase>=DockPhase::Approved)record.current.ship.floorDock=0;
         if(link.phase!=DockPhase::Linked)continue;
+        if(withdraw){
+            // An unattended mate has no pilot to retract its side. Close
+            // only the coupling in use and fence off pre-release motion.
+            ShipDocking::SetPort(record.current.ship,false);
+            if(record.current.ship.carrier)record.current.ship.cargoOpen=0;
+            ++record.current.authority;
+            record.previous=record.current.ship;
+        }
         // Only withdraw seats that depended on the borrowed clearance.
         for(unsigned i=0;i<MaxPlayers;++i)
             if(seats[i].ship==id && !record.Allows(i))seats[i]={};
@@ -36,8 +130,8 @@ bool PortsMeet(const ShipState& a,const ShipState& b,double now){
     // The follower targets an interpolated receiver snapshot. Check against
     // the short path actually broadcast, without increasing docking radius.
     std::erase_if(history,[&](const auto& sample){return now-sample.time>.4;});
-    history.push_back({ShipDocking::Port(b),now});
-    if(ShipDocking::Joined(a,b))return true;
+    history.push_back({ShipDocking::Port(b),ShipDocking::PortVelocity(b),now});
+    if(ShipDocking::Joined(a,b) && ShipDocking::Stable(a,b))return true;
     if(!ShipDocking::Ready(a) || !ShipDocking::Aligned(a,b) ||
        glm::distance(a.velocity,b.velocity)>ShipDocking::speed)return false;
     const auto point=ShipDocking::Port(a);
@@ -45,7 +139,11 @@ bool PortsMeet(const ShipState& a,const ShipState& b,double now){
         const auto start=history[i-1].position;
         const auto travel=history[i].position-start;
         const auto t=glm::clamp(glm::dot(point-start,travel)/std::max(1.e-10,glm::dot(travel,travel)),0.,1.);
-        if(glm::distance(point,start+t*travel)<.35)return true;
+        if(glm::distance(point,start+t*travel)>=.35)continue;
+        // Compare velocity at the same historical point as the port. A
+        // common acceleration during network transit is not closing speed.
+        const auto velocity=glm::mix(history[i-1].velocity,history[i].velocity,t);
+        if(ShipDocking::StableAgainst(a,b,velocity))return true;
     }
     return false;
 }
@@ -54,7 +152,7 @@ void ApproveDock(DockStatus link,double now){
     auto& source=ships[link.source];
     auto& target=ships[link.target];
     target.dock=source.dock=link;
-    source.dockUntil=now+35.;
+    source.dockUntil=now+(automaticDock[link.source]?35.:240.);
     auto& port=target.current.ship;
     ShipDocking::SetPort(port,true);
     port.cargoOpen=port.carrier;
@@ -71,27 +169,32 @@ void ApplyDock(unsigned slot,const DockCommand& cmd,double now){
     const auto& b=to.current.ship;
     const auto receiver=ShipPlayer(cmd.to);
     if(cmd.verb==DockVerb::Request){
+        if(cmd.token>1 || (cmd.token && !ShipDocking::AutoEquipped(a.carrier,a.variant)))return;
         if(from.dock.token || to.dock.token || a.pilot!=slot || !from.Allows(slot) ||
            !a.powered || a.open || a.rampEnabled || a.cargoOpen || !ShipDocking::InRange(a,b))return;
         // A single outstanding prompt per recipient makes /dock accept unambiguous.
+        if(DockPromptBusy(receiver))return;
         for(unsigned id:ActiveShipIds()){
-            const auto& offer=ships[id].dock;
-            if(offer.phase==DockPhase::Requested && ShipPlayer(offer.target)==receiver)return;
             if(ShipDocking::Joined(b,ships[id].current.ship))return;
         }
-        if(!++nextDock)++nextDock;
-        from.dock=to.dock={nextDock,cmd.serial,cmd.from,cmd.to,std::uint8_t(slot),DockPhase::Requested};
+        automaticDock[cmd.from]=cmd.token!=0;
+        from.dock=to.dock={DockToken(),cmd.serial,cmd.from,cmd.to,std::uint8_t(slot),DockStatus::Control::Local,DockPhase::Requested};
         from.dockUntil=now+30.;
         if(ShipPlayer(cmd.from)==receiver)ApproveDock(from.dock,now);
         return;
     }
     const auto link=from.dock;
-    if(!link.token || link.token!=to.dock.token || link.source!=cmd.from || link.target!=cmd.to)return;
+    if(!link.token || link.token!=to.dock.token)return;
+    if(link.phase==DockPhase::Linked && cmd.verb!=DockVerb::Cancel){
+        PairCommand(slot,cmd,link,now);
+        return;
+    }
+    if(link.source!=cmd.from || link.target!=cmd.to)return;
     if(cmd.verb==DockVerb::Cancel){
         if(cmd.token!=link.request || (slot!=link.pilot && slot!=receiver && slot!=ShipPlayer(cmd.from) &&
            slot!=a.pilot && slot!=b.pilot))return;
         if(link.phase==DockPhase::Linked && (BridgeOccupied(a) || BridgeOccupied(b)))return;
-        ReleaseDock(link);
+        ReleaseDock(link,true);
     }else if(slot==receiver && cmd.token==link.token && link.phase==DockPhase::Requested){
         if(cmd.verb==DockVerb::Decline)ReleaseDock(link);
         else if(cmd.verb==DockVerb::Accept && now<from.dockUntil && a.pilot==link.pilot &&
@@ -118,9 +221,22 @@ void AdvanceDocks(double now){
             ReleaseDock(link);
             continue;
         }
-        if(PortsMeet(a,b,now)){
+        if(linked){
+            if(link.control!=DockStatus::Control::Local){
+                const bool pending=link.Requester()<MaxShips;
+                const auto driver=pending?link.Requester():link.Controller();
+                if((pending && now>=from.dockUntil) || !Piloting(link.pilot,driver) ||
+                   !ships[driver].current.ship.powered)
+                    SetPairControl(link,DockStatus::Control::Local);
+            }
+            // Once latched, the seal is a physical constraint. Derive the
+            // follower even if its owner hasn't sent a motion packet lately.
+            ShipDocking::Follow(ships[from.dock.Follower()].current.ship,ships[from.dock.Anchor()].current.ship);
+        }else if(PortsMeet(a,b,now)){
             from.dock.phase=to.dock.phase=DockPhase::Linked;
-            from.dockUntil=now+.6;
-        }else if(linked && now>=from.dockUntil)ReleaseDock(link);
+            from.dock.pilot=to.dock.pilot=MaxPlayers;
+            ShipDocking::Follow(from.current.ship,b);
+            portHistory[id].clear();
+        }
     }
 }

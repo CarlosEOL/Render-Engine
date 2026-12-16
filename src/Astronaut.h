@@ -114,6 +114,10 @@ public:
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
                      bool placementView=false,bool drifting=false);
+    void TrackHead(glm::vec3 gaze){
+        if(!limp && !recovering && !Carried())
+            SuitPhysics::TrackHead(pose,glm::transpose(glm::mat3(root))*gaze);
+    }
     void Draw(const glm::mat4& viewProjection,glm::vec3 light,double animationTime=-1.) const;
     void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
     void LightVisors(const glm::mat3& view,std::span<const CameraOptics::Flashlight> lights);
@@ -226,7 +230,6 @@ private:
                    const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0);
     // A nearby carrier can contribute four crew displays, three readers and
     // a cargo display. Allocate instance storage only for meshes in use.
-    static constexpr unsigned MaxParked=(8*Multiplayer::VehiclesPerPlayer+4+SuitInventory::count)*Multiplayer::MaxPlayers;
     struct VehicleInstance {
         glm::mat4 transform;
         float wear,damage;

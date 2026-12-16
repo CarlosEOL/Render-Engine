@@ -41,11 +41,11 @@ void WindowManager::SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)
             ships[cursor].owner=id;
         }
     }
-    // The receiving pilot's view can be newer than its last broadcast.
+    // Either pilot can supply a newer pose than the last broadcast.
     if(pilot.Active() && !replica){
         const auto link=session.Docking(ShipOwner());
-        if(link.target==ShipOwner() && link.phase==Multiplayer::DockPhase::Linked)
-            for(auto& other:ships)if(other.owner==link.source)ShipDocking::Follow(other,ShipSnapshot());
+        if(link.phase==Multiplayer::DockPhase::Linked && link.Anchor()==ShipOwner())
+            for(auto& other:ships)if(other.owner==link.Follower())ShipDocking::Follow(other,ShipSnapshot());
     }
 }
 
@@ -58,6 +58,8 @@ void WindowManager::ForgetShip(unsigned slot){
     if(dock.Active() && LocalShipId(slot)==dock.partner)dock={};
     if(surfaceVehicles[cargoSlot].cabinProp && surfaceVehicles[cargoSlot].deck.owner==LocalShipId(slot))
         DismissVehicle(cargoSlot);
+    if(std::erase_if(placedProps,[&](const auto& p){return p.cabinProp && p.deck.owner==LocalShipId(slot);}))
+        placedDirty=true;
     if(companionMotion.pose.walking==LocalShipId(slot)+1)companionMotion={};
     std::erase_if(wormholeSightlines,[&](const auto& link){return link.owner==LocalShipId(slot);});
     freight.Remove(LocalShipId(slot));
@@ -85,11 +87,31 @@ void WindowManager::DismissOldest(){
         LeaveHull(true);
     else ForgetShip(slot);
     sceneCacheValid=false;
-    ShowStatusToast("Oldest vehicle removed   "+std::to_string(fleetSlots.Count())+" / 20 deployed");
+    ShowStatusToast("Oldest vehicle removed");
     nextFlightStatus=glfwGetTime()+1.4;
 }
 
 #include "ShipDeployment.h"
+
+unsigned WindowManager::DeployedShips(bool grounded)const{
+    unsigned deployed=0;
+    for(unsigned slot=0;slot<unattended.size();++slot){
+        if(!fleetSlots.IsShip(slot))continue;
+        const bool flyingThis=pilot.Active() && riding==Multiplayer::MaxShips && activeShipSlot==slot;
+        if(!flyingThis && unattended[slot].body<0)continue;
+        if((flyingThis?pilot.grounded:bool(unattended[slot].grounded))==grounded)++deployed;
+    }
+    return deployed;
+}
+
+// Check deployments only. A landing, launch or pilot handoff must never
+// despawn a hull, even if the destination already has a full complement.
+bool WindowManager::ShipQuotaAvailable(bool grounded,bool silent){
+    const unsigned limit=Multiplayer::ShipLimit(grounded);
+    if(DeployedShips(grounded)<limit)return true;
+    if(!silent)ShowStatusToast(std::to_string(limit)+(grounded?" ships already on the ground":" ships already in space"));
+    return false;
+}
 
 // The picker can deploy another ship without deleting an occupied hull.
 // Deploy alongside the current hull. Everyone stays at their station.
@@ -98,8 +120,9 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     if(pilot.passage.Active()){ShowStatusToast("Wait for wormhole exit before deploying ships");return;}
     const bool fromSuit=fallingSuit.Active();
     if(!pilot.Active() && !fromSuit){ToggleShip(fighter,carrier,variant);return;}
+    if(!ShipQuotaAvailable(!fromSuit && pilot.grounded))return;
     const unsigned slot=fleetSlots.Next();
-    if(slot>=VehicleSlots::capacity){ShowStatusToast("20 vehicles deployed   Z removes the oldest");return;}
+    if(slot>=VehicleSlots::capacity){ShowStatusToast("Vehicle slots full   Z removes the oldest");return;}
     const auto ships=WorldShips();
     auto next=fromSuit?Multiplayer::ShipState{}:ShipSnapshot();
     if(fromSuit){
@@ -155,7 +178,7 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
                     return !v.held && VehicleHere(v,next.body) &&
                            VehicleRange(v,next.position)<ShipDeployment::ringEnvelope;
                 };
-                if(std::any_of(surfaceVehicles.begin(),surfaceVehicles.end(),blocked) ||
+                if(AnyPlaced(blocked) || std::any_of(surfaceVehicles.begin(),surfaceVehicles.end(),blocked) ||
                    std::any_of(remoteVehicles.begin(),remoteVehicles.end(),blocked))continue;
             }
         }
@@ -166,10 +189,11 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     if(!clear){ShowStatusToast("No clear deployment space beside the ship");return;}
     fleetSlots.Add(slot,true);
     next.powered=!next.grounded;
-    if(ring)AttachRanger(next,visitingDocks[slot]);
     unattended[slot]=next;
-    session.PublishShip(next);
+    if(ring)AttachRanger(unattended[slot],visitingDocks[slot]);
+    session.PublishShip(unattended[slot]);
     sceneCacheValid=false;
-    ShowStatusToast("Spacecraft deployed   "+std::to_string(fleetSlots.Count())+" / 20");
+    ShowStatusToast("Spacecraft deployed   "+std::to_string(DeployedShips(next.grounded))+
+        " / "+std::to_string(Multiplayer::ShipLimit(next.grounded))+(next.grounded?" on ground":" in space"));
     nextFlightStatus=glfwGetTime()+1.4;
 }

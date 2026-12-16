@@ -3,10 +3,92 @@
 #include <stdexcept>
 #include "UiTheme.h"
 #include "EngineMenu.h"
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
+
+void EngineMenu::AddSettings(std::wstring file){
+    settingsFile=std::move(file);
+    auto* settings=NewPage();
+    root.Group(settings,L"Settings");
+    auto* keys=NewPage();
+    settings->Group(keys,L"Keybinds");
+    auto layout=Keybinds::Defaults();
+    for(int g=0;g<Keybinds::Groups;++g){
+        auto* page=NewPage();
+        keys->Group(page,Keybinds::categories[g]);
+        for(int i=0;i<Keybinds::count;++i){
+            const auto& action=Keybinds::actions[i];
+            if(action.group!=g)continue;
+            page->Add(0,action.label);
+            page->items.back().binding=i;
+            if(!settingsFile.empty()){
+                const int code=action.logical.Code();
+                const int saved=GetPrivateProfileIntW(L"Keybinds",std::to_wstring(code).c_str(),code,settingsFile.c_str());
+                layout[i]={saved&511,saved>>9};
+            }
+        }
+    }
+    // Validate the whole set before applying swaps, including on startup.
+    bindings.Apply(layout);
+    keys->Separator();
+    keys->Add(0,L"Restore default keys");
+    keys->items.back().binding=Keybinds::count;
+}
+bool EngineMenu::SaveBindings(const Keybinds::Layout& layout){
+    if(settingsFile.empty())return false;
+    std::wstring entries;
+    for(int i=0;i<Keybinds::count;++i){
+        const auto key=Keybinds::actions[i].logical;
+        if(key==layout[i])continue;
+        entries+=std::to_wstring(key.Code())+L"="+std::to_wstring(layout[i].Code());
+        entries.push_back(0);
+    }
+    if(entries.empty())entries.push_back(0);
+    return WritePrivateProfileSectionW(L"Keybinds",entries.c_str(),settingsFile.c_str())!=0;
+}
+void EngineMenu::EndCapture(){
+    capture=swapWith=-1;bindingMessage.clear();dirty=true;
+}
+bool EngineMenu::CaptureKey(int key,int mods){
+    if(!Capturing())return false;
+    if(key==GLFW_KEY_ESCAPE){EndCapture();return true;}
+    if(key>=GLFW_KEY_LEFT_SHIFT && key<=GLFW_KEY_RIGHT_SUPER)return true;
+    const bool enter=key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER;
+    auto next=bindings.Current();
+    if(capture==Keybinds::count){
+        if(!enter)return true;
+        next=Keybinds::Defaults();
+    }else if(enter && swapWith>=0){
+        std::swap(next[capture],next[swapWith]);
+    }else{
+        const Keybinds::Chord press{key,mods};
+        swapWith=-1;dirty=true;
+        if(!Keybinds::Allowed(capture,press)){
+            bindingMessage=mods && !Keybinds::actions[capture].logical.mods?
+                L"Use a single key    Esc cancels":L"Reserved key    Try another or press Esc";
+            return true;
+        }
+        const int other=Keybinds::Find(next,press);
+        if(other==capture){EndCapture();return true;}
+        if(other>=0){
+            if(!Keybinds::Allowed(other,next[capture])){
+                bindingMessage=std::wstring(L"In use by ")+Keybinds::actions[other].label+L"    Esc cancels";
+                return true;
+            }
+            swapWith=other;
+            bindingMessage=std::wstring(L"Enter swaps with ")+Keybinds::actions[other].label+L"    Esc cancels";
+            return true;
+        }
+        next[capture]=press;
+    }
+    if(!SaveBindings(next)){
+        bindingMessage=L"Could not save settings    Esc cancels";dirty=true;
+        return true;
+    }
+    bindings.Apply(next);
+    EndCapture();
+    return true;
+}
 
 void EngineMenu::Page::Slider(int id,std::wstring label,int value){
     items.push_back({id,std::move(label),nullptr,false,true,std::clamp(value,0,100)});
@@ -89,10 +171,12 @@ const EngineMenu::Item* EngineMenu::Entry(int i)const{
     return i==0?nullptr:&path.back()->sub->items[i-1];
 }
 void EngineMenu::Select(int index){
+    EndCapture();
     tab=index;first=0;hover=-1;path.clear();dirty=true;
 }
 void EngineMenu::Move(int x,int y){
     if(x==px && y==py)return;
+    if(Capturing()){px=x;py=y;return;}
     px=x;py=y;keyboard=false;
     if(dragValue>=0){DragSlider(x);return;}
     const bool inside=x>=0 && x<width && y>=0 && y<height;
@@ -121,6 +205,13 @@ void EngineMenu::Activate(int& command){
     else{
         const auto* item=Entry(hover);
         if(!item || !item->enabled || item->slider>=0)return;
+        if(item->binding>=0){
+            capture=item->binding;
+            bindingMessage=capture==Keybinds::count?L"Enter restores all defaults    Esc cancels":
+                Keybinds::actions[capture].logical.mods?L"Press a shortcut    Esc cancels":L"Press a key    Esc cancels";
+            keyboard=true;linger=0;dirty=true;
+            return;
+        }
         if(auto* page=item->sub){
             if(page->onOpen){
                 page->items.clear();
@@ -134,6 +225,7 @@ void EngineMenu::Activate(int& command){
 }
 bool EngineMenu::Click(int& command){
     if(!show)return false;
+    if(Capturing()){EndCapture();return true;}
     if(dragValue>=0)return true;
     if(hot>=0){Select(tab==hot?-1:hot);slide=1;return true;}
     if(!Open())return py>=0 && py<bar;
@@ -152,6 +244,7 @@ bool EngineMenu::Click(int& command){
     return true;
 }
 bool EngineMenu::Scroll(double amount){
+    if(Capturing())return true;
     if(dragValue>=0)return true;
     if(!Open())return show && py>=0 && py<bar;
     first=std::clamp(first+(amount>0?-3:3),0,std::max(0,Count()-Capacity()));
@@ -159,6 +252,7 @@ bool EngineMenu::Scroll(double amount){
 }
 bool EngineMenu::Key(int key,int& command){
     if(!Open())return false;
+    if(Capturing())return CaptureKey(key,0);
     if(dragValue>=0){
         if(key==GLFW_KEY_ESCAPE)FinishSlider(false);
         return true;
@@ -234,6 +328,21 @@ void EngineMenu::Composite(void* target){
         if(item && item->checked)TextAt(dc,hwnd,L"\u2713",{left,y,left+row,y+row},15,Accent,FW_BOLD,center);
         if(item && item->sub)TextAt(dc,hwnd,L"\u203A",{left+panel-row,y,left+panel,y+row},19,Accent,FW_NORMAL,center);
         InflateRect(&box,-row,0);
+        if(item && item->binding>=0){
+            if(item->binding==capture){
+                TextAt(dc,hwnd,bindingMessage,box,13,Accent,FW_SEMIBOLD,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+                continue;
+            }
+            if(item->binding<Keybinds::count){
+                const auto chord=bindings.Current()[item->binding];
+                RECT keyBox=box;
+                keyBox.left=std::max(box.left,box.right-4*row);
+                box.right=keyBox.left-4;
+                TextAt(dc,hwnd,Keybinds::Label(chord),keyBox,13,
+                    chord==Keybinds::actions[item->binding].logical?Muted:Accent,
+                    FW_SEMIBOLD,DT_RIGHT|DT_SINGLELINE|DT_VCENTER);
+            }
+        }
         if(item && item->slider>=0){
             const int value=active && dragValue>=0?dragValue:item->slider;
             const int start=TrackLeft(),end=TrackRight(),mid=y+row/2;
@@ -247,7 +356,8 @@ void EngineMenu::Composite(void* target){
                 {end+radius,y,left+panel-row/3,y+row},13,ink,FW_SEMIBOLD,center);
             box.right=start-row/2;
         }
-        TextAt(dc,hwnd,item?item->text:L"\u2039  "+path.back()->text,box,13,color,FW_NORMAL,
+        const auto label=item?item->text:L"\u2039  "+path.back()->text;
+        TextAt(dc,hwnd,label.find(L'(')!=std::wstring::npos?bindings.Prompts(label):label,box,13,color,FW_NORMAL,
             DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
     }
     if(rows<Count()){

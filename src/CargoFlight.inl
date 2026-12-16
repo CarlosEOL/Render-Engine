@@ -94,7 +94,7 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     if(!controls || dt<=0)return true;
     const double strafe=isFocused && !EditingText() && !engineMenu.Open() ?
         (shipFocus ? (heldGrip==ShipAction::TranslateGrip?gripInput.x:0.f) :
-         float((glfwGetKey(window,GLFW_KEY_Q)==GLFW_PRESS)-(glfwGetKey(window,GLFW_KEY_E)==GLFW_PRESS))) : 0.;
+         float((engineMenu.bindings.Get(window,GLFW_KEY_Q)==GLFW_PRESS)-(engineMenu.bindings.Get(window,GLFW_KEY_E)==GLFW_PRESS))) : 0.;
     if(!ahead && !right && !strafe)return true;
     const auto slide=V(strafe,0,ahead);
     const double yaw=-double(right)*dt*.72;

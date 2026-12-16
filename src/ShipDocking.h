@@ -1,6 +1,7 @@
 #pragma once
 #include "Multiplayer.h"
 #include "ExplorerCabin.h"
+#include "ExplorerFlight.h"
 #include "ShipDeployment.h"
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -17,7 +18,11 @@ struct ShipDocking {
     glm::dquat attitude{1,0,0,0},aligned{0,0,1,0};
     double elapsed=0,duration=0,clearance=0,angle=0,retreat=0,turn=0;
     float bridge=ExplorerCabin::deck;
-    bool automaticPort=false;
+    bool automaticPort=false; // We own the unattended receiver's hatch.
+    bool pairFlight=false; // Offline only. Online the host assigns the helm.
+    bool manual=false; // Independent of who operates the receiving port.
+    Ship reference{};
+    glm::dvec3 manualTip{};
     unsigned request=0,releaseToken=0;
     double replyBy=0;
     bool waiting=false;
@@ -25,8 +30,62 @@ struct ShipDocking {
     glm::dvec3 inward{0,0,1};
     bool Active()const{return partner<Multiplayer::MaxShips;}
     bool Locked()const{return Active() && elapsed>=duration;}
+    bool ManualApproach()const{return manual && Active() && !waiting && !Locked();}
+
+    // Mission ships, the heavy miner, the carrier and both yacht lines.
+    // FTL, repair state and the receiving hull do not determine eligibility.
+    static constexpr bool AutoEquipped(bool carrier,unsigned variant){
+        return carrier || variant==4 || variant==Multiplayer::RangerHull ||
+            variant==Multiplayer::EnduranceHull || Multiplayer::LuxuryTier(variant) ||
+            Multiplayer::GrandYacht(variant);
+    }
 
     static bool Ring(const Ship& s){return s.variant==Multiplayer::EnduranceHull;}
+    // Game hull ratings for coupled flight. Dry kilograms and rated engine
+    // force are independent of the visual mesh and collision radius.
+    struct Rating { double dryKg, newtons; };
+    static Rating Drive(const Ship& s){
+        if(s.carrier)return {480000,24000000};
+        if(s.fighter)return {12000,2100000};
+        if(Ring(s))return {720000,30000000};
+        if(s.variant==Multiplayer::RangerHull)return {18000,2600000};
+        if(Multiplayer::GrandYacht(s.variant))return {240000,12500000};
+        if(Multiplayer::LuxuryTier(s.variant))return {58000,4300000};
+        if(s.variant==3)return {36000,3200000};
+        if(s.variant==4)return {108000,6700000};
+        return {ExplorerFlight::dryKg,ExplorerFlight::thrustN};
+    }
+    static double DryAndCargo(const Ship& s){
+        return Drive(s).dryKg+s.minerals[0]+s.minerals[1]+s.minerals[2];
+    }
+    static ExplorerFlight::Load TowLoad(const Ship& helm,const Ship& tow){
+        const auto own=DryAndCargo(helm),other=DryAndCargo(tow)+tow.fuel;
+        // Bound the normal turn rate by the share of mass under power.
+        const double authority=std::sqrt((own+helm.fuel)/(own+helm.fuel+other));
+        const auto arm=Tip(helm,helm.rampFoot)-MatingFrame(tow,helm)*Tip(tow,tow.rampFoot);
+        return {own+other,Drive(helm).newtons,authority,arm*(other/(own+helm.fuel+other))};
+    }
+    // The integrator and engine forces act on the combined centre of mass.
+    // Return to the controlling ship's origin for collision, cabin and network
+    // consumers. Velocity at the mate then follows from the same angular rate.
+    template<class Surface>
+    static void AdvancePair(ExplorerFlight& flight,const glm::dmat3& previous,
+                            const glm::dmat3& next,double dt,glm::dvec3 thrust,Surface surface){
+        if(dt<=0)return;
+        const auto before=previous*flight.load.centre;
+        flight.position+=before;
+        flight.velocity+=glm::cross(flight.angularVelocity,before);
+        flight.Advance(dt,thrust,surface);
+        auto delta=glm::normalize(glm::quat_cast(next*glm::transpose(previous)));
+        if(delta.w<0)delta=-delta;
+        const auto spin=glm::dvec3(delta.x,delta.y,delta.z);
+        const auto sine=glm::length(spin);
+        flight.angularVelocity=sine>1.e-10 && !flight.grounded?
+            spin*(2.*std::atan2(sine,delta.w)/(dt*sine)):glm::dvec3(0);
+        const auto after=next*flight.load.centre;
+        flight.position-=after;
+        flight.velocity-=glm::cross(flight.angularVelocity,after);
+    }
     static float Edge(bool carrier){
         return carrier?CargoDeck::rear-CargoDeck::rampLength:ExplorerCabin::edge;
     }
@@ -87,10 +146,13 @@ struct ShipDocking {
     }
     // Compare the speeds at the actual seam. On a rotating pair the centres
     // can be moving at quite different velocities even with a rigid latch.
-    static bool Stable(const Ship& a,const Ship& b){
+    static bool StableAgainst(const Ship& a,const Ship& b,const glm::dvec3& portVelocity){
         const double width=a.carrier && b.carrier?CargoDeck::rampWidth*.5:ExplorerCabin::rampHalfWidth;
-        return glm::distance(PortVelocity(a),PortVelocity(b))+
+        return glm::distance(PortVelocity(a),portVelocity)+
             width*glm::distance(a.angularVelocity,b.angularVelocity)<.5;
+    }
+    static bool Stable(const Ship& a,const Ship& b){
+        return StableAgainst(a,b,PortVelocity(b));
     }
     static glm::dmat3 MatingFrame(const Ship& a,const Ship& b){
         const auto flip=Rolled(a,b)?glm::dquat(0,1,0,0):glm::dquat(0,0,1,0);
@@ -117,6 +179,39 @@ struct ShipDocking {
         const auto gap=-glm::dot(delta,axis);
         return gap>=-.15 && gap<14. && glm::length(delta+axis*gap)<2.5;
     }
+    // Guide against the future seal, even while the approach hatch is stowed.
+    // The only automatic motion in manual mode is the final mechanical latch.
+    bool InCaptureLane(Ship a)const{
+        a.rampFoot=bridge;
+        return ManualApproach() && Close(a,reference) && glm::distance(a.velocity,reference.velocity)<speed;
+    }
+    bool CanLatch(Ship a)const{
+        a.rampFoot=bridge;
+        return InCaptureLane(a) && Stable(a,reference) && glm::distance(Port(a),Port(reference))<.35;
+    }
+    glm::dvec3 ManualThrust(ExplorerFlight& flight,glm::dvec3 nose,glm::dvec3 up,
+                            glm::dvec3 input,bool brake,bool fast,double dt)const{
+        flight.assist=ExplorerFlight::Assist::Manual;
+        flight.stabilizing=flight.boost=flight.landingMode=flight.launching=false;
+        flight.braking=brake;
+        const double limit=flight.AvailableAcceleration(dt);
+        if(!limit)return {};
+        if(brake)input={};
+        const glm::dmat3 basis(glm::normalize(glm::cross(up,nose)),up,nose);
+        const auto predicted=flight.position+flight.velocity*dt;
+        const auto arm=predicted-reference.position;
+        const auto distance=glm::length(Port(reference)-predicted-basis*manualTip);
+        const auto pace=fast?10.:glm::clamp(.24*distance,.3,5.);
+        // Command velocity relative to the target, never thrust *towards* it.
+        // The normal integrator still applies gravity, fuel and thrust limits.
+        const auto drift=VelocityAt(reference,arm);
+        input.x=-input.x;
+        const auto wanted=drift+basis*input*(pace/std::max(1.,glm::length(input)));
+        const double r=glm::length(flight.position);
+        const auto gravity=flight.position*(flight.mu/std::max(1.,r*r*r));
+        const auto burn=(wanted-flight.velocity)/dt+gravity;
+        return burn/std::max(limit,glm::length(burn));
+    }
     static bool OnBridge(const Ship& s,glm::vec3 crew){
         if(crew.y>=6)return false;
         if(Bottom(s) && crew.y<ExplorerCabin::deck && std::abs(crew.z-floorZ)<1.4f && std::abs(crew.x)<1.4f)return true;
@@ -137,17 +232,26 @@ struct ShipDocking {
         static float Door(float t){return glm::smoothstep(.08f,.24f,t);}
         static glm::mat3 Basis(float t,bool arriving){
             const float pitch=-glm::half_pi<float>()*glm::smoothstep(.56f,.81f,t);
-            const float yaw=arriving?0.f:glm::pi<float>()*glm::smoothstep(.27f,.54f,t);
-            return glm::mat3_cast(glm::angleAxis(pitch,glm::vec3(1,0,0))*glm::angleAxis(yaw,glm::vec3(0,1,0)));
+            // Face down the passage from the first step. The mating frame
+            // already reverses the two decks at the seal.
+            const glm::mat3 outward({-1,0,0},{0,1,0},{0,0,-1});
+            const auto tilt=glm::mat3_cast(glm::angleAxis(pitch,glm::vec3(1,0,0)));
+            return arriving?tilt:tilt*outward;
         }
+        static float PadZ(bool bottom,bool carrier){return bottom?floorZ:Edge(carrier)+.89f;}
         static glm::vec3 Pad(const Ship& s){
-            if(Bottom(s))return {0,ExplorerCabin::deck+.88f,floorZ};
-            return {0,float(s.carrier?CargoDeck::ground:s.rampFoot)+.88f,Edge(s.carrier)+.89f};
+            const float z=PadZ(Bottom(s),s.carrier);
+            const float floor=Bottom(s)?ExplorerCabin::deck:s.carrier?float(CargoDeck::Level({0,0,z})):
+                glm::mix(s.rampFoot,ExplorerCabin::deck,(z-ExplorerCabin::edge)/(ExplorerCabin::sill-ExplorerCabin::edge));
+            return {0,floor+.88f,z};
         }
         glm::vec3 Position(const Ship& s)const{
             const auto pad=Pad(s);
             const auto centred=glm::mix(start,pad,glm::smoothstep(0.f,.12f,t));
-            if(!Bottom(s))return glm::mix(centred,glm::vec3(0,pad.y,Edge(s.carrier)),glm::smoothstep(.12f,1.f,t));
+            if(!Bottom(s)){
+                const float floor=s.carrier?float(CargoDeck::ground):s.rampFoot;
+                return glm::mix(centred,glm::vec3(0,floor+.88f,Edge(s.carrier)),glm::smoothstep(.12f,1.f,t));
+            }
             const float drop=glm::smoothstep(.24f,.61f,t);
             const auto turn=glm::vec3(0,-3.84f,floorZ);
             return glm::mix(glm::mix(centred,turn,drop),glm::vec3(0,floorTip,floorZ+.20f),glm::smoothstep(.78f,1.f,t));
@@ -164,6 +268,7 @@ struct ShipDocking {
                glm::length(b.angularVelocity)<.1;
     }
     void Begin(const Ship& a,const Ship& b,unsigned revision,bool automatic=true){
+        pairFlight=false;
         follower=a.owner;partner=b.owner;generation=revision;
         automaticPort=automatic;
         const auto inverse=glm::transpose(glm::dmat3(b.axes));
@@ -181,7 +286,9 @@ struct ShipDocking {
         rotation=glm::axis(delta)*glm::angle(delta);
         bridge=a.carrier || b.carrier?float(CargoDeck::ground):automatic?ExplorerCabin::deck:b.rampFoot;
         const double other=automatic || b.carrier?bridge:b.rampFoot;
-        end=Tip(b,other)-aligned*Tip(a,bridge);
+        manualTip=Tip(a,bridge);
+        end=Tip(b,other)-aligned*manualTip;
+        if(manual)AimAt(b);
         direct=Close(a,b);
 
         // Choose a deterministic side even for a head-on approach. Move
@@ -198,6 +305,10 @@ struct ShipDocking {
         turn=retreat+std::max({2.,glm::length(rotation),arc/48.});
         duration=direct?std::max(1.,glm::distance(end,offset)/2.5):
             turn+std::max(1.,glm::distance(-inward*clearance,end)/16.);
+    }
+    void AimAt(const Ship& b){
+        reference=b;
+        if(automaticPort)reference.rampFoot=bridge;
     }
     struct Rates {glm::dvec3 velocity,angularVelocity;};
     // Differentiate the same receiver-local curve that drives the hull.

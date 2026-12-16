@@ -35,7 +35,7 @@ void WindowManager::Mine(float dt){
     miningAim=deposits.Aim(pilot.position,heading[2],&miningDepth);
     if(miningAim<0 || !isFocused || shipFocus || EditingText() || mainMenu.Visible() ||
        engineMenu.Open() || leaveSeatStart>=0)return;
-    const bool key=glfwGetKey(window,GLFW_KEY_J)==GLFW_PRESS &&
+    const bool key=engineMenu.bindings.Get(window,GLFW_KEY_J)==GLFW_PRESS &&
         glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)!=GLFW_PRESS &&
         glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)!=GLFW_PRESS;
     const bool click=mouseCaptured && glfwGetMouseButton(window,GLFW_MOUSE_BUTTON_LEFT)==GLFW_PRESS;

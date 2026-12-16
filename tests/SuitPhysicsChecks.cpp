@@ -1,4 +1,6 @@
 #include "SuitPhysics.h"
+#include "HelmAim.h"
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -165,6 +167,52 @@ void LimbClearance(float gravity,bool run,bool rapid=false){
     Check(travel<.19f,"Ankle skipped a swing during a reversal");
 }
 
+void HelmGaze(){
+    using namespace AstronautMesh;
+    const vec2 size(1536,864);
+    constexpr float fov=60.f;
+    const vec3 up(0,1,0);
+    HelmAim view;
+    auto cursor=size*.5f;
+    view.Move(cursor,{120,-27},size,fov,false,false);
+    Check(view.front==vec3(0,0,1) && cursor==vec2(888,405),"Pointer movement steered the camera");
+    view.Move(cursor,{105,-44},size,fov,true,false);
+    Check(view.front.x<0 && view.front.y>0 && cursor==vec2(888,405),"Free-look failed to hold the cursor");
+    const auto front=view.front;
+    view.Move(cursor,{900,0},size,fov,false,true);
+    Check(view.front==front && cursor.x==size.x,"Stick or map drag panned the camera");
+    view.Move(cursor,{30,0},size,fov,false,false);
+    Check(view.front.x<front.x && cursor.x==size.x,"Edge pan failed");
+    view.Move(cursor,{0,0},size,fov,false,false);
+    const vec3 right=glm::normalize(glm::cross(view.front,up));
+    const vec3 target=glm::normalize(view.front+.4f*right-.17f*glm::cross(right,view.front));
+    cursor=size*.5f+vec2(.4f,.17f)*(.5f*size.y/std::tan(glm::radians(.5f*fov)));
+    const auto aim=HelmAim::Ray(view.front,up,cursor,size,fov);
+    Check(glm::distance(target,aim)<1.e-5f,"Cursor missed its projected target after free-look");
+    for(auto style:{Style::Man,Style::Girl}){
+        auto pose=SuitPhysics::EvaPose();
+        const auto roll=glm::rotate(glm::mat4(1),1.3f,vec3(0,0,1));
+        for(auto& joint:pose)joint=roll*joint;
+        SuitPhysics::SizePose(pose,style,{0,-.91f,0});
+        const glm::vec4 neck(0,1.59f,0,1);
+        const auto pivot=pose[Head]*neck;
+        const auto hand=pose[ForearmX];
+        const auto axes=glm::mat3(roll);
+        const auto track=[&](vec3 gaze){
+            SuitPhysics::TrackHead(pose,axes*gaze);
+            Check(glm::distance(pivot,pose[Head]*neck)<1.e-5f && pose[ForearmX]==hand,
+                  "Helmet tracking disturbed a hand or moved the neck");
+            Check(std::abs(glm::length(vec3(pose[Head][2]))-Scale(style))<1.e-5f,"Helmet size changed");
+            return glm::transpose(axes)*glm::normalize(vec3(pose[Head][2]));
+        };
+        Check(glm::distance(track(aim),aim)<1.e-5f,"Reachable cursor missed on a tilted deck");
+        Check(track({1,0,0}).z>.15f && track(up).y<.8f && track(-up).y>-.85f,"Neck limits exceeded");
+        const auto left=track({-.001f,0,-1});
+        Check(glm::distance(left,track({.001f,0,-1}))<.01f,"Helmet flipped behind the shoulders");
+    }
+    std::cout<<"Helm free-look, cursor rays, grip isolation and helmet tracking passed\n";
+}
+
 void FirstPerson(int hz){
     using namespace AstronautMesh;
     SuitPhysics suit;
@@ -285,6 +333,7 @@ void Jump(float g){
 }
 
 void CheckSuitPhysics(){
+    HelmGaze();
     Check(!SuitImpact::Hard(19.99/3.6) && SuitImpact::Hard(20./3.6),"Impact threshold is not inclusive");
     Check(!SuitImpact::Hard(SuitImpact::NormalSpeed({900,0,-2},{0,0,1})) &&
           !SuitImpact::Hard(SuitImpact::NormalSpeed({0,0,10},{0,0,1})) &&

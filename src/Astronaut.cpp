@@ -1172,7 +1172,7 @@ void Astronaut::ShowCompanion(unsigned companion){
 
 void Astronaut::QueueMesh(unsigned index,const glm::mat4& cameraRelativeMetres,float wear,float health,
                           const WheelRig::Poses* wheels,glm::vec3 up,float propMotion){
-    if(parkedCount>=MaxParked || !Prepare())return;
+    if(!Prepare())return;
     auto& mesh=EnsureMesh(index);
     if(mesh.count==mesh.instances.size())mesh.instances.emplace_back();
     auto& instance=mesh.instances[mesh.count++];

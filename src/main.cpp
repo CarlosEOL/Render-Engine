@@ -30,12 +30,14 @@ int RunEngine(int argc,char** argv) {
             if(mining)return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+ExplorerFlight::terrainBand;
             return atmosphere?ExplorerFlight::AtmosphereRadius(earthRadii):0.;
         };
+        if(id==0 && body==Multiplayer::StellarBody)
+            return distance>Astronomy::gargantuaHorizonAu*Astronomy::metresPerAu+ExplorerFlight::terrainBand;
         if(id==0)return body>=0 && body<3 &&
             distance>=minimum(InterstellarWorlds::Get(body).radiusEarth,true);
         // Validate both ends of each transition without regenerating the
         // departure system when checking an arrival or a retransmission.
         struct Surface {double radiusEarth;bool atmosphere;};
-        struct Clearance {int id=0;std::vector<Surface> radii;};
+        struct Clearance {int id=0;double primary=0;std::vector<Surface> radii;};
         static thread_local std::array<Clearance,2> cache;
         static thread_local unsigned recent=0;
         if(cache[recent].id!=id)recent^=1;
@@ -47,15 +49,18 @@ int RunEngine(int argc,char** argv) {
                     model=std::make_unique<StarSystem>();
                     model->Generate(id,{});
                 }
-                const auto& planets=model?model->Planets():StarSystem::SolarCatalogue().Planets();
+                const auto& system=model?*model:StarSystem::SolarCatalogue();
+                limits.primary=system.Host().radiusSolar*Astronomy::solarRadiusAu*Astronomy::metresPerAu;
+                const auto& planets=system.Planets();
                 limits.radii.resize(planets.size());
                 for(size_t i=0;i<planets.size();++i){
                     const auto& p=planets[i];
-                    limits.radii[i]={p.gas || p.wormhole ? -1. : p.radiusEarth,bool(p.atmosphere)};
+                    limits.radii[i]={p.wormhole?-1.:p.radiusEarth,bool(p.atmosphere || p.gas)};
                 }
                 limits.id=id;
             }catch(const std::exception&){return false;}
         }
+        if(body==Multiplayer::StellarBody)return distance>limits.primary+ExplorerFlight::terrainBand;
         if(body<0 || body>=int(limits.radii.size()))return false;
         const auto& surface=limits.radii[body];
         return surface.radiusEarth>=0 && distance>=minimum(surface.radiusEarth,surface.atmosphere);

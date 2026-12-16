@@ -5,19 +5,67 @@ unsigned WindowManager::ShipOwner()const{
 }
 
 bool WindowManager::ValidShipBody(int body)const{
+    if(body==Multiplayer::StellarBody)return inStarSystem || showBlackHole;
     if(body==WormholeTransit::MouthBody)return inStarSystem?starSystem.IsSolarSystem():showBlackHole;
     return body>=0 && body<(inStarSystem?int(starSystem.Planets().size()):3) &&
-        (!inStarSystem || (!starSystem.Planets()[body].wormhole && !starSystem.Planets()[body].gas));
+        (!inStarSystem || !starSystem.Planets()[body].wormhole);
+}
+bool WindowManager::OrbitalBody(int body)const{
+    return body==Multiplayer::StellarBody || (inStarSystem && body>=0 &&
+           body<int(starSystem.Planets().size()) && starSystem.Planets()[body].gas);
+}
+double WindowManager::PrimaryRadius()const{
+    return (inStarSystem?starSystem.Host().radiusSolar*Astronomy::solarRadiusAu:
+            Astronomy::gargantuaHorizonAu)*Astronomy::metresPerAu;
+}
+double WindowManager::PrimaryMass()const{
+    return (inStarSystem?starSystem.Host().massSolar:Astronomy::gargantuaMassSolar)*332946.0487;
 }
 
 glm::dvec3 WindowManager::ShipCenter(int body,double time)const{
+    if(body==Multiplayer::StellarBody)return {};
     if(body==WormholeTransit::MouthBody)
         return inStarSystem?StarSystem::SaturnWormholePosition(time):WormholePhysics::GargantuaPosition(time);
     return inStarSystem?starSystem.Position(body,time):BlackHole::PlanetPosition(time,body);
 }
 glm::dmat3 WindowManager::ShipFrame(int body,double time)const{
-    if(body==WormholeTransit::MouthBody)return glm::dmat3(1);
+    if(body==Multiplayer::StellarBody || body==WormholeTransit::MouthBody)return glm::dmat3(1);
     return inStarSystem?starSystem.WeatherFrame(body,time):BlackHole::PlanetRotationDouble(time,body);
+}
+bool WindowManager::OrbitAtCamera(ExplorerDrop& orbit)const{
+    constexpr double au=Astronomy::metresPerAu;
+    constexpr double earthMu=Astronomy::solarGravityAu*au*au*au/332946.0487;
+    const auto eye=inStarSystem?starSystem.camera:cameraPos;
+    int body=Multiplayer::StellarBody;
+    double radius=PrimaryRadius(),mass=PrimaryMass();
+    double nearest=std::numeric_limits<double>::max();
+    const auto consider=[&](int i,const auto& planet,int parent){
+        if(!(planet.massEarth>0 && planet.radiusEarth>0))return;
+        const auto centre=ShipCenter(i,simulationTime);
+        const double metres=planet.radiusEarth*Astronomy::earthRadiusAu*au;
+        const double distance=glm::length(eye-centre)*au;
+        if(distance-metres>=nearest)return;
+        // Use the local Hill sphere so a distant moon cannot capture the
+        // suit when it should be orbiting the planet or the system primary.
+        const auto origin=parent<0?glm::dvec3(0):ShipCenter(parent,simulationTime);
+        const double parentMass=parent<0?PrimaryMass():starSystem.Planets()[parent].massEarth;
+        const double hill=glm::length(centre-origin)*au*std::cbrt(planet.massEarth/(3.*parentMass));
+        if(distance>std::max(metres+ExplorerFlight::atmosphereTop,hill))return;
+        body=i;
+        radius=metres;
+        mass=planet.massEarth;
+        nearest=distance-metres;
+    };
+    if(inStarSystem){
+        const auto& planets=starSystem.Planets();
+        for(int i=0;i<int(planets.size());++i)
+            if(!planets[i].wormhole)consider(i,planets[i],planets[i].parent);
+    }else for(int i=0;i<3;++i)consider(i,InterstellarWorlds::Get(i),-1);
+    const auto local=glm::transpose(ShipFrame(body,simulationTime));
+    const auto offset=local*((eye-ShipCenter(body,simulationTime))*au);
+    const double pressure=body==Multiplayer::StellarBody?0.:FlightPressure(body);
+    return orbit.BeginOrbit(body,radius,mass*earthMu,1.225*pressure,offset,
+                            local*glm::dvec3(cameraFront),local*glm::dvec3(cameraUp));
 }
 void WindowManager::RefreshGravitySource(){
     auto& source=gravitySource;
@@ -157,6 +205,8 @@ static ExplorerFlight RestoreFlight(const Multiplayer::ShipState& s,double radiu
 
 ExplorerFlight WindowManager::ShipMotion(const Multiplayer::ShipState& s)const{
     if(s.body==WormholeTransit::MouthBody)return RestoreFlight(s,0,0,0);
+    if(s.body==Multiplayer::StellarBody)
+        return RestoreFlight(s,PrimaryRadius()/(Astronomy::earthRadiusAu*Astronomy::metresPerAu),PrimaryMass(),0);
     if(inStarSystem){
         const auto& p=starSystem.Planets()[s.body];
         return RestoreFlight(s,p.radiusEarth,p.massEarth,FlightPressure(s.body));
@@ -728,7 +778,7 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
     suit.boots.Animate(dt);
     if(suit.CanManeuver())RotateEva(dt);
     else evaTurn={};
-    const auto held=[&](int key){return glfwGetKey(window,key)==GLFW_PRESS?1.f:0.f;};
+    const auto held=[&](int key){return engineMenu.bindings.Get(window,key)==GLFW_PRESS?1.f:0.f;};
     const bool fast=held(GLFW_KEY_LEFT_SHIFT) || held(GLFW_KEY_RIGHT_SHIFT);
     const auto motion=glm::vec2(held(GLFW_KEY_D)-held(GLFW_KEY_A),held(GLFW_KEY_W)-held(GLFW_KEY_S));
     const bool wasLocked=suit.boots.Locked();
@@ -780,6 +830,14 @@ void WindowManager::AdvanceDrop(float dt,const std::vector<Multiplayer::ShipStat
             if(suit.downed)suit.ragdollAxes=glm::mat3(rotation)*suit.ragdollAxes;
             cameraFront=glm::vec3(rotation*glm::dvec3(cameraFront));
             cameraUp=glm::vec3(rotation*glm::dvec3(cameraUp));
+        }
+    }else if(OrbitalBody(body)){
+        // Gas giants and the system primary have no walkable surface.
+        if(suit.Advance(dt,[&](glm::dvec3){return suit.radius;}) || !suit.FreeFlight()){
+            UpdateDropView();
+            LeaveAstronaut();
+            ShowStatusToast("Leaving orbital EVA   Free camera");
+            return;
         }
     }else touchedGround=suit.Advance(dt,[&](glm::dvec3 up){return FlightSurface(body,frame*up);},suitFlight);
     if(!mouth){
@@ -942,12 +1000,21 @@ void WindowManager::AdvanceOneShip(Multiplayer::ShipState& s,unsigned slot,float
     s.ramp=glm::clamp(s.ramp+(s.rampEnabled?dt:-dt)*.85f,0.f,1.f);
     auto& link=visitingDocks[slot];
     const auto clearance=session.Docking(s.owner);
-    if(clearance.phase==Multiplayer::DockPhase::Linked && clearance.source==s.owner){
-        for(const auto& receiver:ships)if(receiver.owner==clearance.target){
+    // A locally driven pair gets a single integration below in FlyShip.
+    // Advancing its second hull here would drift it by one orbital tick.
+    if(pilot.Active() && !replica && !session.Active() && dock.Locked() &&
+       dock.pairFlight && s.owner==dock.partner)return;
+    if(clearance.phase==Multiplayer::DockPhase::Linked && clearance.Follower()==s.owner){
+        if(pilot.Active() && !replica && clearance.Anchor()==ShipOwner())return;
+        for(const auto& receiver:ships)if(receiver.owner==clearance.Anchor()){
             ShipDocking::Follow(s,receiver);
             session.PublishShip(s);
             return;
         }
+    }
+    if(clearance.phase==Multiplayer::DockPhase::Linked){
+        link={};
+        s.assist=0;s.stabilizing=0;s.thrust={};s.throttle=0;
     }
     if(link.request && link.request!=clearance.request)link={};
     if(link.Locked()){

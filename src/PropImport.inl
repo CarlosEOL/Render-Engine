@@ -190,6 +190,8 @@ void WindowManager::SyncProps(){
     if(stale(placement.id))CancelPlacement();
     if(stale(vehicleFocus.model) || (itemFocus && stale(surfaceVehicles[cargoSlot].model)))EndShipFocus();
     if(stale(surfaceVehicles[cargoSlot].model))DismissVehicle(cargoSlot);
+    if(std::erase_if(placedProps,[&](const auto& item){return stale(item.model);}))placedDirty=true;
+    for(auto& page:peerProps)page={};
     for(auto& object:remoteVehicles)if(stale(object.model))object={};
     const bool arrived=online && catalog.size()>Fleet::shared.size();
     propsOnline=online;
@@ -211,7 +213,7 @@ void WindowManager::RefreshSpawnProps(){
         const int id=SharedProp::first+int(i);
         menu.Add(id,m.name,Fleet::Get(id).tags,"Imported",SharedProp::Label(m.handling),
             std::string(SharedProp::Label(m.animation))+"   "+(Fleet::Portable(id)?"E to pick up or drop. ":"")+
-            "Uses your cargo slot.",SpawnCatalog::Props);
+            "Place multiple copies without using fleet slots.",SpawnCatalog::Props);
         if(!path.empty())menu.entries.back().favorite=GetPrivateProfileIntW(L"SpawnFavorites",
             SpawnPanel::Wide(m.name).c_str(),0,path.c_str())!=0;
     }

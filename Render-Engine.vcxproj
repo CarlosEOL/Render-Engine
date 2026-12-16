@@ -266,6 +266,10 @@
     <ClInclude Include="src\HullWalk.h" />
     <ClInclude Include="src\MagneticBoots.h" />
     <ClInclude Include="src\KeplerCoast.h" />
+    <ClInclude Include="src\HelmAim.h" />
+    <ClInclude Include="src\HelmOrbit.h" />
+    <ClInclude Include="src\Keybinds.h" />
+    <ClInclude Include="src\HelmMap.inl" />
     <ClInclude Include="src\SpawnCatalog.h" />
     <ClInclude Include="src\SpawnPanel.h" />
     <ClInclude Include="src\ChatPanel.h" />

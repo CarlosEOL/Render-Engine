@@ -1,5 +1,63 @@
-// Only the approaching ship owns the flight controller. Either helm can
-// recognize a mated port and release its own half of the connection.
+// Either helm can request combined flight. Clearance to walk across the
+// docking seal is independent of permission to move the other hull.
+bool WindowManager::DockControlAvailable()const{
+    using namespace Multiplayer;
+    if(!pilot.Active() || pilot.grounded || cabin.walking || replica || pilotPending ||
+       dock.releaseToken || !ShipAllowed(ShipOwner()))return false;
+    if(session.Active())return session.Docking(ShipOwner()).phase==DockPhase::Linked;
+    if(!dock.Locked() || !dock.automaticPort)return false;
+    const auto slot=ShipSlot(dock.partner);
+    return dock.partner==LocalShipId(slot) && ShipDocking::Joined(ShipSnapshot(),unattended[slot]);
+}
+
+bool WindowManager::DockControlWhole()const{
+    if(!pilot.Active() || replica || cabin.walking || dock.releaseToken)return false;
+    if(!session.Active())return dock.Locked() && dock.pairFlight;
+    const auto link=session.Docking(ShipOwner());
+    return link.Controller()==ShipOwner() && link.pilot==session.Self();
+}
+
+bool WindowManager::DockControlBusy()const{
+    const auto id=session.Docking(ShipOwner()).Controller();
+    return id<Multiplayer::MaxShips && id!=ShipOwner();
+}
+
+bool WindowManager::DockControlPending()const{
+    const auto link=session.Docking(ShipOwner());
+    return link.phase==Multiplayer::DockPhase::Linked && link.Requester()==ShipOwner();
+}
+
+void WindowManager::ToggleDockControl(){
+    if(!DockControlAvailable())return;
+    const bool claim=!DockControlWhole() && !DockControlBusy() && !DockControlPending();
+    if(claim && (!shipPowered || hullCondition.Broken())){
+        ShowStatusToast("Flight power required");return;
+    }
+    if(session.Active()){
+        const bool sent=session.SetDockControl(ShipOwner(),claim);
+        ShowStatusToast(!sent?"Paired flight unavailable":claim?"Paired flight requested":"Releasing paired flight");
+    }else{
+        dock.pairFlight=claim;
+        ShowStatusToast(claim?"Paired flight   Both ships connected":"Own ship   Coasting together");
+    }
+    nextFlightStatus=glfwGetTime()+1.25;
+    sceneCacheValid=false;
+}
+
+// Move an idle local mate after integrating the controlling hull, in the
+// same simulation tick. Never publish a pose on behalf of another pilot.
+void WindowManager::SyncDockedMate(){
+    using namespace Multiplayer;
+    const auto link=session.Docking(ShipOwner());
+    const auto partner=link.phase==DockPhase::Linked && link.Anchor()==ShipOwner()?link.Follower():
+        !session.Active() && dock.Locked() && dock.pairFlight?dock.partner:MaxShips;
+    if(partner>=MaxShips || partner!=LocalShipId(ShipSlot(partner)))return;
+    auto& other=unattended[ShipSlot(partner)];
+    if(other.body<0 || other.pilot!=MaxPlayers)return;
+    ShipDocking::Follow(other,ShipSnapshot());
+    session.PublishShip(other);
+}
+
 bool WindowManager::DockEngaged()const{
     if(dock.Active())return true;
     // A pending invitation must not disable the recipient's flight controls.
@@ -20,9 +78,51 @@ bool WindowManager::ShowDockStatus(){
             "Docking request   Alt+D to accept and share clearance   /dock decline":"Waiting for the owner to approve docking");
         return true;
     }
+    if(dock.ManualApproach()){
+        const auto own=ShipSnapshot();
+        const auto& target=dock.reference;
+        const auto inverse=glm::transpose(glm::dmat3(own.axes));
+        const auto delta=inverse*(ShipDocking::Port(target)-own.position)-dock.manualTip;
+        std::ostringstream guide;
+        guide<<"Manual   "<<std::fixed<<std::setprecision(2)<<glm::length(delta)<<" m   "
+             <<glm::distance(ShipDocking::PortVelocity(own),ShipDocking::PortVelocity(target))<<" m/s   ";
+        if(!ShipDocking::Aligned(own,target)){
+            auto q=glm::normalize(glm::quat_cast(inverse*glm::dmat3(target.axes)*ShipDocking::MatingFrame(own,target)));
+            if(q.w<0)q=-q;
+            const auto angle=glm::axis(q)*glm::degrees(glm::angle(q));
+            guide<<std::setprecision(0);
+            if(std::abs(angle.y)>.5)guide<<(angle.y>0?"Left ":"Right ")<<std::abs(angle.y)<<" deg   ";
+            if(std::abs(angle.x)>.5)guide<<(angle.x<0?"Up ":"Down ")<<std::abs(angle.x)<<" deg   ";
+            if(std::abs(angle.z)>.5)guide<<(angle.z>0?"Roll E ":"Roll Q ")<<std::abs(angle.z)<<" deg   ";
+        }else if(glm::length(delta)<.35){
+            guide<<"Backspace to match velocity   ";
+        }else{
+            if(std::abs(delta.x)>.10)guide<<(delta.x>0?"A ":"D ")<<std::abs(delta.x)<<" m   ";
+            if(std::abs(delta.y)>.10)guide<<(delta.y>0?"Space ":"Ctrl ")<<std::abs(delta.y)<<" m   ";
+            if(std::abs(delta.z)>.10)guide<<(delta.z>0?"W ":"S ")<<std::abs(delta.z)<<" m   ";
+        }
+        ShowStatusToast(guide.str()+"Alt+D cancel");
+        return true;
+    }
     if(dock.waiting || link.phase==Multiplayer::DockPhase::Approved){
         ShowStatusToast(link.phase==Multiplayer::DockPhase::Approved?
             "Docking approved   Aligning ports   Alt+D to cancel":"Waiting for docking approval   Alt+D to cancel");
+        return true;
+    }
+    if(DockControlPending()){
+        ShowStatusToast("Docked   Waiting for paired flight approval   Hold F to cancel");
+        return true;
+    }
+    if(DockControlWhole()){
+        std::ostringstream status;
+        status<<"Paired flight   "<<std::fixed<<std::setprecision(1)
+              <<(pilot.load.fixedKg+pilot.fuel)*.001<<" t   "
+              <<pilot.AvailableAcceleration(1./60.)<<" m/s^2 max   Hold F for own ship";
+        ShowStatusToast(status.str());
+        return true;
+    }
+    if(DockControlBusy()){
+        ShowStatusToast("Paired flight   Other helm in control   Hold F for own ship");
         return true;
     }
     if(dock.Active() && !dock.Locked()){
@@ -48,16 +148,18 @@ bool WindowManager::ShowDockStatus(){
                <<glm::distance(own.velocity,other->velocity)<<" m/s   ";
         if(!ShipDocking::InRange(own,*other))message<<"Align ports and match within 12 m/s";
         else if(cabin.door>0 || cabin.ramp>0 || cargoRamp>0)message<<"Seal doors and retract ramps";
-        else if(Multiplayer::ShipPlayer(own.owner)!=Multiplayer::ShipPlayer(other->owner))message<<"Alt+D   Request docking";
-        else message<<"Alt+D   Dock";
+        else{
+            message<<"Alt+D manual";
+            if(ShipDocking::AutoEquipped(own.carrier,own.variant))message<<"   Alt+Shift+D auto";
+        }
         ShowStatusToast(message.str());
         return true;
     }
     if(!other || (carrierHull && !cabin.loading)){
         ShowStatusToast("Docking   Extending ramps   Alt+D to release");
     }else if(ShipDocking::Bottom(own) || ShipDocking::Bottom(*other)){
-        ShowStatusToast(ShipDocking::Bottom(own)?"Docked   Hold Y, then F on floor hatch   Alt+D release":
-            "Docked   Hold Y, then F at end of airlock   Alt+D release");
+        ShowStatusToast(ShipDocking::Bottom(own)?"Docked   Hold Y, walk onto floor hatch   Alt+D release":
+            "Docked   Hold Y, walk down airlock to lift   Alt+D release");
     }else{
         const auto name=session.ShipNickname(other->owner);
         const auto id=other->carrier && !other->variant?SpawnCatalog::Carrier:
@@ -69,6 +171,7 @@ bool WindowManager::ShowDockStatus(){
 }
 
 void WindowManager::ReleaseDock(){
+    pilot.load={};
     const auto own=ShipSnapshot();
     if(dock.automaticPort && dock.Active()){
         const auto slot=Multiplayer::ShipSlot(dock.partner);
@@ -95,7 +198,7 @@ void WindowManager::ReleaseDock(){
     nextFlightStatus=glfwGetTime()+2.;
 }
 
-void WindowManager::ToggleDock(){
+void WindowManager::ToggleDock(bool automatic){
     using namespace Multiplayer;
     auto notice=[&](const char* text){ShowStatusToast(text);nextFlightStatus=glfwGetTime()+2.;};
     if(cabin.walking || replica || pilotPending){notice("Take flight control before docking");return;}
@@ -145,6 +248,9 @@ void WindowManager::ToggleDock(){
        cabin.rampEnabled || cabin.ramp>0 || (carrierHull && (cargoOpen || cargoRamp>0))){
         notice("Dock above 55 m with doors closed and ramps retracted");return;
     }
+    if(automatic && !ShipDocking::AutoEquipped(own.carrier,own.variant)){
+        notice("Manual docking only on this ship   Use Alt+D");return;
+    }
     // Parked cargo moves with this hull and cannot block its own approach.
     std::erase_if(ships,[&](const auto& s){return freight.Linked(own.owner,s.owner);});
     const char* reason="Dock   19-180 m   Match velocity within 12 m/s";
@@ -155,12 +261,13 @@ void WindowManager::ToggleDock(){
         const double d=glm::distance(own.position,s.position);
         if(d>=best)continue;
         auto reject=[&](const char* message){if(d<nearest){nearest=d;reason=message;}};
-        const bool automatic=ShipPlayer(own.owner)==ShipPlayer(s.owner) &&
+        const bool ownPort=!session.Active() && ShipPlayer(own.owner)==ShipPlayer(s.owner) &&
             ShipDocking::Automatic(s,LocalShipId(ShipSlot(s.owner)));
         if(session.Docking(s.owner).token || ShipDocking::Partner(s,ships)){reject("Receiving port busy");continue;}
         ShipDocking candidate;
-        candidate.Begin(own,s,session.ShipGeneration(s.owner),automatic);
-        if(!candidate.ClearApproach(own,s,ships)){reject("Docking path blocked by another ship");continue;}
+        candidate.manual=!automatic;
+        candidate.Begin(own,s,session.ShipGeneration(s.owner),ownPort);
+        if(automatic && !candidate.ClearApproach(own,s,ships)){reject("Docking path blocked by another ship");continue;}
         dock=candidate;
         best=d;
     }
@@ -169,7 +276,7 @@ void WindowManager::ToggleDock(){
         return;
     }
     if(!dock.automaticPort){
-        dock.request=session.RequestDock(own.owner,dock.partner);
+        dock.request=session.RequestDock(own.owner,dock.partner,automatic);
         if(!dock.request){dock={};notice("Docking unavailable   Wait for ship sync");return;}
         dock.waiting=true;
         dock.replyBy=glfwGetTime()+3.;
@@ -181,12 +288,15 @@ void WindowManager::ToggleDock(){
     pilot.steering={};pilot.requestedVelocity={};pilot.rollRate=0;
     pilot.CutThrust();
     cabin.ConsoleSwitch(1);
-    notice(dock.floorLink?"Aligning floor airlock   Alt+D to cancel":"Aligning aft ports   Alt+D to cancel");
+    if(dock.manual)notice("Manual docking   Align ports under 0.35 m and 0.5 m/s   Alt+D cancel");
+    else notice(dock.floorLink?"Aligning floor airlock   Alt+D to cancel":"Aligning aft ports   Alt+D to cancel");
 }
 
 bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
+    using namespace Multiplayer;
+    pilot.load={};
+    const auto link=session.Docking(ShipOwner());
     if(dock.releaseToken){
-        const auto link=session.Docking(ShipOwner());
         if(link.token!=dock.releaseToken){
             if(!link.token && !replica && !cabin.walking && dock.follower==ShipOwner() && ShipAllowed(ShipOwner()))
                 ReleaseDock();
@@ -199,16 +309,49 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
             nextFlightStatus=glfwGetTime()+2.;
         }
     }
-    if(!dock.Active()){
-        // A new pilot may take the helm on an already coupled follower.
-        if(replica || !ShipDocking::Deployed(ShipSnapshot()))return false;
-        const auto link=session.Docking(ShipOwner());
-        if(link.phase!=Multiplayer::DockPhase::Linked || link.source!=ShipOwner())return false;
-        const auto target=session.ShipById(link.target);
-        if(!target || !ShipDocking::Ready(*target))return false;
-        dock.Begin(ShipSnapshot(),*target,session.ShipGeneration(link.target),false);
-        dock.request=link.request;
-        dock.elapsed=dock.duration;
+    // The link endpoints keep their identities even when the opposite
+    // pilot takes control. Never restart the approach on a helm handover.
+    if(link.phase==DockPhase::Linked){
+        if(replica){dock={};return false;}
+        const auto mate=link.Other(ShipOwner());
+        auto other=session.ShipById(mate);
+        if(!other)return true;
+        const auto slot=ShipSlot(mate);
+        if(mate==LocalShipId(slot) && unattended[slot].body>=0 && other->pilot==MaxPlayers)
+            other=unattended[slot];
+        auto own=ShipSnapshot();
+        if(!dock.Locked() || dock.partner!=mate || dock.request!=link.request || dock.automaticPort){
+            dock.Begin(own,*other,session.ShipGeneration(mate),false);
+            dock.request=link.request;
+            dock.elapsed=dock.duration;
+        }
+        if(link.Anchor()==own.owner){
+            if(DockControlWhole())pilot.load=ShipDocking::TowLoad(own,*other);
+            return false;
+        }
+        ShipDocking::Follow(own,*other);
+        const auto axes=glm::dmat3(own.axes);
+        front=cabin.walking?axes*glm::transpose(heading)*front:axes[2];
+        viewUp=axes[1];heading=axes;
+        pilot.position=own.position;pilot.velocity=own.velocity;
+        pilot.angularVelocity=own.angularVelocity;
+        return true;
+    }
+    if(!dock.Active())return false;
+    if(dock.Locked() && dock.request && !link.token){
+        // The other helm released us. Only clear the local side. The host
+        // already decided whether the bridge was empty.
+        if(!replica)ReleaseDock();else dock={};
+        return false;
+    }
+    if(!session.Active() && dock.Locked() && dock.pairFlight){
+        const auto& mate=unattended[ShipSlot(dock.partner)];
+        const auto own=ShipSnapshot();
+        if(mate.owner==dock.partner && ShipDocking::Joined(own,mate)){
+            pilot.load=ShipDocking::TowLoad(own,mate);
+            return false;
+        }
+        dock.pairFlight=false;
     }
     auto own=ShipSnapshot();
     auto ships=WorldShips();
@@ -219,8 +362,6 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
         if(replica || own.owner!=dock.follower || !ShipDocking::Compatible(own,s) ||
            !ShipAllowed(own.owner) || session.ShipGeneration(s.owner)!=dock.generation || pilot.Altitude()<40.)break;
         if(dock.request){
-            using namespace Multiplayer;
-            const auto link=session.Docking(own.owner);
             if(link.source!=own.owner || link.target!=dock.partner || link.request!=dock.request){
                 if(dock.waiting && glfwGetTime()<dock.replyBy)return false;
                 break;
@@ -234,7 +375,7 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
                 dt=0;
                 if(!shipPowered || cabin.open || cabin.rampEnabled || cargoOpen || !ShipDocking::InRange(own,s))break;
                 dock.Begin(own,s,dock.generation,false);
-                if(!dock.ClearApproach(own,s,ships))break;
+                if(!dock.manual && !dock.ClearApproach(own,s,ships))break;
                 dock.waiting=false;
                 pilot.stabilizing=pilot.boost=pilot.braking=pilot.landingMode=false;
                 pilot.steering={};pilot.requestedVelocity={};pilot.rollRate=0;
@@ -242,10 +383,21 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
                 cabin.ConsoleSwitch(1);
             }
         }
-        if(!dock.Receiving(s,LocalShipId(slot)) ||
-           (!(dock.request && dock.Locked()) && !dock.Nearby(own,s,dt)))break;
+        if(!dock.Receiving(s,LocalShipId(slot)))break;
         const bool locked=dock.Locked();
-        dock.elapsed+=dt;
+        if(dock.ManualApproach()){
+            if(!shipPowered || cabin.walking || cabin.open || cabin.rampEnabled || cargoOpen)break;
+            dock.AimAt(s);
+            // The receiver was sampled after its flight update. Compare at
+            // a common time, without writing to the pilot's simulated pose.
+            own.position+=own.velocity*double(dt);
+            if(glm::distance(own.position,s.position)>ShipDocking::range+20.)break;
+            if(!dock.CanLatch(own))return false;
+            dock.elapsed=dock.duration;
+        }else{
+            if(!(dock.request && locked) && !dock.Nearby(own,s,dt))break;
+            dock.elapsed+=dt;
+        }
         glm::dmat3 axes;
         const auto motion=dock.Pose(s,dock.elapsed,own.position,axes);
         own.axes=glm::mat3(axes);
@@ -274,6 +426,7 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
         pilot.assist=ExplorerFlight::Assist::Manual;
         pilot.impactSpeed=0;pilot.steering={};pilot.CutThrust();
         cabin.rampFoot=dock.bridge;
+        if(dock.request)session.SetDockApproach(own,s);
         return true;
     }
     if(dock.request)session.CancelDock(dock.follower,dock.partner,dock.request);
@@ -286,7 +439,7 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
 bool WindowManager::CrossDock(){
     using namespace Multiplayer;
     const auto edge=ShipDocking::Edge(carrierHull);
-    if(!cabin.open || cabin.door<.999f || !cabin.rampEnabled || cabin.ramp<.999f ||
+    if(cabin.inPortLift || !cabin.open || cabin.door<.999f || !cabin.rampEnabled || cabin.ramp<.999f ||
        cabin.feet.y>=edge || cabin.upper || cabin.ring.aboard || pilot.grounded || (carrierHull && !cabin.loading))return false;
     const auto own=ShipSnapshot();
     if(ShipDocking::Bottom(own))return false; // The rear EVA ramp is independent.
@@ -314,15 +467,19 @@ bool WindowManager::CrossDock(){
         if(roll){
             // The opposite ceiling is the new floor. Release the old stance
             // and let gravity or the boots pick up the new support.
-            const float height=suit.Airborne()?std::min(cabin.HeightLimit(feet),float(to.y+from.y)-suit.Height()):
-                cabin.suit.Height();
+            const float height=float(to.y+from.y)-suit.Height();
             const auto v=suit.Velocity();
-            cabin.suit.SetAirborneMotion(height,{v.x,suit.Airborne()?-suit.VerticalSpeed():0.f,-v.y});
+            // A grounded walker pushes off toward the opposite deck in
+            // free fall. Without that impulse the boots stay beyond reach.
+            const float vertical=!suit.Airborne() && !suitFlight && !cabin.gravity?-.7f:-suit.VerticalSpeed();
+            cabin.suit.SetAirborneMotion(height,{v.x,vertical,-v.y});
+            deckAlignTime=.82f;
         }else{
             suit.ReverseDeck(float(to.y-from.y));
             cabin.suit=suit;
         }
         cabin.gait=gait;
+        SyncCameraAngles();
         // EnterCabin initially placed the eye at the default standing height.
         auto& eye=inStarSystem?starSystem.camera:cameraPos;
         eye=ShipCenter(pilot.body,simulationTime)+shipFrame*(pilot.position+heading*glm::dvec3(cabin.Eye()))/Astronomy::metresPerAu;

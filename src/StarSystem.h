@@ -30,6 +30,7 @@
 #include <functional>
 
 struct GLFWwindow;
+class Keybinds;
 
 class Astronaut;
 class StarSystem
@@ -168,7 +169,8 @@ class StarSystem
     void TriggerStellarFlare(double seconds) { stellarActivity.Trigger(seconds); }
     void Release();
     void Update(double seconds, glm::vec3 &front, glm::vec3 &up);
-    void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift=0);
+    void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift=0,
+              const Keybinds* bindings=nullptr);
     void MoveOnSurface(const glm::dvec3& displacementAu,double descentMetres,glm::vec3& front,glm::vec3& up);
     double DepthBelowWater() const;
     glm::dvec3 WaterSurfaceNormal() const;
@@ -229,6 +231,7 @@ class StarSystem
     unsigned HostRevision() const { return hostRevision; }
     void SetPhotonDetector() { photonDetector=camera; }
     glm::dvec3 Position(int planet, double seconds) const;
+    glm::dvec3 OrbitalVelocity(int planet,double seconds) const;
     const Star &Host() const
     {
         return star;

@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include "Keybinds.h"
 
 // The menu is part of the scene overlay. Input never opens a modal popup.
 class EngineMenu {
@@ -14,6 +15,7 @@ public:
         Page* sub=nullptr;
         bool checked=false,enabled=true;
         int slider=-1;
+        int binding=-1;
     };
     struct Page {
         std::vector<Item> items;
@@ -27,6 +29,10 @@ public:
         void Separator(){items.push_back({0,L"",nullptr,false,false});}
     };
     Page root;
+    Keybinds bindings;
+    void AddSettings(std::wstring file);
+    bool Capturing()const{return capture>=0;}
+    bool CaptureKey(int key,int mods);
     Page* NewPage(){return &pages.emplace_back();}
     void Check(int id,bool on);
     void SetSlider(int id,int value);
@@ -56,6 +62,10 @@ private:
     int width=0,height=0,dpi=0,bar=0,row=0,panel=0,span=0;
     int tab=-1,hot=-1,hover=-1,first=0,px=-1,py=-1;
     int dragValue=-1,grabOffset=0;
+    int capture=-1,swapWith=-1;
+    std::wstring settingsFile,bindingMessage;
+    void EndCapture();
+    bool SaveBindings(const Keybinds::Layout& layout);
     float slide=0,linger=0;
     bool dirty=true,show=false,keyboard=false;
     void *owner=nullptr,*layer=nullptr;

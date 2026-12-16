@@ -64,6 +64,29 @@ struct ExplorerDrop {
         return up*(SuitPack::acceleration*axis*seconds);
     }
 
+    // Enter from the free camera without changing the eye position. A view
+    // straight at the body uses screen-up as the tangent to the orbit.
+    bool BeginOrbit(int parent,double metres,double gravity,double airDensity,glm::dvec3 eye,
+                    glm::dvec3 forward,glm::dvec3 up){
+        if(Active() || parent<0 || !(metres>0 && gravity>0 && airDensity>=0))return false;
+        const auto pelvis=eye-up*.78;
+        const double r=glm::length(pelvis);
+        if(!std::isfinite(r) || !ExplorerFlight::SpaceRegion(r-metres,metres,gravity,airDensity))return false;
+        const auto radial=pelvis/r;
+        const auto tangent=[&](glm::dvec3 v){return v-radial*glm::dot(radial,v);};
+        auto heading=tangent(forward);
+        if(glm::dot(heading,heading)<1.e-8)heading=tangent(up);
+        if(glm::dot(heading,heading)<1.e-8)
+            heading=glm::cross(radial,std::abs(radial.y)<.9?glm::dvec3(0,1,0):glm::dvec3(1,0,0));
+        body=parent;
+        radius=metres;
+        mu=gravity;
+        density=airDensity;
+        position=pelvis;
+        velocity=glm::normalize(heading)*std::sqrt(mu/r);
+        return true;
+    }
+
     bool Begin(const ExplorerFlight& ship,const ExplorerCabin& cabin,glm::dmat3 heading,bool detach=false){
         if(Active() || !ship.Active() || ship.grounded || (!detach && !cabin.SteppedOffRamp(false)))return false;
         body=ship.body;

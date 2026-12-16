@@ -1,5 +1,6 @@
 #pragma once
 #include "SpawnCatalog.h"
+#include "Multiplayer.h"
 #include "SuitInventoryPanel.h"
 #include "SpawnThumbnail.h"
 #include "ChatPanel.h"
@@ -105,7 +106,7 @@ inline void Icon(Graphics& g,int group,float x,float y,Color color,bool filled=f
 }
 
 inline void Paint(Graphics& g,const Layout& l,const Catalog& catalog,int hot,int pressed,
-                  int used,int limit,bool held){
+                  int ground,int space,bool held){
     const float w=l.width,h=l.height;
     const int n=int(catalog.hits.size()),first=catalog.topRow*l.columns;
     const int end=std::min(n,first+l.columns*l.rows);
@@ -156,10 +157,13 @@ inline void Paint(Graphics& g,const Layout& l,const Catalog& catalog,int hot,int
         Text(g,std::to_wstring(count),r.X+130,r.Y+19,20,13,on?cyan:quiet,StringAlignmentFar);
     }
     if(l.rows>=3){
-        Text(g,L"FLEET SLOTS",24,h-158,99,12,quiet);
-        Text(g,std::to_wstring(used)+L" / "+std::to_wstring(limit),114,h-158,49,13,white,StringAlignmentFar);
-        for(int i=0;i<limit;++i)
-            Box(g,{24+i*140.f/limit,h-137,140.f/limit-2,6},2,i<used?cyan:line);
+        const auto count=[&](const wchar_t* name,int used,unsigned limit,float y){
+            Text(g,name,24,y,99,12,quiet);
+            Text(g,std::to_wstring(used)+L" / "+std::to_wstring(limit),114,y,49,13,
+                 used>=int(limit)?white:cyan,StringAlignmentFar);
+        };
+        count(L"GROUND SHIPS",ground,Multiplayer::GroundShipLimit,h-158);
+        count(L"SPACE SHIPS",space,Multiplayer::SpaceShipLimit,h-137);
     }
     for(int id:{Maker,Role}){
         const auto r=button(id);

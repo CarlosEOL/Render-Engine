@@ -565,6 +565,30 @@ void SuitPhysics::AimHead(Pose& pose,vec3 look){
     head=Shift(pivot)*mat4(glm::mat3(side,glm::cross(front,side),front))*Shift(-neck);
 }
 
+void SuitPhysics::TrackHead(Pose& pose,vec3 look){
+    // Limit the helmet relative to the animated chest, including reclined
+    // seats and spinning decks. The camera itself can turn independently.
+    const auto& body=pose[AstronautMesh::Body];
+    auto& head=pose[AstronautMesh::Head];
+    const float scale=glm::length(vec3(head[2]));
+    const float torso=glm::length(vec3(body[2]));
+    if(torso<.001f || scale<.001f)return;
+    const auto axes=glm::mat3(body)/torso;
+    const auto local=UnitOr(glm::transpose(axes)*look,{0,0,1});
+    const float horizontal=std::hypot(local.x,local.z);
+    const float angle=horizontal>.001f?std::atan2(local.x,local.z):0.f;
+    // Ease back towards neutral directly behind the shoulders to avoid
+    // snapping from one yaw limit to the opposite as the view crosses 180°.
+    const float yaw=glm::clamp(angle,-glm::radians(78.f),glm::radians(78.f))*
+        (1.f-glm::smoothstep(glm::radians(145.f),glm::radians(180.f),std::abs(angle)));
+    const float pitch=glm::clamp(std::atan2(local.y,horizontal),-glm::radians(55.f),glm::radians(50.f));
+    const vec3 side(std::cos(yaw),0,-std::sin(yaw));
+    const vec3 front(std::sin(yaw)*std::cos(pitch),std::sin(pitch),std::cos(yaw)*std::cos(pitch));
+    constexpr vec3 neck(0,1.59f,0);
+    const vec3 pivot(head*glm::vec4(neck,1));
+    head=Shift(pivot)*mat4(axes*glm::mat3(side,glm::cross(front,side),front)*scale)*Shift(-neck);
+}
+
 SuitPhysics::Pose SuitPhysics::EvaPose(float thrust){
     // The suit axes already carry the full attitude. Do not apply the last
     // walking heading again. Tuck the wrists forward, clear of the hip clips.
