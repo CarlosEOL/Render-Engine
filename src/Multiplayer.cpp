@@ -116,6 +116,11 @@ namespace {
 using Clock=std::chrono::steady_clock;
 using Token=std::uint64_t;
 constexpr double PoseInterval=.05,AnimalInterval=.1;
+// A full fuel load provides less than 55 km/s of delta-v, including boost.
+// Leave room for an existing orbital velocity while rejecting wire values that
+// cannot be produced by the flight model between host samples.
+constexpr double MaxShipMotionSpeed=80000.,MaxShipMotionAcceleration=2048.,ShipMotionSlack=8.;
+constexpr double MaxShipTurnRate=4.,MaxShipTurnAcceleration=32.,ShipTurnSlack=.25;
 double Now(){return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();}
 Token RandomToken(){std::random_device rd;return (Token(rd())<<32)|rd()|1;}
 template<class T> bool Number(std::string_view s,T& n){
@@ -1304,6 +1309,9 @@ struct DockTrack {
 struct ShipRecord {
     ShipFrame current{};
     ShipCollision::Previous sweepStart{};
+    // Contact energy uses displacement observed by the host, never the
+    // velocity carried beside that displacement in a client datagram.
+    glm::dvec3 contactVelocity{},contactAngularVelocity{};
     bool moved=false,impactPending=false;
     HullLabel label{};
     CardStatus cards{};
@@ -1328,6 +1336,37 @@ struct ShipRecord {
         copy.pulse.age=float(std::max(0.,now-firedAt));
         return copy;
     }
+    bool ValidateMotion(const ShipFrame& next,double now,glm::dvec3& measured,glm::dvec3& measuredAngular)const{
+        measured=measuredAngular={};
+        const bool continuous=current.generation==next.generation && current.authority==next.authority &&
+            current.ship.pilot==next.ship.pilot && current.ship.body==next.ship.body &&
+            current.ship.system==next.ship.system &&
+            current.ship.InPassage()==next.ship.InPassage() && current.ship.Warping()==next.ship.Warping();
+        if(!continuous)return true;
+        const double elapsed=now-received;
+        if(!(elapsed>0.)){
+            measured=contactVelocity;
+            measuredAngular=contactAngularVelocity;
+            return next.ship.position==current.ship.position && next.ship.velocity==current.ship.velocity &&
+                next.ship.axes==current.ship.axes && next.ship.angularVelocity==current.ship.angularVelocity;
+        }
+        measured=(next.ship.position-current.ship.position)/elapsed;
+        auto rotation=glm::normalize(glm::quat_cast(glm::dmat3(next.ship.axes))*
+                                     glm::conjugate(glm::quat_cast(glm::dmat3(current.ship.axes))));
+        if(rotation.w<0.)rotation=-rotation;
+        const double angle=glm::angle(rotation);
+        if(angle>1.e-9)measuredAngular=glm::axis(rotation)*(angle/elapsed);
+        const double allowance=MaxShipMotionAcceleration*elapsed+ShipMotionSlack;
+        const double angularAllowance=MaxShipTurnAcceleration*elapsed+ShipTurnSlack;
+        return glm::length(measured)<=MaxShipMotionSpeed &&
+            glm::length(next.ship.velocity-current.ship.velocity)<=allowance &&
+            glm::length(measured-current.ship.velocity)<=allowance &&
+            glm::length(next.ship.velocity-measured)<=allowance &&
+            glm::length(measuredAngular)<=MaxShipTurnRate &&
+            glm::length(next.ship.angularVelocity-current.ship.angularVelocity)<=angularAllowance &&
+            glm::length(measuredAngular-current.ship.angularVelocity)<=angularAllowance &&
+            glm::length(next.ship.angularVelocity-measuredAngular)<=angularAllowance;
+    }
     void Update(const ShipFrame& next,unsigned sequence,double now,const DockPose* visual=nullptr){
         if(current.generation!=next.generation){event={};lastFire=0;readyAt=0;cards={};dock={};offerUntil=0;label={};}
         const bool continuous=current.generation==next.generation && current.authority==next.authority &&
@@ -1337,6 +1376,8 @@ struct ShipRecord {
         previous=continuous?current.ship:next.ship;
         if(!continuous){
             sweepStart=ShipCollision::Previous(next.ship);
+            contactVelocity=contactAngularVelocity={};
+            sweepStart.velocity={};
             moved=false;
         }else moved|=current.ship.position!=next.ship.position || current.ship.axes!=next.ship.axes;
         if(current.generation!=next.generation)impactPending=false;
@@ -2483,12 +2524,17 @@ struct Session::State {
         // broadcast time, extrapolating a delayed packet for at most 2 ticks.
         const auto ids=ActiveShipIds();
         std::array<glm::dvec3,MaxShips> offsets;
+        std::array<glm::dvec3,MaxShips> reportedVelocities,reportedAngularVelocities;
         std::array<glm::dvec3,MaxShips> losses{};
         std::array<bool,MaxShips> touched{};
         for(unsigned id:ids){
-            const auto& record=ships[id];
-            const auto& s=record.current.ship;
-            offsets[id]=s.velocity*std::clamp(now-record.received,0.,2.*PoseInterval);
+            auto& record=ships[id];
+            auto& s=record.current.ship;
+            reportedVelocities[id]=s.velocity;
+            reportedAngularVelocities[id]=s.angularVelocity;
+            s.velocity=record.contactVelocity;
+            s.angularVelocity=record.contactAngularVelocity;
+            offsets[id]=record.contactVelocity*std::clamp(now-record.received,0.,2.*PoseInterval);
         }
         for(size_t i=0;i<ids.size();++i){
             auto& a=ships[ids[i]];
@@ -2509,7 +2555,15 @@ struct Session::State {
             auto& record=ships[id];
             auto& s=record.current.ship;
             record.moved=false;
+            if(!touched[id]){
+                s.velocity=reportedVelocities[id];
+                s.angularVelocity=reportedAngularVelocities[id];
+            }else{
+                record.contactVelocity=s.velocity;
+                record.contactAngularVelocity=s.angularVelocity;
+            }
             record.sweepStart=ShipCollision::Previous(s);
+            record.sweepStart.velocity=record.contactVelocity;
             record.sweepStart.position+=offsets[id];
             if(!touched[id])continue;
             // Revoke in-flight pre-impact updates. The serial tells each
@@ -2634,7 +2688,9 @@ struct Session::State {
                    unsigned parentGeneration=0){
         const auto owner=update.ship.owner;
         const auto player=ShipPlayer(owner);
-        if(!update.generation || !Valid(update.ship) || requests[player].spawned[ShipSlot(owner)]!=update.generation)return;
+        if(!update.generation || !Valid(update.ship) || glm::length(update.ship.velocity)>MaxShipMotionSpeed ||
+           glm::length(update.ship.angularVelocity)>MaxShipTurnRate ||
+           requests[player].spawned[ShipSlot(owner)]!=update.generation)return;
         if(accounts[player].soldHulls[ShipSlot(owner)]==update.generation)return;
         auto& entry=ships[owner];
         const auto& frame=entry.current;
@@ -2751,7 +2807,11 @@ struct Session::State {
         const bool track=visual && link.phase==DockPhase::Approved && owner==link.source && slot==link.pilot &&
            accepted.ship.pilot==slot && visual->token==link.token && visual->target==link.target &&
            visual->ValidFor(owner) && ships[link.target].current.generation==visual->generation;
+        glm::dvec3 contactVelocity,contactAngularVelocity;
+        if(!entry.ValidateMotion(accepted,now,contactVelocity,contactAngularVelocity))return;
         StoreShip(owner,accepted,seq,now,track?visual:nullptr);
+        entry.contactVelocity=contactVelocity;
+        entry.contactAngularVelocity=contactAngularVelocity;
         if(spawning)RegisterMountedRanger(owner);
         if(accepted.ship.pilot<MaxPlayers)seats[accepted.ship.pilot]={};
         DisableBroken(entry,now);
@@ -5215,6 +5275,68 @@ int Session::Check(){
         arena->ApplyShip(1,{hull,1,1,0,origin},4,4.);
         if(record.current.ship.body!=127 || record.current.ship.system!=-2 ||
            record.current.ship.position!=hull.position || FtlReady(record.current.ship))return 166;
+    }
+    {
+        auto arena=std::make_unique<State>();
+        auto& s=*arena;
+        const glm::dvec3 origin(0,6400000,0);
+        ShipState moving{};
+        moving.owner=moving.pilot=1;moving.body=2;moving.position=origin;moving.velocity.z=10;
+        auto victim=moving;
+        victim.owner=victim.pilot=2;victim.position.z=100;victim.velocity={};
+        for(unsigned i:{1u,2u}){
+            s.requests[i].helm=i;
+            s.requests[i].spawned[0]=s.requests[i].helmGeneration=1;
+        }
+        s.ApplyShip(1,{moving,1,0},1,1.);
+        s.ApplyShip(2,{victim,1,0},1,1.);
+        moving.position+=moving.velocity*PoseInterval;
+        s.ApplyShip(1,{moving,1,1},2,1.+PoseInterval);
+        auto& attacker=s.ships[1];
+        auto& target=s.ships[2].current.ship;
+        if(attacker.current.ship.position!=moving.position ||
+           glm::distance(attacker.contactVelocity,moving.velocity)>1.e-8)return 567;
+        s.AdvanceContacts(1.+PoseInterval);
+
+        auto forged=moving;
+        forged.position.z=200;
+        forged.velocity.z=2.*MaxShipMotionSpeed;
+        s.ApplyShip(1,{forged,1,1},3,1.+2.*PoseInterval);
+        s.AdvanceContacts(1.+2.*PoseInterval);
+        if(attacker.current.ship.position!=moving.position || target.health!=1)return 568;
+        forged.velocity=moving.velocity;
+        s.ApplyShip(1,{forged,1,1},4,1.+3.*PoseInterval);
+        s.AdvanceContacts(1.+3.*PoseInterval);
+        if(attacker.current.ship.position!=moving.position || target.health!=1)return 569;
+        forged=moving;
+        forged.angularVelocity.x=2.*MaxShipTurnRate;
+        s.ApplyShip(1,{forged,1,1},5,1.+4.*PoseInterval);
+        s.AdvanceContacts(1.+4.*PoseInterval);
+        if(attacker.current.ship.angularVelocity!=glm::dvec3(0) || target.health!=1)return 571;
+        std::cout<<"Host kinematic envelope rejects forged collision paths and preserves orbital motion\n";
+    }
+    {
+        auto arena=std::make_unique<State>();
+        auto& s=*arena;
+        const glm::dvec3 origin(1000,6400000,0);
+        ShipState first{},second{};
+        first.owner=first.pilot=3;first.body=2;first.position=origin-glm::dvec3(0,0,6.5);
+        first.velocity.z=30;
+        second=first;second.owner=second.pilot=4;second.position=origin+glm::dvec3(0,0,6.5);
+        second.velocity.z=-30;
+        for(unsigned i:{3u,4u}){
+            s.requests[i].helm=i;
+            s.requests[i].spawned[0]=s.requests[i].helmGeneration=1;
+        }
+        s.ApplyShip(3,{first,1,0},1,2.);
+        s.ApplyShip(4,{second,1,0},1,2.);
+        first.position+=first.velocity*PoseInterval;
+        second.position+=second.velocity*PoseInterval;
+        s.ApplyShip(3,{first,1,1},2,2.+PoseInterval);
+        s.ApplyShip(4,{second,1,1},2,2.+PoseInterval);
+        s.AdvanceContacts(2.+PoseInterval);
+        if(s.ships[3].current.ship.health>=1 || s.ships[4].current.ship.health>=1)return 570;
+        std::cout<<"Host displacement-derived velocity preserves legitimate collision damage\n";
     }
     {
         // Deliberately exercise the host with no renderer or network clock.
