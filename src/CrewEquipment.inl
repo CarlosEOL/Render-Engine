@@ -1286,15 +1286,15 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
         // Form the seat and trouser legs from one cut. The inside seam
         // opens at the saddle, then each leg describes half of the pelvis.
         // No spherical joint or extra cap is exposed at the hip or knee.
-        constexpr Ring trouser[]={
+        static constexpr Ring cutRows[]={
             {.115f,.145f,.038f,.049f},{.17f,.144f,.04f,.049f},
             {.184f,.144f,.042f,.053f},{.196f,.144f,.041f,.05f},
             {.209f,.143f,.042f,.053f},{.257f,.139f,.046f,.056f,-.006f},
             {.331f,.13f,.056f,.069f,-.014f},{.379f,.124f,.059f,.071f,-.012f},
             {.426f,.119f,.056f,.064f,0},{.458f,.116f,.053f,.061f,.009f},
-            {.489f,.113f,.053f,.061f,.016f},{.511f,.112f,.055f,.064f,.02f},
-            {.532f,.111f,.056f,.062f,.02f},{.548f,.11f,.057f,.062f,.015f},
-            {.566f,.109f,.06f,.067f,.013f},{.584f,.108f,.063f,.072f,.012f},
+            {.489f,.113f,.053f,.061f,.0145f},{.511f,.112f,.055f,.063f,.0175f},
+            {.532f,.111f,.056f,.064f,.0175f},{.548f,.11f,.057f,.0655f,.016f},
+            {.566f,.109f,.06f,.068f,.015f},{.584f,.108f,.063f,.071f,.014f},
             {.644f,.104f,.071f,.084f,.01f},{.704f,.101f,.078f,.093f,.007f},
             {.765f,.097f,.084f,.1f,.002f},{.793f,.095f,.086f,.103f,-.001f},
             {.821f,.093f,.088f,.106f,-.005f},{.845f,.092f,.09f,.109f,-.009f},
@@ -1303,14 +1303,42 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
             {.917f,0,.183f,.127f,-.016f},{.945f,0,.181f,.129f,-.013f},
             {.978f,0,.177f,.125f,-.006f},{1.017f,0,.169f,.116f,-.001f},
             {1.041f,0,.162f,.111f},{1.06f,0,.151f,.105f}};
-        constexpr int saddle=22;
+        // Subdivide only the close mesh. Cubic tangents in metres preserve
+        // the silhouette across the uneven spacing of the original rings.
+        static const auto closeRows=[]{
+            std::vector<Ring> rows;
+            rows.reserve(64);
+            for(size_t k=0;k<std::size(cutRows);++k){
+                const auto& a=cutRows[k];
+                rows.push_back(a);
+                if(a.y<.257f || a.y>=.845f)continue;
+                const auto& b=cutRows[k+1];
+                const auto& prev=cutRows[k-1];
+                const auto& next=cutRows[k+2];
+                const float dy=b.y-a.y;
+                const int count=int(std::ceil(dy/(a.y>=.379f && a.y<.584f?.012f:.021f)));
+                for(int j=1;j<count;++j){
+                    const float t=float(j)/count,s=1.f-t;
+                    auto curve=[&](float Ring::*field){
+                        const float m0=(b.*field-prev.*field)/(b.y-prev.y);
+                        const float m1=(next.*field-a.*field)/(next.y-a.y);
+                        return glm::mix(a.*field,b.*field,t*t*(3.f-2.f*t))+dy*t*s*(s*m0-t*m1);
+                    };
+                    rows.push_back({a.y+dy*t,curve(&Ring::x),curve(&Ring::rx),curve(&Ring::rz),curve(&Ring::z)});
+                }
+            }
+            return rows;
+        }();
+        const Ring* trouser=detailed?closeRows.data():cutRows;
+        const int rows=int(detailed?closeRows.size():std::size(cutRows));
+        constexpr float saddle=.866f;
         const int n=detailed?32:10;
         auto pantPoint=[&](int row,int j){
             const Ring& r=trouser[row];
             const float a=pi*(2.f*j/n-1.f);
             const float spread=woman?1.f+.046f*glm::smoothstep(.52f,.867f,r.y)
                                       *(1.f-glm::smoothstep(.93f,1.045f,r.y)):1.f;
-            if(row>saddle){
+            if(r.y>saddle){
                 // Open the two inner seams gradually into a single hip
                 // ellipse. Both sides meet along the same front/back arc.
                 const float join=glm::smoothstep(.866f,.94f,r.y);
@@ -1321,33 +1349,40 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
             }
             const float flex=glm::smoothstep(.19f,.49f,r.y)*(1.f-glm::smoothstep(.52f,.86f,r.y));
             const float fit=glm::mix(leg,1.f,glm::smoothstep(.49f,.82f,r.y));
-            const float knee=flex*glm::smoothstep(.43f,.51f,r.y)*(1.f-glm::smoothstep(.51f,.57f,r.y));
-            const float front=std::max(0.f,s*std::sin(a));
+            const float knee=flex*glm::smoothstep(.421f,.50f,r.y)*(1.f-glm::smoothstep(.50f,.59f,r.y));
+            const float depth=s*std::sin(a);
+            const float front=std::max(0.f,depth),back=std::max(0.f,-depth);
+            // Both knees share the same fore-aft pivot. Leave room for the
+            // tendons behind it and keep the kneecap on the front only.
+            const float hollow=glm::smoothstep(.38f,.49f,r.y)*(1.f-glm::smoothstep(.51f,.635f,r.y));
             return V(s*spread*(r.x+r.rx*fit*std::cos(a)),r.y,
-                     r.z+r.rz*fit*s*std::sin(a)+.009f*flex*(1.f-s)+.008f*knee*front*front*front);
+                     r.z+r.rz*fit*depth-.013f*hollow*back*back+.008f*knee*front*front*front);
         };
-        for(int k=0;k<int(std::size(trouser));++k){
+        for(int k=0;k<rows;++k){
             // Both inseams must meet on the same rigid pelvic transform.
             // Blend the last few thigh rings into it in the civilian rig.
-            g.joint=k<saddle?(k<11?ShinX:ThighX)+2*i:Body;
+            const float height=trouser[k].y;
+            g.joint=height<saddle?(height<.49f?ShinX:ThighX)+2*i:Body;
             for(int j=0;j<=n;++j){
                 const auto p=pantPoint(k,j);
-                V along=pantPoint(std::min(k+1,int(std::size(trouser))-1),j)-pantPoint(std::max(k-1,0),j);
+                V along=pantPoint(std::min(k+1,rows-1),j)-pantPoint(std::max(k-1,0),j);
                 V across=pantPoint(k,j+1)-pantPoint(k,j-1);
-                if(k==saddle && (j==0 || j==n))along=Y;
-                if(k>saddle && (j==0 || j==n))across=s*(j==0?X:-X);
+                if(height==saddle && (j==0 || j==n))along=Y;
+                if(height>saddle && (j==0 || j==n))across=s*(j==0?X:-X);
                 const float outward=s*p.x/(trouser[k].x+trouser[k].rx);
                 V color=stretch;
-                if(k>=9 && k<=12 && p.z>.02f)color=storm;
-                const V panel=k<9 || (k>=15 && k<=17)?knit:storm;
+                if(height>=.458f && height<=.532f && p.z>.02f)color=storm;
+                const V panel=height<.458f || (height>=.584f && height<=.704f)?knit:storm;
                 color=glm::mix(color,panel,glm::smoothstep(.68f,.8f,outward));
-                if(k>=15 && k<=saddle && j==n/2)color=trim;
-                if(k==3 || k==13)color*=.65f;
-                const bool crotch=k==saddle && (j==0 || j==n);
+                if(height>=.584f && height<=saddle && j==n/2)color=trim;
+                if(height==.196f || height==.548f)color*=.65f;
+                const bool crotch=height==saddle && (j==0 || j==n);
                 const unsigned d=g.vertex(p,crotch?-Y:glm::normalize(glm::cross(along,across)),color,Fabric);
                 // Tag the fitted cloth only. Cargo pockets stay rigid even
                 // where they overlap the lower edge of the transition.
-                if(k>=17 && trouser[k].y<.97f)g.mesh.vertices[d].material=float(Fabric)+.125f;
+                if(height>.257f && height<=.68f)
+                    g.mesh.vertices[d].material=TrouserKnee;
+                else if(height>.68f && height<.97f)g.mesh.vertices[d].material=float(Fabric)+.125f;
                 if(k && j)g.mesh.indices.insert(g.mesh.indices.end(),{d-n-2,d-1,d-n-1,d-n-1,d-1,d});
             }
         }

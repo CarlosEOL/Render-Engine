@@ -114,13 +114,16 @@ inline void Raster(Editor::Preview& p){
     std::optional<Appearance::NeckRig> neck;
     std::optional<Appearance::HairAnchor> anchor;
     if(p.posed && p.profile.look[Mode])neck.emplace(p.bones);
+    std::optional<Appearance::Pelvis> pelvis;
+    if(p.posed && !neck)pelvis.emplace(p.bones,false);
     if(neck && p.form==1 && p.profile.hair)anchor.emplace(p.bones);
     const auto eyes=p.posed?Blink::Motion(p.lastFrame,p.form):V(0);
     for(auto& v:vertices){
         if(p.posed){
             if(int(v.joint)==Head)AnimateEyes(v,eyes);
             if(anchor && int(v.joint)==Head)anchor->Apply(v);
-            const auto& m=neck?(*neck)(v):p.bones[int(v.joint)];
+            const auto& m=neck?(*neck)(v):int(v.joint)==AstronautMesh::Body?
+                pelvis->Apply(p.bones[AstronautMesh::Body],v.position.y):p.bones[int(v.joint)];
             v.position=V(m*glm::vec4(v.position,1));
             v.normal=glm::mat3(m)*v.normal;
         }

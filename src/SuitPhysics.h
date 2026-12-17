@@ -15,6 +15,7 @@ public:
     // Set the requested ground stance before Advance. Height already includes
     // the suspension response. StanceDrop is for independent camera rigs.
     void SetMovement(const Appearance::Look& look,bool crouch,bool sneak);
+    void KeepHeadingForStep(){keepHeading=true;}
     float StanceDrop()const{return .25f*stance.x+.115f*stance.y;}
     float StanceSpeed()const{return targetStance.x>0?.55f:targetStance.y>0?.70f:1.f;}
     static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor);
@@ -137,13 +138,14 @@ private:
         void Drive(float target,float acceleration,float frequency,float dt);
     };
     static Foot Probe(glm::vec2 offset,glm::vec2 forward,const Floor& floor);
+    Foot LoadedFoot(Foot contact) const;
     void Integrate(float dt,glm::vec2 desired,bool run,float gravity,float immersion,const Floor& floor,
                    glm::vec2 forward,bool firstPerson,float elevation);
     void FaceView(float dt,glm::vec2 forward,float elevation,bool moving);
     void Gait(float dt,float gravity,float run,float speed,const Floor& floor,bool firstPerson);
     static float LegHeight(const glm::mat4& body,int i,const Foot& foot);
     float SupportHeight(const glm::mat4& body) const;
-    glm::mat4 BodyAxes(float weight) const;
+    glm::mat4 BodyAxes(float weight,bool pelvisFrame=false) const;
     void Balance(float dt,float gravity,glm::vec2 acceleration,float run,float speed,float immersion);
     Foot feet[2],liftOff,pushOff,takeoff[2];
     SuitImpact::Contact contact;
@@ -155,9 +157,10 @@ private:
     // Fraction of a step spent on the supporting foot, then heel recovery.
     float supportEnd=1;
     glm::vec2 heading{0,1},velocity{};
+    bool keepHeading=false;
     float pelvis=0,verticalSpeed=0,impact=0;
     bool initialized=false,airborne=false,jumpRequested=false;
-    Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread,hipShift;
+    Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread,hipShift,hipTurn,hipTilt;
     float runwayWeight=0;
     Motor lookYaw,lookPitch;
     bool pivoting=false;

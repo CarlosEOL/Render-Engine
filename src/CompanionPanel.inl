@@ -114,7 +114,7 @@ void WindowManager::DrawHybridFeedback(glm::vec2 viewport,float seconds){
     const float reveal=glm::smoothstep(.64f,1.13f,seconds);
     const float pulse=glm::fract(seconds*.82f);
     sprite(4,0,.62f+.48f*pulse,.72f*(1-pulse));
-    // The scanner seals the pod on the wrist tap. On hatching the
+    // The scanner seals the pod during the scan gesture. On hatching the
     // shell splits and recedes, revealing the confirmation mark.
     const float split=hatched?reveal:1.f-reveal;
     const float shake=hatched?2.f*std::sin(seconds*30.f)*(1-reveal):0.f;

@@ -20,6 +20,23 @@ void Check(bool ok,const char* message){
     if(!ok)throw std::runtime_error(message);
 }
 
+// The heel can lift while the toe stays planted. Check the toe against
+// the original terrain plane and make sure the shoe rolls on that axis.
+float ToeError(const SuitPhysics& suit,const SuitPhysics::Pose& pose,int i){
+    const auto& foot=suit.Boot(i);
+    const auto& boot=pose[AstronautMesh::BootX+i];
+    const vec3 right=glm::normalize(glm::cross(foot.normal,vec3(foot.forward.x,0,foot.forward.y)));
+    const vec3 base(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
+    const vec3 expected=base+.21f*glm::cross(right,foot.normal);
+    const float x=i?-.145f:.145f;
+    const vec3 toe(boot*glm::vec4(x,0,.21f,1)),heel(boot*glm::vec4(x,0,-.11f,1));
+    Check(glm::distance(vec3(boot[0]),right)<.001f,"Boot rolled sideways off the ground");
+    Check(glm::dot(heel-base,foot.normal)>=-.001f,"Planted heel went below the ground");
+    if(glm::dot(foot.offset,foot.forward)>=-.05f)
+        Check(glm::distance(vec3(boot[1]),foot.normal)<.001f,"Flat sole did not align to terrain");
+    return glm::distance(toe,expected);
+}
+
 enum class Motion {Walk,Run,Jump,Crouch,Sneak};
 struct MotionTrace {
     // Shoulder, wrist and knee in the moving player's frame, in metres.
@@ -60,9 +77,7 @@ MotionTrace Trace(AstronautMesh::Style style,const Appearance::Look& look,Motion
             if(!foot.planted)continue;
             const auto& prior=side?right:left;
             if(prior.planted)Check(glm::length(foot.offset+step-prior.offset)<.0001f,"Profile slid a planted boot");
-            const vec3 sole(bones[BootX+side]*glm::vec4(side?-.145f:.145f,0,0,1));
-            const vec3 contact(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
-            Check(glm::distance(sole,contact)<.001f,"Profile lost visible foot contact");
+            Check(ToeError(suit,bones,side)<.001f,"Profile lost visible foot contact");
         }
         // Sample across the stride, or during free flight before touchdown.
         if(frame>=124 && frame<=166 && (frame-124)%6==0){
@@ -153,11 +168,21 @@ void AdultCadence(){
             suit.SetMovement(look,false,false);
             int plants=0,flight=0,last=-1;
             float lift=0;
+            vec2 low(1),high(-1);
             constexpr int hz=120;
             for(int tick=0;tick<5*hz;++tick){
                 suit.Advance(1.f/hz,forward,forward,run,9.81f,0,Flat);
                 if(tick<hz)continue;
                 Check(!suit.Airborne(),"Stride triggered a jump");
+                // Use the pose available to another player. The belt must
+                // rock and turn independently of the rib cage in both rigs.
+                auto bones=suit.Bones(0,0,0,0);
+                if(clothes)bones=Appearance::CasualPose(bones,style==Style::Woman);
+                const auto& chest=bones[AstronautMesh::Body];
+                const auto hips=Appearance::Pelvis(bones,clothes).Apply(chest);
+                const vec2 motion(glm::dot(hips[0],chest[1]),glm::dot(hips[0],chest[2]));
+                low=glm::min(low,motion);
+                high=glm::max(high,motion);
                 if(!suit.Boot(0).planted && !suit.Boot(1).planted)++flight;
                 for(int i=0;i<2;++i)lift=std::max(lift,suit.Boot(i).height);
                 if(suit.Footfall()<0)continue;
@@ -168,8 +193,104 @@ void AdultCadence(){
             Check(run?(plants>=11 && plants<=14):(plants>=8 && plants<=10),"Adult stride cadence drifted");
             Check(run?(flight>hz && flight<3*hz):flight==0,"Wrong running flight or walking support");
             Check(run?lift>.23f:lift<.16f,"Heel recovery did not match the stride");
+            Check(low.x<-.01f && high.x>.01f && low.y<-.04f && high.y>.04f,
+                  "Pelvis stopped alternating relative to the chest");
         }
-    std::cout<<"Adult cadence, walking support, running flight and heel recovery passed\n";
+    std::cout<<"Adult cadence, hip motion, walking support, running flight and heel recovery passed\n";
+}
+
+void FacingAndTravel(){
+    using namespace AstronautMesh;
+    for(auto direction:{vec2(1,0),vec2(-1,0),-forward}){
+        SuitPhysics suit;
+        suit.style=Style::Man;
+        float low=1,high=-1;
+        for(int tick=0;tick<360;++tick){
+            suit.Advance(1.f/120,direction,forward,false,9.81f,0,Flat,true);
+            if(tick<120)continue;
+            const auto pose=suit.Bones(0,0,0,0);
+            const auto& chest=pose[Body];
+            const auto hips=Appearance::Pelvis(pose,false).Apply(chest);
+            const float tilt=glm::dot(hips[0],chest[1]);
+            low=std::min(low,tilt);
+            high=std::max(high,tilt);
+        }
+        Check(low<-.01f && high>.01f,"Hips locked while facing away from travel");
+    }
+    // Sweep aim across the planted legs without moving the thigh sockets.
+    SuitPhysics::Pose pose;
+    pose.fill(glm::mat4(1));
+    vec3 previous(1,0,0);
+    for(int degree=0;degree<=180;++degree){
+        auto& chest=pose[Body];
+        chest=glm::rotate(glm::mat4(1),glm::radians(float(degree)),vec3(0,1,0));
+        const vec3 axis(Appearance::Pelvis(pose,false).Apply(chest)[0]);
+        Check(glm::dot(axis,previous)>.997f,"Hip rotation snapped while aiming");
+        previous=axis;
+    }
+    std::cout<<"First-person sidesteps, reverse walking and aim turns passed\n";
+}
+
+void TrouserKnees(){
+    using namespace AstronautMesh;
+    // Track the back seam through heel recovery, where thigh and calf
+    // compress. A good bone angle alone cannot catch inverted cloth.
+    float clearance=1.f,sharpest=1.f;
+    for(auto style:{Style::Man,Style::Woman})for(bool detailed:{false,true})for(bool heavy:{false,true}){
+        Appearance::Look look;
+        look[Appearance::Mode]=1;
+        look[Appearance::Bottom]=heavy?2:1;
+        if(heavy)look[Appearance::Thighs]=look[Appearance::Calves]=look[Appearance::Muscle]=look[Appearance::Fat]=100;
+        const auto mesh=Appearance::Dressed(detailed,style,0,look);
+        // Follow the most posterior sample on every ring, including the
+        // additional close-up rows. A cargo fold can offset its height.
+        std::vector<const Vertex*> rear[2];
+        for(const auto& v:mesh.vertices){
+            if(v.material!=TrouserKnee || v.position.y<.42f || v.position.y>.571f)continue;
+            auto& samples=rear[int(v.joint)>=ThighNegX];
+            if(samples.empty() || v.position.y>samples.back()->position.y+.005f)samples.push_back(&v);
+            else if(v.position.z<samples.back()->position.z)samples.back()=&v;
+        }
+        for(const auto& seam:rear)Check(seam.size()>=(detailed?14u:7u),"Sparse rear knee seam");
+        SuitPhysics suit;
+        suit.style=style;
+        suit.SetMovement(look,false,false);
+        for(int tick=0;tick<300;++tick){
+            suit.Advance(1.f/120,forward,forward,true,9.81f,0,Flat);
+            if(tick<120)continue;
+            const auto pose=Appearance::CasualPose(suit.Bones(0,0,0,0),style==Style::Woman);
+            const Appearance::NeckRig rig(pose);
+            for(int i=0;i<2;++i){
+                const auto& thigh=pose[ThighX+2*i];
+                const auto& shin=pose[ShinX+2*i];
+                const auto axis=glm::normalize(vec3(thigh[1]+shin[1]));
+                const auto front=glm::normalize(vec3(thigh[2]+shin[2]));
+                const vec3 centre(thigh*glm::vec4(i?-.113f:.113f,.49f,.016f,1));
+                vec2 previous{},tangent{};
+                int count=0;
+                for(const auto* v:rear[i]){
+                    const auto p=vec3(rig(*v)*glm::vec4(v->position,1))-centre;
+                    const vec2 point(glm::dot(p,axis),glm::dot(p,front));
+                    if(count){
+                        const auto delta=point-previous;
+                        Check(delta.x>.001f,"Rear knee seam folded through itself");
+                        clearance=std::min(clearance,delta.x);
+                        const auto direction=glm::normalize(delta);
+                        if(detailed && !heavy && count>1)
+                            sharpest=std::min(sharpest,glm::dot(direction,tangent));
+                        tangent=direction;
+                    }
+                    previous=point;
+                    ++count;
+                    if(std::abs(v->position.y-.49f)<.005f)
+                        Check(point.y<-.055f,"Rear knee lost volume");
+                }
+            }
+        }
+    }
+    std::cout<<"Minimum rear knee seam spacing "<<1000.f*clearance<<" mm, largest close-up seam turn "
+             <<glm::degrees(std::acos(sharpest))<<" degrees\n";
+    Check(sharpest>.866f,"Abrupt corner behind knee");
 }
 
 void GroundTransitions(){
@@ -389,11 +510,7 @@ void Contacts(int hz,bool run){
                 Check(glm::length(foot.offset+motion-prior.offset)<.0001f,"Planted foot slid");
                 Check(foot.height==prior.height,"Planted foot changed elevation");
             }else ++contacts[i];
-            auto& boot=pose[AstronautMesh::BootX+i];
-            auto actual=vec3(boot*glm::vec4(i?-.145f:.145f,0,0,1));
-            auto wanted=vec3(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
-            worst=std::max(worst,glm::length(actual-wanted));
-            Check(glm::length(vec3(boot[1])-foot.normal)<.001f,"Sole did not align to terrain");
+            worst=std::max(worst,ToeError(suit,pose,i));
         }
     }
     std::cout<<hz<<" Hz "<<(run?"run":"walk")<<" distance="<<pos.y<<" contact error="<<worst<<" m\n";
@@ -477,7 +594,7 @@ void LimbClearance(float gravity,bool run,bool rapid=false,bool runway=false){
             auto point=[&](int joint,float x,float y,float z=0.f){
                 return vec3(pose[joint]*glm::vec4(s*x,y,z,1));
             };
-            hip[i]=point(Body,.145f,.91f);
+            hip[i]=point(ThighX+2*i,.145f,.91f);
             knee[i]=point(ShinX+2*i,.145f,.49f);
             ankle[i]=point(BootX+i,.145f,.13f);
             if(frame)travel=std::max(travel,glm::distance(ankle[i],previous[i]));
@@ -490,10 +607,7 @@ void LimbClearance(float gravity,bool run,bool rapid=false,bool runway=false){
             Check(glm::length(knee[i]-point(ThighX+2*i,.145f,.49f))<.0001f,"Knee detached");
             Check(glm::length(ankle[i]-point(ShinX+2*i,.145f,.13f))<.0001f,"Ankle detached");
             const auto& foot=suit.Boot(i);
-            if(foot.planted){
-                vec3 target(foot.offset.x,foot.height-suit.Height(),foot.offset.y);
-                contact=std::max(contact,glm::distance(target,point(BootX+i,.145f,0)));
-            }
+            if(foot.planted)contact=std::max(contact,ToeError(suit,pose,i));
         }
         // Independently sample the rendered bones, including their interiors.
         for(int k=0;k<=12;++k){
@@ -702,6 +816,8 @@ void Jump(float g){
 void CheckSuitPhysics(){
     MovementProfiles();
     AdultCadence();
+    FacingAndTravel();
+    TrouserKnees();
     GroundTransitions();
     RunwayWalk();
     for(bool run:{false,true})LimbClearance(9.81f,run,true,true);

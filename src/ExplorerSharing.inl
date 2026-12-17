@@ -701,9 +701,17 @@ void WindowManager::LandSuit(int body,glm::dvec3 position,bool firstPerson){
     SyncCameraAngles();
 }
 
-// Only a confirmed hull loss can injure the pilot. A sale, undo, lost
+// Only a confirmed hull loss can harm the crew. A sale, undo, lost
 // network connection or a reused fleet slot also calls LeaveHull(true).
 void WindowManager::LeaveWreck(glm::dvec3 seatMotion){
+    const bool inside=!cabin.walking || cabin.helmSeated || cabin.passenger>=0 || cabin.inPortLift ||
+        (cabin.liftTime>0 && !cabin.Climbing()) || cabin.CoveredDeck();
+    if(inside && !astronaut.Helmeted()){
+        // End this outing before the normal ejection can spawn a surviving suit.
+        LeaveAstronaut(false,true);
+        ShowStatusToast("You died from sudden decompression   /   Free camera");
+        return;
+    }
     const bool injured=!replica && !pilotPending && !cabin.walking && unsigned(astronaut.style)<2;
     if(injured){
         condition.HullLoss(seatMotion.x,seatMotion.y,seatMotion.z);
@@ -713,10 +721,24 @@ void WindowManager::LeaveWreck(glm::dvec3 seatMotion){
     if(injured)ShowStatusToast(std::string("Ship lost   ")+condition.Warning()+"   H for health");
 }
 
+void WindowManager::ReleaseHull(bool destroy){
+    if(pilot.Active()){
+        passengerWarp={};
+        boardingBlend=deckAlignTime=0;
+        evaTurn={};
+        if(riding==Multiplayer::MaxShips){
+            // A crash must reach the host before this slot can be recycled.
+            if(destroy && !(hullCondition.Destroyed() && session.Connected()))ForgetShip(activeShipSlot);
+            else StoreShip();
+        }
+        session.RequestPilot(Multiplayer::MaxShips);
+        if(cabin.helmSeated || cabin.passenger>=0 || cabin.pendingSeat>=0)session.RequestSeat(Multiplayer::MaxShips,0);
+    }
+    pilot={};replica=pilotPending=false;riding=Multiplayer::MaxShips;boardedGeneration=0;
+}
+
 void WindowManager::LeaveHull(bool destroy){
     if(!destroy && (flight.Piloted() || PassengerWarping())){ShowStatusToast("Ship sealed during FTL");return;}
-    passengerWarp={};
-    boardingBlend=deckAlignTime=0;
     if(!destroy && pilot.passage.Active()){
         ShowStatusToast("Wait for wormhole exit before leaving the ship");return;
     }
@@ -734,16 +756,8 @@ void WindowManager::LeaveHull(bool destroy){
     const auto offset=heading*cabin.OccupantPosition();
     const auto point=pilot.position+offset;
     EndShipFocus();EndPilotLook();pilotLook={};leaveSeatStart=-1;
-    evaTurn={};
     if(!ground)fallingSuit.Begin(pilot,cabin,heading,true);
-    if(riding==Multiplayer::MaxShips){
-        // A crash must reach the host before this slot can be recycled.
-        if(destroy && !(hullCondition.Destroyed() && session.Connected()))ForgetShip(activeShipSlot);
-        else StoreShip();
-    }
-    session.RequestPilot(Multiplayer::MaxShips);
-    if(cabin.helmSeated || cabin.pendingSeat==Multiplayer::HelmSeat)session.RequestSeat(Multiplayer::MaxShips,0);
-    pilot={};replica=pilotPending=false;riding=Multiplayer::MaxShips;boardedGeneration=0;
+    ReleaseHull(destroy);
     if(ground)LandSuit(body,point,first);
     else{
         cabin.thirdPerson=!first;

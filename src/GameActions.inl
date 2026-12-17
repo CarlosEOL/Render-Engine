@@ -38,7 +38,10 @@ void WindowManager::ApplyGameHit(const Multiplayer::ActionEvent& event){
             break;
         }
         ShipDestroyed(ship,event.seed);
-        if(pilot.Active() && event.pilot==session.Self() && ShipOwner()==hit.id && event.seed &&
+        // A passenger can receive the loss before the zero-health snapshot.
+        // Check the boarded generation so a late report cannot hit a replacement hull.
+        if(pilot.Active() && ShipOwner()==hit.id && event.seed &&
+           (event.pilot==session.Self() || !astronaut.Helmeted()) &&
            event.seed==(riding<MaxShips?boardedGeneration:session.ShipGeneration(hit.id))){
             if(const auto current=session.ShipById(hit.id);current && !current->health &&
                current->system==(inStarSystem?activeSystemTarget:0) && current->body==pilot.body){

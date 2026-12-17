@@ -16,6 +16,14 @@ class ExplorerExhaust {
     unsigned program=0,vao=0,buffer=0;
     static constexpr int slices=40,eddies=48;
 public:
+    // Both contributions must use the same near plane, parcel ages and LOD.
+    struct View {
+        glm::mat4 viewProjection;
+        float focalPixels=0;
+        double time=0;
+    };
+    enum class Pass { Complete, BeforeAir, AfterAir };
+
     bool Prepare(){
         program=compileShaderProgram(R"(#version 330 core
 layout(location=0) in vec4 parcel;
@@ -106,21 +114,41 @@ void main(){
         return true;
     }
     template<class Ships>
-    void Draw(const Ships& ships,const glm::mat4& vp,float focalPixels,double time)const{
-        if(!program || std::none_of(ships.begin(),ships.end(),[](const auto& ship){return ship.throttle>.001f;}))return;
-        GLint src,dst,srcA,dstA;
+    void Draw(const Ships& ships,const View& view,Pass pass)const{
+        if(!program || view.focalPixels<=0)return;
+        // Transparent jets leave the opaque depth behind them untouched. Near
+        // the camera that depth can belong to a planet thousands of km away.
+        // Keep local jets in front of its air. Ease distant jets back into the
+        // weather pass over 200-800 m in dense air, farther in thin air.
+        const auto contribution=[pass](const auto& ship){
+            if(ship.throttle<=.001f)return 0.f;
+            if(pass==Pass::Complete)return 1.f;
+            const glm::vec3 offset(ship.transform[3]);
+            const float range=std::sqrt(glm::dot(offset,offset)*glm::clamp(ship.density,0.f,1.f));
+            const float distant=glm::smoothstep(200.f,800.f,range);
+            return pass==Pass::BeforeAir?distant:1.f-distant;
+        };
+        const auto first=std::find_if(ships.begin(),ships.end(),[&](const auto& ship){return contribution(ship)>0;});
+        if(first==ships.end())return;
+        const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE),test=glIsEnabled(GL_DEPTH_TEST);
+        GLint src,dst,srcA,dstA,previousProgram,previousVao;
         GLboolean depth;
+        glGetIntegerv(GL_CURRENT_PROGRAM,&previousProgram);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&previousVao);
         glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);
         glGetIntegerv(GL_BLEND_SRC_ALPHA,&srcA);glGetIntegerv(GL_BLEND_DST_ALPHA,&dstA);
         glGetBooleanv(GL_DEPTH_WRITEMASK,&depth);
+        glEnable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);
         glDepthMask(GL_FALSE);glEnable(GL_BLEND);glBlendFuncSeparate(GL_ONE,GL_ONE,GL_ZERO,GL_ONE);
         glUseProgram(program);glBindVertexArray(vao);
+        const float particleTime=float(std::fmod(view.time,2048.));
         const auto uniform=[&](const char* name){return glGetUniformLocation(program,name);};
-        glUniformMatrix4fv(uniform("viewProjection"),1,GL_FALSE,glm::value_ptr(vp));
+        glUniformMatrix4fv(uniform("viewProjection"),1,GL_FALSE,glm::value_ptr(view.viewProjection));
         const auto nozzle=uniform("nozzle"),axis=uniform("axis"),flow=uniform("flow"),
                    timing=uniform("timing"),ground=uniform("ground");
-        for(const auto& ship:ships){
-            if(ship.throttle<=.001f)continue;
+        for(auto it=first;it!=ships.end();++it){
+            const auto& ship=*it;
+            const float weight=contribution(ship);
+            if(weight<=0)continue;
             const glm::vec3 origin(ship.transform[3]);
             const glm::mat3 frame(ship.transform);
             const float pressure=std::sqrt(glm::clamp(ship.density,0.f,1.f));
@@ -133,7 +161,7 @@ void main(){
                     const auto exit=frame*outlet,centre=origin+exit,direction=frame*jet.direction;
                     // The bridge and the near engine can be over 60 m apart.
                     // Select detail at the exit plane, even from inside a bay.
-                    const float pixels=focalPixels/std::max(.1f,glm::length(centre));
+                    const float pixels=view.focalPixels/std::max(.1f,glm::length(centre));
                     if(jet.radius*pixels<.35f)continue;
                     const float height=ship.groundDistance+glm::dot(exit,ship.radial);
                     const float length=jet.radius*(4.f+15.f*std::sqrt(power));
@@ -141,8 +169,9 @@ void main(){
                     glUniform3fv(nozzle,1,glm::value_ptr(centre));
                     glUniform3fv(axis,1,glm::value_ptr(direction));
                     glUniform4f(ground,ship.radial.x,ship.radial.y,ship.radial.z,height);
-                    glUniform4f(flow,jet.radius,length,power,pressure);
-                    glUniform4f(timing,float(std::fmod(time,2048.)),seed,slices,eddies);
+                    // Split only radiance, never jet length or particle motion.
+                    glUniform4f(flow,jet.radius,length,power*weight,pressure);
+                    glUniform4f(timing,particleTime,seed,slices,eddies);
                     glDrawArrays(GL_TRIANGLES,0,6*(slices+(jet.radius*pixels>4.f?eddies:0)));
                 }
             };
@@ -153,7 +182,11 @@ void main(){
             jets(ExplorerNozzles::mainJets);jets(ExplorerNozzles::liftJets);
             jets(ExplorerNozzles::brakeJets);jets(ExplorerNozzles::topJets);jets(ExplorerNozzles::sideJets);
         }
-        glDepthMask(depth);glBlendFuncSeparate(src,dst,srcA,dstA);glDisable(GL_BLEND);
+        glBindVertexArray(previousVao);glUseProgram(previousProgram);
+        glDepthMask(depth);glBlendFuncSeparate(src,dst,srcA,dstA);
+        if(!blend)glDisable(GL_BLEND);
+        if(cull)glEnable(GL_CULL_FACE);
+        if(!test)glDisable(GL_DEPTH_TEST);
     }
     void Release(){
         if(vao)glDeleteVertexArrays(1,&vao);

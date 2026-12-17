@@ -6,6 +6,7 @@
 
 namespace NativeDX12 {
 void ConfigureSceneBridge(bool validation, bool warp = false);
+bool UsingSoftwareRasterizer();
 // Records the existing scene graph's render commands directly into DX12.
 // No OpenGL context, driver, frame capture or interop copy is involved.
 void InitializeSceneBridge(void *window);

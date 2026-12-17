@@ -22,6 +22,9 @@
 unsigned int compileShaderProgram(const char*,const char*);
 
 class OceanFish {
+#ifdef RENDER_SANDBOX
+    friend struct SandboxWildlife;
+#endif
 public:
     // Keep these indices in sync with the animalKind shader uniform.
     using Kind=Wildlife::Kind;
@@ -108,14 +111,7 @@ public:
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
             // Share a single shoulder pose with the scanner and the shader.
             // These two instance channels are otherwise used by drifting prey.
-            if(animal==Turtle){
-                // Linger in a shallow glide with both paddles extended.
-                // The periodic timing stays continuous across phase wraps.
-                phase-=.39f*std::sin(phase+tint*.38f-.19f);
-                const float beat=phase+tint*.38f;
-                bend=.72f*std::sin(beat)-.11f*std::cos(2.f*beat)-.054f;
-                roll=.21f*std::cos(beat)+.033f;
-            }
+            if(animal==Turtle)TurtleStroke(phase,tint,bend,roll);
             // 12 m scanner plus the third-person boom and a large animal's tail.
             if(glm::dot(relative,relative)<24.f*24.f)
                 AddBody(animal,location,glm::dvec3(heading),up,scale,phase,tint,life<=0,bend,roll);
@@ -252,6 +248,14 @@ public:
     }
 
 private:
+    static void TurtleStroke(float& phase,float tint,float& bend,float& roll){
+        // Linger in a shallow glide with both paddles extended.
+        // The periodic timing stays continuous across phase wraps.
+        phase-=.39f*std::sin(phase+tint*.38f-.19f);
+        const float beat=phase+tint*.38f;
+        bend=.72f*std::sin(beat)-.11f*std::cos(2.f*beat)-.054f;
+        roll=.21f*std::cos(beat)+.033f;
+    }
     WildlifeContacts bodies;
     void AddBody(unsigned animal,glm::dvec3 centre,glm::dvec3 forward,glm::dvec3 up,
                  double scale,double phase,double tint,bool live,double lift,double roll){

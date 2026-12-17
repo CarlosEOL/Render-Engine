@@ -76,6 +76,7 @@ private:
        rtvStride = 0, srvStride = 0;
   UINT64 nextFence = 1, sceneDraws = 0;
   HANDLE fenceEvent = nullptr;
+  DWORD fenceTimeoutMs = 30000;
   bool debugLayer = false, historyValid = false, sceneValid = false,
        previewEnabled = true;
   std::string adapterName;

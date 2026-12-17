@@ -18,7 +18,7 @@ const char* Name(SocialAction action){
 }
 }
 
-bool WindowManager::SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& delta){
+bool WindowManager::SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& delta,glm::dvec3* velocity){
     using namespace Multiplayer;
     const bool deck=RescueDeck();
     if(id>=MaxPlayers || !session.Connected() || RescueBusy() || CarriedCompanion() ||
@@ -29,6 +29,7 @@ bool WindowManager::SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& d
     const auto it=std::find_if(visitors.begin(),visitors.end(),[&](const auto& v){return v.id==id;});
     if(it==visitors.end())return false;
     peer=it->pose;
+    if(velocity)*velocity=it->suitVelocity;
     if(peer.mode!=Pose::Suit || !peer.rescuable || peer.ragdoll || peer.companion || peer.prop.driver==id ||
        peer.system!=(inStarSystem?activeSystemTarget:0) || peer.walking!=(deck?ShipOwner()+1:0) ||
        peer.body!=(deck?pilot.body:inStarSystem?starSystem.LandingBody():landedPlanet))return false;
@@ -158,7 +159,11 @@ void WindowManager::SyncSocial(float seconds){
     socialSerial=state.serial;
     if(socialPanel.open && (state.status!=socialPanel.state.status || state.serial!=socialPanel.state.serial ||
        !session.PlayerConnected(socialPanel.target)))EndShipFocus();
-    if(changed)sceneCacheValid=false;
+    if(changed){
+        sceneCacheValid=false;
+        socialTravel={};
+        socialSide=0;
+    }
     if(session.ConsumeNewBaby()){
         // Only the requester receives the one-shot event after completion.
         // A declined, interrupted or expired invitation never creates a baby.
@@ -170,8 +175,8 @@ void WindowManager::SyncSocial(float seconds){
     const bool leader=self==state.initiator;
     const unsigned other=SocialUI::Other(state,self);
     Pose peer;
-    glm::dvec3 delta;
-    if(!SocialPeer(other,peer,delta) || (state.action!=SocialAction::HoldHands &&
+    glm::dvec3 delta,velocity;
+    if(!SocialPeer(other,peer,delta,&velocity) || (state.action!=SocialAction::HoldHands &&
        !SocialUI::Adults(astronaut.style,peer.style)) ||
        (leader && state.action==SocialAction::Procreate && (companion.species || !CompanionInReach()))){
         session.CancelSocial(state.serial);
@@ -195,16 +200,43 @@ void WindowManager::SyncSocial(float seconds){
     const auto flat=delta-up*glm::dot(up,delta);
     const auto distance=glm::length(flat);
     const auto scale=.5*(AstronautMesh::Scale(astronaut.style)+AstronautMesh::Scale(AstronautMesh::Style(peer.style)));
-    const double separation=state.action==SocialAction::Kiss?.72:std::max(.68,.95*scale);
-    if(distance<=separation)return;
+    const bool holding=state.action==SocialAction::HoldHands;
+    const double separation=holding?std::max(.68,1.02*scale):.72;
+    if(distance<.001 || (!holding && distance<=separation))return;
     // Express the desired world motion as ordinary walk input. The normal
     // gait, gravity, contacts and terrain solver still own all displacement.
     auto forward=glm::dvec3(glm::transpose(deck?shipAxes:LandingFrame())*cameraFront);
     forward-=up*glm::dot(up,forward);
     if(glm::length(forward)<.001)return;
     forward=glm::normalize(forward);
-    const double speed=std::min(state.action==SocialAction::Kiss?1.15:4.3,5.*(distance-separation));
-    socialMotion=glm::vec2(glm::dot(flat,glm::cross(forward,up)),glm::dot(flat,forward))*float(speed/distance);
+    const auto toward=flat/distance;
+    auto motion=toward*(5.*(distance-separation));
+    if(holding){
+        // Keep pace alongside the leader. Deck velocities already exclude
+        // the ship's motion. Filter packet jitter before steering the gait.
+        velocity-=up*glm::dot(velocity,up);
+        velocity*=std::min(1.,2.2/std::max(.001,glm::length(velocity)));
+        socialTravel=glm::mix(socialTravel,velocity,1.-std::exp(-12.*seconds));
+        const double speed=glm::length(socialTravel);
+        // Leave a little slack when standing. Tiny packet corrections
+        // shouldn't repeatedly start and stop the follower's feet.
+        const double slack=.05*(1.-glm::smoothstep(.08,.55,speed));
+        motion=toward*std::max(-1.2,5.*(distance-separation-
+            glm::clamp(distance-separation,-slack,slack)));
+        if(speed>.08){
+            const auto side=glm::cross(up,socialTravel/speed);
+            const double offset=-glm::dot(side,flat);
+            if(!socialSide || socialSide*offset<-.4) socialSide=offset<0?-1.:1.;
+            auto error=flat+side*(socialSide*separation);
+            // Approach along an arc on a reversal, never through the leader.
+            error-=toward*std::max(0.,glm::dot(error,toward)-(distance-separation));
+            motion=glm::mix(motion,5.*error,glm::smoothstep(.08,.55,speed));
+        }
+        motion+=socialTravel;
+        if(glm::length(motion)<.09)return;
+    }
+    motion*=std::min(1.,(holding?4.3:1.15)/std::max(.001,glm::length(motion)));
+    socialMotion=glm::vec2(glm::dot(motion,glm::cross(forward,up)),glm::dot(motion,forward));
 }
 
 glm::vec2 WindowManager::SocialWalk(glm::vec2 input,bool& run){
@@ -218,8 +250,13 @@ glm::vec2 WindowManager::SocialWalk(glm::vec2 input,bool& run){
         session.CancelSocial(state.serial);
         return input;
     }
-    run=glm::length(socialMotion)>1.55f;
-    return socialMotion/(run?4.3f:1.55f);
+    const float speed=glm::length(socialMotion);
+    if(state.action==SocialAction::HoldHands && speed>0 && speed<=1.25f && glm::length(socialTravel)<.25){
+        if(RescueDeck())cabin.suit.KeepHeadingForStep();
+        else astronaut.KeepHeadingForStep();
+    }
+    run=speed>1.67f;
+    return socialMotion/(run?4.3f:std::max(1.55f,speed));
 }
 
 void WindowManager::ApplySocialPose(SuitPhysics::Pose* deckBones){
@@ -228,6 +265,8 @@ void WindowManager::ApplySocialPose(SuitPhysics::Pose* deckBones){
     const auto self=session.Self();
     const auto state=session.SocialOf(self);
     if(state.status==SocialStatus::None || (state.status==SocialStatus::Pending && self!=state.initiator))return;
+    if(state.action==SocialAction::HoldHands && state.status==SocialStatus::Active &&
+       (self!=state.initiator || state.elapsed>=Astronaut::handJoinSeconds))return;
     Pose peer;
     glm::dvec3 delta;
     if(SocialPeer(SocialUI::Other(state,self),peer,delta))

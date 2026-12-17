@@ -18,11 +18,11 @@ unsigned int compileShaderProgram(const char*, const char*);
 
 namespace {
 constexpr double cellSize = 210, viewRange = 585, fixedStep = 1.0 / 60.0;
-constexpr std::array<float, 3> spans{1.55f, .49f, 1.86f};
+}
 
 // Evaluate the stroke once per bird, independently of frame rate and LOD.
 // The hand lags the shoulder, closing on recovery and spreading under load.
-glm::vec4 FlightPose(unsigned species,const Wildlife::Agent& bird,float age){
+glm::vec4 PlanetBirds::FlightPose(unsigned species,const Wildlife::Agent& bird,float age){
     constexpr float frequency[]={3.7f,8.f,3.1f};
     constexpr float lift[]={.56f,.73f,.62f};
     constexpr float flex[]={.49f,.76f,.41f};
@@ -38,6 +38,7 @@ glm::vec4 FlightPose(unsigned species,const Wildlife::Agent& bird,float age){
             .86f+.14f*bird.scale,recovery};
 }
 
+namespace {
 // Same two pivots as the shader, in unscaled flight coordinates.
 glm::dvec3 WingPoint(glm::dvec3 p,glm::vec4 pose){
     const double fraction=glm::clamp((p.z-.065)/.435,0.,1.);

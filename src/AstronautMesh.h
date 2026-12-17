@@ -21,6 +21,8 @@ inline bool Helmeted(Style style,const Appearance::Look& look){
 enum Joint { Body, Head, ArmX, ForearmX, ArmNegX, ForearmNegX,
              ThighX, ShinX, ThighNegX, ShinNegX, BootX, BootNegX, JointCount };
 enum Material { Matte, Visor, Metal, Lamp, Fabric, Headlamp=7 }; // Ship uses 5 and 6.
+// Fractional fabric tags select the flexible parts of civilian clothing.
+inline constexpr float TrouserKnee=float(Fabric)+.0625f;
 
 struct Vertex {
     glm::vec3 position,normal,color;

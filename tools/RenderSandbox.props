@@ -1,0 +1,23 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Inherit each full renderer's sources, libraries, shader generation and deployment. -->
+  <PropertyGroup>
+    <SandboxRenderer>OpenGL</SandboxRenderer>
+    <SandboxRenderer Condition="'$(IsDX12)'=='true'">DX12</SandboxRenderer>
+    <TargetName>Render-Sandbox</TargetName>
+    <TargetName Condition="'$(IsDX12)'=='true'">Render-Sandbox-DX12</TargetName>
+    <OutDir>$(MSBuildProjectDirectory)\build\sandbox\bin\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\build\sandbox\obj\$(SandboxRenderer)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>RENDER_SANDBOX=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ProcessorNumber>2</ProcessorNumber>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Remove="src\main.cpp" />
+    <ClCompile Remove="src\RenderChecks.cpp" />
+    <ClCompile Include="src\SandboxMain.cpp" />
+  </ItemGroup>
+</Project>

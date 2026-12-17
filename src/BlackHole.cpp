@@ -1599,7 +1599,11 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         const auto millerOffset=cameraPosition-PlanetPosition(seconds);
         const double millerAltitude=(glm::length(millerOffset)-bodies[0].radius)*Astronomy::metresPerAu;
         if(depthBelowMiller>0)raySky=glm::vec4(glm::vec3(glm::normalize(millerOffset)),raySky.w);
-        rayScene=NativeDX12::BeginRayScene({viewProjection,glm::vec3(0),glm::normalize(-cameraFloat),
+        auto rayLight=glm::normalize(-cameraFloat);
+#ifdef RENDER_SANDBOX
+        rayLight=Astronaut::PreviewFrame::Key(rayLight);
+#endif
+        rayScene=NativeDX12::BeginRayScene({viewProjection,glm::vec3(0),rayLight,
             125000.f,true,depthBelowMiller,true,true,raySky,atmospheresEnabled && millerAltitude<125000.0});
     }
 #endif
@@ -1903,7 +1907,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
     RenderLensing(viewProjection,cameraPosition,seconds,observerBeta,physicalObserverBeta,physicalObserver,-1,captureReflectionSky);
-    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat));
+    ExplorerExhaust::View foregroundExhaust;
+    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat),-1.,&foregroundExhaust);
     if(interiorVehicle && !captureReflectionSky && drawCabin)drawCabin();
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
@@ -1922,6 +1927,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     if(!captureReflectionSky)
         gargantuaWormhole.Render(viewProjection,GargantuaWormholePosition(seconds)-cameraPosition,
             WormholePhysics::ThroatRadiusAu(),solarWormholeSky,wormholeSkyCache.Texture(),true);
+    if(player && !captureReflectionSky)player->DrawForegroundExhaust(foregroundExhaust);
     if(selected>=0 && guides.vao)
         DrawSelection(viewProjection,glm::vec3(ResolveTarget(selected,seconds).position-cameraPosition));
     if(depthBelowMiller>0){

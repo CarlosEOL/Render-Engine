@@ -660,7 +660,7 @@ void SceneBridge::Initialize(HWND hwnd) {
   gpu.Initialize(window, size.right, size.bottom, sceneWarp, false,
                  sceneValidation);
   compiler.Initialize(gpu.device.Get());
-  dlss.Initialize(gpu.device.Get());
+  if (!sceneWarp) dlss.Initialize(gpu.device.Get());
   if (!sceneWarp && rays.Initialize(gpu.device.Get(), gpu.commands.Get()) && sceneValidation)
     std::cout << "DXR 1.1 surface ray tracing available\n";
   auto makeHeap = [&](D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count, bool visible,
@@ -2525,6 +2525,7 @@ void ConfigureSceneBridge(bool validation, bool warp) {
   sceneValidation = validation;
   sceneWarp = warp;
 }
+bool UsingSoftwareRasterizer() { return sceneWarp; }
 void InitializeSceneBridge(void *window) {
   bridge = std::make_unique<SceneBridge>();
   bridge->Initialize(static_cast<HWND>(window));

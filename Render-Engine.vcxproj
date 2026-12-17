@@ -442,6 +442,7 @@
     <ResourceCompile Include="src\ReleaseVersion.rc" />
     <ResourceCompile Include="src\ServerAddress.rc" />
   </ItemGroup>
+  <Import Project="tools\RenderSandbox.props" Condition="'$(RenderSandbox)'=='true'" />
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

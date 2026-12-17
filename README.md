@@ -179,6 +179,8 @@ Run `Build-Release.cmd` to fetch the pinned DX12 dependencies, build the shader 
 
 Keep the DLLs and `assets` folder beside the launchers. To rebuild only DirectX 12, run `Build-DX12.cmd Release`.
 
+For animation and model checks, run `Build-Sandbox.cmd` and open either [Render Sandbox](docs/RENDER_SANDBOX.md) launcher in `build/sandbox/bin/`. Press **F1** for controls. The preview uses the game's renderers and assets and runs offline with its own build outputs.
+
 Keep generated builds and signing credentials local. [`.gitignore`](.gitignore) covers `build/`, Visual Studio caches, `.private/`, `server-data/`, private keys and local `.env` files. Share only templates such as `.env.example` with secrets removed.
 
 ### Signed releases
@@ -245,7 +247,7 @@ The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbi
 
 Each player can have one companion. In Astronaut mode, hold **Tab**, search for `baby` and select **Human baby boy** or **Human baby girl**. Click or press **Enter** to adopt the NPC. **Ctrl+V** cycles your own player model and leaves the companion unchanged.
 
-To start incubation, use an adult astronaut, aim at wildlife with empty hands and press **N**. The scanner reaches adult land mammals within 3 metres, marine animals within 12 metres and birds within 180 metres. The astronaut taps the wrist display and a pod closes around the sample to confirm a successful scan.
+To start incubation, use an adult astronaut, aim at wildlife with empty hands and press **N**. The scanner reaches adult land mammals within 3 metres, marine animals within 12 metres and birds within 180 metres. Suited astronauts tap their wrist display. In civilian clothes, they frame the sample with both hands. The pod closes to confirm the scan.
 
 After **60 real seconds**, the pod opens on your HUD and a [young hybrid](docs/models/HybridCompanions.png) appears in your carrier. It grows up over **30 in-game minutes**. Press **N** on foot to check status or **Shift+N** on dry ground to cancel incubation or release your companion.
 
@@ -255,7 +257,7 @@ On the surface, **Find food** looks for fallen mammals and **Hunt** targets live
 
 ### Player interactions
 
-On dry ground or the same ship deck, face a standing player within **2.5 metres** and hold **F**. Scroll and left-click **Hold hands**, **Kiss** or **Procreate**. The other player has **12 seconds** to hold **F** and choose **Accept** or **Decline**. The requester leads while holding hands. Either player can hold **F** to **Let go** or **Stop**. **Kiss** and **Procreate** require two adult avatars. Completing **Procreate** gives the requester a human baby if their companion slot is free.
+On dry ground or the same ship deck, face a standing player within **2.5 metres** and hold **F**. Scroll and left-click **Hold hands**, **Kiss** or **Procreate**. The other player has **12 seconds** to hold **F** and choose **Accept** or **Decline**. While holding hands, the requester leads and the other player walks alongside. Either player can hold **F** to **Let go** or **Stop**. **Kiss** and **Procreate** require two adult avatars. Completing **Procreate** gives the requester a human baby if their companion slot is free.
 
 ## Playable astronaut
 
@@ -340,6 +342,7 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
 | Ragdoll | On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Hitting a surface at **20 km/h or faster** also triggers a ragdoll. Only the relative speed into the surface counts. Press **X** to recover. You fall when the deck supports your weight and drift during weightlessness. During a carry, **X** sets the player down. |
 | Damage | Hits can reduce the health of suits, wildlife, surface vehicles and ship hulls. When your suit reaches zero HP, press **X** to get back up. Destroyed ships explode and scatter fading debris. Removing a ship with **Z** stays quiet. |
+| Decompression | If a ship explodes while you’re inside without a spacesuit, you die and return to free camera. Choose **Player → Astronaut Mode** to start again. A spacesuit protects you from decompression, though the impact can still injure the pilot. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. Look around freely while swimming. At the surface, your head and shoulders rise above the water. |
 | Find interactions | Hold **F** for a helmet view with a cursor, even in EVA. Aim at a nearby player, prop, vehicle or door. Scroll and left-click an action. Release **F** to restore your camera. |
 | Interact with gear | On dry ground, hold **Tab**, type `#pickup` and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |

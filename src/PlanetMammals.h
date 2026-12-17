@@ -8,6 +8,9 @@
 #include <vector>
 
 class PlanetMammals {
+#ifdef RENDER_SANDBOX
+    friend struct SandboxWildlife;
+#endif
     using V=glm::vec3;
     using D=glm::dvec3;
     struct Animal {

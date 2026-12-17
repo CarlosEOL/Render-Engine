@@ -26,16 +26,27 @@ inline M Joint(const M& a,const M& b,float t,V pivot,V location){
 // Two fixed-length links. The elbow pole is below and outboard of the
 // shoulder. Interpolate rotations about the seams, never matrix components.
 enum class ArmRig { Suit, Man, Woman };
-inline void Reach(Pose& pose,int i,V goal,float amount,ArmRig rig=ArmRig::Suit){
+inline ArmRig RigFor(Style style,const Appearance::Look& look){
+    if(Helmeted(style,look))return ArmRig::Suit;
+    return style==Style::Man?ArmRig::Man:ArmRig::Woman;
+}
+struct ArmBind {
+    V shoulder,elbow,palm;
+    float Reach()const{return glm::distance(shoulder,elbow)+glm::distance(elbow,palm)-.002f;}
+};
+inline ArmBind BindArm(int i,ArmRig rig,bool clasp=false){
+    const float s=i?-1.f:1.f;
+    // Match a clasp at the first knuckles, just below the palm centre.
+    const float offset=clasp?.045f:0.f;
+    if(rig==ArmRig::Suit)return {{.29f*s,1.48f,0},{.34f*s,1.16f,0},{.355f*s,.85f-offset,.016f}};
+    const bool woman=rig==ArmRig::Woman;
+    return {{(woman?.157f:.176f)*s,1.454f,-.019f},{(woman?.209f:.222f)*s,1.17f,-.034f},
+            {(woman?.24434f:.24826f)*s,.851f-offset,woman?.08822f:.08985f}};
+}
+inline void Reach(Pose& pose,int i,V goal,float amount,ArmRig rig=ArmRig::Suit,bool clasp=false){
     if(amount<=0)return;
     const float s=i?-1.f:1.f;
-    const V suitShoulder(.29f*s,1.48f,0),suitElbow(.34f*s,1.16f,0);
-    const bool casual=rig!=ArmRig::Suit,woman=rig==ArmRig::Woman;
-    const V shoulder=casual?V((woman?.157f:.176f)*s,1.454f,-.019f):suitShoulder;
-    const V elbow=casual?V((woman?.209f:.222f)*s,1.17f,-.034f):suitElbow;
-    // Centre of the rotated palm ring on each civilian glove.
-    const V palm=casual?V((woman?.24434f:.24826f)*s,.851f,woman?.08822f:.08985f)
-                       :V(.355f*s,.85f,.016f);
+    const auto [shoulder,elbow,palm]=BindArm(i,rig,clasp);
     const float upper=glm::distance(shoulder,elbow),lower=glm::distance(elbow,palm);
     V axis=goal-shoulder;
     const float distance=glm::length(axis);
@@ -43,7 +54,7 @@ inline void Reach(Pose& pose,int i,V goal,float amount,ArmRig rig=ArmRig::Suit){
     axis/=distance;
     const float length=glm::clamp(distance,.135f,upper+lower-.002f);
     const float along=(upper*upper+length*length-lower*lower)/(2*length);
-    V pole(.32f*s,-1,-.41f);
+    V pole((clasp?.26f:.32f)*s,-1,-.41f);
     pole-=axis*glm::dot(axis,pole);
     if(glm::dot(pole,pole)<.0001f)pole=glm::cross(axis,V(0,0,1));
     const V bend=shoulder+axis*along+glm::normalize(pole)*std::sqrt(glm::max(0.f,upper*upper-along*along));
@@ -55,8 +66,9 @@ inline void Reach(Pose& pose,int i,V goal,float amount,ArmRig rig=ArmRig::Suit){
     auto& sleeve=pose[ForearmX+2*i];
     // Publish rotations on suit pivots. CasualPose moves these to the
     // civilian seams exactly once on both the pilot and observer clients.
-    arm=Joint(arm,rotate(elbow-shoulder,bend-shoulder),amount,suitShoulder,Point(torso,suitShoulder));
-    sleeve=Joint(sleeve,rotate(palm-elbow,shoulder+length*axis-bend),amount,suitElbow,Point(arm,suitElbow));
+    const auto suit=BindArm(i,ArmRig::Suit);
+    arm=Joint(arm,rotate(elbow-shoulder,bend-shoulder),amount,suit.shoulder,Point(torso,suit.shoulder));
+    sleeve=Joint(sleeve,rotate(palm-elbow,shoulder+length*axis-bend),amount,suit.elbow,Point(arm,suit.elbow));
 }
 
 struct Gesture {

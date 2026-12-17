@@ -142,7 +142,13 @@ void main() {
     gl_Position = vec4(screenPosition, 0.0, 1.0);
 }
 )";
-    const std::string fragment=std::string("#version 330 core\n")+PlanetWeather::ShaderFunctions()+
+    const std::string fragment=std::string("#version 330 core\n")+
+#if defined(RENDER_SANDBOX) && defined(RENDER_ENGINE_DX12)
+        // The preview cameras stay in orbit. Specialize out surface-only
+        // branches so WARP can execute the atmosphere shader at this scale.
+        (NativeDX12::UsingSoftwareRasterizer()?"#define ORBIT_PREVIEW\n":"")+
+#endif
+        PlanetWeather::ShaderFunctions()+
         PlanetWeather::SurfaceShaderFunctions()+SunlightShaderFunctions()+R"(
 in vec2 screenPosition;
 out vec4 fragColor;
@@ -196,6 +202,12 @@ uniform vec3 localPrecipitation; // rain, snow, lightning flash
 uniform vec3 precipitationCloud; // amount, base km, humid boundary-layer coverage
 uniform vec4 forecastArea; // radial direction, signed radius in metres (negative clears)
 uniform vec3 lightningOffset;
+
+#ifdef ORBIT_PREVIEW
+const bool orbitalPreview=true;
+#else
+const bool orbitalPreview=false;
+#endif
 
 const float auToKm=149597870.7;
 const float cloudBottom=.70;
@@ -960,12 +972,12 @@ vec4 giantCloudVolume(vec3 origin,vec3 ray,float geometryEnd,vec3 background){
 )"+R"(
 void main() {
     vec2 uv=screenPosition*.5+.5;
-    if(weatherMapMode<0){
+    if(!orbitalPreview && weatherMapMode<0){
         vec3 p=weatherMapFrame*vec3(screenPosition*(.5*weatherMapKm/auToKm),planetRadius);
         fragColor=vec4(cloudLayers(p,weather(p)),1.);
         return;
     }
-    if(shaftGridWeight<0.0){
+    if(!orbitalPreview && shaftGridWeight<0.0){
         vec2 tile=floor(uv*8.0);
         float t=(tile.x+tile.y*8.0)/63.0;
         vec4 farPoint=inverseViewProjection*vec4(fract(uv*8.0)*2.0-1.0,1.0,1.0);
@@ -991,11 +1003,11 @@ void main() {
     vec3 direction = normalize(farPoint.xyz - cameraPosition * farPoint.w);
     vec3 viewOrigin = cameraPosition - planetCenter;
     float opaqueDepth=texture(sceneDepth,uv).r;
-    if(depthBelowWater>0.0){
+    if(!orbitalPreview && depthBelowWater>0.0){
         fragColor=underwaterScene(source,viewOrigin,direction,opaqueDepth);return;
     }
     bool waterReceiver=(source.a<-.001 || (source.a>=.049 && source.a<=.405)) && opaqueDepth<.99999;
-    if(reflectionOnly){
+    if(!orbitalPreview && reflectionOnly){
         if(!waterReceiver){fragColor=source;return;}
         background=oceanReflection(background,viewOrigin,direction,opaqueDepth);
         if(!deferWaterAtmosphere){fragColor=vec4(background,max(source.a,0.0));return;}
@@ -1138,7 +1150,7 @@ void main() {
     if(earthClouds){
         // A shell approximation and a bounded volume share weather and optical
         // depth. Fade by altitude; never replace the weather map on descent.
-        float volumeWeight=1.0-smoothstep(60.0,200.0,altitudeKm);
+        float volumeWeight=orbitalPreview?0.0:1.0-smoothstep(60.0,200.0,altitudeKm);
         vec2 sheet=sphereInterval(origin,direction,planetRadius+orbitalCloudHeightKm/auToKm);
         float sheetDistance=sheet.x>0.0?sheet.x:sheet.y;
         // Only distant rays and the altitude crossfade need the orbital sheet.
@@ -1184,7 +1196,7 @@ void main() {
         vec3 sheetLight=sheetSource*(1.0-sheetT);
         vec4 volume=vec4(0,0,0,1);
         float volumeMoment=0.0;
-        if(nearEnd>cloudBegin || farEnd>farBegin || distantWeight>0.0){
+        if(!orbitalPreview && (nearEnd>cloudBegin || farEnd>farBegin || distantWeight>0.0)){
             float distantT=exp(-sheetOpticalDepth*distantWeight);
             vec3 distantLight=sheetSource*(1.0-distantT);
             volume=marchClouds(origin,direction,cloudBegin,nearEnd,volumeMoment);
@@ -1242,7 +1254,7 @@ void main() {
     vec3 scattering = vec3(0);
     float sprayOpticalDepth=0.0;
     vec3 airToCloud=vec3(1);
-    float shaftViewWeight=earthClouds?1.0-smoothstep(3.0,6.0,altitudeKm-lowerAir.z):0.0;
+    float shaftViewWeight=earthClouds && !orbitalPreview?1.0-smoothstep(3.0,6.0,altitudeKm-lowerAir.z):0.0;
     float weatherDepth=0.0;
     // Logarithmic spacing keeps many samples inside the lowest few km
     // even when the auroral shell moves the far endpoint hundreds of km away.

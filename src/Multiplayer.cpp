@@ -1524,6 +1524,17 @@ struct Session::State {
     ActionIntent action{};
     double repeatActionUntil=0;
     std::vector<RecentAction> effects;
+    // Keep the storage between actions, rebuilding targets from live host state.
+    std::vector<Visitor> actionSuits,actionVehicles;
+    std::vector<ShipState> actionHulls;
+    std::span<const ShipState> ActionShips(int system,int body){
+        actionHulls.clear();
+        for(unsigned id:ActiveShipIds()){
+            const auto& ship=ships[id].current.ship;
+            if(ship.system==system && ship.body==body && ship.health>0)actionHulls.push_back(ship);
+        }
+        return actionHulls;
+    }
     unsigned fireSerial=0,eventSerial=0;
     double repeatFireUntil=0;
     unsigned fireOwner=MaxShips,fireGeneration=0,fireAuthority=0;
@@ -2482,27 +2493,35 @@ struct Session::State {
         // apart at orbital speeds. Compare both trajectories at the same
         // broadcast time, extrapolating a delayed packet for at most 2 ticks.
         const auto ids=ActiveShipIds();
+        if(ids.empty())return;
+        std::array<std::uint8_t,MaxShips> moving;
+        unsigned count=0;
         std::array<glm::dvec3,MaxShips> offsets;
         std::array<glm::dvec3,MaxShips> losses{};
         std::array<bool,MaxShips> touched{};
-        for(unsigned id:ids){
+        for(auto id:ids){
             const auto& record=ships[id];
             const auto& s=record.current.ship;
+            if(record.moved)moving[count++]=id;
             offsets[id]=s.velocity*std::clamp(now-record.received,0.,2.*PoseInterval);
         }
-        for(size_t i=0;i<ids.size();++i){
-            auto& a=ships[ids[i]];
-            for(size_t j=i+1;j<ids.size();++j){
-                auto& b=ships[ids[j]];
-                if(!a.moved && !b.moved)continue;
+        // Impulses depend on pair order. Keep the original slot order, but
+        // a stationary hull only needs to visit later hulls that moved.
+        std::span<const std::uint8_t> pending(moving.data(),count);
+        for(size_t i=0;i<ids.size() && !pending.empty();++i){
+            const auto first=ids[i];
+            auto& a=ships[first];
+            if(a.moved)pending=pending.subspan(1);
+            for(auto second:a.moved?ids.subspan(i+1):pending){
+                auto& b=ships[second];
                 const auto& link=a.dock;
-                if(link.Other(ids[i])==ids[j] && (link.phase==DockPhase::Linked ||
+                if(link.Other(first)==second && (link.phase==DockPhase::Linked ||
                    (link.phase==DockPhase::Approved && (a.approach.current.token || b.approach.current.token ||
                     ShipDocking::Close(a.current.ship,b.current.ship)))))continue;
                 if(ShipCollision::Advance(a.current.ship,a.sweepStart,b.current.ship,b.sweepStart,
                     a.dock.phase==DockPhase::Linked,b.dock.phase==DockPhase::Linked,
-                    offsets[ids[i]]-offsets[ids[j]],&losses[ids[i]],&losses[ids[j]]))
-                    touched[ids[i]]=touched[ids[j]]=true;
+                    offsets[first]-offsets[second],&losses[first],&losses[second]))
+                    touched[first]=touched[second]=true;
             }
         }
         for(unsigned id:ids){
@@ -2538,25 +2557,27 @@ struct Session::State {
 
         // Resolve the closest entity from host snapshots. The request has no
         // target, damage value, or authority over another player's state.
-        std::vector<Visitor> suits,vehicles;
-        std::vector<ShipState> hulls;
+        actionSuits.clear();
+        actionVehicles.clear();
         for(unsigned i=0;i<MaxPlayers;++i){
             const auto& user=peers[i];
             if(i?(!user.seq || now-user.last>.5):dedicated)continue;
-            if(i!=slot && user.suitHealth>0 && user.pose.mode==Pose::Suit)
-                suits.push_back({i,user.pose});
+            if(i!=slot && user.suitHealth>0 && user.pose.mode==Pose::Suit &&
+               user.pose.system==a.system && user.pose.body==a.body)
+                actionSuits.push_back({i,user.pose});
             const auto& fleet=fleets[i];
-            for(unsigned j=0;j<VehiclesPerPlayer;++j)if(fleet.mask&(1u<<j)){
+            for(auto bits=fleet.mask;bits;bits&=bits-1){
+                const unsigned j=std::countr_zero(bits);
                 const auto& v=fleet.vehicles[j];
                 if(v.model<0 || v.system!=a.system || v.body!=a.body ||
                    (i && now-fleet.received[j/PageSlots]>.5))continue;
-                auto& candidate=vehicles.emplace_back();
+                auto& candidate=actionVehicles.emplace_back();
                 candidate.id=ShipId(i,j);
                 candidate.pose.prop=v;
             }
         }
-        for(const auto& ship:ships)if(ship.current.generation)hulls.push_back(ship.current.ship);
-        ActionEvent e{slot,a.model,a.system,a.body,a.origin,EvaluateAction(a,suits,hulls,vehicles)};
+        ActionEvent e{slot,a.model,a.system,a.body,a.origin,
+                      EvaluateAction(a,actionSuits,ActionShips(a.system,a.body),actionVehicles)};
         // Replicate the resolved world effect point. The observer's copy
         // of the actor may already have turned by the time the cue arrives.
         if(PickupMesh::Burst(a.model))
@@ -2591,9 +2612,7 @@ struct Session::State {
         if(!ship.fighter || !ship.powered || ship.health<=.25f || ship.pilot!=slot ||
            requests[slot].helm!=ship.owner || now+PoseInterval<shooter.readyAt)return;
         shooter.readyAt=std::max(now,shooter.readyAt)+PulseInterval;
-        std::array<ShipState,MaxShips> objects{};
-        for(unsigned i=0;i<MaxShips;++i)objects[i]=ships[i].current.ship;
-        const auto pulse=TracePulse(ship,objects);
+        const auto pulse=TracePulse(ship,ActionShips(ship.system,ship.body));
         shooter.event={pulse,++eventSerial};
         shooter.firedAt=now;
         if(pulse.target<MaxShips){
@@ -5215,6 +5234,30 @@ int Session::Check(){
         arena->ApplyShip(1,{hull,1,1,0,origin},4,4.);
         if(record.current.ship.body!=127 || record.current.ship.system!=-2 ||
            record.current.ship.position!=hull.position || FtlReady(record.current.ship))return 166;
+    }
+    {
+        // A moving ship can precede or follow its parked neighbour in the
+        // sparse slot list. Both impacts must reach the next broadcast once.
+        auto host=std::make_unique<State>();
+        host->host=true;
+        auto taxi=[&](unsigned parked,unsigned moving,double x){
+            ShipState ship{};
+            ship.owner=parked;ship.body=2;ship.grounded=1;ship.position={x,6400000,0};
+            host->StoreShip(parked,{ship,1,1},1,1.);
+            ship.owner=moving;ship.powered=1;ship.velocity.z=5;ship.position.z=-13;
+            host->StoreShip(moving,{ship,1,1},1,1.);
+            ship.position.z=-11.2;
+            host->StoreShip(moving,{ship,1,1},2,1.05);
+        };
+        taxi(1,ShipId(2,7),0.);
+        taxi(MaxShips-1,ShipId(3,12),100.);
+        host->AdvanceContacts(1.05);
+        host->AdvanceContacts(1.10);
+        for(unsigned id:host->ActiveShipIds()){
+            const auto& record=host->ships[id];
+            if(record.moved || !record.impactPending || record.current.ship.impactSerial!=1 ||
+               record.current.authority!=2 || record.current.ship.health>=1)return 774;
+        }
     }
     {
         // Deliberately exercise the host with no renderer or network clock.

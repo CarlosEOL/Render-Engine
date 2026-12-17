@@ -1819,7 +1819,7 @@ void WindowManager::UpdatePlaybackControls(){
 #endif
 }
 
-void WindowManager::LeaveAstronaut(bool boarding){
+void WindowManager::LeaveAstronaut(bool boarding,bool destroyShip){
     concourse={};
     CancelPlacement();
     SetInventoryOpen(false);
@@ -1848,12 +1848,8 @@ void WindowManager::LeaveAstronaut(bool boarding){
         if(astronaut.Ragdoll())astronaut.SetRagdoll(false);
     }
     driving=false;vehicleControls={};vehicleActionUntil=0;
-    if(pilot.Active()){
-        if(cabin.helmSeated || cabin.passenger>=0 || cabin.pendingSeat>=0)session.RequestSeat(Multiplayer::MaxShips,0);
-        StoreShip();
-        session.RequestPilot(Multiplayer::MaxShips);
-    }
-    fallingSuit={};pilotPending=replica=false;riding=Multiplayer::MaxShips;boardedGeneration=0;
+    ReleaseHull(destroyShip);
+    fallingSuit={};
     if(eva.active || stationMode!=StationMode::Off){
         stationMode=StationMode::Off;
         eva.active=false;
@@ -1862,7 +1858,6 @@ void WindowManager::LeaveAstronaut(bool boarding){
     EndShipFocus();
     leaveSeatStart=-1;
     dock={};
-    pilot={};
     astronaut.active=false;
     UpdatePlaybackControls();
     if(visionProfile==0){ApplyVisionProfile(priorLens);fieldOfView=priorField;}
@@ -7146,8 +7141,12 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
         localPlayer.rampFoot=lift.x;
         localPlayer.hatch=lift.y;
         localPlayer.SetPilotSticks(cabin.walking && !PilotSeat::NearSeat(localPlayer.crew)?glm::vec4(0):flightSticks);
-        if(seated || showCrew || cabin.amenities.Serving() || cabin.gesture.Active() ||
-           cabin.seatTime>0 || cabin.liftTime>0)
+        const bool holdingHands=socialStatus==Multiplayer::SocialStatus::Active && RescueDeck() &&
+            session.SocialOf(session.Self()).action==Multiplayer::SocialAction::HoldHands;
+        if(holdingHands)
+            astronaut.AddCrew(localPlayer,relative,session.Self(),cabin.gravity?9.81f:0.f,firstPerson);
+        else if(seated || showCrew || cabin.amenities.Serving() || cabin.gesture.Active() ||
+                cabin.seatTime>0 || cabin.liftTime>0)
             astronaut.AddVisitor(localPlayer,relative,firstPerson);
         if(!session.Active() && !HasUnattended() && fighterView.practice.body<0)return;
         localPlayer.walking=ShipOwner()<Multiplayer::MaxShips?std::uint8_t(ShipOwner()+1):0;
@@ -7304,6 +7303,8 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             astronaut.AddCrew(visitor.pose,glm::vec3(delta),visitor.id,
                               sameCabin && !cabin.gravity?0.f:9.81f);
     }
+    // Fit both hands to the same displayed snapshot, including for observers.
+    if(session.Connected())astronaut.LinkHands(session);
 }
 
 void WindowManager::MeetPlayer(unsigned playerNumber){

@@ -10,6 +10,11 @@
 namespace PlanetWeather { struct State; }
 
 class PlanetBirds {
+#ifdef RENDER_SANDBOX
+    friend struct SandboxWildlife;
+#endif
+    static glm::vec4 FlightPose(unsigned species,const Wildlife::Agent& bird,float age);
+    static constexpr std::array<float,3> spans{1.55f,.49f,1.86f};
 public:
     struct Habitat {
         unsigned seed;

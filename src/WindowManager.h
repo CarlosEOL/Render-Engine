@@ -176,7 +176,7 @@ private:
     void UpdatePlaybackControls();
     bool WorldClockLocked() const;
     void ResetWorldClock();
-    void LeaveAstronaut(bool boarding=false);
+    void LeaveAstronaut(bool boarding=false,bool destroyShip=false);
     void MoveAstronaut(glm::vec3 input,bool running,float dt,double entryRadius=0);
     struct ParkedVehicle;
     double SuitCameraFraction(int body,glm::dvec3 start,glm::dvec3 motion,bool includeAnimals=true,
@@ -549,6 +549,7 @@ private:
                     std::optional<glm::vec3> climb=std::nullopt);
     void SetAirlock(bool doors,bool ramp);
     void TakeFlightControl();
+    void ReleaseHull(bool destroy);
     void LeaveHull(bool destroy=false);
     void LeaveWreck(glm::dvec3 seatMotion);
     void AdvanceDrop(float dt,const std::vector<Multiplayer::ShipState>& previous={});
@@ -661,12 +662,14 @@ private:
     bool BeginSocialFocus(bool nearby=false);
     void UseSocial();
     void SyncSocial(float seconds);
-    bool SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& delta);
+    bool SocialPeer(unsigned id,Multiplayer::Pose& peer,glm::dvec3& delta,glm::dvec3* velocity=nullptr);
     glm::vec2 SocialWalk(glm::vec2 input,bool& run);
     void ApplySocialPose(SuitPhysics::Pose* deckBones=nullptr);
     unsigned socialSerial=0;
     Multiplayer::SocialStatus socialStatus{};
     glm::vec2 socialMotion{};
+    glm::dvec3 socialTravel{};
+    double socialSide=0;
     struct FlightNavigation {
         struct Target {
             int system,body;

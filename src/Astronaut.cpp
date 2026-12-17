@@ -204,6 +204,167 @@ unsigned CreateWeaveMap(){
 }
 }
 
+namespace {
+// Solve in the wearer's unscaled chest frame. Restore the original scale
+// after blending, including when an adult is holding a smaller avatar's hand.
+void ReachHand(SuitPhysics::Pose& bones,CabinMotion::ArmRig rig,int i,glm::vec3 goal,float weight){
+    using namespace AstronautMesh;
+    if(weight<=0)return;
+    const int arm=ArmX+2*i;
+    const auto inverse=glm::inverse(bones[Body]);
+    SuitPhysics::Pose local;
+    local[Body]=glm::mat4(1);
+    local[arm]=inverse*bones[arm];
+    local[arm+1]=inverse*bones[arm+1];
+    CabinMotion::Reach(local,i,goal,weight,rig,true);
+    bones[arm]=bones[Body]*local[arm];
+    bones[arm+1]=bones[Body]*local[arm+1];
+}
+
+// Project the palm, thumb and curled fingertips onto the contact normal.
+// The direction includes the wearer's scale. A glove meeting another
+// fingertips-first needs more room than two hands hanging side by side.
+float HandExtent(CabinMotion::ArmRig rig,AstronautMesh::Style style,int hand,glm::vec3 n,float grip){
+    using V=glm::vec3;
+    using AstronautMesh::Style;
+    if(hand)n.x=-n.x;
+    if(rig==CabinMotion::ArmRig::Suit){
+        // Suit::finish narrows the adult sleeves around the wrist axis.
+        const bool mitten=style==Style::Boy || style==Style::Girl;
+        const float width=mitten?1.08f:style==Style::Aurora?.795f:style==Style::Woman?.894f:1.f;
+        n.x*=width;
+        n.z*=width;
+        const float palm=.045f*n.y+glm::length(n*V(.051f,.080f,.062f));
+        if(mitten)return std::max({palm,
+            glm::dot(n,V(-.005f,-.020f,0))+glm::length(n*V(.054f,.071f,.067f)),
+            glm::dot(n,V(-.041f,.009f,.051f))+glm::length(n*V(.037f,.056f,.033f))});
+        const float thumb=glm::dot(n,V(-.063f,-.025f,.046f))+.021f*glm::length(n);
+        // The finger pads follow a curved arc, with the outermost point
+        // moving from the knuckles to the middle joints as the arm lifts.
+        const float knuckles=glm::dot(n,V(.011f,-.013f,0))+.042f*std::abs(n.z)+.017f*glm::length(n);
+        const float middle=glm::dot(n,V(-.001f,-.048f,0))+.042f*std::abs(n.z)+.015f*glm::length(n);
+        const float tips=glm::dot(n,V(-.028f,-.077f,0))+glm::length(n*V(.014f,.016f,.054f));
+        return std::max({palm,thumb,knuckles,middle,tips});
+    }
+    // Civilian hands are turned slightly inward at the wrist.
+    n=V(.924f*n.x+.383f*n.z,n.y,-.383f*n.x+.924f*n.z);
+    const float width=rig==CabinMotion::ArmRig::Woman?.89f:1.f;
+    n.x*=width;
+    n.z*=width;
+    // Use the actual palm rings and narrow knuckles. A single bounding
+    // ellipsoid projects into the empty space below the heel of the hand.
+    const float palm=.045f*n.y+glm::length(n*V(rig==CabinMotion::ArmRig::Woman?.0215f:.0185f,0,.046f));
+    const float heel=glm::dot(n,V(-.002f,.022f,.004f))+glm::length(n*V(.019f,0,.043f));
+    const float thumb=glm::dot(n,V(-.031f,.005f,.057f))+.011f*glm::length(n);
+    const float knuckles=glm::dot(n,V(-.010f,-.009f,.003f))+.032f*std::abs(n.z)+.009f*glm::length(n);
+    // LimbFit curls the tips toward the wearer's own hip on elbow flexion.
+    const V tip(-.046f-.026f*grip,-.066f+.044f*grip+(width<1.f?.007f:0.f),.004f);
+    const float tips=glm::dot(n,tip)+glm::length(n*V(.009f,.010f,.037f));
+    return std::max({palm,heel,thumb,knuckles,tips});
+}
+}
+
+void Astronaut::FitHandPairs(const Multiplayer::Session* session,const Multiplayer::SocialState& staged){
+    using namespace AstronautMesh;
+    using namespace Multiplayer;
+    using V=glm::vec3;
+    // The network carries the unmodified gait and the accepted pair. Solve
+    // after interpolation so both arms meet in this observer's frame.
+    struct Wearer {
+        SuitPhysics::Pose* bones=nullptr;
+        glm::mat4 frame;
+        CabinMotion::ArmRig rig;
+        Style style;
+    };
+    std::array<Wearer,MaxPlayers> people{};
+    const unsigned self=session?session->Self():MaxPlayers;
+    if(active && self<MaxPlayers && !limp && !recovering && !carried && !carrying)
+        people[self]={&pose,root,PilotRig(),style};
+    for(auto& guest:visitors)if(guest.player<MaxPlayers)
+        people[guest.player]={&guest.joints,guest.transform,CabinMotion::RigFor(Style(guest.style),guest.look),Style(guest.style)};
+    for(unsigned id=0;id<MaxPlayers;++id){
+        if(!people[id].bones)continue;
+        const auto state=session?session->SocialOf(id):staged;
+        if(state.initiator!=id || state.partner>=MaxPlayers || state.status!=SocialStatus::Active ||
+           state.action!=SocialAction::HoldHands || !people[state.partner].bones)continue;
+        const Wearer pair[]={people[id],people[state.partner]};
+        const V delta(pair[1].frame[3]-pair[0].frame[3]);
+        const V vertical(pair[0].frame[1]+pair[1].frame[1]);
+        if(glm::length(vertical)<.1f || glm::length(delta)>2.2f)continue;
+        const V up=glm::normalize(vertical);
+        const V flat=delta-up*glm::dot(delta,up);
+        const float spacing=glm::length(flat);
+        if(spacing<.25f)continue;
+        const V across=flat/spacing;
+        const glm::mat4 chest[]={pair[0].frame*(*pair[0].bones)[Body],pair[1].frame*(*pair[1].bones)[Body]};
+        if(glm::determinant(glm::mat3(chest[0]))<.01f || glm::determinant(glm::mat3(chest[1]))<.01f)continue;
+        auto& link=handPairs[id];
+        const bool start=link.serial!=state.serial || !session;
+        if(start)link={state.serial};
+        V shoulder[2];
+        float reach[2],pad[2];
+        float alignment=1.f;
+        for(int i=0;i<2;++i){
+            const float scale=glm::length(V(chest[i][0]));
+            const float side=glm::dot(V(chest[i][0]),i?-across:across)/std::max(scale,.01f);
+            // Facing each other, offer opposite anatomical hands. Walking
+            // side by side, keep the nearer hand through shoulder sway.
+            int& hand=link.hands[i];
+            if(start)hand=std::abs(side)<.36f?i:int(side<0);
+            else if((hand?-side:side)<-.52f){
+                hand=1-hand;
+                link.joinTime=state.elapsed;
+            }
+            alignment=std::min(alignment,glm::smoothstep(-.52f,-.22f,hand?-side:side));
+            const auto bind=CabinMotion::BindArm(hand,pair[i].rig,true);
+            shoulder[i]=CabinMotion::Point(chest[i],bind.shoulder);
+            reach[i]=scale*(bind.Reach()-.04f);
+            pad[i]=scale*(pair[i].rig==CabinMotion::ArmRig::Suit?.061f:.033f);
+        }
+        const V span=shoulder[1]-shoulder[0];
+        const float length=glm::length(span);
+        if(length<.08f || std::min(reach[0],reach[1])<.1f)continue;
+        const V axis=span/length;
+        // Let joined hands hang between the shoulders. Use the available
+        // reach of each arm, including the height difference on a slope.
+        const float ratio=reach[0]/(reach[0]+reach[1]);
+        const V ahead=V(chest[0][2])+V(chest[1][2]);
+        const V hang=-up+.19f*ahead;
+        const V bend=hang-axis*glm::dot(axis,hang);
+        const float join=alignment*glm::smoothstep(0.f,handJoinSeconds,float(state.elapsed-link.joinTime))*
+            glm::smoothstep(.08f,.21f,length);
+        if(join<=0 || length>reach[0]+reach[1]+.40f)continue;
+        const glm::mat4 inverse[]={glm::inverse(chest[0]),glm::inverse(chest[1])};
+        // First estimate both wrist directions, then place the visible
+        // surfaces together. Blend only the final solution into the gait.
+        for(int pass=0;pass<3;++pass){
+            const float gap=std::max(0.f,length-pad[0]-pad[1]);
+            const float extension=gap/(reach[0]+reach[1]);
+            const float drop=std::min(.84f,std::sqrt(std::max(0.f,1.f-extension*extension)));
+            const V sag=bend*(drop*std::min(reach[0],reach[1])/std::max(.35f,glm::length(bend)));
+            const float blend=join*(1.f-glm::smoothstep(0.f,.18f,gap-reach[0]-reach[1]));
+            for(int i=0;i<2;++i){
+                const V normal=i?-axis:axis;
+                const V target=shoulder[i]+normal*(gap*(i?1.f-ratio:ratio))+sag;
+                const V goal=CabinMotion::Point(inverse[i],target);
+                const int hand=link.hands[i];
+                if(pass<2){
+                    auto preview=*pair[i].bones;
+                    ReachHand(preview,pair[i].rig,hand,goal,1.f);
+                    const auto& sleeve=preview[ForearmX+2*hand];
+                    const auto wrist=glm::mat3(pair[i].frame*sleeve);
+                    const float flex=1.f-glm::dot(V(preview[ArmX+2*hand][1]),V(sleeve[1]));
+                    const float grip=glm::smoothstep(.012f,.67f,flex);
+                    const V localNormal=glm::transpose(wrist)*normal;
+                    // Allow the fabric or skin to settle by two millimetres
+                    // so the tessellated surface meets its smooth profile.
+                    pad[i]=HandExtent(pair[i].rig,pair[i].style,hand,localNormal,grip)-.002f*glm::length(localNormal);
+                }else ReachHand(*pair[i].bones,pair[i].rig,hand,goal,blend);
+            }
+        }
+    }
+}
+
 void Astronaut::PoseSocial(const Multiplayer::SocialState& state,unsigned self,glm::vec3 offset,
                            AstronautMesh::Style partnerStyle,SuitPhysics::Pose* deckBones){
     using namespace AstronautMesh;
@@ -224,8 +385,12 @@ void Astronaut::PoseSocial(const Multiplayer::SocialState& state,unsigned self,g
     if(!(distance>.001f && glm::length(offset)<=Multiplayer::SocialReachMetres+.25))return;
     const auto toBody=glm::inverse(bones[Body]);
     const V toward=glm::normalize(V(toBody*glm::vec4(flat,0)));
-    const int arm=toward.x<0?1:0;
-    const float fade=glm::smoothstep(0.f,.30f,seconds);
+    const bool holding=state.action==SocialAction::HoldHands;
+    const int arm=toward.x<(holding?-.36f:0.f)?1:0;
+    // The host starts a new clock on acceptance. Keep the offered hand up
+    // until the synchronized clasp has taken over from the request pose.
+    const float fade=holding && !request?1.f-glm::smoothstep(0.f,handJoinSeconds,seconds):
+                                         glm::smoothstep(0.f,.30f,seconds);
     if(fade<=0)return;
     // Use the new gait each frame. Only replace the interacting limbs, keeping
     // the other hand free and both feet planted as the suits walk together.
@@ -237,15 +402,13 @@ void Astronaut::PoseSocial(const Multiplayer::SocialState& state,unsigned self,g
         const float length=glm::length(delta);
         if(length>.001f)Reach(bones,i,shoulder+delta*(glm::clamp(length,.12f,.627f)/length),palmUp,!palmUp);
     };
-    if(state.action==SocialAction::HoldHands){
-        if(request){
-            hand(arm,V(arm?-.29f:.29f,1.30f,0)+toward*.56f,true);
-        }else{
-            // Both clients solve towards one midpoint. Allow for the shared
-            // floor anchor on small suits and leave room for the glove pads.
-            const float height=1.11f*std::max(Scale(style),Scale(partnerStyle))-.91f;
-            const V contact=offset*.5f+up*height;
-            hand(arm,V(toBody*glm::vec4(contact,1))-toward*.035f);
+    if(holding){
+        if(self==state.initiator){
+            const auto rig=PilotRig();
+            const auto origin=CabinMotion::BindArm(arm,rig).shoulder;
+            const float room=.5f*distance/Scale(style)-origin.x*toward.x-.065f;
+            const float reach=glm::clamp(room,.04f,.49f);
+            ReachHand(bones,rig,arm,origin+toward*reach-up*(.54f-.65f*reach),fade);
         }
     }else if(state.action==SocialAction::Procreate){
         if(request)for(int i=0;i<2;++i)hand(i,SignPalm(i));
@@ -773,25 +936,41 @@ glm::vec3 Astronaut::HoldAnimal(){
     return glm::vec3(root*pose[AstronautMesh::Body]*glm::vec4(palm,1));
 }
 
-void Astronaut::ScanPose(float phase){
+void Astronaut::ScanPose(float phase,SuitPhysics::Pose* staged){
     using namespace AstronautMesh;
     using V=glm::vec3;
-    if(!(phase>0 && phase<1) || !active || limp || recovering || carried || carrying || pickupView.item>=0)return;
+    if(!(phase>0 && phase<1) || (!staged && (!active || limp || recovering || carried || carrying || pickupView.item>=0)))return;
+    auto& bones=staged?*staged:pose;
     if(style!=Style::Man && style!=Style::Woman && style!=Style::Aurora)return;
 
-    const auto gait=pose;
     const bool doubleTap=style!=Style::Man;
+    const auto weight=[&](int i){
+        return glm::smoothstep(i?.17f:0.f,i?.355f:.29f,phase)*
+            (1.f-glm::smoothstep(i?(doubleTap?.62f:.49f):.75f,i?.83f:1.f,phase));
+    };
     const auto press=[&](float centre){
         return 1.f-glm::smoothstep(.012f,.091f,std::abs(phase-centre));
     };
     const float contact=press(.42f)+(doubleTap?press(.57f):0.f);
     const float read=glm::smoothstep(.52f,.72f,phase);
+    const auto rig=PilotRig();
+    if(rig!=CabinMotion::ArmRig::Suit){
+        // Frame the sample as the pod closes. Keep the palms on opposite
+        // sides and draw the leading hand back as the other releases.
+        const V left=V(.105f,1.30f,.47f)+read*V(.023f,.043f,-.073f);
+        const V right=V(-.138f,1.51f,.425f)+contact*V(.043f,-.063f,.034f);
+        CabinMotion::Reach(bones,0,left,weight(0),rig);
+        CabinMotion::Reach(bones,1,right,weight(1),rig);
+        return;
+    }
+
+    const auto gait=bones;
     // The telemetry glass is on the +X sleeve. Turn it toward the visor
     // around the elbow-wrist axis without moving either end of the bone.
     const V elbow(.34f,1.16f,0),wrist=HandRig::BindWrist(0);
-    Reach(pose,0,V(.024f,1.56f,.425f)+read*V(.026f,.026f,-.018f),false,true,2.3f,{},true);
-    const auto toBody=glm::inverse(pose[Body]);
-    auto& sleeve=pose[ForearmX];
+    Reach(bones,0,V(.024f,1.56f,.425f)+read*V(.026f,.026f,-.018f),false,true,2.3f,{},true);
+    const auto toBody=glm::inverse(bones[Body]);
+    auto& sleeve=bones[ForearmX];
     const auto axis=glm::normalize(wrist-elbow);
     const auto toward=glm::transpose(glm::mat3(toBody*sleeve))*V(0,1,-.52f);
     const float twist=std::atan2(glm::dot(axis,glm::cross(V(1,0,0),toward)),
@@ -803,21 +982,20 @@ void Astronaut::ScanPose(float phase){
     const V screen=glm::mix(elbow,wrist,.54f)+V(.104f,0,0);
     const auto panel=toBody*sleeve;
     const V tap=V(panel*glm::vec4(screen,1))+V(panel[0])*(.145f-.075f*contact);
-    Reach(pose,1,tap+V(-.045f,0,0),false,true,2.f);
+    Reach(bones,1,tap+V(-.045f,0,0),false,true,2.f);
 
     // Interpolate rotations and rebuild from the parent socket. This keeps
     // both elbows connected while the walk or swim cycle continues.
     for(int i=0;i<2;++i){
         const float side=i?-1.f:1.f;
-        const float weight=glm::smoothstep(i?.17f:0.f,i?.355f:.29f,phase)*
-            (1.f-glm::smoothstep(i?(doubleTap?.62f:.49f):.75f,i?.83f:1.f,phase));
+        const float amount=weight(i);
         const int arm=ArmX+2*i;
         auto blend=[&](int joint,int parent,V pivot){
             const auto from=glm::quat_cast(glm::mat3(gait[joint]));
-            const auto to=glm::quat_cast(glm::mat3(pose[joint]));
-            auto m=glm::mat4_cast(glm::slerp(from,to,weight));
-            m[3]=pose[parent]*glm::vec4(pivot,1);
-            pose[joint]=glm::translate(m,-pivot);
+            const auto to=glm::quat_cast(glm::mat3(bones[joint]));
+            auto m=glm::mat4_cast(glm::slerp(from,to,amount));
+            m[3]=bones[parent]*glm::vec4(pivot,1);
+            bones[joint]=glm::translate(m,-pivot);
         };
         blend(arm,Body,{.29f*side,1.48f,0});
         blend(arm+1,arm,{.34f*side,1.16f,0});
@@ -1033,6 +1211,11 @@ void Astronaut::AddWorn(const SuitInventory& items,const std::array<GearMods::Se
     const int bottom=wardrobe[Appearance::Bottom];
     const auto anchor=[&](V p){return FittedAnchor(p,Style(form),wardrobe);};
     std::optional<SuitPhysics::Pose> fitted;
+    std::optional<Appearance::Pelvis> pelvis;
+    const auto beltFrame=[&](float height){
+        if(!pelvis)pelvis.emplace(bones,false);
+        return transform*pelvis->Apply(bones[Body],height);
+    };
     for(int slot=helmet?2:0;slot<SuitInventory::count;++slot){
         const int model=PickupMesh::ForSize(items.Item(slot),glm::length(V(bones[Body][0]))<.8f);
         if(model<0)continue;
@@ -1058,12 +1241,15 @@ void Astronaut::AddWorn(const SuitInventory& items,const std::array<GearMods::Se
             // Seat each sample on the belt clip, in front of the wrist's arc.
             const auto belt=casual?anchor(V(.110f*side,1.065f,.108f))+V(.53f*side,0,.85f)*(half.z+.012f):
                                    V(.213f*side,.928f,.190f);
+            if(form<2)mount=beltFrame(belt.y);
             mount=glm::translate(mount,belt);
             mount=glm::rotate(mount,.56f*side,y);
         }else{
             // The thigh pouch moves independently of the torso when kneeling.
             const auto pocket=waistband?V(.196f*side,.952f,-.017f):V((bottom==2?.224f:.180f)*side,.667f,.015f);
-            mount=glm::translate(mount,casual?anchor(pocket)+side*x*(half.y+.004f):V(.316f*side,.667f,.063f));
+            const auto offset=casual?anchor(pocket)+side*x*(half.y+.004f):V(.316f*side,.667f,.063f);
+            if(waistband)mount=beltFrame(offset.y);
+            mount=glm::translate(mount,offset);
             if(model==PickupMesh::first+int(PickupMesh::Kind::Sheath)){
                 mount*=glm::mat4(glm::mat3(-side*z,y,side*x));
                 mount=glm::translate(mount,V(0,-half.y,half.z));
@@ -1362,11 +1548,12 @@ layout(location=4) in vec3 bindPosition;
 uniform vec3 eyeMotion;
 uniform vec4 hairTurn;
 uniform vec3 hairOffset;
+uniform vec4 pelvisTurn;
 uniform mat4 viewProjection;
 uniform mat4 bone;
 out vec3 relativeMetres,N,tint,restPosition;
 flat out float finish;
-vec3 rotateHair(vec4 q,vec3 p){
+vec3 rotateVector(vec4 q,vec3 p){
     return p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p);
 }
 void main(){
@@ -1375,19 +1562,26 @@ void main(){
     tint=albedo;
     // The fitted scalp shades like hair but must rotate with the skull.
     finish=surface==8.25?8.:surface;
-    if(surface==8. && position.y<1.696 && hairTurn.w>0.){
+    if(pelvisTurn.w>0. && position.y<1.18){
+        // Match Pelvis::Apply on the rigid torso draw. The flexible seat
+        // and upper trouser rows are already posed on the CPU.
+        vec4 q=normalize(mix(pelvisTurn,vec4(0.,0.,0.,1.),smoothstep(.98,1.18,position.y)));
+        vec3 pivot=vec3(0.,.91,0.);
+        restPosition=pivot+rotateVector(q,position-pivot);
+        N=rotateVector(q,normal);
+    }else if(surface==8. && position.y<1.696 && hairTurn.w>0.){
         // Same shoulder anchoring as Appearance::HairAnchor in the editor.
         float t=1.-smoothstep(1.435,1.696,position.y);
         vec4 q=normalize(mix(vec4(0.,0.,0.,1.),hairTurn,t));
         vec3 pivot=vec3(0.,1.59,0.);
-        vec3 d=rotateHair(q,position-pivot)+(t-1.)*hairOffset;
-        vec3 p=rotateHair(vec4(-hairTurn.xyz,hairTurn.w),d);
+        vec3 d=rotateVector(q,position-pivot)+(t-1.)*hairOffset;
+        vec3 p=rotateVector(vec4(-hairTurn.xyz,hairTurn.w),d);
         float shoulder=1.-smoothstep(-.085,-.025,p.y);
         float reach=1.-smoothstep(1.635,1.676,position.y);
         float r=length(p.xz/(vec2(.068,.069)+shoulder*vec2(.106,.059)));
         p.xz+=p.xz*reach*max(0.,1.-r)/max(.08,r);
-        restPosition=pivot+rotateHair(hairTurn,p)+hairOffset;
-        N=rotateHair(q,N);
+        restPosition=pivot+rotateVector(hairTurn,p)+hairOffset;
+        N=rotateVector(q,N);
     }else if(surface>=27.5 && surface<28.){
         // Decode AstronautMesh::Blink before flat interpolation.
         finish=27.;
@@ -1850,10 +2044,13 @@ void main(){
     float sky=.5+.5*dot(n,radial);
     float rim=pow(1.-clamp(dot(n,v),0.,1.),5.);
     vec3 ambient=vec3(.024,.034,.049)*(.6+sky)+sun*mix(vec3(.095,.074,.059),vec3(.3,.38,.5),sky);
-    vec3 direct=vec3(1.02,.94,.83)*sun;
+    const vec3 sunlightColor=vec3(1.02,.94,.83);
+    float direct=sun;
     vec3 c;
     bool port=abs(finish-24.)<.5;
     float opacity=0.;
+    vec3 receiver,finishParams;
+    float fixtureWeight;
     bool lens=!shipModel && finish==29.;
     if(port || lens || (finish>.5 && finish<1.5) || abs(finish-11.)<.5 || (finish>13.5 && finish<14.5)){
         // The anti-reflective inside of the sloped windscreen leaves an
@@ -1886,8 +2083,10 @@ void main(){
         // Use a specular-only lobe here. Transmission takes the diffuse
         // term's place, so no light should scatter off an opaque substrate.
         c=fresnel*(vec3(.024,.029,.04)+sun*environment)*ao;
-        c+=direct*pbrSpecular(roughness,reflectance,n,v,light);
-        c+=ao*fleetLighting(relativeMetres,n,v,reflectance,vec3(roughness,1.,.04));
+        c+=sunlightColor*direct*pbrSpecular(roughness,reflectance,n,v,light);
+        receiver=reflectance;
+        finishParams=vec3(roughness,1.,.04);
+        fixtureWeight=ao*(insidePort?.24:1.);
         if(port){
             // The inward anti-reflective face stays clear. The outer
             // electrochromic coating responds to incidence at this pane.
@@ -1906,6 +2105,7 @@ void main(){
                 opacity=mix(.12,.91,max(.75*silver,rim));
                 if(concourse)c+=fresnel*vec3(.21,.31,.41);
                 c/=opacity;
+                fixtureWeight/=opacity;
             }
         }
     }else{
@@ -1980,7 +2180,7 @@ void main(){
                 // Opaque boardroom and bathroom partitions.
                 if((room.x< -1.12 && abs(room.z)<3.22 && entry.x> -7.18) ||
                    (room.x>1.1 && room.z< -1.99 && entry.x<7.18 && entry.z> -8.28))through=0.;
-                direct=vec3(1.02,.94,.83)*sun*through;
+                direct=sun*through;
                 ambient+=vec3(.105,.115,.13)*sun*max(smoothstep(4.,7.,abs(room.x)),smoothstep(5.,8.,abs(room.z)));
             }
         }else if(finish>22.5){
@@ -2174,14 +2374,21 @@ void main(){
         }
         if(dot(suitBlood+suitWater,vec4(1))>0. && (finish<2.5 || abs(finish-4.)<.5))
             coatSuit(base,roughness,metallic,f0,ambient,n,v,sun);
-        vec3 spill=fleetLighting(relativeMetres,n,v,base,vec3(roughness,metallic,f0));
         // DXR shares this target with water (>0) and visor coatings (-1..0).
         // Preserve the visible finish even when a whole deck is one draw.
         if(shipModel)rayNormal=vec4(base,dot(emission,emission)>.001?-6.:
                                       (metallic>.5?-4.:-2.)-roughness);
-        c=emission+(ao*visibility)*(spill+panelReflection+ambient*pbrAmbient(base,roughness,metallic,f0,n,v))
-                  +direct*pbrDirect(base,roughness,metallic,f0,n,v,light);
+        // Finish the sunlight response before evaluating local fixtures. This
+        // keeps the full material state out of the cabin lighting branches.
+        c=emission+sunlightColor*direct*pbrDirect(base,roughness,metallic,f0,n,v,light);
+        c+=(ao*visibility)*(panelReflection+ambient*pbrAmbient(base,roughness,metallic,f0,n,v));
+        receiver=base;
+        finishParams=vec3(roughness,metallic,f0);
+        fixtureWeight=ao*visibility;
     }
+    // Keep one expansion of the ship lights in the translated pixel shader.
+    // Two separate copies produce unstable shading on the DX12 software path.
+    if(fixtureType!=0)c+=fixtureWeight*fleetLighting(relativeMetres,n,v,receiver,finishParams);
     color=vec4(c,opacity);
     gl_FragDepth=log2(1.0+length(relativeMetres)*(1e12/149597870700.0))/log2(1.0+20000.0*1e12);
 })";
@@ -2196,7 +2403,7 @@ void main(){
         loc("visorLight"),loc("shipModel"),loc("pressureFrame"),loc("vehicleSize"),loc("fixtureType"),loc("fixtureFrame"),
         loc("fixtureThrust"),loc("fixtureGain"),loc("suitBlood"),loc("suitWater"),
         loc("vehicleWearDamage"),loc("enginePower"),loc("liftPower"),loc("spaVideo"),loc("spaScreen"),loc("spaShower"),loc("suitPaint"),
-        loc("fittingFrame"),loc("portGuide"),loc("eyeMotion"),loc("hairTurn"),loc("hairOffset")};
+        loc("fittingFrame"),loc("portGuide"),loc("eyeMotion"),loc("hairTurn"),loc("hairOffset"),loc("pelvisTurn")};
     weaveMap=CreateWeaveMap();
     using Vertex=AstronautMesh::Vertex;
     std::vector<Vertex> batch;
@@ -2444,9 +2651,9 @@ void Astronaut::AddFittingModel(glm::mat4 transform,AstronautMesh::Style body,un
     guest.joints.fill(glm::mat4(1));
 }
 
-void Astronaut::AddCrew(const Multiplayer::Pose& visitor,glm::vec3 relative,unsigned player,float gravity){
+void Astronaut::AddCrew(const Multiplayer::Pose& visitor,glm::vec3 relative,unsigned player,float gravity,bool hideHead){
     const auto before=visitors.size();
-    AddVisitor(visitor,relative);
+    AddVisitor(visitor,relative,hideHead);
     if(visitors.size()>before){
         visitors[before].player=player;
         visitors[before].gravity=gravity;
@@ -2592,7 +2799,23 @@ void Astronaut::LightVisors(const glm::mat3& view,std::span<const CameraOptics::
     for(auto& guest:visitors)guest.visorLight=sample(guest.transform*guest.joints[AstronautMesh::Head]);
 }
 
-void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) const {
+void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
+                     ExplorerExhaust::View* foregroundExhaust) const {
+#ifdef RENDER_SANDBOX
+    struct RestoreFill {
+        bool wire=false;
+        ~RestoreFill(){if(wire)glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);}
+    } fill;
+    if(const auto* frame=PreviewFrame::current;frame && animationTime<0){
+        animationTime=frame->seconds;
+        light=PreviewFrame::Key(light);
+        if(frame->wire){
+            fill.wire=true;
+            glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
+        }
+        if(frame->wildlife){frame->wildlife(vp,light);return;}
+    }
+#endif
     if(!HasModels() || !program)return;
     if(animationTime<0)animationTime=glfwGetTime();
     const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE),test=glIsEnabled(GL_DEPTH_TEST);
@@ -2764,6 +2987,11 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) c
         glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(pose));
         const bool uncovered=casual && j==AstronautMesh::Head;
         const bool loose=uncovered && form==unsigned(Style::Woman) && cut!=0;
+        const bool waist=j==AstronautMesh::Body && (form==unsigned(Style::Man) || form==unsigned(Style::Woman));
+        if(waist){
+            const Appearance::Pelvis pelvis(bones,casual);
+            glUniform4fv(drawUniform.pelvisTurn,1,glm::value_ptr(pelvis.turn));
+        }
         if(loose){
             const Appearance::HairAnchor anchor(bones);
             glUniform4fv(drawUniform.hairTurn,1,glm::value_ptr(anchor.turn));
@@ -2773,6 +3001,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) c
             reinterpret_cast<void*>(size_t(start)*sizeof(unsigned)));
         if(uncovered && &tier==&closeModel)locks(player,form,cut,false,pose,body,gravity);
         if(loose)glUniform4f(drawUniform.hairTurn,0,0,0,0);
+        if(waist)glUniform4f(drawUniform.pelvisTurn,0,0,0,0);
         if(model.parts.back()){
             using P=AstronautMesh::Part;
             const auto add=[&](P part){
@@ -3231,7 +3460,9 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime) c
     }
     // Transparent, depth-tested emissions never enter the opaque ray scene.
     if(!ships.empty()){
-        exhaust.Draw(ships,vp,focalPixels,animationTime);
+        const ExplorerExhaust::View jets{vp,focalPixels,animationTime};
+        if(foregroundExhaust)*foregroundExhaust=jets;
+        exhaust.Draw(ships,jets,foregroundExhaust?ExplorerExhaust::Pass::BeforeAir:ExplorerExhaust::Pass::Complete);
         for(const auto& ship:ships)if(ship.shower && Multiplayer::GrandYacht(ship.variant))
             shower.Shower(vp,glm::vec3(ship.transform*glm::vec4(GrandDeck::showerPlate,1)),
                           glm::mat3(ship.transform),animationTime);

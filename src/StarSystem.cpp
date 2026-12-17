@@ -1308,7 +1308,11 @@ void main() {
 #ifdef RENDER_ENGINE_DX12
             "#define WRITE_RAY_WATER_NORMAL\n"
 #endif
-            "const float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n") + PlanetVegetation::ShaderFunctions() +
+            "const float horizonRadius=0.0; const vec3 observerBeta=vec3(0);\n") +
+#if defined(RENDER_SANDBOX) && defined(RENDER_ENGINE_DX12)
+        (NativeDX12::UsingSoftwareRasterizer()?"#define ORBIT_PREVIEW\n":"")+
+#endif
+        PlanetVegetation::ShaderFunctions() +
         PlanetTerrain::ShaderFunctions() + marsMaps + PlanetTerrain::SurfaceDetailShaderFunctions() + OrbitalMechanics::RelativityShaderFunctions() + StellarActivity::ShaderFunctions() + SaturnRings::ShaderFunctions() + PlanetWeather::LightningShaderFunctions() +
         Atmosphere::SunlightShaderFunctions() + surfWaves + SurfaceMaterial::GLSL + R"(
 in vec3 localPosition;
@@ -1492,6 +1496,19 @@ void main() {
         sunlight=surfaceSunlight(surfaceSunModel,bodyRadiusKm,height,dot(up,light));
         if(surfaceAirDensity!=1.0)sunlight=pow(sunlight,vec3(surfaceAirDensity));
     }
+#ifdef ORBIT_PREVIEW
+    // The software sandbox only views Earth from orbit. Sample its actual
+    // colour map with seam-safe gradients and omit metre-scale terrain,
+    // shoreline, vegetation and wave shading from the software shader.
+    vec2 uv=earthMapUv(radial);
+    vec2 dx=dFdx(uv),dy=dFdy(uv);
+    dx.x-=round(dx.x);dy.x-=round(dy.x);
+    vec3 pigment=earthMapped?pow(textureGrad(earthColorMap,uv,dx,dy).rgb,vec3(2.2)):albedo;
+    vec3 outward=normalize(mat3(model)*radial);
+    vec3 towardsEye=normalize(-relativePosition);
+    vec3 diffuse=pbrDirect(pigment,.89,0.,.035,outward,towardsEye,light);
+    color=vec4(.012*pbrAmbient(pigment,.89,0.,.035,outward,towardsEye)+diffuse*sunlight,0.);
+#else
     vec3 normal=radial;
     // Use the flat reference surface for wave phase and filtering. Including
     // the displaced mesh here makes the shading change at triangle edges.
@@ -1955,6 +1972,7 @@ void main() {
     // also carries the mapped depth when this is an Earth water pixel.
     if(optics>.002)rayWaterNormal=vec4(normal*(1.0+rayBathymetry),optics);
     else if(puddle>.001)rayWaterNormal=vec4(normal,puddle);
+#endif
 #endif
 }
 )";
@@ -2617,12 +2635,13 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         newYork.Render(vp,rotation,offset,radius,sunlight,earthFlash,atmosphere.reducedFlightDetail);
         sanFrancisco.Render(vp,rotation,offset,radius,sunlight,earthFlash,atmosphere.reducedFlightDetail);
     }
+    ExplorerExhaust::View foregroundExhaust;
     if(player && !captureReflectionSky){
         // Keep nearby explorers inside the frustum even in deep space, where
         // the planetary near plane may be thousands of kilometres away.
         const auto suitProjection=glm::perspective(glm::radians(fieldOfView),aspect,
             float(.04/Astronomy::metresPerAu),20000.f);
-        player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)));
+        player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)),-1.,&foregroundExhaust);
     }
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
@@ -2664,6 +2683,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         for(int body=0;body<static_cast<int>(planets.size());++body)
             if(planets[body].wormhole)wormhole.Render(vp,Position(body,seconds)-camera,
                 planets[body].radiusEarth*Astronomy::earthRadiusAu,wormholeSky,wormholeSkyCache.Texture());
+    if(player && !captureReflectionSky)player->DrawForegroundExhaust(foregroundExhaust);
     if(!captureReflectionSky && divePlanet>=0){
         const auto& body=planets[divePlanet];
         const auto center=Position(divePlanet,seconds);

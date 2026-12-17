@@ -222,7 +222,7 @@ Each wheel samples the ground under it. Drive torque spins the wheels, and a tir
 
 The vehicle owner simulates the suspension even when another player drives. Drivers, passengers and observers receive wheel rotation, steering and suspension travel.
 
-Hard landings and collisions cause damage. Travel and powered operation add wear. Ships and vehicles lose power at **25% health** and still block movement. At **0%**, the object disappears. If a ship is lost in flight, its occupants enter free fall.
+Hard landings and collisions cause damage. Travel and powered operation add wear. Ships and vehicles lose power at **25% health** and still block movement. At **0%**, the object disappears. When a ship explodes, unsuited pilots and passengers inside die from decompression and return to free camera. Suited occupants enter free fall if the ship was in flight.
 
 ## Troubleshooting
 

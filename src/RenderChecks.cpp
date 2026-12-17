@@ -793,6 +793,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         }
         // Enter on foot from a paused world at a rate above the live cap.
         StartSolarSystem();
+#ifdef RENDER_ENGINE_DX12
+        // The controls stay at native size. Leave enough CPU time for the
+        // loopback guest while WARP draws the Mars landscape behind them.
+        if(NativeDX12::UsingSoftwareRasterizer())renderPercent=15;
+#endif
         starSystem.SelectPlanet(3);
         const auto marsCenter=starSystem.Position(3,simulationTime);
         starSystem.camera=marsCenter+glm::normalize(-marsCenter)*.00003;
@@ -864,7 +869,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             double seconds=0;int rate=0;bool playing=false;
             for(int i=0;i<150 && (!session.Connected() || session.PingMs(guest.Self())<0);++i){
                 guest.Tick({},seconds,rate,playing);
-                Update(dt);
+                // Exercise the UI's connection transition, then poll the
+                // round trip without timing a full scene render per packet.
+                if(!session.Connected())Update(dt);
+                else session.Tick(localPlayer,simulationTime,timeRateIndex,simulationPlaying);
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             const int ping=session.PingMs(guest.Self());

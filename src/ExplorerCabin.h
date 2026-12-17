@@ -571,6 +571,10 @@ struct ExplorerCabin {
 
     bool Inside(glm::vec2 p)const{return upper || (p.y>sill && p.y<3 && std::abs(p.x)<(luxury?3.75f:1.65f));}
     bool Inside()const{return Inside(feet);}
+    bool CoveredDeck()const{
+        // The exposed boarding ramp and the lowered cargo gate also use the ship's frame.
+        return ring.aboard || Inside() || InTunnel(feet.y) || (CargoFloor(feet) && feet.y>=CargoDeck::rear);
+    }
     bool AtControls()const{
         if(liftTime>0 || ring.aboard)return false;
         if(GrandSalon())return passenger<0 && GrandDeck::Controls(feet);
@@ -778,8 +782,7 @@ struct ExplorerCabin {
         const float gravity=std::max(0.f,-acceleration.y);
         if(gravity>=.04f || pack || inTransit || !FreeToFly() ||
            !MagneticBoots::LowGravity(glm::length(acceleration)))return gravity;
-        const bool covered=ring.aboard || Inside() || InTunnel(feet.y) ||
-            (CargoFloor(feet) && feet.y>=CargoDeck::rear);
+        const bool covered=CoveredDeck();
         if(!covered && !OnRamp() && !CargoFloor(feet))return gravity;
         const float floor=ring.aboard?0.f:Floor(feet,rampFoot);
         if(MagneticBoots::OnDeck(suit,floor,pack,true))return MagneticBoots::traction;

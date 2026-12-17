@@ -23,25 +23,18 @@ struct LimbFit {
         return v.position.y<.813f && (int(v.joint)==AstronautMesh::ForearmX ||
                                       int(v.joint)==AstronautMesh::ForearmNegX);
     }
-    static float offset(const Vertex& v){
-        const float y=v.position.y;
-        return int(v.joint)<AstronautMesh::ThighX?(y-1.17f)/.068f:(y-.49f)/.078f;
-    }
     static bool Bends(const Vertex& v){
         using namespace AstronautMesh;
         const int j=int(v.joint);
         if(j<ArmX || j>ShinNegX)return false;
-        if(fingers(v))return true;
-        if(std::abs(offset(v))>=1.f)return false;
-        if(j<ThighX)return true;
-        const float y=v.position.y-.49f;
-        const float x=(std::abs(v.position.x)-.113f+.09f*y)/.089f,z=(v.position.z-.016f-.12f*y)/.123f;
-        return x*x+z*z<1.f;
+        if(j>=ThighX)return v.material==TrouserKnee;
+        return fingers(v) || std::abs(v.position.y-1.17f)<.068f;
     }
 
     static constexpr int steps=32;
     std::array<std::array<glm::mat4,steps+1>,4> bands;
     std::array<std::array<glm::mat4,steps+1>,2> curls;
+    float creaseSpan[2];
     const SuitPhysics::Pose& bones;
     explicit LimbFit(const SuitPhysics::Pose& pose):bones(pose){
         for(int i=0;i<4;++i){
@@ -73,6 +66,9 @@ struct LimbFit {
                     else
                         hand[k]=bend(base,middle,(.16f+.71f*grip)*glm::smoothstep(.028f,.058f,depth));
                 }
+            }else{
+                const float cosine=glm::dot(glm::vec3(upper[1]),glm::vec3(lower[1]));
+                creaseSpan[i-2]=glm::min(.224f,.070f+.114f*(1.f-cosine));
             }
             // A dual quaternion blend turns around the actual shared pivot
             // of the two posed bones without flattening the joint on flexion.
@@ -97,7 +93,41 @@ struct LimbFit {
             const int side=int(v.joint)==AstronautMesh::ForearmNegX;
             return SampleBand(curls[side],(.813f-v.position.y)/.088f);
         }
-        return SampleBand(bands[(int(v.joint)-AstronautMesh::ArmX)/2],.5f*(1.f-offset(v)));
+        const int i=(int(v.joint)-AstronautMesh::ArmX)/2;
+        if(i<2)return SampleBand(bands[i],.5f*(1.f-(v.position.y-1.17f)/.068f));
+        // Roll the outside over the kneecap. At the back, follow a rounded
+        // path tangent to the calf and thigh instead of folding two tubes
+        // onto one another. In a straight leg the two paths coincide.
+        const float y=v.position.y-.49f;
+        const float back=glm::smoothstep(-.016f,.056f,.016f-v.position.z);
+        const float h=creaseSpan[i-2];
+        const float radius=glm::mix(.105f,h,back);
+        const float t=glm::smoothstep(-radius,radius,y);
+        auto m=SampleBand(bands[i],1.f-t);
+        const auto& thigh=bands[i][0];
+        const auto& calf=bands[i][steps];
+        const glm::vec4 p(v.position,1);
+        if(back<1.f && std::abs(y)<radius){
+            // A rotating ring can overshoot the front of the thigh or
+            // shin on the way off the patella. Stay tangent to that leg.
+            const auto& leg=y>0.f?thigh:calf;
+            const float excess=glm::dot(leg[2],m*p-leg*p);
+            m[3]-=(1.f-back)*.45f*glm::max(0.f,excess)*leg[2];
+        }
+        if(back>0 && std::abs(y)<h){
+            const auto& mid=bands[i][steps/2];
+            const glm::vec4 section(v.position.x,.49f,v.position.z,1);
+            // Quadratic Bezier from -h to +h through the shared pivot.
+            const float u=.5f*(1.f+y/h);
+            auto target=glm::mix(calf*section,thigh*section,glm::smoothstep(0.f,1.f,u))
+                       +h*(u*u*thigh[1]-(1.f-u)*(1.f-u)*calf[1]);
+            const glm::vec4 centre(i==2?.113f:-.113f,.49f,.016f,1);
+            const float along=glm::dot(mid[1],target-mid*centre);
+            // Even heavy trousers need room for both halves of the seam.
+            target+=mid[1]*(y<0?glm::min(0.f,.25f*y-along):glm::max(0.f,.25f*y-along));
+            m[3]+=back*(target-m*p);
+        }
+        return m;
     }
 };
 }

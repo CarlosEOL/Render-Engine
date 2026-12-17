@@ -72,6 +72,7 @@ struct NeckRig {
     }
     glm::mat4 operator()(const Vertex& v)const{
         if(Drape::Bends(v))return drape(v);
+        if(v.joint==float(AstronautMesh::Body))return drape.pelvis.Apply(bones[AstronautMesh::Body],v.position.y);
         if(v.joint!=float(AstronautMesh::Head))return limbs(v);
         if(!Bends(v))return bones[int(v.joint)];
         // Keep the mandible rigid and let the nape turn a little higher up.
@@ -86,7 +87,7 @@ struct NeckRig {
 // forwards from that offset moves the foot even during a planted step.
 // Keep the terrain/seat animation's exact boot transform and solve back
 // to the pelvis, preserving twist from the original leg.
-inline void FitLeg(SuitPhysics::Pose& pose,int side){
+inline void FitLeg(SuitPhysics::Pose& pose,int side,const glm::mat4& pelvis){
     using namespace AstronautMesh;
     using glm::vec3;
     using glm::vec4;
@@ -94,7 +95,7 @@ inline void FitLeg(SuitPhysics::Pose& pose,int side){
     auto& shin=pose[ShinX+2*side];
     const float s=side?-1.f:1.f;
     const vec3 hip(.091f*s,.91f,-.012f),knee(.113f*s,.49f,.016f),ankle(.145f*s,.13f,0);
-    const vec3 start(pose[AstronautMesh::Body]*vec4(hip,1)),end(pose[BootX+side]*vec4(ankle,1));
+    const vec3 start(pelvis*vec4(hip,1)),end(pose[BootX+side]*vec4(ankle,1));
     const vec3 upper=glm::mat3(thigh)*(knee-hip),lower=glm::mat3(shin)*(ankle-knee);
     const float a=glm::length(knee-hip),b=glm::length(ankle-knee);
     const float distance=glm::length(end-start);
@@ -121,6 +122,7 @@ inline void FitLeg(SuitPhysics::Pose& pose,int side){
 inline SuitPhysics::Pose CasualPose(const SuitPhysics::Pose& source,bool woman){
     using namespace AstronautMesh;
     auto result=source;
+    const auto pelvis=Pelvis(source,false).Apply(source[AstronautMesh::Body]);
     auto pivot=[&](int joint,int parent,glm::vec3 oldPoint,glm::vec3 newPoint){
         const auto d=glm::vec4(newPoint-oldPoint,0);
         result[joint][3]+=result[parent][3]-source[parent][3]+(source[parent]-source[joint])*d;
@@ -130,7 +132,7 @@ inline SuitPhysics::Pose CasualPose(const SuitPhysics::Pose& source,bool woman){
         const int arm=ArmX+2*i;
         pivot(arm,AstronautMesh::Body,{s*.29f,1.48f,0},{s*(woman?.157f:.176f),1.454f,-.019f});
         pivot(arm+1,arm,{s*.34f,1.16f,0},{s*(woman?.209f:.222f),1.17f,-.034f});
-        FitLeg(result,i);
+        FitLeg(result,i,pelvis);
     }
     // The lower cervical spine leans forward during deep flexion. Keep the
     // jaw clear of the collar without changing the player's gaze direction.

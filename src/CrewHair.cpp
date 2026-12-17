@@ -1,6 +1,9 @@
 #include "CrewHair.h"
 #include "CrewGroom.h"
 #include "CrewStyles.h"
+#ifdef RENDER_ENGINE_DX12
+#include "dx12/Dx12SceneBridge.h"
+#endif
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -387,7 +390,12 @@ struct Animator::Worker {
         thread.join();
     }
     void Run(){
+#ifdef RENDER_ENGINE_DX12
+        // WARP must also keep the separate DirectCompute solver off the GPU.
+        Solver solver(!NativeDX12::UsingSoftwareRasterizer());
+#else
         Solver solver(true);
+#endif
         std::vector<Input> actors;
         std::vector<Output> meshes;
         for(;;){

@@ -2,6 +2,33 @@
 #include "CrewLimbFit.h"
 
 namespace Appearance {
+// Both thigh sockets are already in a network pose. Recover their axis in
+// chest space so the lower torso follows the stride without a new bone.
+struct Pelvis {
+    glm::quat turn{1,0,0,0};
+    explicit Pelvis(const SuitPhysics::Pose& pose,bool civilian){
+        using namespace AstronautMesh;
+        const glm::vec4 hip(civilian?.091f:.145f,.91f,civilian?-.012f:0.f,1);
+        const glm::vec3 across=glm::vec3(pose[ThighX]*hip-pose[ThighNegX]*glm::vec4(-hip.x,hip.y,hip.z,1));
+        const glm::vec3 local=glm::transpose(glm::mat3(pose[AstronautMesh::Body]))*across;
+        // Test socket spacing independently of facing. A sudden turn while
+        // aiming can rotate the chest well before the feet catch up.
+        const float span2=glm::dot(local,local);
+        if(span2>.0144f && span2<.14f){
+            const glm::vec3 right(1,0,0),axis=glm::normalize(local);
+            const float reach=glm::smoothstep(-1.f,.75f,axis.x);
+            turn=glm::quat(right,glm::normalize(glm::mix(right,axis,reach)));
+        }
+    }
+    glm::mat4 Apply(const glm::mat4& chest,float y=.91f)const{
+        if(y>=1.18f)return chest;
+        const glm::vec3 pivot(0,.91f,0);
+        const float w=glm::smoothstep(.98f,1.18f,y);
+        const auto q=glm::normalize(turn*(1.f-w)+glm::quat(1,0,0,0)*w);
+        return glm::translate(glm::translate(chest,pivot)*glm::mat4_cast(q),-pivot);
+    }
+};
+
 // Use the same leg positions in the wardrobe, the local rig and remote
 // poses. No separate simulation state or animation clock is needed.
 struct Drape {
@@ -12,12 +39,13 @@ struct Drape {
     static bool Bends(const Vertex& v){
         return Skirt(v) || v.material==float(AstronautMesh::Fabric)+.125f;
     }
-    const glm::mat4& body;
+    const Pelvis pelvis;
+    const glm::mat4 body;
     static constexpr int steps=16;
     std::array<std::array<glm::mat4,steps+1>,2> seat;
     glm::vec3 travel[2];
     float stride;
-    explicit Drape(const SuitPhysics::Pose& bones):body(bones[AstronautMesh::Body]){
+    explicit Drape(const SuitPhysics::Pose& bones):pelvis(bones,true),body(pelvis.Apply(bones[AstronautMesh::Body])){
         const auto inverse=glm::transpose(glm::mat3(body));
         const auto root=glm::normalize(glm::quat_cast(body));
         for(int i=0;i<2;++i){
@@ -41,9 +69,20 @@ struct Drape {
         if(!Skirt(v)){
             const int side=p.x<0;
             const float width=glm::smoothstep(.008f,.075f,std::abs(p.x));
-            const float blend=glm::mix(glm::smoothstep(.70f,.855f,p.y),
-                                       glm::clamp((p.y-.681f)/.289f,0.f,1.f),width);
-            return SampleBand(seat[side],blend);
+            // Start the outer thigh tangent to the leg and ease into the belt.
+            const float blend=glm::mix(glm::smoothstep(.72f,.866f,p.y),
+                                       glm::smoothstep(.669f,.97f,p.y),width);
+            auto m=SampleBand(seat[side],blend);
+            // Preserve some of the quadriceps profile where a raised leg
+            // compresses the cloth. Fade out before the shared crotch seam.
+            const float front=glm::smoothstep(.005f,.082f,p.z)*width*
+                              (1.f-glm::smoothstep(.79f,.903f,p.y));
+            if(front>0.f){
+                const auto& leg=seat[side][0];
+                const auto offset=(m-leg)*glm::vec4(p,1);
+                m[3]-=.32f*front*glm::min(0.f,glm::dot(offset,leg[2]))*leg[2];
+            }
+            return m;
         }
         if(p.y>=.946f)return body;
         // Evaluate two short tangents on the deformed fabric. Otherwise

@@ -25,7 +25,7 @@ float furnitureDistance2(vec2 p,vec2 halfSize){
     return dot(edge,edge);
 }
 vec3 salonSurface(vec3 pigment,vec3 p,vec3 normal,vec3 eye,float id,float sunlight,
-                  out float rough,out float metallic,inout float ao,inout vec3 direct,inout vec3 ambient){
+                  out float rough,out float metallic,inout float ao,inout float direct,inout vec3 ambient){
     vec3 an=abs(normal);
     vec2 uv=an.y>max(an.x,an.z)?p.xz:(an.x>an.z?p.zy:p.xy);
     vec2 dx=fwidth(uv);

@@ -90,6 +90,8 @@ Renderer::~Renderer() {
 void Renderer::Initialize(HWND hwnd, UINT w, UINT h, bool warp,
                           bool previewScene, bool validation) {
   previewEnabled = previewScene;
+  // Software rendering can take much longer than a hardware frame.
+  fenceTimeoutMs = warp ? 120000 : 30000;
   window = hwnd;
   width = std::max(1u, w);
   height = std::max(1u, h);
@@ -325,16 +327,26 @@ void Renderer::CreatePipelines() {
   make(optics, "Present", DXGI_FORMAT_R8G8B8A8_UNORM, finalPipeline);
 }
 void Renderer::Wait(UINT64 value) {
-  const auto completed = fence->GetCompletedValue();
+  auto completed = fence->GetCompletedValue();
   if (completed != UINT64_MAX && completed >= value)
     return;
   if (completed != UINT64_MAX) {
     Check(fence->SetEventOnCompletion(value, fenceEvent), "Arm GPU fence");
-    if (WaitForSingleObject(fenceEvent, 30000) != WAIT_OBJECT_0)
-      throw std::runtime_error("GPU fence timed out");
-    // Removal can also wake the event. Never reuse that slot's memory.
-    if (fence->GetCompletedValue() != UINT64_MAX)
-      return;
+    // A previous timed-out wait can still signal this shared event during
+    // shutdown. Only the requested fence value makes the resources safe.
+    const auto deadline = GetTickCount64() + fenceTimeoutMs;
+    do {
+      const auto now = GetTickCount64();
+      const DWORD remaining = now < deadline ? static_cast<DWORD>(deadline - now) : 0;
+      const auto result = WaitForSingleObject(fenceEvent, remaining);
+      completed = fence->GetCompletedValue();
+      if (completed == UINT64_MAX) break;
+      if (completed >= value) return;
+      if (result == WAIT_TIMEOUT || !remaining)
+        throw std::runtime_error("GPU fence timed out");
+      if (result != WAIT_OBJECT_0)
+        throw std::runtime_error("GPU fence wait failed");
+    } while (true);
   }
   Check(device->GetDeviceRemovedReason(), "DX12 device removed");
   throw std::runtime_error("Invalid DX12 fence completion value");
