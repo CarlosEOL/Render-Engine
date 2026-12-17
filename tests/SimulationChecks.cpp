@@ -833,6 +833,24 @@ void CheckCrewModels(){
             }
         }
         checkEyes(body);
+        // Exercise the actual clothing fit as well as the undressed bind mesh.
+        // Hair, hats and loose braids must not change the height measurement.
+        Appearance::Look everyday;
+        everyday[Appearance::Mode]=1;
+        const auto fitted=BuildUnderlayer(style,nullptr,everyday);
+        checkEyes(fitted);
+        float crown=0,jaw=2,breadth=0;
+        for(const auto& v:fitted.vertices)if(int(v.joint)==Head && v.material==27.f){
+            const auto p=v.position;
+            crown=std::max(crown,p.y);
+            if(p.z>.083f)jaw=std::min(jaw,p.y);
+            if(p.y>1.70f && p.y<1.79f)breadth=std::max(breadth,2.f*std::abs(p.x));
+        }
+        const float heads=crown/(crown-jaw);
+        Require(heads>7.2f && heads<8.05f && breadth>.15f && breadth<.20f,
+                "Civilian head no longer fits the adult silhouette");
+        const glm::vec3 collar(.065f,1.55f,.04f);
+        Require(CasualHeadPoint(collar)==collar,"Head fit pulled the neckline away from the shirt");
         // Exercise the same seam transforms as the editor and both
         // renderers. A skewed shoulder frame must not alter gaze or pull
         // the clavicles away from the garment.

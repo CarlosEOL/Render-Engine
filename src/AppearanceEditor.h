@@ -14,7 +14,8 @@ inline constexpr const wchar_t* descriptions[]={
     L"Loose shoulders and an easy stride",
     L"Upright posture and purposeful steps",
     L"Springy steps and a stronger arm swing",
-    L"Shorter steps and restrained gestures"
+    L"Shorter steps and restrained gestures",
+    L"Catwalk sway and a poised, springy run"
 };
 static_assert(std::size(descriptions)==options[Personality].Max()+1);
 inline constexpr int bodyChoice=Count,hairChoice=Count+1,presetChoice=Count+2;

@@ -6,9 +6,17 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.32.43 Beta
+### In 1.33.44 Beta
 
-Choose **Player > Appearance** to create a [crew member](#appearance-and-outfits), preview how they move and save outfits. Press **H** in Astronaut mode to check your health. At the helm, each hand follows its own flight stick as you steer.
+Try a sprint, release **Shift**, then turn or stop. Your astronaut slows over several steps and shifts weight into the turn. In first person, you can sidestep or backpedal while keeping your view forward. Open **Player > Appearance > Motion** to compare walking and running styles.
+
+Open **Player > Appearance** to [customize your astronaut](#appearance-and-outfits). Shape the face and body, try a new hairstyle and [preview your character in motion](#characters-in-motion). Save up to 24 looks and wear them in multiplayer.
+
+| Hair & makeup · Chestnut curls | Face · Black and pearl bob |
+| :---: | :---: |
+| [![Male astronaut with textured curls and amber eyes in the Hair & makeup preview](docs/models/appearance-style.png)](docs/models/appearance-style.png) | [![Female astronaut with a two-tone bob and emerald eyes beside the face and lash sliders](docs/models/appearance-pearl.png)](docs/models/appearance-pearl.png) |
+
+Press **H** in Astronaut mode to check your [crew health](#crew-health). At the helm, [each hand follows its own flight stick](docs/models/player-ship-pilot-grips.png) as you steer.
 
 Take friends on an [FTL flight](#assisted-interstellar-flight). Everyone starts seated. Once the tunnel appears, the pilot can hold **Y** to leave the controls and passengers can press **E** to stand and watch the journey through the windows.
 
@@ -235,7 +243,7 @@ The Moon uses NASA's LROC surface mosaic and LOLA elevation data. Its fixed orbi
 
 ### Companions
 
-Each player can have one companion. In Astronaut mode, hold **Tab**, search for `baby` and select **Human baby boy** or **Human baby girl**. Click or press **Enter** to adopt the NPC. **Ctrl+V** changes your own astronaut's appearance.
+Each player can have one companion. In Astronaut mode, hold **Tab**, search for `baby` and select **Human baby boy** or **Human baby girl**. Click or press **Enter** to adopt the NPC. **Ctrl+V** cycles your own player model and leaves the companion unchanged.
 
 To start incubation, use an adult astronaut, aim at wildlife with empty hands and press **N**. The scanner reaches adult land mammals within 3 metres, marine animals within 12 metres and birds within 180 metres. The astronaut taps the wrist display and a pod closes around the sample to confirm a successful scan.
 
@@ -257,13 +265,51 @@ While you're in the suit, free-camera shortcuts such as **G**, **L** and **Shift
 
 ### Appearance and outfits
 
-Open **Player > Appearance** or press **I** in Astronaut mode and select **Appearance** alongside your inventory. Pick the male or female model, adjust its proportions under **Body**, then switch to **Face** or **Hair & makeup**. Drag the preview to turn the model. **Face close-up** lets you inspect details without a helmet.
+Open **Player > Appearance** or press **I** in Astronaut mode and select **Appearance** beside **Inventory**. Choose the male or female adult model under **Body**. Drag the preview to rotate it. Switch between **Face close-up** and **Full body** to check facial details without a helmet and see how clothes fit.
 
-Start with a body preset and adjust the individual sliders. Skin colour is independent of the preset. **Motion** previews how your build and personality change your walk, run, jump, crouch and sneak. On foot, hold **Ctrl** to crouch or the **grave accent** key to sneak. You can change the bindings in **Settings > Keybinds**.
+| Tab | What you can change |
+| --- | --- |
+| **Body** | Start with Neutral, Ectomorph, Mesomorph, Endomorph, Defined, Athletic, Broad or Fuller. Adjust muscle density, body fat, chest and breast size, shoulder and hip width, thigh and calf shape, and waist profile. Switching presets leaves your skin tone, face and outfits intact. |
+| **Face** | Shape the face, nose and lips. Move the brows, nose and mouth, adjust eye height and spacing, and set lash length. |
+| **Hair & makeup** | Set **Skin tone** with the slider. Choose from [four hairstyles per model](#visiting-the-concourse), ten hair colours, eight eye colours and seven makeup options. |
+| **Motion** | Choose Balanced, Relaxed, Confident, Energetic, Reserved or Feminine. Preview your walk, run, jump, crouch or sneak. Use **Pause** to inspect a pose from different angles. |
 
-Use **Clothes & Accessories** to combine shirts, uniforms, pants, skirts, dresses, hats and accessories. Choose **Armor** for space suits and protective pieces. **Active outfit** switches between the two sets without clearing your choices. These changes are cosmetic. Your carried items and purchased gear stay separate.
+| Body · Athletic preset | Motion · Confident run |
+| :---: | :---: |
+| [![Full-body preview with the Athletic preset and nine body sliders](docs/models/appearance-body.png)](docs/models/appearance-body.png) | [![The same character mid-stride with Confident and Run selected](docs/models/appearance-motion.png)](docs/models/appearance-motion.png) |
 
-**Apply** equips your look and shares it with other players. **Revert** restores the equipped look. To keep several designs, pick one of 24 numbered slots and choose **Save**. **Load** opens a preview that you can edit before applying. Each slot is a portable XML file in `%APPDATA%\Smoonthy\Appearances`. Copy a file like `Look-3.xml` into a free slot there to import it. The last applied look is stored in `Active.xml`.
+#### Clothes and space suits
+
+Each look keeps two outfits that share one **Palette**. Picking a garment or accessory switches the preview to **Clothes**. Picking a suit or armor switches it to **Space suit**. Use **Active outfit** to choose which set to wear before pressing **Apply**.
+
+- **Clothes & Accessories** pairs shirts, jackets and uniforms with pants or skirts. A flared or wrap dress replaces the shirt. Finish the look with headwear and an accessory such as aviators, a pendant or a comms headset.
+- **Armor** offers Classic, Polar survey, Solar rescue and Deep orbit suits. Wear one on its own or add Recon, Vanguard or Bastion armor. Wearing a space suit reduces cold exposure. The armor styles are cosmetic and leave purchased gear and inventory unchanged.
+
+| Clothes & Accessories · Sailor blouse and pleated skirt | Armor · Solar rescue suit with Vanguard armor |
+| :---: | :---: |
+| [![Off-duty outfit with a sailor blouse, pleated skirt and gold chain](docs/models/appearance-wardrobe.png)](docs/models/appearance-wardrobe.png) | [![Orange Solar rescue suit with Vanguard armor and a gold visor](docs/models/appearance-armor.png)](docs/models/appearance-armor.png) |
+
+#### Characters in motion
+
+In **Motion**, choose **Walk** or **Run** and drag the preview to a side view. Switch between everyday clothes and a space suit to compare the arm swing and stride. The [helmet stays seated on the collar](docs/models/visor-collar-clearance.png) while you look around freely.
+
+Try **Feminine** on either adult model. The catwalk brings each step toward the centreline as the hips sway and the shoulders turn. The run keeps the upright posture with a quicker arm swing and less sway.
+
+**Walk · Olive uniform and boots**
+
+[![Five poses show the heel landing, weight shifting forward and the trailing boot lifting during a walk](docs/models/civilian-walk.png)](docs/models/civilian-walk.png)
+
+**Run · Red shirt and sneakers**
+
+[![Five poses show a runner in a red shirt swinging her arms and lifting her knees through a stride](docs/models/civilian-run.png)](docs/models/civilian-run.png)
+
+#### Save, wear and share a look
+
+- **Save** writes the preview and both outfits to the selected slot, replacing any look there. **Load** lets you try a saved look before wearing it.
+- **Apply** or **Enter** equips the preview and makes it visible to other players. **Revert** returns the preview to your equipped look. **Esc** or **I** closes the editor without applying pending edits.
+- To share a design, paste `%APPDATA%\Smoonthy\Appearances` into File Explorer and send the matching file, such as `Look-3.xml`. To import one, copy it into that folder under an unused name from `Look-1.xml` through `Look-24.xml`, then select that slot and choose **Load**.
+
+The game restores your last applied look from `Active.xml` at startup. Saved designs exclude health and temporary changes from meals.
 
 ### Crew health
 
@@ -284,6 +330,7 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Action | Controls |
 | --- | --- |
 | Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
+| Crouch or sneak | On foot, hold **Ctrl** to crouch or the **grave accent** key to sneak. Change these controls under **Settings > Keybinds**. |
 | Flight pack | Press **C** on foot. In free fall and zero gravity, thrust with **WASD**, **Space** and **Ctrl**. Turn with the mouse and roll with **Q/R** inside or **Q/E** outside. The pack also brakes fast descents automatically. |
 | Magnetic boots | In low gravity, approach the hull slowly. Hold **Backspace** to match its speed, then press **C** to switch off the pack. The boots turn toward the hull and lock within reach. Use **WASD** to walk and **Shift** to run. Press **Space** or **J** to push off, or **C** to fly again. |
 | Match hull motion | With the pack on, hold **Backspace** within 150 m of a ship’s centre. The pack brakes relative to the nearest hull, including its rotation. Hold **Shift** for more thrust. |
@@ -299,6 +346,8 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Equipped gear | Hold **right mouse** for the close-up view on supported props. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
 | Customize gear | Search **Tab** for `#attachment` and choose an item to add it to your pouch. With compatible gear in hand, press **N**. Click a row or scroll and press **Enter** to install or remove a part. Click **On/Off** or press **Space** on a selected effect to change its power without removing it. **N** or **Esc** closes the panel. |
 | Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
+| [Appearance and outfits](#appearance-and-outfits) | Press **I** and select **Appearance**, **Clothes & Accessories** or **Armor**. Press **Enter** to wear the preview. |
+| Cycle player models | On foot, press **Ctrl+V** to cycle through Man, Woman, Baby boy, Baby girl and Aurora. This shortcut leaves your saved looks unchanged. |
 | Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
 | Leave astronaut mode | Choose **Player > Leave astronaut or flight controls**. |
 
@@ -735,6 +784,13 @@ See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the ea
 The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.md) protect Miller's atmospheric rim from foreground lens distortion in orbital views and give the Moon neutral regolith colours while retaining its terrain relief.
 
 ## Beta update history
+
+### 1.33.44 · Astronaut movement and pilot injuries
+
+- Sprinting eases into a walk or a stop. The feet take shorter steps in turns, the knees stay slightly bent and the head stays steadier through the shoulder swing.
+- In first person, sprinting sideways or backward is slower than running forward. Diagonal movement keeps the same speed limits when carrying a crewmate or moving in a low stance aboard Endurance.
+- Choose **Feminine** in the motion settings for either adult model. Civilian outfits allow a different arm swing and posture from a pressure suit.
+- Helmets turn within the collar. If a ship breaks apart, a seated pilot can take injuries in several body regions. Press **H** to inspect them.
 
 ### 1.32.43 · Crew, boarding and interstellar flight
 

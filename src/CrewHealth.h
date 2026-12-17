@@ -123,6 +123,28 @@ public:
         care=0;
         return true;
     }
+    // Game injury weights for a failed cockpit. The restraint takes a
+    // small load even when the hull breaks apart at rest. Additional
+    // trauma follows the kinetic energy of motion relative to the seat.
+    void HullLoss(double left,double up,double forward){
+        const double energy=left*left+up*up+forward*forward;
+        if(!std::isfinite(energy))return;
+        const double scale=1./(energy+14.*14.);
+        const double side=left*left*scale,vertical=up*up*scale,axial=forward*forward*scale;
+        const double front=forward>0?axial:0.,back=axial-front;
+        const double floor=up<0?vertical:0.,roof=vertical-floor;
+        const auto bruise=[&](Region region,double load){
+            if(load>.01)Hit(region,Injury::Blunt,std::min(1.,load));
+        };
+        bruise(Chest,.12+1.04*front+.53*back+.32*side+.23*vertical);
+        bruise(Abdomen,.08+.58*front+.33*back+.38*side+.73*floor);
+        bruise(Head,.66*front+.81*back+.58*side+1.1*roof+.21*floor);
+        bruise(left>0?LeftArm:RightArm,1.06*side);
+        bruise(left>0?LeftThigh:RightThigh,.72*side);
+        for(const auto arm:{LeftForearm,RightForearm})bruise(arm,.42*front);
+        for(const auto leg:{LeftLeg,RightLeg})bruise(leg,.32*front+1.04*floor);
+        for(const auto foot:{LeftFoot,RightFoot})bruise(foot,.69*floor);
+    }
     void Advance(double dt,bool zeroG,bool medbay,double exertion01=0,double externalFatigue01=0){
         if(!(dt>0 && dt<=86400) || !std::isfinite(exertion01) || !std::isfinite(externalFatigue01))return;
         const double exert=Unit(exertion01);

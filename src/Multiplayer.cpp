@@ -432,6 +432,11 @@ struct alignas(Pose) WirePose {
     static constexpr size_t LookOffset(size_t word){
         return offsetof(Pose,bones)+word/3*sizeof(glm::mat4)+word%3*sizeof(glm::vec4)+3*sizeof(float);
     }
+    // Older appearance clients reject the entire pose for a personality above
+    // Reserved. Keep Balanced in their byte and use the spare byte in the same
+    // affine word for Feminine. Both versions receive the actual animated bones.
+    static_assert(Appearance::Count%4==3 && Appearance::Personality+1==Appearance::Count);
+    static constexpr size_t PersonalityOffset(){return LookOffset(Appearance::Personality/4)+2;}
     WirePose()=default;
     WirePose(const Pose& pose,bool hair=false,bool appearance=false){
         std::memcpy(bytes.data(),&pose,bytes.size());
@@ -440,6 +445,9 @@ struct alignas(Pose) WirePose {
             for(size_t i=0;i<values.size();i+=sizeof(float))
                 std::memcpy(bytes.data()+LookOffset(i/sizeof(float)),values.data()+i,
                             std::min(sizeof(float),values.size()-i));
+            auto& profile=bytes[PersonalityOffset()];
+            bytes[PersonalityOffset()+1]=profile==Appearance::feminine?Appearance::feminine:0;
+            if(profile==Appearance::feminine)profile=0;
         }
         // The rescue eligibility flag needs only bit zero. Keep the full
         // sleep slot available for ship ramps even when the pilot's visor is up.
@@ -467,6 +475,8 @@ struct alignas(Pose) WirePose {
                 std::memcpy(values.data()+i,bytes.data()+LookOffset(word),std::min(sizeof(float),values.size()-i));
                 pose.bones[word/3][word%3].w=0;
             }
+            if(!values[Appearance::Personality] && bytes[PersonalityOffset()+1]==Appearance::feminine)
+                values[Appearance::Personality]=Appearance::feminine;
         }
         pose.visorRaised=pose.rescuable>>7;
         pose.rescuable&=0x7f;
@@ -522,6 +532,7 @@ struct ActionResult {
     ActionEvent effect{};
     unsigned serial=0,occupant=0;
 };
+static_assert(sizeof(ActionResult)==80);
 struct ActionPage {
     unsigned count=0;
     std::array<ActionResult,12> items{};
@@ -2440,7 +2451,7 @@ struct Session::State {
             }))effects.push_back({result,now});
         }
     }
-    void DisableBroken(ShipRecord& entry,double now){
+    void DisableBroken(ShipRecord& entry,double now,glm::dvec3 motion={}){
         auto& ship=entry.current.ship;
         if(ship.health>.25f)return;
         if(ship.Moored())ReleaseStation(entry);
@@ -2449,8 +2460,17 @@ struct Session::State {
         if(!ship.health){
             if(entry.lossGeneration!=entry.current.generation){
                 entry.lossGeneration=entry.current.generation;
-                EmitAction({MaxPlayers,-1,ship.system,ship.body,ship.position,
-                            {HitKind::Ship,ship.owner},0,entry.current.generation},now);
+                ActionEvent loss{MaxPlayers,-1,ship.system,ship.body,ship.position,
+                                 {HitKind::Ship,ship.owner},0,entry.current.generation};
+                loss.pilot=std::uint8_t(ship.pilot);
+                // Encode the contact before releasing the helm. Saturate
+                // extreme speeds together so the impact direction survives.
+                const auto speed=glm::length(motion);
+                if(std::isfinite(speed) && speed>0){
+                    motion*=std::min(2.,127./speed);
+                    for(int i=0;i<3;++i)loss.seatMotion[i]=std::int8_t(std::lround(motion[i]));
+                }
+                EmitAction(loss,now);
             }
             EmptyCabin(ship.owner);
             entry.cards={};
@@ -2463,6 +2483,7 @@ struct Session::State {
         // broadcast time, extrapolating a delayed packet for at most 2 ticks.
         const auto ids=ActiveShipIds();
         std::array<glm::dvec3,MaxShips> offsets;
+        std::array<glm::dvec3,MaxShips> losses{};
         std::array<bool,MaxShips> touched{};
         for(unsigned id:ids){
             const auto& record=ships[id];
@@ -2480,7 +2501,7 @@ struct Session::State {
                     ShipDocking::Close(a.current.ship,b.current.ship)))))continue;
                 if(ShipCollision::Advance(a.current.ship,a.sweepStart,b.current.ship,b.sweepStart,
                     a.dock.phase==DockPhase::Linked,b.dock.phase==DockPhase::Linked,
-                    offsets[ids[i]]-offsets[ids[j]]))
+                    offsets[ids[i]]-offsets[ids[j]],&losses[ids[i]],&losses[ids[j]]))
                     touched[ids[i]]=touched[ids[j]]=true;
             }
         }
@@ -2498,7 +2519,7 @@ struct Session::State {
             s.impactSerial=(s.impactSerial+1u)&31u;
             record.impactPending=true;
             record.previous=s;
-            DisableBroken(record,now);
+            DisableBroken(record,now,losses[id]);
         }
     }
     void ApplyAction(unsigned slot,const ActionIntent& intent,double now){
@@ -4319,10 +4340,15 @@ int Session::Check(){
             p.bones[i]=glm::mat4_cast(glm::angleAxis(.1f*i,glm::vec3(1,0,0)));
             p.bones[i][3]=glm::vec4(.2f*i,-.1f*i,.03f,1);
         }
-        const auto custom=WirePose(p,true,true).Unpack(true,true);
+        auto packet=WirePose(p,true,true);
+        const auto custom=packet.Unpack(true,true);
         const auto legacy=WirePose(p,true).Unpack(true);
         if(!Valid(custom) || custom.look!=p.look || custom.bones!=p.bones || custom.haircut!=3 ||
            !custom.visorRaised || !Valid(legacy) || legacy.bones!=p.bones || legacy.look!=Appearance::Look{})return 560;
+        if(packet.bytes[WirePose::PersonalityOffset()]!=0)return 563;
+        packet.bytes[WirePose::PersonalityOffset()+1]=0;
+        const auto previous=packet.Unpack(true,true);
+        if(!Valid(previous) || previous.look[Appearance::Personality]!=0 || previous.bones!=p.bones)return 564;
         p.look[Appearance::Muscle]=101;
         if(Valid(WirePose(p,true,true).Unpack(true,true)))return 561;
         p.look={};p.look[Appearance::Hat]=255;

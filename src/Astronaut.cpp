@@ -411,7 +411,7 @@ SuitPhysics::Pose Astronaut::PilotPose(glm::vec4 sticks,glm::vec3 look,float sea
     const auto lean=glm::rotate(glm::mat4(1),(casual?.235f:.145f)*seated,vec3(1,0,0));
     bones[Body]=lean*bones[Body];
     bones[Head]=lean*bones[Head];
-    SuitPhysics::AimHead(bones,look);
+    SuitPhysics::TrackHead(bones,look,!casual);
     const auto toTorso=glm::inverse(bones[Body])*glm::translate(glm::mat4(1),-PilotSeat::pelvis);
     for(int i=0;i<2;++i){
         const float side=i?-1.f:1.f;
@@ -598,7 +598,7 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         const glm::mat3 axes(glm::cross(up,forward),up,forward);
         pose=evaMotion.Flight();
         evaMotion.Transition(pose,true,glm::transpose(frame)*axes);
-        SuitPhysics::AimHead(pose,glm::transpose(axes)*front);
+        SuitPhysics::TrackHead(pose,glm::transpose(axes)*front,Helmeted());
         const auto deckUp=glm::transpose(axes)*frame[2];
         const float support=evaMotion.DeckWeight();
         SuitPhysics::SizePose(pose,style,deckUp*(-.91f*support));
@@ -687,7 +687,8 @@ glm::dvec3 Astronaut::Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& fram
         helmetView=!limp && glm::length(offset)<.85f;
         if(swim<=.5f && !helmetView && glm::length(offset)>.001f)front=look;
     }
-    if(helmetView || pickupView.item>=0)SuitPhysics::AimHead(pose,glm::transpose(glm::mat3(axes))*front);
+    if(helmetView || pickupView.item>=0)
+        SuitPhysics::TrackHead(pose,glm::transpose(glm::mat3(axes))*front,Helmeted());
     if(panelGesture.Active() && !limp && !recovering && !Carried() && !carrying && pickupView.item<0)
         panelGesture.Apply(pose,{},AstronautMesh::Scale(style),{0,-.91f,0});
     const float support=landing?evaMotion.DeckWeight():1.f-swim;

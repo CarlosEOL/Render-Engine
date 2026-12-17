@@ -1000,6 +1000,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             suit.inventory=mine?astronaut.inventory:remoteDrivers[object.driver].inventory;
             suit.haircut=mine?astronaut.Haircut(suit.style):remoteDrivers[object.driver].haircut;
             suit.look=mine?astronaut.look:remoteDrivers[object.driver].look;
+            if(AstronautMesh::Helmeted(style,suit.look))SuitPhysics::SeatHelmet(suit.bones);
             suit.prop.wornMods=mine?astronaut.wornMods:remoteDrivers[object.driver].wornMods;
             astronaut.AddVisitor(suit,glm::vec3(transform*glm::vec4(rider.pelvis,1)));
             const auto species=mine?CarriedCompanion():driverCompanions[object.driver];

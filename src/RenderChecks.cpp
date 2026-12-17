@@ -2774,6 +2774,17 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                     astronaut.AddVisitor(alternate,{(float(i)-1)*.48f,-1.77f,-2.45f});
                 }
                 portrait("visor-raised-alternates",sun,0);
+                // Inspect the rear seal at full down-look and the visor
+                // clearance in profile at full up-look on both adult rigs.
+                astronaut.ClearVisitors();
+                for(unsigned i=0;i<2;++i){
+                    auto tilted=suit;
+                    tilted.style=i;
+                    tilted.axes=glm::mat3(glm::rotate(glm::mat4(1),glm::radians(i?111.f:180.f),glm::vec3(0,1,0)));
+                    SuitPhysics::TrackHead(tilted.bones,{i?-.38f:.1f,i?2.f:-2.f,1},true);
+                    astronaut.AddVisitor(tilted,{i?.32f:-.32f,-1.69f,-1.72f});
+                }
+                portrait("visor-collar-clearance",sun,0);
 #ifdef RENDER_ENGINE_DX12
                 if(NativeDX12::HardwareRaysAvailable()){
                     using namespace NativeDX12;
@@ -3812,6 +3823,14 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 capture("appearance-motion");
                 click(330,315);
                 capture("appearance-crouch");
+                for(int i=2;i<A::feminine;++i)click(438,208);
+                click(74,315);
+                if(appearance.draft.look[A::Personality]!=A::feminine || appearance.activity!=A::Walk)fail();
+                capture("appearance-feminine-walk");
+                click(156,315);
+                if(appearance.activity!=A::Run)fail();
+                capture("appearance-feminine-run");
+                appearance.Change(A::Personality,2);
                 click(155,140);
                 const auto braided=appearance.draft;
                 appearance.Change(A::hairChoice,1);
@@ -4194,10 +4213,21 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             for(int i=0;i<60;++i)FlyShip(1.f/60);
             if(glm::dot(cameraFront,aimed)<.9999f || glm::dot(shipAxes[2],deck[2])<.9999f)fail();
             capture("player-ship-look-up");
-            // The transmitted axes can be planet-relative. Helmet joints
-            // are hull-local, while cameraFront is always in world space.
-            const auto helmetAim=shipAxes*glm::vec3(localPlayer.bones[AstronautMesh::Head][2]);
-            if(!(glm::dot(glm::normalize(helmetAim),cameraFront)>.9999f))fail();
+            // The camera can look above the mechanical pitch stop. The
+            // helmet still follows its azimuth, relative to the tilted suit.
+            {
+                const auto& torso=localPlayer.bones[AstronautMesh::Body];
+                const auto& head=localPlayer.bones[AstronautMesh::Head];
+                const auto inverse=glm::transpose(glm::mat3(torso));
+                const auto aim=glm::normalize(inverse*glm::transpose(shipAxes)*cameraFront);
+                const auto actual=glm::normalize(inverse*glm::vec3(head[2]));
+                const auto flat=[](glm::vec3 v){return glm::normalize(glm::vec2(v.x,v.z));};
+                const float limit=std::sin(SuitPhysics::helmetPitch);
+                const glm::vec4 center(SuitPhysics::helmetCenter,1);
+                if(glm::dot(flat(aim),flat(actual))<.9999f ||
+                   std::abs(actual.y-glm::clamp(aim.y,-limit,limit))>.0001f ||
+                   glm::distance(torso*center,head*center)>.0001f)fail();
+            }
             cameraFront=shipAxes[2];
             for(int i=0;i<60;++i)FlyShip(1.f/60);
             capture("player-ship-parked",true);
@@ -4532,8 +4562,10 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 for(int i=0;i<12;++i)FlyShip(.1f);
                 const auto seat=pilot.position+heading[2]*double(ExplorerCabin::helmsman);
                 const auto velocity=pilot.velocity;
+                const auto beforeUndo=condition.Encode();
                 shipKey(GLFW_KEY_Z);
                 if(pilot.Active() || fallingSuit.body!=3 || !cabin.thirdPerson || fleetSlots.Count()!=0 ||
+                   condition.Encode()!=beforeUndo ||
                    glm::length(velocity)<1 || glm::distance(seat,fallingSuit.position)>.05 ||
                    glm::distance(velocity,fallingSuit.velocity)>.05){fail();return false;}
                 shipKey(GLFW_KEY_Z);
@@ -4546,6 +4578,33 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                    fleetSlots.Count()!=1 || glm::distance(unattended[fleetSlots.Newest()].position,evaPoint)<14.)fail();
                 shipKey(GLFW_KEY_Z);
                 LeaveAstronaut();
+
+                // Exercise the actual contact, wreck and suit handoff. Start
+                // with a healthy pilot and restore the user's condition after.
+                starSystem.camera=centre+glm::normalize(-centre)*
+                    (starSystem.Planets()[3].radiusEarth*Astronomy::earthRadiusAu+50000./Astronomy::metresPerAu);
+                shipKey(GLFW_KEY_P);
+                if(!pilot.Active() || pilot.grounded || cabin.walking){fail();return false;}
+                const auto savedCondition=condition;
+                const auto savedActivity=activity;
+                condition={};activity.dirty=false;
+                shipPowered=false;
+                pilot.assist=ExplorerFlight::Assist::Manual;
+                const auto up=glm::normalize(pilot.position);
+                const auto left=glm::normalize(glm::cross(up,heading[2]));
+                heading={left,up,glm::cross(left,up)};
+                shipAxes=glm::mat3(shipFrame*heading);
+                pilot.position=up*(FlightSurface(pilot.body,shipFrame*up)+ExplorerFlight::clearance+.10);
+                pilot.velocity=-40.*up;
+                FlyShip(.02f);
+                const bool injured=!pilot.Active() && activity.dirty && condition[CrewHealth::Chest].trauma>0 &&
+                    condition[CrewHealth::Abdomen].trauma>0 && condition[CrewHealth::LeftLeg].trauma>.5 &&
+                    condition[CrewHealth::RightLeg].trauma>.5;
+                condition=savedCondition;activity=savedActivity;
+                if(!injured){fail();return false;}
+                LeaveAstronaut();
+                starSystem.ReleaseCamera();
+                std::cout<<"Checked directional pilot injuries on impact and safe ship undo\n";
             }
             starSystem.SelectPlanet(2);
             const auto earth=starSystem.Position(2,0);

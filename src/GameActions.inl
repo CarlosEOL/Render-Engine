@@ -38,6 +38,14 @@ void WindowManager::ApplyGameHit(const Multiplayer::ActionEvent& event){
             break;
         }
         ShipDestroyed(ship,event.seed);
+        if(pilot.Active() && event.pilot==session.Self() && ShipOwner()==hit.id && event.seed &&
+           event.seed==(riding<MaxShips?boardedGeneration:session.ShipGeneration(hit.id))){
+            if(const auto current=session.ShipById(hit.id);current && !current->health &&
+               current->system==(inStarSystem?activeSystemTarget:0) && current->body==pilot.body){
+                pilot.velocity=current->velocity;pilot.angularVelocity=current->angularVelocity;
+            }
+            LeaveWreck(event.SeatMotion());
+        }
         return;
     }
     const auto self=session.Active()?session.Self():0u;

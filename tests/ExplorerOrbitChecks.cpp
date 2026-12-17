@@ -78,8 +78,9 @@ void CheckExplorerOrbit(){
     landing.Advance(1.,{},surface);
     check(landing.impactSpeed==0.,"Gravity alone must not count as impact");
     landing.Advance(3.,{},surface);
-    check(landing.grounded && landing.impactSpeed>26. && landing.impactSpeed<29.,"Peak terrain impulse");
+    check(landing.grounded && landing.impactSpeed>26. && landing.impactSpeed<29. &&
+          landing.impactDelta==glm::dvec3(landing.impactSpeed,0,0),"Peak terrain impulse and direction");
     landing.Advance(.01,{},surface);
-    check(landing.impactSpeed==0.,"Impact must be reported only once");
+    check(landing.impactSpeed==0. && landing.impactDelta==glm::dvec3(0),"Impact must be reported only once");
     std::cout<<"Explorer Kepler coasts, apsides, atmospheric boundary and variable-mass burns passed\n";
 }

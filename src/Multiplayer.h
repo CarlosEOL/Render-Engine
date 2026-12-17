@@ -280,6 +280,10 @@ struct ActionEvent {
     float health=1;
     unsigned seed=0; // Planet seed of a surface vehicle.
     int vehicleModel=-1;
+    // Hull loss only. Reuse the four trailing padding bytes in ActionEvent.
+    std::uint8_t pilot=MaxPlayers;
+    std::array<std::int8_t,3> seatMotion{}; // Hull axes, half metres per second.
+    glm::dvec3 SeatMotion()const{return glm::dvec3(seatMotion[0],seatMotion[1],seatMotion[2])*.5;}
 };
 struct TvState {
     std::string url;

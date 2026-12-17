@@ -43,9 +43,11 @@ inline constexpr Option options[]={
     {"armor","Armor",{"None","Recon","Vanguard","Bastion"}},
     {"fabric","Palette",{"Signature","Midnight","Ivory","Vermilion","Ocean","Forest","Amethyst","Sand","Rose"}},
     {"mode","Active outfit",{"Space suit","Clothes"}},
-    {"personality","Personality",{"Balanced","Relaxed","Confident","Energetic","Reserved"}}
+    {"personality","Personality",{"Balanced","Relaxed","Confident","Energetic","Reserved","Feminine"}}
 };
 static_assert(std::size(options)==Count);
+inline constexpr std::uint8_t feminine=5;
+static_assert(std::string_view(options[Personality].choices[feminine])=="Feminine");
 struct Look {
     std::array<std::uint8_t,Count> values=[]{
         std::array<std::uint8_t,Count> a{};

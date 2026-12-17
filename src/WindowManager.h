@@ -550,6 +550,7 @@ private:
     void SetAirlock(bool doors,bool ramp);
     void TakeFlightControl();
     void LeaveHull(bool destroy=false);
+    void LeaveWreck(glm::dvec3 seatMotion);
     void AdvanceDrop(float dt,const std::vector<Multiplayer::ShipState>& previous={});
     void UpdateDropView();
     bool BoardFromSpace(bool interact);

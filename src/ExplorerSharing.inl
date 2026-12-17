@@ -466,7 +466,18 @@ void WindowManager::SyncShip(){
         const auto& s=*current;
         const int here=inStarSystem?activeSystemTarget:0;
         if(!replica && !cabin.walking && s.pilot==self && s.system!=here)return;
-        if(!s.health){LeaveHull(true);return;}
+        if(!s.health){
+            // A zero-health snapshot may beat the repeated loss event.
+            // Never subtract velocities from different planet frames or
+            // treat an ordinary network position correction as an impact.
+            glm::dvec3 motion{};
+            if(s.system==here && s.body==pilot.body && session.TakeShipImpact(owner)){
+                motion=ShipCollision::SeatMotion(heading,s.velocity-pilot.velocity,
+                                                s.angularVelocity-pilot.angularVelocity);
+                pilot.velocity=s.velocity;pilot.angularVelocity=s.angularVelocity;
+            }
+            LeaveWreck(motion);return;
+        }
         // The arrival packet may be the first one after a gap. Follow the
         // validated same-generation hull, even if no tunnel packets arrived.
         const bool mouth=s.body==WormholeTransit::MouthBody && (s.system==0 || s.system==-2) &&
@@ -688,6 +699,18 @@ void WindowManager::LandSuit(int body,glm::dvec3 position,bool firstPerson){
     ToggleAstronaut(glm::length(position));
     if(std::abs(glm::dot(look,cameraUp))<.999f)cameraFront=look;
     SyncCameraAngles();
+}
+
+// Only a confirmed hull loss can injure the pilot. A sale, undo, lost
+// network connection or a reused fleet slot also calls LeaveHull(true).
+void WindowManager::LeaveWreck(glm::dvec3 seatMotion){
+    const bool injured=!replica && !pilotPending && !cabin.walking && unsigned(astronaut.style)<2;
+    if(injured){
+        condition.HullLoss(seatMotion.x,seatMotion.y,seatMotion.z);
+        activity.dirty=true;
+    }
+    LeaveHull(true); // Clears pilot.Active() before any duplicate report.
+    if(injured)ShowStatusToast(std::string("Ship lost   ")+condition.Warning()+"   H for health");
 }
 
 void WindowManager::LeaveHull(bool destroy){

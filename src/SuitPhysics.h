@@ -33,7 +33,11 @@ public:
     Pose Bones(float swim,float phase,float effort,float divePitch) const;
     static Pose EvaPose(float thrust=0);
     static void AimHead(Pose& pose,glm::vec3 look);
-    static void TrackHead(Pose& pose,glm::vec3 look);
+    static constexpr float helmetPitch=glm::radians(4.f);
+    static constexpr glm::vec3 helmetCenter{0,1.755f,0};
+    static void TrackHead(Pose& pose,glm::vec3 look,bool helmeted);
+    // Apply the seal constraint without overriding a passive animation's gaze.
+    static void SeatHelmet(Pose& pose){TrackHead(pose,glm::vec3(pose[AstronautMesh::Head][2]),true);}
     const Foot& Boot(int side) const {return feet[side];}
     // Per-step events are reset once per Advance, outside the 120 Hz substeps.
     int Footfall() const {return footfall;}
@@ -48,6 +52,7 @@ public:
         pelvis+=dy;
         for(auto& boot:feet)boot.height+=dy;
         liftOff.height+=dy;
+        pushOff.height+=dy;
     }
     // Opposing ramps differ by half a turn. Keep stance and swing contacts
     // fixed in space when switching the local frame in the middle of a step.
@@ -64,6 +69,7 @@ public:
         for(auto& foot:feet)rotate(foot);
         for(auto& foot:takeoff)rotate(foot);
         rotate(liftOff);
+        rotate(pushOff);
         TranslateSupport(dy);
     }
     void ReverseDeck(float dy){ReorientDeck(glm::mat2(-1.f),dy);}
@@ -111,13 +117,17 @@ public:
         velocity-=normal*glm::max(0.f,glm::dot(normal,velocity));
         if(!airborne){
             for(auto& foot:feet)if(foot.planted)foot.offset+=blocked;
-            if(swing>=0)liftOff.offset+=blocked;
+            if(swing>=0){
+                liftOff.offset+=blocked;
+                pushOff.offset+=blocked;
+            }
         }
     }
 private:
     struct Movement {
         float step=1,lift=1,swing=1,sway=1;
         float lean=0,spread=0,elbow=0,track=0;
+        bool civilian=false,runway=false;
     };
     Movement movement;
     glm::vec2 stance{},targetStance{}; // crouch, sneak
@@ -130,21 +140,25 @@ private:
     void Integrate(float dt,glm::vec2 desired,bool run,float gravity,float immersion,const Floor& floor,
                    glm::vec2 forward,bool firstPerson,float elevation);
     void FaceView(float dt,glm::vec2 forward,float elevation,bool moving);
-    void Gait(float dt,float gravity,float run,const Floor& floor);
-    float SupportHeight() const;
+    void Gait(float dt,float gravity,float run,float speed,const Floor& floor,bool firstPerson);
+    static float LegHeight(const glm::mat4& body,int i,const Foot& foot);
+    float SupportHeight(const glm::mat4& body) const;
     glm::mat4 BodyAxes(float weight) const;
-    void Balance(float dt,float gravity,glm::vec2 acceleration,float run,float immersion);
-    Foot feet[2],liftOff,takeoff[2];
+    void Balance(float dt,float gravity,glm::vec2 acceleration,float run,float speed,float immersion);
+    Foot feet[2],liftOff,pushOff,takeoff[2];
     SuitImpact::Contact contact;
     int footfall=-1;
     bool runningStep=false,packEnabled=false;
     float airDensity=0,brakeOutput=0;
     int swing=-1,next=0,lead=0;
     float stride=0,duration=0,clearance=0,flightTime=0;
+    // Fraction of a step spent on the supporting foot, then heel recovery.
+    float supportEnd=1;
     glm::vec2 heading{0,1},velocity{};
     float pelvis=0,verticalSpeed=0,impact=0;
     bool initialized=false,airborne=false,jumpRequested=false;
-    Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread;
+    Motor pitch,roll,twist,neck,shoulders[2],elbows[2],spread,hipShift;
+    float runwayWeight=0;
     Motor lookYaw,lookPitch;
     bool pivoting=false;
     float breath=0;

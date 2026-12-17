@@ -69,9 +69,20 @@ void CheckBodyPhysics(){
         first=saved;second=other;
         first.position=origin+V(0,0,90);second.position=origin-V(0,0,90);
         first.velocity={0,0,1800};second.velocity=-first.velocity;
-        check(ShipCollision::Resolve(first,origin-V(0,0,90),second,origin+V(0,0,90)) &&
-              first.position.z<second.position.z && !first.health && !second.health,
+        V pushA{},pushB{};
+        check(ShipCollision::Resolve(first,origin-V(0,0,90),second,origin+V(0,0,90),false,false,{},&pushA,&pushB) &&
+              first.position.z<second.position.z && !first.health && !second.health && pushA.z>0 && pushB.z<0,
               "Fast crossing tunnelled through the opposing ship");
+        first=saved;second=other;
+        first.position=origin-V(0,0,10);second.position=origin;
+        first.velocity={8000,0,70};second.velocity={8000,0,0};
+        check(ShipCollision::Resolve(first,origin-V(0,0,13),second,origin,false,true,{},&pushA,&pushB) &&
+              !first.health && !second.health && pushA.z>30 && pushB.z< -30 &&
+              std::abs(pushA.x)<.01 && std::abs(pushB.x)<.01,
+              "Cockpit motion must include a fixed hull and exclude common orbital velocity");
+        const Axes rolled(V(0,1,0),V(-1,0,0),V(0,0,1));
+        check(ShipCollision::SeatMotion(rolled,{0,-20,0},{1,0,0},{0,0,2})==V(22,0,0),
+              "Cockpit orientation and angular impulse");
         for(double speed:{2.,5.}){
             first=saved;second=other;first.grounded=first.powered=second.grounded=1;
             first.position=origin-V(0,0,11.2);first.velocity={0,0,speed};

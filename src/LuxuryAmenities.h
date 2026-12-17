@@ -103,7 +103,7 @@ struct LuxuryAmenities {
         // in free fall. A pressurised helmet keeps its visor clearance.
         const float lipY=1.6836f+.0042f*look.Unit(Appearance::MouthHeight);
         const auto head=glm::inverse(body)*pose[Head];
-        vec3 mouth=head*vec4(0,casual?lipY-CasualHeadDrop(lipY):1.72f,casual?.108f:.222f,1);
+        vec3 mouth=head*vec4(casual?CasualHeadPoint({0,lipY,.108f}):vec3(0,1.72f,.222f),1);
         mouth.z=std::max(mouth.z,casual?.104f:.218f);
         const float tilt=-grip.tilt*float(Serving()>>4)/15.f;
         const vec3 lip=glm::angleAxis(tilt,vec3(1,0,0))*vec3(0,grip.height,-grip.reach);

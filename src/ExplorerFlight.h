@@ -27,6 +27,7 @@ struct ExplorerFlight {
     unsigned stationParent=~0u,stationPort=0;
     double radius=0,mu=0,density=0,fuel=capacityKg;
     double impactSpeed=0; // Largest change of velocity from a surface impulse in this step, m/s.
+    glm::dvec3 impactDelta{}; // Same contact, excluding thrust, atmospheric drag and gravity.
     glm::dvec3 position{},velocity{},orbitNormal{},angularVelocity{};
     WormholePassage passage{};
     Assist assist=Assist::Manual;
@@ -323,7 +324,7 @@ struct ExplorerFlight {
 
     template<class Surface>
     void Advance(double seconds,glm::dvec3 input,Surface surface,glm::dvec3* impulse=nullptr){
-        impactSpeed=0;
+        impactSpeed=0;impactDelta={};
         if(!Active() || !(seconds>0) || !std::isfinite(seconds))return;
         if(glm::length(input)>.001){assist=Assist::Manual;stabilizing=false;}
         if(grounded && assist==Assist::Manual && !stabilizing && glm::length(input)<.001){CutThrust();return;}
@@ -375,7 +376,9 @@ struct ExplorerFlight {
                     auto hull=RigidBody();
                     BodyPhysics::Body terrain;
                     BodyPhysics::Resolve(hull,terrain,position,normal,floor-next,0.,.72);
-                    impactSpeed=std::max(impactSpeed,glm::distance(hull.velocity,velocity));
+                    const auto delta=hull.velocity-velocity;
+                    const auto speed=glm::length(delta);
+                    if(speed>impactSpeed){impactSpeed=speed;impactDelta=delta;}
                     ApplyContact(hull);
                     if(Speed()<.12){
                         velocity=angularVelocity={};

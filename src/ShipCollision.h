@@ -155,10 +155,16 @@ inline bool Intersects(const Ship& a,V beforeA,const Ship& b,V beforeB){
     return Sweep(a,b,start,(a.position-b.position)-start).time<=1;
 }
 
+// How fast the occupant travels relative to the suddenly accelerated
+// seat. Local +X is left, +Y is up and +Z is toward the nose.
+inline V SeatMotion(const Axes& axes,V deltaVelocity,V deltaSpin,V seat=V(PilotSeat::pelvis)){
+    return -glm::transpose(axes)*(deltaVelocity+glm::cross(deltaSpin,axes*seat));
+}
+
 // Previous positions are from the same simulation interval, even for
 // fast orbital flight. All sweeps and torques are relative to hull B.
 inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool fixedB=false,
-                    V prediction={}){
+                    V prediction={},V* lossA=nullptr,V* lossB=nullptr){
     if(a.body<0 || a.body!=b.body || a.system!=b.system || a.owner==b.owner ||
        a.health<=0 || b.health<=0 || a.InTransit() || b.InTransit())return false;
     fixedA|=Fixed(a);
@@ -167,7 +173,7 @@ inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool f
     // Put the more complex wheel on the outside, so most sections are
     // rejected before enumerating the opposing hull.
     if(b.variant==Multiplayer::StationHub && a.variant!=b.variant)
-        return Resolve(b,beforeB,a,beforeA,fixedB,fixedA,-prediction);
+        return Resolve(b,beforeB,a,beforeA,fixedB,fixedA,-prediction,lossB,lossA);
     const V start=beforeA-beforeB,travel=(a.position-b.position)+prediction-start;
     const auto hit=Sweep(a,b,start,travel);
     if(hit.time>1 || Secured(a,b) || Secured(b,a) ||
@@ -179,7 +185,11 @@ inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool f
     if(depth<=1.e-6 && closing<=1.e-6)return false;
     const V pointA=first.position;
     BodyPhysics::Resolve(first,second,hit.point,hit.normal,depth);
-    auto apply=[&](Ship& ship,const BodyPhysics::Body& result,V initial,double share){
+    // A moored hull cannot translate, but its restraints still transmit
+    // the equal and opposite contact impulse to the occupied cockpit.
+    const V impulse=first.inverseMass>0?(first.velocity-a.velocity)*massA:(b.velocity-second.velocity)*massB;
+    auto apply=[&](Ship& ship,const BodyPhysics::Body& result,V initial,double share,V delta,V* loss){
+        const auto spin=ship.angularVelocity;
         if(result.inverseMass>0){
             ship.position+=result.position-initial;
             ship.velocity=result.velocity;
@@ -194,14 +204,15 @@ inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool f
             life.Restore(ship.health,ship.wear);
             life.Impact(closing,share);
             ship.health=float(life.Health());
+            if(loss && !ship.health)*loss=SeatMotion(Axes(ship.axes),delta,ship.angularVelocity-spin);
             if(life.Broken()){
                 ship.powered=ship.assist=ship.stabilizing=0;
                 ship.throttle=0;ship.thrust={};
             }
         }
     };
-    apply(a,first,pointA,2.*massB/(massA+massB));
-    apply(b,second,{},2.*massA/(massA+massB));
+    apply(a,first,pointA,2.*massB/(massA+massB),impulse/massA,lossA);
+    apply(b,second,{},2.*massA/(massA+massB),-impulse/massB,lossB);
     return true;
 }
 
@@ -209,12 +220,12 @@ inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool f
 // tick that it crosses a parked roof. Sweep with its pre-touchdown speed
 // and retain the earlier hull hit instead of treating both as parked.
 inline bool Advance(Ship& a,Previous first,Ship& b,Previous second,bool fixedA=false,bool fixedB=false,
-                    V prediction={}){
+                    V prediction={},V* lossA=nullptr,V* lossB=nullptr){
     const bool landedA=a.grounded && first.airborne,landedB=b.grounded && second.airborne;
     const auto va=a.velocity,vb=b.velocity;
     if(landedA){a.grounded=0;a.velocity=first.velocity;}
     if(landedB){b.grounded=0;b.velocity=second.velocity;}
-    if(Resolve(a,first.position,b,second.position,fixedA,fixedB,prediction))return true;
+    if(Resolve(a,first.position,b,second.position,fixedA,fixedB,prediction,lossA,lossB))return true;
     if(landedA){a.grounded=1;a.velocity=va;}
     if(landedB){b.grounded=1;b.velocity=vb;}
     return false;

@@ -12,6 +12,9 @@ static_assert(sizeof(styles)/sizeof(*styles)==unsigned(Style::Count));
 inline constexpr float Scale(Style style){
     return style==Style::Boy || style==Style::Girl?.56f:1.f;
 }
+inline bool Helmeted(Style style,const Appearance::Look& look){
+    return (style!=Style::Man && style!=Style::Woman) || !look[Appearance::Mode];
+}
 
 // Bind pose in metres, Y up and Z forward. The arms and legs are paired
 // proximal/distal joints, starting on the positive X side.
@@ -103,18 +106,23 @@ Mesh Wardrobe(bool detailed,Style style,const Appearance::Look& look);
 void FitBody(Mesh& mesh,Style style,const Appearance::Look& look);
 glm::vec3 FittedAnchor(glm::vec3 base,Style style,const Appearance::Look& look);
 glm::vec3 CrewSkin(bool woman,const Appearance::Look& look);
-// The pressure collar holds the helmet higher than everyday clothing.
-// Compress the throat gradually, then move all head attachments together.
-inline float CasualHeadDrop(float y,glm::vec3* normal=nullptr){
-    constexpr float base=1.554f,length=.077f,drop=.024f;
-    const float t=glm::clamp((y-base)/length,0.f,1.f);
-    // The throat shortens more than the skull. Transform its normal by
-    // the inverse transpose of that same vertical compression.
-    if(normal && t>0 && t<1){
-        normal->y/=1.f-(6.f*drop/length)*t*(1.f-t);
+// Everyday clothing has a lower neckline than the pressure collar. Fit the
+// skull, hair and accessories together in bind space, tapering to the fixed
+// clavicles. Keep the bone rotations rigid for skinning and head tracking.
+inline constexpr float casualHeadScale=1.084f;
+inline glm::vec3 CasualHeadPoint(glm::vec3 p,glm::vec3* normal=nullptr){
+    constexpr float base=1.554f,length=.077f;
+    if(p.y<=base)return p;
+    const float u=glm::min(1.f,(p.y-base)/length);
+    const float t=u*u*(3.f-2.f*u);
+    const auto delta=(casualHeadScale-1.f)*(p-glm::vec3(0,1.707f,0))-glm::vec3(0,.024f,0);
+    if(normal && u<1.f){
+        // Inverse transpose of the blended scale and neck compression.
+        const float slope=6.f*u*(1.f-u)/length;
+        normal->y-=slope*glm::dot(delta,*normal)/(1.f+t*(casualHeadScale-1.f)+slope*delta.y);
         *normal=glm::normalize(*normal);
     }
-    return drop*t*t*(3.f-2.f*t);
+    return p+delta*t;
 }
 
 // The cap and independently simulated locks share one dye palette.

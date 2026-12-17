@@ -191,7 +191,7 @@ inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0){
         p.mesh=form<2?Build(model,e.face,outfit,raised):AstronautMesh::Build(true,AstronautMesh::Style(form));
         p.ready=false;
     }
-    const bool animate=p.posed && (start || (e.playing && clock-p.lastFrame>=.05));
+    const bool animate=p.posed && (start || (e.playing && clock-p.lastFrame>=1./30.-.0001));
     if(animate){
         auto& gait=p.gait;
         const float dt=start?.6f:float(std::clamp(clock-p.lastFrame,0.,.1));
@@ -207,6 +207,7 @@ inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0){
         }
         p.bones=gait.Bones(0,0,0,0);
         if(model.look[Mode])p.bones=CasualPose(p.bones,form==1);
+        else SuitPhysics::SeatHelmet(p.bones);
         for(auto& bone:p.bones)bone[3].y+=gait.Height();
     }
     const bool fast=e.drag>=0 || (p.posed && e.playing);

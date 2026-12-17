@@ -87,7 +87,13 @@ void FitBody(Mesh& mesh,Style style,const Appearance::Look& look){
     const auto shape=BodyShape(style,look);
     for(auto& v:mesh.vertices){
         const auto j=int(v.joint);
-        if(j==Head && !suit)v.position.y-=CasualHeadDrop(v.position.y,&v.normal);
+        if(j==Head && !suit){
+            v.position=CasualHeadPoint(v.position,&v.normal);
+            if(Blink::IsLid(v.material)){
+                const auto close=casualHeadScale*Blink::Offset(v.material);
+                v.material=Blink::Encode(close.x,close.y);
+            }
+        }
         if(standard || j==Head || j>=BootX || v.position.y<=.174f || v.position.y>=1.637f)continue;
         const bool arm=j>=ArmX && j<=ForearmNegX;
         const auto p=v.position;
@@ -115,7 +121,11 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
     const float lipLift=.0042f*look.Unit(Appearance::MouthHeight);
     const float lipShape=look.Unit(Appearance::MouthShape);
     const float lashLength=std::min(1.f,.01f*look[Appearance::Lashes]);
-    const float pupilX=(woman?.0318f:.0324f)+.0038f*look.Unit(Appearance::EyeSpacing),eyeY=1.744f+eyeLift;
+    // The civilian skull is wider. Keep the eyes at their authored width
+    // and let the temples absorb most of the extra breadth.
+    const float headFit=!helmet && look[Appearance::Mode]?casualHeadScale:1.f;
+    const float pupilX=((woman?.0318f:.0324f)+.0038f*look.Unit(Appearance::EyeSpacing))/glm::mix(1.f,headFit,.65f);
+    const float eyeY=1.744f+eyeLift;
     const V brow=glm::mix(hair,V(.024f,.011f,.009f),look[Appearance::HairColor]?.86f:.36f);
     const V lash=glm::mix(brow,V(.005f,.003f,.007f),.88f);
     const V eyes[]={
@@ -611,7 +621,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             const V color=glm::mix(skin*V(.135f,.082f,.104f),p.tint,border);
             return g.vertex({x,y,p.z+.00018f},p.normal,color,skinFinish);
         });
-        const float center=s*pupilX,halfWidth=woman?.0174f:.0168f;
+        const float center=s*pupilX,halfWidth=(woman?.0174f:.0168f)/headFit;
         // An off-centre peak to the upper lid and a flatter lower arc
         // reveal part of the iris. Both lids meet the same corneal edge.
         auto eye=[&](float u,float t,int lid){
@@ -625,7 +635,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             const float y=line+glm::mix(-lower,upper,edge)+
                           lid*distance*(.0013f+span*(lid>0?.0066f:.0050f));
             const auto p=surface(x,y);
-            const float dx=x-center+.00119f*s,dy=y-eyeY+.00004f-.00027f*s;
+            const float dx=(x-center)*headFit+.00119f*s,dy=y-eyeY+.00004f-.00027f*s;
             const float h=.00025f+.00215f*span;
             if(!lid){
                 // Angle-dependent fibres in a dark limbal ring. A broad

@@ -141,6 +141,30 @@ void run(bool dedicated){
                   "client restored collision damage or rewound the impact sequence");
         }
         a.DismissShip(incoming.owner);b.DismissShip(receiver.owner);settle();
+        // Repeat with one occupied cockpit and a lethal closing speed.
+        // Hull loss revokes the helm before the next ordinary snapshot.
+        incoming=hull;receiver=hull;
+        incoming.owner=ShipId(a.Self(),14);receiver.owner=ShipId(b.Self(),15);
+        incoming.pilot=a.Self();incoming.position.z=-25.;incoming.velocity.z=70.;
+        a.PublishShip(incoming);b.PublishShip(receiver);settle();
+        const auto generation=a.ShipGeneration(incoming.owner);
+        const auto occupied=b.ShipById(incoming.owner);
+        check(generation && occupied && occupied->pilot==a.Self(),"pilot missing before impact");
+        incoming.position.z=-10.;
+        a.PublishShip(incoming);settle(25);
+        for(auto* peer:{&host,&a,&b}){
+            unsigned seen=0;
+            for(const auto& event:peer->ConsumeHits()){
+                if(event.hit.id==incoming.owner){
+                    check(event.seed==generation && event.pilot==a.Self() && event.SeatMotion().z>20,
+                          "incorrect pilot, generation or cockpit motion on hull loss");
+                    ++seen;
+                }else if(event.hit.id==receiver.owner)check(event.pilot==MaxPlayers,"unoccupied hull had a pilot");
+            }
+            check(seen==1 && peer->ConsumeHits().empty(),"missing or repeated cockpit impact");
+        }
+        a.DismissShip(incoming.owner);b.DismissShip(receiver.owner);settle();
+        check(a.ConsumeHits().empty() && b.ConsumeHits().empty(),"stale cockpit impact after dismissal");
         std::cout<<"Host-authoritative ship collision and two-client recoil passed"<<std::endl;
     }
     {

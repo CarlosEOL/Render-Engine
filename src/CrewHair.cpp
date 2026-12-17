@@ -98,7 +98,7 @@ void Dress(Mesh& vertices,const Input& a){
             p.z*=1.f-.22f*inside;
             p.y-=.41f*inside*(p.y-1.77f);
         }
-        if(!a.helmet && a.look[Appearance::Mode])v.position.y-=AstronautMesh::CasualHeadDrop(v.position.y,&v.normal);
+        if(!a.helmet && a.look[Appearance::Mode])v.position=AstronautMesh::CasualHeadPoint(v.position,&v.normal);
     }
 }
 #ifdef RENDER_ENGINE_NVCLOTH

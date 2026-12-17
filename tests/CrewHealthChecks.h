@@ -58,5 +58,21 @@ inline int CrewHealthChecks(){
     const auto safe=decoded.Encode();
     if(decoded.Decode(broken) || decoded.Decode(fresh.substr(1)) ||
        decoded.Decode(std::string(fresh.size(),'x')) || decoded.Encode()!=safe)return 13;
+    State stationary,front,light,left,right,down,up;
+    stationary.HullLoss(invalid,0,0);
+    if(stationary.Encode()!=fresh)return 14;
+    stationary.HullLoss(0,0,0);
+    light.HullLoss(0,0,8);
+    front.HullLoss(0,0,40);
+    if(stationary[Chest].trauma<=0 || stationary[Abdomen].trauma<=0 ||
+       !(front.Health()<light.Health() && light.Health()<stationary.Health()) ||
+       !front[Chest].fractured || front[Head].trauma<=0 || front[LeftForearm].trauma<=0 ||
+       front.InternalBleeding()<=0 || !decoded.Decode(front.Encode()) || decoded.Encode()!=front.Encode())return 15;
+    left.HullLoss(32,0,0);right.HullLoss(-32,0,0);
+    if(!left[LeftArm].trauma || !left[LeftThigh].trauma || left[RightArm].trauma ||
+       right[LeftArm].trauma || left[LeftArm].trauma!=right[RightArm].trauma)return 16;
+    down.HullLoss(0,-35,0);up.HullLoss(0,35,0);
+    if(!down[LeftLeg].fractured || !down[RightFoot].trauma || !up[Head].fractured ||
+       up[RightLeg].trauma || up[Head].trauma<=down[Head].trauma)return 17;
     return 0;
 }

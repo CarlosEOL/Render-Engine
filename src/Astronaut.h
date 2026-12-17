@@ -127,9 +127,11 @@ public:
     glm::dvec3 Follow(glm::vec3& front,glm::vec3 up,const glm::mat3& frame,
                      double water,double descent,double anchorRadiusAu,float dt,const CameraSweep& sweep,
                      bool placementView=false,bool drifting=false,bool interactionView=false);
+    bool Helmeted()const{return AstronautMesh::Helmeted(style,look);}
     void TrackHead(glm::vec3 gaze){
         if(!limp && !recovering && !Carried())
-            SuitPhysics::TrackHead(pose,glm::transpose(glm::mat3(root))*gaze);
+            SuitPhysics::TrackHead(pose,glm::transpose(glm::mat3(root))*gaze,Helmeted());
+        else if(Helmeted())SuitPhysics::SeatHelmet(pose);
     }
     void Draw(const glm::mat4& viewProjection,glm::vec3 light,double animationTime=-1.) const;
     void UpdateSuitResidue(float elapsedRealSeconds,bool full,float immersion,float splatter,float rain=0.f);
@@ -185,9 +187,8 @@ public:
     void AddExplosion(glm::vec3 relativeMetres,float ageSeconds,float hullRadius=7.f);
     CabinMotion::ArmRig PilotRig()const{
         using Rig=CabinMotion::ArmRig;
-        if(!look[Appearance::Mode])return Rig::Suit;
-        return style==AstronautMesh::Style::Man?Rig::Man:
-               style==AstronautMesh::Style::Woman?Rig::Woman:Rig::Suit;
+        if(Helmeted())return Rig::Suit;
+        return style==AstronautMesh::Style::Man?Rig::Man:Rig::Woman;
     }
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f,
                                        CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit);
