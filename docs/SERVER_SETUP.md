@@ -226,7 +226,9 @@ On dry, level ground in Astronaut mode, choose a vehicle or cargo item with **Ta
 
 Hold **F** as you approach a player, item or vehicle to keep searching for a reachable interaction. Aim to prioritize a target. Face a vehicle, crate or barrel within 2.75 m. Press **E** or tap **F** to drive or push it. Hold **F** to see the object's name and click the action, or release without clicking to cancel. Hosts and guests can use their own spawns and each other's vehicles and cargo. Only one player can drive each vehicle at a time. Use **WASD** to drive, **Space** to brake and **E** to get out.
 
-For a personal pickup, approach within 2.25 m and press **E** to pick it up or drop it. Hold **F** for more actions, use **Q** to stow it or press **I** to manage your suit inventory.
+Only you can pick up your personal equipment. Aim at it within 2.25 m and hold **F** to open its interaction menu. Scroll to **Pick up** and left-click, or release **F** to cancel. This works on land, in water, on station concourses, aboard ships where you have clearance and during free-flight EVA.
+
+Tap **F** to pick up or stow gear. On a planet, **E** picks up or drops gear and **Q** stows it. **I** opens your suit inventory. Portable imports have no suit mount, so tapping **F** while carrying one drops it.
 
 Search **Tab** for `#attachment` to add cosmetic parts to your pouch. Press **N** with compatible gear equipped to see which parts fit. Click the part row or scroll and press **Enter** to install or remove a part. For installed effects, click **On/Off** or select the row and press **Space**. The red spot and flashlight start off and are independent. Both are visible to other players while the item is held. Stowing or dropping the item keeps its settings and stops the projected effects until it is picked up again. Replaced parts go back into the pouch. Each copy keeps its own appearance when held, stowed or dropped. Use matching game builds to see one another's gear.
 

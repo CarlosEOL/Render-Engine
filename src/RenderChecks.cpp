@@ -1036,6 +1036,53 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         fail();
         return false;
     };
+    const auto releaseItem=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
+    const auto finishPickupHold=[&](VehicleSlots::Stamp order,bool click,
+                                    std::source_location where=std::source_location::current()){
+        const auto& item=surfaceVehicles[cargoSlot];
+        contextSearch.started-=.5;
+        contextSearch.next=0;
+        shipFocusStart=contextSearch.started;
+        ScanInteractions(glfwGetTime());
+        // Leave the pointer off the menu to use the default first row.
+        shipCursor=glm::vec2(-1);
+        if(!shipFocus || !itemFocus || item.held || item.spawnOrder!=order ||
+           ShipControls(false)!=ShipAction::GrabItem){fail(where);releaseItem();return;}
+        if(click){
+            MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+            MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,0);
+            if(!item.held)fail(where);
+        }
+        releaseItem();
+        if(InteractionView() || item.held!=click || item.spawnOrder!=order)fail(where);
+    };
+    const auto checkDeckPickup=[&](const std::source_location where=std::source_location::current()){
+        const auto savedFront=cameraFront;
+        const bool hub=concourse.Inside();
+        const auto frame=hub?fallingSuit.boots.view:shipAxes*cabin.ring.drive.Rotation();
+        cameraFront=hub?fallingSuit.boots.view[2]:shipAxes*cabin.ring.Frame()[2];
+        const auto& item=surfaceVehicles[cargoSlot];
+        CycleVehicle(false,PickupMesh::Id(PickupMesh::Kind::Crew));
+        if(!item.cabinProp || item.deck.owner!=PropDeck()){fail(where);cameraFront=savedFront;return;}
+        const auto point=hub?fallingSuit.boots.pelvis:glm::dvec3(glm::transpose(cabin.ring.drive.Rotation())*cabin.Pelvis());
+        cameraFront=frame*glm::vec3(glm::normalize(item.deck.position+item.deck.axes[1]*item.half.y-point));
+        const auto order=item.spawnOrder;
+        KeyCallback(window,GLFW_KEY_F,0,GLFW_PRESS,0);
+        finishPickupHold(order,true,where);
+        if(item.cabinProp || item.deck.Active())fail(where);
+        UpdateVehicles(0);
+        capture(hub?"station-held-equipment":"ring-held-equipment",false,[&]{RenderFrame(.016f);});
+        if(!item.held || localPlayer.prop.model!=item.model || localPlayer.prop.DeckShip()!=Multiplayer::MaxShips ||
+           localPlayer.prop.position!=item.position || !std::isfinite(glm::length(item.position)))fail(where);
+        UseItemControl(ShipAction::PlaceItem);
+        if(!placement.fromHand || !PlacementContext())fail(where);
+        CancelPlacement();
+        if(!item.held || item.spawnOrder!=order)fail(where);
+        UseItemControl(ShipAction::DropItem);
+        if(item.held || !item.cabinProp || item.spawnOrder!=order || item.deck.owner!=PropDeck())fail(where);
+        DismissVehicle(cargoSlot);
+        cameraFront=savedFront;
+    };
     if(check==RenderCheck::Explorer){
         scenePanel.SetVisible(false);
         ResizeInterface();
@@ -1342,6 +1389,22 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                     if(glm::distance(cargo.position-before.position,relative)>.01)fail();
                     DismissVehicle(cargoSlot);
                 }
+                target.id=PickupMesh::Id(PickupMesh::Kind::Copper);
+                if(!FitEvaProp(target))fail();
+                else{
+                    SpawnEvaProp(target);
+                    const auto& ore=surfaceVehicles[cargoSlot];
+                    const auto order=ore.spawnOrder;
+                    press(GLFW_KEY_F);
+                    if(!itemFocus || ore.model!=target.id)fail();
+                    finishPickupHold(order,true);
+                    capture("eva-held-equipment",false,menuFrame);
+                    if(!ore.held || ore.drifting || localPlayer.prop.model!=ore.model ||
+                       !(glm::distance(ore.position,fallingSuit.position)<2.25))fail();
+                    UseItemControl(ShipAction::DropItem);
+                    if(ore.held || !ore.drifting || ore.spawnOrder!=order || ore.velocity!=fallingSuit.velocity)fail();
+                    DismissVehicle(cargoSlot);
+                }
             }
             // Build a station from the same orbital preview used by the player.
             {
@@ -1408,6 +1471,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                         const auto path=HubDeck::Flat(box.deck.position)-origin;
                         if(glm::distance(origin,MoveAmongHubProps(origin,fallingSuit.boots.pelvis.y,path))>=glm::length(path))fail();
                         CycleVehicle(true);
+                        checkDeckPickup();
                         auto visit=[&](int index){
                             fallingSuit.boots.pelvis=HubDeck::Lift(HubDeck::axes[index]*9.,.88);
                             cameraFront=fallingSuit.boots.view*glm::vec3(HubDeck::Lift(HubDeck::axes[index],0));
@@ -2278,6 +2342,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         {
             const auto transfer=ring;
             const auto gait=cabin.suit;
+            ring.arc=6.f;ring.lane=0;
+            cabin.StandOn(0);
+            checkDeckPickup();
             for(int slot=0;slot<RingDeck::bunkCount;++slot){
                 ring.lane=1.16f;
                 ring.arc=RingDeck::BunkArc(slot);
@@ -3914,8 +3981,28 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             shipKey(GLFW_KEY_ENTER);
             auto& sample=surfaceVehicles[cargoSlot];
             if(sample.model!=PickupMesh::first+int(PickupMesh::Kind::Quartz))fail();
+            {
+                // A newer prop pushes the reachable quartz into stored objects.
+                const auto quartz=sample.spawnOrder;
+                SpawnPlacement crate;
+                crate.id=6;
+                crate.system=activeSystemTarget;
+                crate.body=starSystem.LandingBody();
+                crate.axes=sample.axes;
+                crate.position=sample.position+sample.axes[2]*10.;
+                SpawnSurfaceAt(crate,cargoSlot,false,true);
+                const auto newer=sample.spawnOrder;
+                if(placedProps.size()!=1 || placedProps.front().spawnOrder!=quartz || newer<=quartz)fail();
+                shipKey(GLFW_KEY_F);
+                finishPickupHold(quartz,false);
+                shipKey(GLFW_KEY_F);
+                finishPickupHold(quartz,true);
+                if(placedProps.size()!=1 || placedProps.front().spawnOrder!=newer)fail();
+                UndoSpawn();
+                UseItemControl(ShipAction::DropItem);
+                if(!placedProps.empty() || sample.held || sample.spawnOrder!=quartz)fail();
+            }
             capture("astronaut-item-ground");
-            const auto releaseItem=[&](){KeyCallback(window,GLFW_KEY_F,0,GLFW_RELEASE,0);};
             shipKey(GLFW_KEY_F);
             if(!itemFocus)fail();
             capture("astronaut-item-actions",true);
@@ -4853,6 +4940,22 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             switchView();
             capture("astronaut-dive-pov");
             if(!astronaut.firstPerson || !astronaut.active || std::abs(astronaut.depth-dive)>.08)fail();
+            {
+                // An item within arm's reach underwater uses the same context menu.
+                if(!astronaut.SwimmingFully() || sample.model!=-1){fail();return false;}
+                const auto point=SuitInteractionPoint();
+                const auto look=glm::transpose(LandingFrame())*cameraFront;
+                SpawnPlacement card;
+                card.id=PickupMesh::Id(PickupMesh::Kind::Crew);
+                card.system=activeSystemTarget;
+                card.body=starSystem.LandingBody();
+                card.axes=glm::dmat3(ExplorerDrop::ViewAxes(glm::vec3(glm::normalize(point)),look));
+                card.position=point+card.axes[2];
+                SpawnSurfaceAt(card,cargoSlot,false,true);
+                shipKey(GLFW_KEY_F);
+                finishPickupHold(sample.spawnOrder,true);
+                DismissVehicle(cargoSlot);
+            }
             const bool divePlaying=simulationPlaying;
             KeyCallback(window,GLFW_KEY_SPACE,0,GLFW_PRESS,0);
             if(simulationPlaying!=divePlaying)fail();

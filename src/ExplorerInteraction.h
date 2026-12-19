@@ -13,7 +13,7 @@ struct ExplorerInteraction {
                         Tea, Praline, TrayMacaron, Water, Ration, Sleep, Lift, Television, Rename, Dock, Gear,
                         AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair,
                         PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower,
-                        LowerBunk, UpperBunk };
+                        LowerBunk, UpperBunk, HeldEquipment };
     enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
     static bool ControlChoice(Action action){
         return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;

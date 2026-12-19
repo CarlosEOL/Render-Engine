@@ -354,7 +354,7 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Decompression | If a ship explodes while you’re inside without a spacesuit, you die and return to free camera. Choose **Player → Astronaut Mode** to start again. A spacesuit protects you from decompression, though the impact can still injure the pilot. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. Look around freely while swimming. At the surface, your head and shoulders rise above the water. |
 | Find interactions | Hold **F** for a helmet view with a cursor, even in EVA. Aim at a nearby player, prop, vehicle or door. Scroll and left-click an action. Release **F** to restore your camera. |
-| Interact with gear | On dry ground, hold **Tab**, type `#pickup` and press **Enter**. Look at the item up close. Tap **F** to grab it or hold **F** and click an action. A second tap stows it. **E** picks up or drops gear. |
+| Interact with gear | Aim at your equipment within reach and hold **F** to open its interaction menu. Scroll to **Pick up** and left-click, or release **F** to cancel. Tap **F** to pick up or stow gear. On a planet, **E** picks up or drops it. |
 | Equipped gear | Hold **right mouse** for the close-up view on supported props. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
 | Customize gear | Search **Tab** for `#attachment` and choose an item to add it to your pouch. With compatible gear in hand, press **N**. Click a row or scroll and press **Enter** to install or remove a part. Click **On/Off** or press **Space** on a selected effect to change its power without removing it. **N** or **Esc** closes the panel. |
 | Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
@@ -367,7 +367,9 @@ Under **Tab > Equipment**, search `#blaster` for Prism, Nova and Echo. Each has 
 
 Large equipment rides on the chest and backpack (**1–2**). Mineral samples and energy magazines fit on the hips (**3–4**). Keycards, the sheathed utility knife and burst props fit on the thighs (**5–6**). Gear stays on your suit for the current session. To [request ship access](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship), hold or wear a keycard and press **Shift+E** at the reader. The large [airlock touchscreen](docs/MODELS.md#airlocks-and-card-readers) controls the doors and crew ramp independently. [Handheld prop animations](docs/models/VisorMotion.gif) are cosmetic.
 
-While holding gear, hold **F** and choose **Place on ground** to set it down on a clear, level patch ahead of you. **Drop** releases it from your hand. Let go of **F** without clicking to dismiss the menu after a long press.
+You can pick up your gear on land, in water, on station concourses, aboard ships where you have clearance and during free-flight EVA. To try it on land, hold **Tab**, type `#pickup` and press **Enter**.
+
+Hold **F** with gear in hand to **Stow** it on a free mount, **Drop** it or open your **Suit inventory**. At a hatch or console, choose **Held equipment** from the interaction menu. **Place** sets it down ahead of you on level terrain. On a deck or in EVA, aim the preview and click to confirm placement. Portable imports can only be carried by hand. Tap **F** again to drop one.
 
 Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
 

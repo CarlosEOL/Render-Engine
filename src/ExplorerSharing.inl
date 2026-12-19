@@ -625,7 +625,7 @@ bool WindowManager::BoardNearby(bool interact){
        pet.system==nearest->system && glm::distance(pet.position,suit)<3.)companionMotion={};
     const bool walking=!climb && !astronaut.SwimmingFully() && !astronaut.Ragdoll() &&
                        !astronaut.Recovering() && !astronaut.Carried();
-    LeaveAstronaut(rescue.passenger<Multiplayer::MaxPlayers);
+    LeaveAstronaut(hand.held || rescue.passenger<Multiplayer::MaxPlayers);
     EnterCabin(*nearest,feet,thirdPerson,climb);
     if(walking && glm::length(astronaut.EvaVelocity())>.01f && std::abs(local.y-cabin.suit.Height())<.85){
         const float before=cabin.suit.Height();

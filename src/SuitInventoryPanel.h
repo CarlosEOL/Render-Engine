@@ -313,10 +313,10 @@ struct Menu {
         model(id),held(carrying),space(room){
         if(!Fleet::Portable(id))return;
         const bool stowable=PickupMesh::IsItem(id);
-        if(!held)rows[count++]={Action::GrabItem,L"Grab",true};
+        if(!held)rows[count++]={Action::GrabItem,L"Pick up",true};
         if(stowable)rows[count++]={Action::StowItem,space?L"Stow":L"Mounts full",space};
         if(held){
-            rows[count++]={Action::PlaceItem,L"Place on ground",true};
+            rows[count++]={Action::PlaceItem,L"Place",true};
             rows[count++]={Action::DropItem,L"Drop",true};
         }
         if(stowable)rows[count++]={Action::ItemInventory,L"Suit inventory",true};

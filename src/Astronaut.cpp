@@ -1077,12 +1077,13 @@ void Astronaut::StrikePose(float phase,bool heavy){
     Reach(pose,0,glm::mix(glm::vec3(wrist),target,weight));
 }
 
-glm::mat4 Astronaut::HoldShared(int model){
-    if(!active || !SharedProp::IsId(model))return glm::mat4(1);
+glm::mat4 Astronaut::HoldShared(int model,Multiplayer::Pose* crew){
+    if((!crew && !active) || !SharedProp::IsId(model))return glm::mat4(1);
     const auto& slot=sharedProps[model-SharedProp::first];
     if(!slot.asset || !SharedProp::Portable(slot.asset->handling))return glm::mat4(1);
     using V=glm::vec3;
-    const auto torso=root*pose[AstronautMesh::Body];
+    auto& joints=crew?crew->bones:pose;
+    const auto torso=(crew?glm::mat4(crew->axes):root)*joints[AstronautMesh::Body];
     const float scale=glm::length(V(torso[0]));
     if(!(scale>0) || !std::isfinite(scale))return glm::mat4(1);
     const V half=slot.half/scale;
@@ -1091,7 +1092,7 @@ glm::mat4 Astronaut::HoldShared(int model){
     // The import pivot is on the floor. Rest shallow objects on the palms
     // and brace taller loads at the near face, leaving clearance for the torso.
     const V bottom(both?0.f:-.255f,glm::clamp(1.62f-2*half.y,.36f,1.34f)+
-        .012f*effort*std::sin(2*phase),std::max(.46f,.31f+half.z));
+        (crew?0.f:.012f*effort*std::sin(2*phase)),std::max(.46f,.31f+half.z));
     for(int i=both?0:1;i<2;++i){
         const float side=i?-1.f:1.f;
         const V shoulder(.29f*side,1.48f,0);
@@ -1100,7 +1101,7 @@ glm::mat4 Astronaut::HoldShared(int model){
             cradle?bottom.y-.045f:glm::clamp(bottom.y+half.y,1.12f,1.26f),
             cradle?std::min(bottom.z,.44f):bottom.z-half.z-.03f);
         const auto delta=hand-shoulder;
-        Reach(pose,i,shoulder+delta*std::min(1.f,.627f/glm::length(delta)),cradle,!cradle);
+        Reach(joints,i,shoulder+delta*std::min(1.f,.627f/glm::length(delta)),cradle,!cradle);
     }
     // Carry the same rigid scale on the local suit and remote replicas.
     return glm::scale(glm::translate(torso,bottom),V(1.f/scale));
@@ -1135,7 +1136,8 @@ void Astronaut::StagePickup(Multiplayer::Pose& actor,glm::vec3 relative,int mode
 }
 #endif
 
-glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action){
+glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action,
+                                Multiplayer::Pose* crew,float gravity){
     model=PickupMesh::ForSize(model,AstronautMesh::Scale(style)<1.f);
     const auto kind=PickupMesh::Kind(model-PickupMesh::first);
     const auto binding=PickupMesh::mount(kind);
@@ -1144,23 +1146,30 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
     const bool civilian=rig!=CabinMotion::ArmRig::Suit && PickupView::Supported(model);
     using V=glm::vec3;
     auto& motion=heldMotion;
+    // Deck and EVA poses already contain the lift, ring and boot rotations.
+    // Solve into those joints directly so visitors see the same grip.
+    auto& joints=crew?crew->bones:pose;
+    const auto transform=crew?glm::mat4(crew->axes):root;
+    const float running=crew?0.f:sprint;
+    if(crew)motion.BeginFrame(evaMotion.FrameTime());
+    else gravity=localGravity;
     const auto driveTorso=[&](V target){
         using namespace AstronautMesh;
         // Counter the load around the waist. The gait solver already owns
         // the pelvis, ground contacts, acceleration and landing response.
-        const float load=motion.weight*(Airborne()?0.f:1.f-swim);
+        const float load=motion.weight*(crew?1.f:Airborne()?0.f:1.f-swim);
         target+=V(.065f*load,-.09f*load,-.035f*load);
         const V angle=motion.body.Drive(target,.6f*motion.frequency,motion.dt);
         auto lean=glm::rotate(glm::mat4(1),angle.y,V(0,1,0));
         lean=glm::rotate(lean,angle.x,V(1,0,0));
         lean=glm::rotate(lean,angle.z,V(0,0,1));
         const V waist(0,1.01f,0),neck(0,1.59f,0);
-        const auto chest=pose[Body];
-        pose[Body]=glm::translate(glm::translate(chest,waist)*lean,-waist);
+        const auto chest=joints[Body];
+        joints[Body]=glm::translate(glm::translate(chest,waist)*lean,-waist);
         // Move the collar with the chest, preserving the world-space gaze.
-        const auto change=pose[Body]*glm::inverse(chest);
-        pose[Head][3]+=pose[Body]*glm::vec4(neck,1)-chest*glm::vec4(neck,1);
-        for(int j=ArmX;j<ThighX;++j)pose[j]=change*pose[j];
+        const auto change=joints[Body]*glm::inverse(chest);
+        joints[Head][3]+=joints[Body]*glm::vec4(neck,1)-chest*glm::vec4(neck,1);
+        for(int j=ArmX;j<ThighX;++j)joints[j]=change*joints[j];
     };
     // Resolve the two hand targets together. A common correction moves
     // the prop as well, so one arm cannot slip off at its reach limit.
@@ -1178,8 +1187,8 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
                                        PickupView::Extension(r,axis,reach));
             const V extension=axis*(focus*(limit-.028f*motion.response.value.x));
             const V shift=extension+PickupView::ReachShift(l+extension,r+extension,reach);
-            CabinMotion::Reach(pose,1,primary+shift,1.f,rig);
-            CabinMotion::Reach(pose,0,other+shift,1.f,rig);
+            CabinMotion::Reach(joints,1,primary+shift,1.f,rig);
+            CabinMotion::Reach(joints,0,other+shift,1.f,rig);
             return shift;
         }
         // Keep a small bend before the straight-arm singularity.
@@ -1206,17 +1215,17 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
         const V l=other+extension-V(.29f,1.48f,0)-sockets[0];
         const V r=primary+extension-V(-.29f,1.48f,0)-sockets[1];
         const V shift=extension+PickupView::ReachShift(linked?l:r,r,radius);
-        const float flare=.14f*motion.weight+.12f*sprint-.065f*tuck+
+        const float flare=.14f*motion.weight+.12f*running-.065f*tuck+
             .065f*glm::min(2.f,glm::length(motion.body.velocity));
-        Reach(pose,1,primary+shift,false,true,flare,sockets[1],compact);
+        Reach(joints,1,primary+shift,false,true,flare,sockets[1],compact);
         if(both){
             const V correction=linked?shift:PickupView::ReachShift(l,l,radius);
-            Reach(pose,0,other+correction,cup,true,flare,sockets[0],compact);
+            Reach(joints,0,other+correction,cup,true,flare,sockets[0],compact);
         }
         return shift;
     };
     if(PickupMesh::Melee(model)){
-        motion.Bind(model,localGravity);
+        motion.Bind(model,gravity);
         auto frame=PickupMesh::Handling::Sample(kind,action);
         motion.DriveClip(frame);
         // Transfer part of the moving load to the chest, including on
@@ -1225,14 +1234,14 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
         driveTorso(frame.torso+V(.038f*speed.z,.068f*speed.x,-.035f*speed.x));
         const V shift=solve(frame.hand,frame.other,frame.both,frame.socket!=0,false);
         const float scale=AstronautMesh::Scale(style,look);
-        auto grip=glm::translate(root*pose[AstronautMesh::Body],frame.hand+shift)*frame.turn;
+        auto grip=glm::translate(transform*joints[AstronautMesh::Body],frame.hand+shift)*frame.turn;
         grip=glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
         // The network carries a rigid transform. Restore model scale at draw time.
         for(int i=0;i<3;++i)grip[i]/=scale;
         return grip;
     }
-    if(pickupView.item==model && PickupView::Supported(model)){
-        motion.Bind(model,localGravity);
+    if((crew || pickupView.item==model) && PickupView::Supported(model)){
+        motion.Bind(model,gravity);
         const bool extended=model==PickupView::arc || PickupMesh::Wardrobe::Long(kind) ||
             (PickupMesh::Blaster(model) && !compact);
         const float focus=pickupView.Focus();
@@ -1242,7 +1251,7 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
         const V response=motion.response.Drive({kick.x,kick.y,0},motion.frequency*2.f,motion.dt);
         // Step already integrates the sprint transition at simulation rate.
         // Filtering this again here makes the posture depend on draw count.
-        const float run=sprint*(1.f-focus);
+        const float run=running*(1.f-focus);
         const float lift=response.y*(compact?.19f:extended?.075f:.12f)*(1.f-.32f*focus);
         const float elevation=glm::clamp(glm::dot(front,up),-1.f,1.f);
         // Lead with the support shoulder so the carbine stock can clear
@@ -1250,11 +1259,11 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
         const float shoulderLead=civilian && PickupView::MagazineGrip(model)?.50f*focus:0.f;
         driveTorso({.038f+.065f*focus-.11f*elevation-.45f*lift,
                     -.115f+.07f*focus+.038f*response.x-shoulderLead,.027f-.045f*run});
-        const auto torso=root*pose[AstronautMesh::Body];
+        const auto torso=transform*joints[AstronautMesh::Body];
         const auto forward=glm::normalize(front);
         const auto left=glm::normalize(glm::cross(up,Tangent(forward,up)));
         const auto vertical=glm::cross(forward,left);
-        const V eye=helmetView?V(0):V(root*pose[AstronautMesh::Head]*glm::vec4(0,1.75f,.10f,1));
+        const V eye=!crew && helmetView?V(0):V(transform*joints[AstronautMesh::Head]*glm::vec4(0,1.75f,.10f,1));
         const float scale=AstronautMesh::Scale(style,look);
         const float propScale=compact?AstronautMesh::Scale(style):1.f;
         const auto mark=PickupMesh::Wardrobe::Supports(model)?
@@ -1284,7 +1293,7 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
             // Parent the socket to the solved right wrist. Keep the authored
             // hand rotation independent of forearm roll as the elbow bends.
             auto handBone=grip;
-            handBone[3]=root*pose[AstronautMesh::ForearmNegX]*glm::vec4(AstronautMesh::HandRig::BindWrist(1),1);
+            handBone[3]=transform*joints[AstronautMesh::ForearmNegX]*glm::vec4(AstronautMesh::HandRig::BindWrist(1),1);
             auto modelPose=glm::translate(glm::translate(handBone,-primary)*
                 glm::mat4(glm::transpose(binding.rest())),-binding.origin);
             for(int i=0;i<3;++i)modelPose[i]/=propScale;
@@ -1295,11 +1304,11 @@ glm::mat4 Astronaut::HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods:
     }
     const bool card=kind<=PickupMesh::Kind::Command;
     const glm::vec3 palm(-.22f,binding.onSide?1.35f:1.45f,.52f);
-    Reach(pose,1,palm);
+    Reach(joints,1,palm);
     const auto offset=PickupMesh::Burst(model) || PickupMesh::Magazine(model)?glm::vec3(.034f,.058f,.025f):
         binding.onSide || kind==PickupMesh::Kind::Sheath?glm::vec3(.044f,.01f,.01f):
         card?glm::vec3(.046f,.068f,.005f):glm::vec3(.026f,.115f,.015f);
-    auto grip=glm::translate(root*pose[AstronautMesh::Body],palm+offset);
+    auto grip=glm::translate(transform*joints[AstronautMesh::Body],palm+offset);
     grip=glm::scale(grip,V(1.f/AstronautMesh::Scale(style,look)));
     if(card)grip=glm::rotate(grip,-.72f,glm::vec3(1,0,0));
     return glm::translate(grip*glm::mat4(glm::transpose(binding.rest())),-binding.origin);
@@ -2823,7 +2832,8 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
         }
     }
     else{
-        const auto wearer=PickupView::Supported(visitor.prop.model)?visitor.prop.driver:Multiplayer::MaxPlayers;
+        const auto wearer=visitor.prop.driver<Multiplayer::MaxPlayers && Fleet::Portable(visitor.prop.model)?
+            visitor.prop.driver:Multiplayer::MaxPlayers;
         visitors.push_back({transform,visitor.bones,visitor.candela>0,{},self,visitor.style,wearer,visitor.outfit});
         visitors.back().haircut=CrewStyles::Valid(visitor.haircut);
         visitors.back().look=visitor.look;
@@ -2831,7 +2841,8 @@ void Astronaut::AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,b
         visitors.back().sleeping=visitor.sleepSlot!=0;
         if(!visitor.ragdoll && visitor.look[Appearance::Mode] && PilotSeat::NearSeat(visitor.crew))
             visitors.back().helm=Guest::Helm{visitor.PilotSticks(),visitor.crew};
-        AddWorn(visitor.inventory,visitor.prop.wornMods,transform,visitor.bones,visitor.style,visitor.look,self);
+        if(!self || wearer==Multiplayer::MaxPlayers)
+            AddWorn(visitor.inventory,visitor.prop.wornMods,transform,visitor.bones,visitor.style,visitor.look,self);
         serving(transform);
         if(visitor.prop.driver<Multiplayer::MaxPlayers && PickupMesh::Pair(visitor.prop.model))
             AddPair(visitor.prop.model,transform,visitor.bones);
@@ -3255,12 +3266,16 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
         const bool sign=Signing(guest.joints);
         const bool gloves=!casual && guest.wearer<Multiplayer::MaxPlayers && handSockets[guest.wearer] &&
                           PickupView::Compact(handSockets[guest.wearer]->model);
+        // The first-person eye can pass inside the suit collar as the player
+        // looks down. Keep the same arm pose without drawing through the chest.
+        const bool armsOnly=guest.hideHelmet && guest.wearer<Multiplayer::MaxPlayers;
         for(int j=0;j<AstronautMesh::JointCount;++j){
+            if(armsOnly && (j<AstronautMesh::ArmX || j>=AstronautMesh::ThighX))continue;
             if(guest.hideHelmet && j==AstronautMesh::Head)continue;
             draw(model,guest.style,j,frame,bones,sign,gloves,guest.outfit,
                  guest.player,guest.gravity,guest.haircut,guest.visorRaised);
         }
-        join(frame,bones,guest.hideHelmet,&guest);
+        if(!armsOnly || casual)join(frame,bones,guest.hideHelmet,&guest);
         if(gloves)drawGloves(model,handSockets[guest.wearer]->frame);
     }
     glUniformMatrix4fv(drawUniform.fittingFrame,1,GL_FALSE,glm::value_ptr(fittingFrame));

@@ -40,6 +40,7 @@ public:
     void Transition(Pose& target,bool floating,glm::mat3 axes);
     bool Landing()const{return source==Source::Exterior || remaining>0;}
     float DeckWeight()const{return weight;}
+    float FrameTime()const{return dt;}
 private:
     enum class Source { None, Deck, Flight, Exterior };
     Source source=Source::None;
@@ -203,7 +204,8 @@ public:
     }
     bool AddGamePieces(const glm::mat4& transform,Lounge::View view,unsigned viewer,unsigned discard,float frame);
     void SetSharedProps(const SharedProp::Catalog& catalog);
-    glm::mat4 HoldShared(int model);
+    // A crew pose uses its pelvis as origin. The walking suit uses the camera.
+    glm::mat4 HoldShared(int model,Multiplayer::Pose* crew=nullptr);
     void AddSpawnPreview(int catalogId,glm::vec3 relativeMetres,glm::mat3 axes,bool valid);
     // Hybrid form or human infant, zero for an empty mount. Centre in camera-relative metres.
     void AddCompanion(unsigned companion,const glm::mat4& mount);
@@ -211,7 +213,8 @@ public:
     // +Z forward. Gait is a walking phase in radians, or zero at rest.
     void ShowGroundCompanion(unsigned form,glm::vec3 feetRelative,glm::mat3 axes,float gait);
     PickupView pickupView;
-    glm::mat4 HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action=0);
+    glm::mat4 HoldPickup(int model,glm::vec3 front,glm::vec3 up,GearMods::Set mask,float action=0,
+                         Multiplayer::Pose* crew=nullptr,float gravity=9.81f);
     glm::vec3 HoldAnimal();
     void ScanPose(float phase,SuitPhysics::Pose* staged=nullptr);
     void StrikePose(float phase,bool heavy);

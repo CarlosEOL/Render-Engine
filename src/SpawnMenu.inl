@@ -184,6 +184,8 @@ void WindowManager::CancelPlacement(){
 }
 
 bool WindowManager::PlacementContext()const{
+    if(placement.fromHand && (!surfaceVehicles[cargoSlot].held ||
+       surfaceVehicles[cargoSlot].model!=placement.id || !CanHandleEquipment()))return false;
     if(placement.orbital)
         return !EditingText() && !shipFocus && !mainMenu.Visible() && !flight.active && !PassengerWarping() && !blackHoleJourney.inside &&
                (placement.id<0 || (fallingSuit.Active() && !concourse.Inside() && !fallingSuit.downed && !RescueBusy())) &&

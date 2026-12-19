@@ -262,7 +262,7 @@ private:
         int id=SpawnCatalog::None,body=-1,system=-1;
         unsigned hull=Multiplayer::MaxShips,generation=0;
         unsigned stationAnchor=Multiplayer::MaxShips,stationPort=0;
-        bool valid=false,restoreMouse=false,orbital=false;
+        bool valid=false,restoreMouse=false,orbital=false,fromHand=false;
         glm::dvec3 origin{},radial{},gaze{},position{},velocity{},angularVelocity{};
         glm::dmat3 axes{1};
         float rampFoot=0;
@@ -278,6 +278,7 @@ private:
     const char* CabinPropBlock(int id)const;
     bool ClearCabinProp(const SpawnPlacement& target)const;
     bool FitCabinProp(SpawnPlacement& target,bool aimed,glm::vec3 seatOffset={})const;
+    ParkedVehicle& PrepareProp(const SpawnPlacement& target,glm::dvec3 position,glm::dmat3 axes);
     void SpawnCabinProp(const SpawnPlacement& target);
     bool FitEvaProp(SpawnPlacement& target)const;
     void SpawnEvaProp(const SpawnPlacement& target);
@@ -393,6 +394,8 @@ private:
     void ExitVehicle();
     bool VehiclePresent(int body) const;
     void ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset);
+    glm::mat4 EquipmentGrip(Multiplayer::Pose* crew=nullptr);
+    void UpdateEquipmentGrip();
     ExplorerFlight pilot;
     WormholePassageRenderer passageRenderer;
     ExplorerDrop fallingSuit;
@@ -786,9 +789,11 @@ private:
     double propActionStart=0;
     double nextAnimalStrike=0;
     float animalStrikeDuration=0;
-    bool CanReachItem(bool requireAim);
+    bool CanHandleEquipment()const;
+    double ItemReachScore(const ParkedVehicle& item,bool aimed);
+    bool CanReachItem();
     bool BeginItemFocus(bool nearby=false);
-    void UseItemControl(ShipAction action,bool requireAim=true);
+    void UseItemControl(ShipAction action);
     double shipFocusStart=0,leaveSeatStart=-1;
     glm::vec2 shipCursor{},gripStart{},gripInput{};
     HelmAim helmAim{};

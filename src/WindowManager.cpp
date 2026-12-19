@@ -725,11 +725,13 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
         }
         if(key==GLFW_KEY_I || key==GLFW_KEY_ESCAPE){manager.SetInventoryOpen(false);return;}
         if(key==GLFW_KEY_E){
-            manager.UseItemControl(manager.surfaceVehicles[cargoSlot].held?ShipAction::DropItem:ShipAction::GrabItem,false);
+            manager.UseItemControl(manager.surfaceVehicles[cargoSlot].held?ShipAction::DropItem:ShipAction::GrabItem);
             return;
         }
         if(key==GLFW_KEY_TAB || key==GLFW_KEY_F10)manager.SetInventoryOpen(false);
-        else if(key!=GLFW_KEY_Q && (key<GLFW_KEY_1 || key>GLFW_KEY_6))return;
+        else if(key==GLFW_KEY_Q || (key>=GLFW_KEY_1 && key<=GLFW_KEY_6)){
+            manager.UseInventory(key==GLFW_KEY_Q?-1:key-GLFW_KEY_1);return;
+        }else return;
     }
     if(manager.InteractionView()){
         if(alt || control || key==GLFW_KEY_SPACE || key==GLFW_KEY_LEFT_SHIFT || key==GLFW_KEY_RIGHT_SHIFT ||
@@ -1089,7 +1091,7 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
                 manager.UseRingBunk((mods&GLFW_MOD_SHIFT)!=0);
                 return;
             }
-            if(key==GLFW_KEY_F){
+            if(key==GLFW_KEY_F && (!manager.CanHandleEquipment() || (mods&GLFW_MOD_SHIFT))){
                 if(!manager.zoomDragging)manager.BeginShipFocus();
                 return;
             }
@@ -1240,10 +1242,10 @@ void WindowManager::KeyCallback(GLFWwindow* window, int key, int, int action, in
             return;
         }
     }
-    if(key==GLFW_KEY_F && !manager.driving && (manager.astronaut.active || manager.fallingSuit.Active())){
+    if(key==GLFW_KEY_F && !manager.driving && (manager.astronaut.active || manager.fallingSuit.Active() ||
+       (manager.RescueDeck() && !(mods&GLFW_MOD_SHIFT) && manager.CanHandleEquipment()))){
         if(manager.zoomDragging)return;
         if(manager.fallingSuit.Active() && manager.fallingSuit.downed){manager.ShowStatusToast("X   Recover first");return;}
-        if(manager.concourse.Inside()){manager.BeginShipFocus();return;}
         const double now=glfwGetTime();
         manager.BeginInteractionView();
         manager.contextSearch={true,(mods&GLFW_MOD_SHIFT)!=0,now,now};
@@ -1834,6 +1836,7 @@ void WindowManager::ArcadeBurst(const Multiplayer::GameAction& a){
 #include "PassengerFlight.inl"
 #include "MiningFlight.inl"
 #include "SurfaceObjects.inl"
+#include "EquipmentGrip.inl"
 #include "AstronautRescue.inl"
 #include "CompanionActions.inl"
 #include "RescueMotion.inl"
@@ -1884,8 +1887,13 @@ void WindowManager::LeaveAstronaut(bool boarding,bool destroyShip){
         if(RescueBusy() && session.Active())session.ReleaseCarry();
         ResetRescue();
     }
+    auto& hand=surfaceVehicles[cargoSlot];
+    if(!boarding && hand.held && (pilot.Active() || fallingSuit.Active()) && CanHandleEquipment()){
+        if(PickupMesh::IsItem(hand.model) && astronaut.inventory.Available(hand.model)>=0)UseInventory(-1);
+        else UseItemControl(ShipAction::DropItem);
+    }
     if(astronaut.active){
-        surfaceVehicles[cargoSlot].held=false;
+        if(!boarding)hand.held=false;
         astronaut.pickupView={};
         if(astronaut.Ragdoll())astronaut.SetRagdoll(false);
     }
@@ -5260,6 +5268,11 @@ void WindowManager::MouseButtonCallback(GLFWwindow* window, int button, int acti
                 manager.ClearInteractionTarget();manager.ScanReader(ship);return;
             }
             if(control==ShipAction::Table){manager.PlayGame();return;}
+            if(control==ShipAction::HeldEquipment){
+                if(manager.surfaceVehicles[cargoSlot].held && manager.BeginItemFocus())
+                    manager.interactionChoice={};
+                return;
+            }
             if(control==ShipAction::FlightNav){manager.ClickFlightNav();return;}
             if(control==ShipAction::PlanetMap || control==ShipAction::SystemMap || control==ShipAction::RotateMap){
                 auto& map=manager.helmMap;
@@ -6097,10 +6110,10 @@ void WindowManager::InventoryRelease(int hit){
     const auto& item=surfaceVehicles[cargoSlot];
     if(from==hit){
         if(hit==P::close)SetInventoryOpen(false);
-        else if(hit==P::hand && item.held && SharedProp::IsId(item.model))UseItemControl(ShipAction::DropItem,false);
+        else if(hit==P::hand && item.held && SharedProp::IsId(item.model))UseItemControl(ShipAction::DropItem);
         else if(hit==P::stow || (hit==P::hand && item.held))UseInventory(-1);
         else if(hit==P::interact || hit==P::hand)
-            UseItemControl(item.held?ShipAction::DropItem:ShipAction::GrabItem,false);
+            UseItemControl(item.held?ShipAction::DropItem:ShipAction::GrabItem);
         else UseInventory(hit);
         return;
     }
@@ -6108,14 +6121,14 @@ void WindowManager::InventoryRelease(int hit){
     if(from==P::hand){
         if(hit>=0 && hit<P::hand)UseInventory(hit);
         else if(hit==P::stow)UseInventory(-1);
-        else if(hit==P::outside || hit==P::interact)UseItemControl(ShipAction::DropItem,false);
+        else if(hit==P::outside || hit==P::interact)UseItemControl(ShipAction::DropItem);
     }else if(hit==P::hand)UseInventory(from);
     else if(hit==P::outside){
         if(item.held){ShowStatusToast("Clear your hand first");return;}
         UseInventory(from);
-        if(item.held)UseItemControl(ShipAction::DropItem,false);
+        if(item.held)UseItemControl(ShipAction::DropItem);
     }else if(hit>=0 && hit<P::hand){
-        if(RescueBusy() || astronaut.Recovering() || astronaut.SwimmingFully())return;
+        if(!CanHandleEquipment())return;
         if(!astronaut.inventory.Move(from,hit))ShowStatusToast("Choose a compatible mount");
         else if(from<2)std::swap(astronaut.wornMods[from],astronaut.wornMods[hit]);
     }
@@ -6542,6 +6555,11 @@ WindowManager::ShipAction WindowManager::ShipControls(bool draw,bool quick){
         }
     }else if(view.count){
         auto& rows=view.targets;
+        // Keep the hatch or console as the default action and offer access to
+        // the hand without asking the player to step away from the controls.
+        if(view.count<ExplorerInteraction::maxTargets && (pilot.Active() || concourse.Inside()) &&
+           !helping && !scanning && surfaceVehicles[cargoSlot].held && CanHandleEquipment() && !MarketLocked())
+            rows[view.count++]={ShipAction::HeldEquipment,rows[0].pixel,"Held equipment",true};
         const auto distance=[&](int i){return glm::distance(rows[i].pixel,.5f*size);};
         int nearest=0;
         for(int i=1;i<view.count;++i)if(distance(i)<distance(nearest))nearest=i;
@@ -7000,7 +7018,9 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
                                      concourse.progress<1?1.f:concourse.shutter};
         }
     }
-    ShowParkedVehicle(eye,seatOffset);
+    // Aboard and in EVA the final hand sockets are built with the crew pose below.
+    const bool crewGrip=surfaceVehicles[cargoSlot].held && (pilot.Active() || fallingSuit.Active());
+    if(!crewGrip)ShowParkedVehicle(eye,seatOffset);
     if(contextSearch.held)ScanInteractions(glfwGetTime());
     if(placement.Active())UpdatePlacement(eye,seatOffset);
     ShowPulses(eye);
@@ -7257,6 +7277,7 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
         // Publish the occupant separately, even when piloting another player's ship.
         localPlayer.mode=Multiplayer::Pose::Suit;
         const auto relative=shipAxes*localPlayer.crew-seatOffset;
+        if(crewGrip){UpdateEquipmentGrip();ShowParkedVehicle(eye,seatOffset);}
         attachLamp(relative);
         const auto lift=cabin.inPortLift?glm::vec2(ShipDocking::Lift::signal+float(portLift.arriving),portLift.t):cabin.LiftSignal();
         localPlayer.rampFoot=lift.x;
@@ -7267,7 +7288,7 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             session.SocialOf(session.Self()).action==Multiplayer::SocialAction::HoldHands;
         if(holdingHands)
             astronaut.AddCrew(localPlayer,relative,session.Self(),cabin.gravity?9.81f:0.f,firstPerson);
-        else if(seated || showCrew || cabin.amenities.Serving() || cabin.gesture.Active() ||
+        else if(seated || showCrew || cargo.held || cabin.amenities.Serving() || cabin.gesture.Active() ||
                 cabin.seatTime>0 || cabin.liftTime>0)
             astronaut.AddVisitor(localPlayer,relative,firstPerson);
         if(!session.Active() && !HasUnattended() && fighterView.practice.body<0)return;
@@ -7309,6 +7330,7 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             fallingSuit.boots.suit.FootAnchor()*fallingSuit.boots.Weight(),0},astronaut.look);
         localPlayer.position=frame.center+frame.rotation*fallingSuit.position/Astronomy::metresPerAu;
         const auto relative=glm::vec3((localPlayer.position-eye)*Astronomy::metresPerAu);
+        if(crewGrip){UpdateEquipmentGrip();ShowParkedVehicle(eye,seatOffset);}
         attachLamp(relative);
         if(concourse.Inside() && !concourse.InTransit()){
             localPlayer.walking=std::uint8_t(concourse.hub+1);
@@ -7337,8 +7359,8 @@ void WindowManager::ShareView(const glm::dvec3& eye,bool showCrew,glm::vec3 seat
             preview.look[Appearance::Mode]=0;
             SuitPhysics::SeatHelmet(preview.bones);
             astronaut.AddVisitor(preview,relative);
-        }else if(cabin.thirdPerson && !visorOnly)
-            astronaut.AddCrew(localPlayer,relative,Multiplayer::MaxPlayers,concourse.Inside()?9.81f:0.f);
+        }else if((cabin.thirdPerson && !visorOnly) || cargo.held)
+            astronaut.AddCrew(localPlayer,relative,Multiplayer::MaxPlayers,concourse.Inside()?9.81f:0.f,!cabin.thirdPerson || visorOnly);
     }else if(astronaut.active){
         astronaut.Export(localPlayer);
         attachLamp(astronaut.RootOffset());
@@ -8032,16 +8054,7 @@ void WindowManager::RenderFrame(float dT) {
         item.propMotion=0;
         if(!item.held || item.model!=propActionModel)propActionModel=-1;
         if(item.held){
-            if(!SharedProp::IsId(item.model))
-                item.model=PickupMesh::ForSize(item.model,AstronautMesh::Scale(astronaut.style)<1.f);
-            const auto now=glfwGetTime();
-            const auto kind=PickupMesh::Kind(item.model-PickupMesh::first);
-            const float phase=item.model==propActionModel?float(now-propActionStart)/PickupMesh::Handling::Duration(kind):0.f;
-            if(phase>=1.f)propActionModel=-1;
-            if(PickupMesh::Wardrobe::Supports(item.model))
-                item.propMotion=PickupMesh::Handling::ShellMotion(phase);
-            const auto grip=SharedProp::IsId(item.model)?astronaut.HoldShared(item.model):
-                astronaut.HoldPickup(item.model,cameraFront,cameraUp,item.modMask,phase);
+            const auto grip=EquipmentGrip();
             item.position=base+inverse*(shift+glm::dvec3(grip[3]));
             item.axes=inverse*glm::dmat3(grip);
         }

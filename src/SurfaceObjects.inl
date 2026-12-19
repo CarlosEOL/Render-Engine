@@ -485,6 +485,22 @@ bool WindowManager::FitCabinProp(SpawnPlacement& p,bool aimed,glm::vec3 seatOffs
     return false;
 }
 
+// Moving a held item must not allocate a second copy, repair it, or reset its mods.
+WindowManager::ParkedVehicle& WindowManager::PrepareProp(const SpawnPlacement& p,glm::dvec3 position,glm::dmat3 axes){
+    auto& item=p.fromHand?surfaceVehicles[cargoSlot]:NewPropSlot();
+    const auto condition=item.condition;
+    SpawnObject(item,p.id,position,axes);
+    item.model=p.id;
+    if(p.fromHand){
+        item.condition=condition;
+        item.held=false;
+        item.propMotion=0;
+        astronaut.pickupView={};
+    }else item.modMask=GearMods::Default(p.id);
+    if(!item.spawnOrder)item.spawnOrder=fleetSlots.NextSpawnOrder();
+    return item;
+}
+
 void WindowManager::SpawnCabinProp(const SpawnPlacement& p){
     if(MarketLocked()){ShowStatusToast("Wait for the pending sale");return;}
     Multiplayer::ShipState hull;
@@ -497,13 +513,10 @@ void WindowManager::SpawnCabinProp(const SpawnPlacement& p){
         }
         hull=*hub;
     }else hull=ShipSnapshot();
-    auto& item=NewPropSlot();
-    item.model=p.id;
-    item.modMask=GearMods::Default(p.id);
+    const auto mount=glm::dmat3(hull.axes)*CabinProps::Mount(hull,p.position);
+    auto& item=PrepareProp(p,hull.position+mount*p.position,mount*p.axes);
     item.system=inStarSystem?activeSystemTarget:0;
     item.body=hull.body;
-    const auto mount=glm::dmat3(hull.axes)*CabinProps::Mount(hull,p.position);
-    SpawnObject(item,p.id,hull.position+mount*p.position,mount*p.axes);
     item.fixed=false;
     item.cabinProp=true;
     item.deck={p.hull,p.generation,p.position,p.axes};
@@ -512,7 +525,6 @@ void WindowManager::SpawnCabinProp(const SpawnPlacement& p){
     item.deckYaw=float(std::atan2(basis[2].x,basis[2].z));
     cabinSpawnSerial=cabinSpawnSerial%0xffffffu+1;
     item.deckSerial=cabinSpawnSerial;
-    item.spawnOrder=fleetSlots.NextSpawnOrder();
     cabin.gesture.Wrist();
     gamePanel.ResetSource(Multiplayer::deckGameBase);
     if(!surfaceVehicles[cargoSlot].held)pickupUV=glm::vec2(-1);
@@ -571,18 +583,15 @@ bool WindowManager::FitEvaProp(SpawnPlacement& p)const{
 
 void WindowManager::SpawnEvaProp(const SpawnPlacement& p){
     if(MarketLocked()){ShowStatusToast("Wait for the pending sale");return;}
-    auto& item=NewPropSlot();
-    item.model=p.id;item.system=p.system;item.body=p.body;
-    item.modMask=GearMods::Default(p.id);
+    auto& item=PrepareProp(p,p.position,p.axes);
+    item.system=p.system;item.body=p.body;
     if(inStarSystem && p.body<int(starSystem.Planets().size()))item.seed=starSystem.Planets()[p.body].seed;
-    SpawnObject(item,p.id,p.position,p.axes);
     item.fixed=item.grounded=false;
     item.velocity=p.velocity;
     item.drifting=true;
     item.orbitRadius=fallingSuit.radius;
     item.orbitMu=fallingSuit.mu;
     item.orbitDensity=fallingSuit.density;
-    item.spawnOrder=fleetSlots.NextSpawnOrder();
     sceneCacheValid=false;
     ShowStatusToast(std::string(Fleet::Get(p.id).label)+"   Released in EVA");
 }
@@ -921,13 +930,14 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             transform=glm::mat4(frame*glm::mat3(object.deck.axes));
             transform[3]=glm::vec4(frame*glm::vec3(object.deck.position)-seatOffset,1.f);
         }else{
-            if(object.cabinProp || object.drifting){
+            if(object.cabinProp || object.drifting || object.held){
                 if(!ValidShipBody(body) || object.system!=(inStarSystem?activeSystemTarget:0) ||
                    (!inStarSystem && !showBlackHole) || pilot.passage.Active())return;
             }else if(!VehicleHere(object,body))return;
             const auto center=ShipCenter(body,simulationTime);
             const auto frame=ShipFrame(body,simulationTime);
-            const auto relative=frame*object.position-(eye-center)*Astronomy::metresPerAu;
+            const auto relative=object.held && &object==&surfaceVehicles[cargoSlot] && pilot.Active()?
+                frame*(object.position-pilot.position)-glm::dvec3(seatOffset):frame*object.position-(eye-center)*Astronomy::metresPerAu;
             if(glm::length(relative)>500.)return;
             transform=glm::mat4(glm::mat3(frame*object.axes));
             transform[3]=glm::vec4(glm::vec3(relative),1.f);
@@ -1035,7 +1045,8 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
                 // Recover the exact camera-relative socket used by the displayed
                 // prop, including the interpolated rotation on other clients.
                 const auto bind=PickupMesh::mount(PickupMesh::Kind(model-PickupMesh::first));
-                astronaut.BindPickup(local?vacant:object.driver,model,
+                const auto wearer=local?(pilot.Active() || fallingSuit.Active()?localPlayer.prop.driver:vacant):object.driver;
+                astronaut.BindPickup(wearer,model,
                     glm::translate(transform,bind.origin)*glm::mat4(bind.rest()));
             }
             const auto up=object.cabinProp?glm::normalize(glm::vec3(transform[1])):
@@ -1074,7 +1085,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             if(Hybrid::Human(carried))mount.y+=.036f;
             astronaut.AddCompanion(carried,glm::translate(transform,mount));
         }
-        if(object.cabinProp || &object!=&surfaceVehicles[cargoSlot] || !Fleet::Portable(object.model))return;
+        if(&object!=&surfaceVehicles[cargoSlot] || !Fleet::Portable(object.model))return;
         // Use the same camera-relative pose as the mesh, including the chase boom.
         const auto point=glm::lookAt(glm::vec3(0),cameraFront,cameraUp)*transform*glm::vec4(0,object.half.y,0,1);
         int w,h;
@@ -1136,17 +1147,15 @@ void WindowManager::ExitVehicle(){
 
 void WindowManager::UseInventory(int slot){
     if(MarketLocked()){ShowStatusToast("Wait for the pending sale");return;}
-    if(!astronaut.active || eva.active || RescueBusy() || astronaut.Recovering() || astronaut.SwimmingFully()){
-        ShowStatusToast("Stand on dry ground to change gear");return;
-    }
+    if(!CanHandleEquipment()){ShowStatusToast("Leave your seat or recover to change gear");return;}
     auto& item=surfaceVehicles[cargoSlot];
     auto& slots=astronaut.inventory;
     int hand=item.held?item.model:-1;
     if(SharedProp::IsId(hand)){
-        ShowStatusToast("Imported props cannot be stowed   E drop   Hold F to place");return;
+        ShowStatusToast("Imported props cannot be stowed   Hold F to place or drop");return;
     }
     if(slot<0){
-        if(hand<0){ShowStatusToast("E   Pick up an item first");return;}
+        if(hand<0){ShowStatusToast("Hold F to pick up an item first");return;}
         slot=slots.Available(hand);
         if(slot<0){ShowStatusToast("Both mounts full   I   Choose an item to swap");return;}
     }
@@ -1163,14 +1172,17 @@ void WindowManager::UseInventory(int slot){
     item={};
     pickupUV=glm::vec2(-1);
     if(hand>=0){
-        const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
-        const auto& anchor=inStarSystem?starSystem.LandingAnchor():planetLanding;
+        const int body=pilot.Active()?pilot.body:fallingSuit.Active()?fallingSuit.body:
+            inStarSystem?starSystem.LandingBody():landedPlanet;
         item.model=hand;item.system=inStarSystem?activeSystemTarget:0;item.body=body;
         item.modMask=incoming;
-        item.seed=inStarSystem?starSystem.Planets()[body].seed:0;
-        const double height=anchor.radiusAu*Astronomy::metresPerAu-Astronomy::observerClearanceAu*Astronomy::metresPerAu+1.;
-        item.Spawn(hand,anchor.direction*height,glm::dmat3(1),glm::dvec3(Fleet::models[hand].halfSize));
+        item.seed=inStarSystem && body>=0 && body<int(starSystem.Planets().size())?starSystem.Planets()[body].seed:0;
+        const auto origin=pilot.Active()?pilot.position:fallingSuit.Active()?fallingSuit.position:SuitInteractionPoint();
+        item.Spawn(hand,origin,glm::dmat3(1),glm::dvec3(Fleet::models[hand].halfSize));
         item.held=true;
+        if(pilot.Active() || fallingSuit.Active()){
+            ShowStatusToast(std::string(Fleet::models[hand].label)+"   Hold F for actions");return;
+        }
         ShowStatusToast(std::string(Fleet::models[hand].label)+(hand==GearMods::butterfly?"   N skins   Left click animate":PickupMesh::Melee(hand)?"   Left click animate":PickupView::Supported(hand)?"   Left click animate   RMB aim   N attachments":"")+"   Q stow   E drop");
     }else ShowStatusToast(std::string(SuitInventory::labels[slot])+"   "+Fleet::models[slots.Item(slot)].label);
 }
@@ -1236,17 +1248,72 @@ bool WindowManager::PodKey(int key){
     return true;
 }
 
-bool WindowManager::CanReachItem(bool requireAim){
-    if(!astronaut.active || eva.active || driving || (inStarSystem?!starSystem.IsLanded():!landed))return false;
-    const int body=inStarSystem?starSystem.LandingBody():landedPlanet;
-    const auto& item=surfaceVehicles[cargoSlot];
-    if(!Fleet::Portable(item.model) || !VehicleHere(item,body))return false;
-    if(requireAim && (RescueBusy() || astronaut.Recovering() || astronaut.SwimmingFully() || LandingWater()>.08))return false;
-    if(item.held)return true;
-    const auto point=SuitInteractionPoint();
-    const auto centre=item.position+item.axes[1]*item.half.y;
-    const auto target=centre+glm::normalize(point)*(SurfaceCollision::cameraRadius+.12);
-    return VehicleRange(item,point)<=2.25 && SuitCameraFraction(body,point,target-point,true,&item)>=.99;
+bool WindowManager::CanHandleEquipment()const{
+    if(eva.active || driving || RescueBusy() || astronaut.Recovering() ||
+       (astronaut.active && inStarSystem && starSystem.HoldingAnimal()))return false;
+    if(pilot.Active())return RescueDeck() && !cabin.inPortLift && !pilot.passage.Active() && cabin.seatTime<=0;
+    if(fallingSuit.Active())return !fallingSuit.downed && !concourse.InTransit() &&
+        concourse.fixture<0 && ValidShipBody(fallingSuit.body);
+    return astronaut.active && (inStarSystem?starSystem.IsLanded():landed);
+}
+
+// Score only this player's props. Use the actual support frame for reach and
+// visibility, even before the prop has been rendered or promoted from storage.
+double WindowManager::ItemReachScore(const ParkedVehicle& item,bool aimed){
+    if(!Fleet::Portable(item.model) || item.fixed || item.condition.Destroyed() || item.driver!=vacant)return -1;
+    if(item.held)return 0;
+    const bool hub=concourse.Inside(),deck=pilot.Active() || hub;
+    const bool ring=deck && !hub && cabin.ring.aboard;
+    const bool outside=fallingSuit.Active() && !hub;
+    using V=glm::dvec3;
+    V point,look;
+    if(deck){
+        if((!item.cabinProp && !item.deck.Active()) || item.deck.owner!=PropDeck() ||
+           item.deck.generation!=session.ShipGeneration(PropDeck()) || CabinPropBlock(item.model))return -1;
+        point=hub?fallingSuit.boots.pelvis:V(ring?glm::transpose(cabin.ring.drive.Rotation())*cabin.Pelvis():cabin.Pelvis());
+        const auto frame=hub?fallingSuit.boots.view:ring?shipAxes*cabin.ring.drive.Rotation():shipAxes;
+        look=glm::transpose(glm::dmat3(frame))*V(cameraFront);
+    }else if(outside){
+        if(item.cabinProp || item.body!=fallingSuit.body || item.system!=(inStarSystem?activeSystemTarget:0) ||
+           (!item.drifting && !VehicleHere(item,item.body)))return -1;
+        point=fallingSuit.position;
+        look=glm::transpose(ShipFrame(item.body,simulationTime))*V(cameraFront);
+    }else{
+        if(!VehicleHere(item,inStarSystem?starSystem.LandingBody():landedPlanet))return -1;
+        point=SuitInteractionPoint();
+        look=V(glm::transpose(LandingFrame())*cameraFront);
+    }
+    const auto& axes=deck?item.deck.axes:item.axes;
+    const auto& position=deck?item.deck.position:item.position;
+    const V centre=position+axes[1]*item.half.y;
+    const V delta=centre-point;
+    const auto range=glm::length(glm::max(glm::abs(glm::transpose(axes)*delta)-item.half,V(0)));
+    if(range>2.25)return -1;
+    const double distance=glm::length(delta);
+    const double facing=glm::dot(look,delta)/std::max(.001,distance);
+    if(aimed && facing<.70)return -1;
+    if(hub){
+        const auto start=HubDeck::Flat(point),end=HubDeck::Flat(centre);
+        if(glm::distance(HubDeck::Walk(start,end-start),end)>.01 ||
+           glm::distance(HubRooms::Walk(start,end-start),end)>.01)return -1;
+    }else if(deck){
+        if(!CabinProps::Contained(cabin,position,axes,item.half))return -1;
+        for(double d=.1;d<distance;d+=.1){
+            const auto p=point+delta*(d/distance);
+            if(ring){
+                const auto address=RingDeck::Address(glm::vec3(p));
+                if(!RingDeck::Clear(address.x,address.y,.04f))return -1;
+            }else if(!CabinProps::Clear(cabin,{p.x,p.z}))return -1;
+        }
+    }else{
+        const V target=outside?centre:centre+glm::normalize(point)*(SurfaceCollision::cameraRadius+.12);
+        if(SuitCameraFraction(item.body,point,target-point,true,&item)<.99)return -1;
+    }
+    return range+4.*(1.-std::clamp(facing,-1.,1.));
+}
+
+bool WindowManager::CanReachItem(){
+    return CanHandleEquipment() && ItemReachScore(surfaceVehicles[cargoSlot],false)>=0;
 }
 
 // An F hold may begin before the target comes into reach. Only acquire a
@@ -1254,8 +1321,9 @@ bool WindowManager::CanReachItem(bool requireAim){
 void WindowManager::ScanInteractions(double now){
     auto& scan=contextSearch;
     if(!scan.held)return;
+    const bool deck=concourse.Inside() || RescueDeck();
     const bool outside=fallingSuit.Active() && !fallingSuit.downed && !concourse.Inside();
-    if((!astronaut.active && !outside) || eva.active || driving || pilot.Active() || EditingText() ||
+    if((!astronaut.active && !outside && !deck) || eva.active || driving || EditingText() ||
        placement.Active() || engineMenu.Open() || zoomDragging || mainMenu.Visible()){
         EndShipFocus();
         return;
@@ -1263,13 +1331,13 @@ void WindowManager::ScanInteractions(double now){
     if(now<scan.next)return;
     scan.next=now+.09;
     const bool nearby=now-scan.started>=.30;
-    const bool pad=nearby && surfacePad.ship<Multiplayer::MaxShips;
+    const bool pad=!deck && nearby && surfacePad.ship<Multiplayer::MaxShips;
     if(shipFocus){
         bool valid=true;
         if(surfacePad.focused)valid=surfacePad.ship<Multiplayer::MaxShips;
         else if(reader.focus<Multiplayer::MaxShips)
             valid=NearbyReader()==reader.focus && !ShipAllowed(reader.focus);
-        else if(itemFocus)valid=CanReachItem(true) && !(pad && surfaceVehicles[cargoSlot].held);
+        else if(itemFocus)valid=CanReachItem() && !(pad && surfaceVehicles[cargoSlot].held);
         else if(vehicleFocus.model>=0)valid=vehicleFocus==FindVehicle();
         else if(companionPanel.open)valid=CompanionInReach();
         else if(rescue.target<Multiplayer::MaxPlayers)
@@ -1279,14 +1347,27 @@ void WindowManager::ScanInteractions(double now){
             glm::dvec3 delta;
             valid=SocialPeer(socialPanel.target,peer,delta);
         }
+        else if(deck && !scan.preferCompanion && !interactionClicked && !interactionChoice.scrolled &&
+                interactionChoice.selected<0 && NearbyGame()<0 && BeginItemFocus(nearby))return;
         if(valid)return;
         // A carried item is always in reach, but it must not hide a hull panel.
         const auto panel=surfacePad;
         ClearInteractionTarget();
         if(pad)surfacePad=panel;
     }
-    if(!outside)SelectPlacedProp();
     const auto acquire=[&]{
+        if(deck){
+            if(!concourse.Inside() && RescueInput(GLFW_KEY_F,0))return;
+            if(!scan.preferCompanion && !surfaceVehicles[cargoSlot].held && BeginItemFocus())return;
+            if(NearbyGame()>=0){BeginShipFocus();return;}
+            if(!concourse.Inside() && (BeginSocialFocus() ||
+               ((companionMotion.loose || CarriedCompanion()) && BeginCompanionFocus(false))))return;
+            BeginShipFocus();
+            // Keep an available hatch, helm or station control under the cursor.
+            if(!scan.preferCompanion && surfaceVehicles[cargoSlot].held &&
+               ShipControls(false)==ShipAction::None)BeginItemFocus();
+            return;
+        }
         if(pad && (outside || surfaceVehicles[cargoSlot].held)){
             surfacePad.focused=true;
             BeginShipFocus();
@@ -1297,7 +1378,7 @@ void WindowManager::ScanInteractions(double now){
             if(id<Multiplayer::MaxShips && !ShipAllowed(id) && (HasCrewCard() || nearby)){
                 reader.focus=id;
                 BeginShipFocus();
-            }
+            }else BeginItemFocus(nearby);
             return;
         }
         if(scan.preferCompanion && BeginCompanionFocus(true))return;
@@ -1309,6 +1390,7 @@ void WindowManager::ScanInteractions(double now){
             return;
         }
         if(RescueBusy() || astronaut.Recovering())return;
+        if(!surfaceVehicles[cargoSlot].held && BeginItemFocus())return;
         if(NearbyGame()>=0){BeginShipFocus();return;}
         const auto ship=NearbyReader();
         if(ship<Multiplayer::MaxShips && !ShipAllowed(ship) && (HasCrewCard() || nearby)){
@@ -1316,7 +1398,8 @@ void WindowManager::ScanInteractions(double now){
         }
         if(BeginSocialFocus())return;
         if(companionMotion.loose && BeginCompanionFocus(false))return;
-        if(BeginItemFocus())return;
+        if(surfaceVehicles[cargoSlot].held && BeginItemFocus())return;
+        SelectPlacedProp();
         bool occupied=false;
         const auto target=FindVehicle(false,&occupied);
         // Tap F still boards. Holding F frees the cursor for a pad click
@@ -1339,6 +1422,7 @@ void WindowManager::ScanInteractions(double now){
                 return;
             }
         }
+        if(nearby && !occupied && BeginItemFocus(true))return;
         if(!occupied && CarriedCompanion())BeginCompanionFocus(false);
     };
     acquire();
@@ -1346,21 +1430,63 @@ void WindowManager::ScanInteractions(double now){
 }
 
 bool WindowManager::BeginItemFocus(bool nearby){
-    if(zoomDragging || !CanReachItem(true))return false;
-    if(!nearby && !surfaceVehicles[cargoSlot].held &&
-       (std::abs(pickupUV.x-.5f)>.16f || std::abs(pickupUV.y-.5f)>.32f))return false;
+    if(zoomDragging || MarketLocked() || !CanHandleEquipment())return false;
+    auto& hand=surfaceVehicles[cargoSlot];
+    auto best=ItemReachScore(hand,!nearby);
+    if(!hand.held){
+        auto chosen=placedProps.end();
+        for(auto it=placedProps.begin();it!=placedProps.end();++it){
+            const auto score=ItemReachScore(*it,!nearby);
+            if(score>=0 && (best<0 || score<best)){chosen=it;best=score;}
+        }
+        if(chosen!=placedProps.end()){
+            std::swap(*chosen,hand);
+            if(chosen->model<0)placedProps.erase(chosen);
+            placedDirty=true;
+            pickupUV=glm::vec2(-1);
+        }
+    }
+    if(best<0)return false;
     BeginShipFocus();
     itemFocus=true;
     speedToastUntil=0;
     return true;
 }
 
-void WindowManager::UseItemControl(ShipAction action,bool requireAim){
+void WindowManager::UseItemControl(ShipAction action){
     if(action==ShipAction::None)return;
     if(MarketLocked()){ShowStatusToast("Wait for the pending sale");return;}
-    if(!CanReachItem(requireAim)){ShowStatusToast("Move closer to the item");return;}
+    if(!CanReachItem()){ShowStatusToast("Move closer to the item");return;}
     auto& item=surfaceVehicles[cargoSlot];
     if(action==ShipAction::ItemInventory){SetInventoryOpen(true);return;}
+    if(item.held && (action==ShipAction::PlaceItem || action==ShipAction::DropItem) &&
+       (pilot.Active() || fallingSuit.Active())){
+        const bool deck=pilot.Active() || concourse.Inside();
+        SpawnPlacement target;
+        target.id=item.model;
+        target.fromHand=true;
+        if(deck){
+            if(const auto* reason=CabinPropBlock(item.model)){ShowStatusToast(reason);return;}
+            target.hull=PropDeck();
+            target.generation=session.ShipGeneration(target.hull);
+        }else{
+            target.orbital=true;
+            target.system=inStarSystem?activeSystemTarget:0;
+            target.body=fallingSuit.body;
+        }
+        if(action==ShipAction::PlaceItem){
+            EndShipFocus();
+            target.restoreMouse=mouseCaptured;
+            placement=target;
+            if(!mouseCaptured)SetMouseCaptured(true);
+            ShowStatusToast(deck?"Aim at the deck   Click to place   Esc to cancel":"Aim into open space   Click to release   Esc to cancel");
+        }else if(deck){
+            if(FitCabinProp(target,false))SpawnCabinProp(target);
+            else ShowStatusToast("No clear deck space   Still holding item");
+        }else if(FitEvaProp(target))SpawnEvaProp(target);
+        else ShowStatusToast("Blocked   Aim into open space");
+        return;
+    }
     if(action==ShipAction::PlaceItem && item.held){DeploySurfaceModel(item.model,true);return;}
     if(action==ShipAction::DropItem && item.held){
         astronaut.pickupView={};
@@ -1377,11 +1503,13 @@ void WindowManager::UseItemControl(ShipAction action,bool requireAim){
     }
     if(!item.held){
         item.ReleaseDeck();
+        item.cabinProp=item.drifting=false;
         item.velocity=item.angularVelocity={};
         item.grounded=false;
         item.held=true;
     }
     if(action==ShipAction::StowItem)UseInventory(-1);
+    else if(pilot.Active() || fallingSuit.Active())ShowStatusToast(std::string(Fleet::Get(item.model).label)+"   Hold F for actions");
     else if(SharedProp::IsId(item.model))ShowStatusToast(std::string(Fleet::Get(item.model).label)+"   E drop   Hold F to place");
     else ShowStatusToast(std::string(Fleet::models[item.model].label)+(item.model==GearMods::butterfly?"   N skins   Left click animate":PickupMesh::Melee(item.model)?"   Left click animate":PickupView::Supported(item.model)?"   Left click animate   RMB aim   N attachments":"")+"   Q stow   I inventory   E drop");
 }
@@ -1423,7 +1551,7 @@ WindowManager::VehicleTarget WindowManager::FindVehicle(bool childSeat,bool* occ
         if(best.aimed && !aimed)return;
         if(best.model>=0 && aimed==best.aimed && score>=bestScore)return;
         if(pickup){
-            if(!CanReachItem(false))return;
+            if(!CanReachItem())return;
         }else if(SuitCameraFraction(body,point,offset,true,&object)<.99)return;
         best={owner,slot,object.model,aimed};
         bestScore=score;
@@ -1438,7 +1566,7 @@ bool WindowManager::InteractVehicle(bool childSeat){
     if(driving){ExitVehicle();return true;}
     if(!astronaut.active || eva.active || (inStarSystem?!starSystem.IsLanded():!landed))return false;
     if(surfaceVehicles[cargoSlot].held){
-        UseItemControl(ShipAction::DropItem,false);
+        UseItemControl(ShipAction::DropItem);
         return true;
     }
     if(starSystem.HoldingAnimal())return AnimalInteraction(0);
@@ -1469,7 +1597,7 @@ void WindowManager::UseVehicle(VehicleTarget target,bool childSeat){
     if(!Fleet::Known(target.model) || Fleet::Fixed(target.model))return;
     const bool prop=target.slot==cargoSlot;
     if(Fleet::Portable(target.model)){
-        UseItemControl(ShipAction::GrabItem,false);
+        UseItemControl(ShipAction::GrabItem);
     }else if(prop && target.owner==session.Self()){
         PushObject(surfaceVehicles[cargoSlot],SuitInteractionPoint());
         ShowStatusToast("Cargo pushed");
@@ -1492,7 +1620,8 @@ void WindowManager::UpdateVehicles(float dt){
     const auto self=session.Self();
     auto& item=surfaceVehicles[cargoSlot];
     const bool child=vehicleControls.keys==ChildSeat;
-    if(item.held && (!astronaut.active || eva.active || astronaut.Ragdoll() || astronaut.Recovering() ||
+    if(item.held && !pilot.Active() && !fallingSuit.Active() &&
+       (!astronaut.active || eva.active || astronaut.Ragdoll() || astronaut.Recovering() ||
        RescueBusy() || !VehicleHere(item,inStarSystem?starSystem.LandingBody():landedPlanet)))
         item.held=false;
     if(podChoice<0 && placedProps.empty() && !session.Active() && !driving && !vehicleActionUntil &&
