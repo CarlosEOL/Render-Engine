@@ -26,7 +26,8 @@ inline constexpr unsigned slots=24;
 inline std::string Xml(const Profile& profile){
     std::string text="<appearance version=\"1\" body=\""+std::to_string(profile.body)+
                      "\" hair=\""+std::to_string(profile.hair)+"\"";
-    for(unsigned i=0;i<Count;++i)
+    // Bruising belongs to the health simulation, never to the saved look.
+    for(unsigned i=0;i<Bruises;++i)
         text+="\n  "+std::string(options[i].key)+"=\""+std::to_string(profile.look.values[i])+"\"";
     return text+"\n/>\n";
 }
@@ -39,10 +40,14 @@ inline bool Parse(std::string_view text,Profile& result){
         text.remove_prefix(std::min(i,text.size()));
     };
     Profile temp;
-    std::array<bool,Count+3> seen{};
+    std::array<bool,Bruises+3> seen{};
     for(unsigned i=0;i<seen.size();++i){
         if(text.empty() || text.find_first_of(" \t\r\n")!=0)return false;
         space();
+        // Earlier version 1 files end after personality, footwear or jaw. Accept
+        // only a complete field set, in any order, and leave new fields neutral.
+        if(text.starts_with("/>") && (i==Hosiery+3 || i==Cheekbones+3 || i==FacialHair+3) &&
+           std::all_of(seen.begin(),seen.begin()+i,[](bool present){return present;}))break;
         const auto end=text.find('=');
         if(end==text.npos)return false;
         const auto key=text.substr(0,end);
@@ -60,8 +65,8 @@ inline bool Parse(std::string_view text,Profile& result){
         else if(key=="hair"){index=2;temp.hair=value;}
         else{
             unsigned field=0;
-            while(field<Count && key!=options[field].key)++field;
-            if(field==Count)return false;
+            while(field<Bruises && key!=options[field].key)++field;
+            if(field==Bruises)return false;
             index=field+3;
             temp.look.values[field]=std::uint8_t(value);
         }

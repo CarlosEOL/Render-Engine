@@ -6,7 +6,7 @@
 // An inward-facing passenger module. All stations use the same local frame as
 // the seated avatar. Depth is positive toward the aisle, height above deck.
 namespace ExplorerSeats {
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool passengerSeats){
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool passengerSeats,int only=-2){
     using V=glm::vec3;
     enum : int { cabin=6, lamp=AstronautMesh::Lamp };
     const V porcelain(.69,.74,.76),aluminium(.32,.41,.49),onyx(.031,.046,.064);
@@ -14,6 +14,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
     const V webbing(.64,.156,.041),copper(.91,.285,.056),ice(.12,.66,.89);
     Fleet::Builder b{batch,detailed};
     for(int i=-1;i<(passengerSeats?PassengerSeats::count:0);++i){
+        if(only>=-1 && i!=only)continue;
         const bool helm=i<0;
         const V origin=helm?PilotSeat::origin:PassengerSeats::Origin(i);
         const V forward=helm?V(0,0,1):PassengerSeats::Facing(i),up(0,1,0);

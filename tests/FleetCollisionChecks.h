@@ -10,6 +10,48 @@
 inline void CheckFleetCollision(){
     using namespace FleetCollision;
     const V up(0,1,0);
+    {
+        using C=ExplorerCabin;
+        Ship a{},b{};
+        a.owner=2;a.open=a.rampEnabled=1;a.hatch=a.ramp=1;
+        b=a;b.owner=1;
+        const V toe(0,a.rampFoot+.88,C::edge);
+        GroundBoarding miss;
+        miss.Consider(a,toe-V(0,0,.05),{},false);
+        miss.Consider(a,toe+V(C::rampHalfWidth+.01,0,.05),{},false);
+        miss.Consider(b,toe+V(0,1.5,0),{},false);
+        if(miss.ship)throw std::runtime_error("Boarded without touching a ramp");
+        for(bool reverse:{false,true}){
+            GroundBoarding crossing;
+            for(bool first:{reverse,!reverse})
+                crossing.Consider(first?a:b,toe,V(0,0,first?1:-1),false);
+            if(crossing.ship!=&a)throw std::runtime_error("Opposing ramps depend on ship order");
+            GroundBoarding levels;
+            b.carrier=b.cargoOpen=1;
+            const V gate(0,CargoDeck::ground+.88,CargoDeck::rear-CargoDeck::rampLength);
+            for(bool first:{reverse,!reverse})
+                levels.Consider(first?a:b,first?toe+V(0,.31,0):gate,{},false);
+            if(levels.ship!=&b)throw std::runtime_error("Higher ramp stole cargo gate contact");
+        }
+        C c;c.walking=true;c.ramp=1;c.feet={0,C::edge-.15f};
+        if(c.LeftGroundRamp() || c.SurfaceView()!=1)throw std::runtime_error("Lost ramp support at toe");
+        c.feet.y=C::edge-.45f;
+        if(!c.LeftGroundRamp())throw std::runtime_error("Old ship retained walker beyond ramp");
+        for(bool carrier:{false,true}){
+            c.carrier=c.loading=carrier;
+            const float start=carrier?CargoDeck::rear-CargoDeck::rampLength:C::edge;
+            const float end=carrier?CargoDeck::rear:C::sill;
+            float previous=1;
+            for(int step=0;step<=100;++step){
+                c.feet.y=glm::mix(start,end,step*.01f);
+                const float view=c.SurfaceView();
+                if(c.LeftGroundRamp() || view>previous || previous-view>.016f)
+                    throw std::runtime_error("Discontinuous ground/ramp view");
+                previous=view;
+            }
+            if(previous!=0)throw std::runtime_error("Surface view persisted in ship");
+        }
+    }
     const Frame axes=glm::mat3_cast(glm::angleAxis(.54,glm::normalize(V(.2,1,.5))));
     for(int kind=0;kind<11;++kind){
         const auto check=[&](bool ok,const char* message){
@@ -249,6 +291,20 @@ inline void CheckFleetCollision(){
                           "Walking or jumping displaced the car");
                 }
                 check(air && walk && c.ring.aboard && std::abs(c.ring.arc)>.2f,"Sled lost rider offset");
+            }
+            for(bool walkOff:{false,true}){
+                ExplorerCabin rider;
+                rider.walking=rider.ring.aboard=true;
+                rider.ring.drive=s.rotor;
+                rider.StandOn(0);
+                for(int i=0;i<60;++i)
+                    rider.suit.Advance(1.f/60,{0,1},{0,1},true,9.81f,0,[](glm::vec2){return 0.f;});
+                rider.ring.arc=-1.5f;
+                check(rider.suit.Velocity().y>3.f && rider.CallRingLift(),"Sprint into ring lift");
+                for(int i=0;i<1450 && rider.RingRide();++i)
+                    rider.RideLift(1.f/60,walkOff?glm::vec2(0,1):glm::vec2(0));
+                check(!rider.RingRide() && rider.ring.aboard==walkOff &&
+                      (walkOff || rider.Inside()),"Ring lift confused braking with walking off");
             }
             clearShaft({0,.55,0},{0,axis,0});
             clearShaft({0,axis,0},{RingDrive::radius-2,axis,0});

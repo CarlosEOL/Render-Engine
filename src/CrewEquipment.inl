@@ -110,11 +110,17 @@ void FitBody(Mesh& mesh,Style style,const Appearance::Look& look){
 
 namespace {
 constexpr int skinFinish=27,eyeFinish=28,clearVisor=29,faceSegments=144,farFaceSegments=20;
+#include "CrewFaceDetail.inl"
 
 void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look& look,unsigned cut=0){
     const V skin=CrewSkin(woman,look);
     const V hair=HairTint(g.style,look);
     const float jawShape=look.Unit(Appearance::Face),noseShape=look.Unit(Appearance::NoseShape);
+    const float cheekbones=look.Unit(Appearance::Cheekbones);
+    const float projection=.0105f*look.Unit(Appearance::Jaw);
+    const float bridgeHeight=look.Unit(Appearance::Bridge);
+    const float eyeShape=look.Unit(Appearance::EyeShape);
+    const float aperture=1.f+.215f*eyeShape;
     const float eyeLift=.0058f*look.Unit(Appearance::EyeHeight);
     const float browLift=eyeLift+.0052f*look.Unit(Appearance::Brows);
     const float noseLift=.0047f*look.Unit(Appearance::NoseHeight);
@@ -154,7 +160,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
     if(!detail && helmet){
         g.oval({0,1.748f,.009f},{.078f+.005f*jawShape,.108f,.104f},skin,8,6,skinFinish);
         g.oval({0,1.813f,.012f},{.083f,.055f,.092f},hair,8,5,8);
-        for(float s:{-1.f,1.f})g.oval({s*pupilX,eyeY,.103f},{.017f,.006f,.008f},lash,5,4,Matte);
+        for(float s:{-1.f,1.f})g.oval({s*pupilX,eyeY,.103f},{.017f,.006f*aperture,.008f},lash,5,4,Matte);
         return;
     }
     // Height, half width, front depth, rear depth and nose projection. The
@@ -199,6 +205,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
     const float wingX=(woman?.0106f:.0133f)+noseShape*.0022f;
     const float mouthWidth=(woman?.0255f:.0286f)+.0035f*lipShape;
     const float mouthY=1.6836f+lipLift;
+    const FaceDetail finish{look,skin,hair,eyeY,pupilX,browLift,noseLift,mouthY,mouthWidth,woman};
     // Lift the cheek with the mouth corner. Keep the expression subtle so
     // the face reads as resting, with a little natural asymmetry.
     const float smile=look[Appearance::Personality]==3?.0016f:look[Appearance::Personality]==4?-.0014f:0.f;
@@ -221,8 +228,15 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
         const float orbit=gauss((ax-pupilX)/.023f)*gauss((y-eyeY)/.0145f);
         const float ridge=gauss((ax-.030f)/.027f)*gauss((y-1.762f-browLift-.12f*(ax-.026f))/.010f);
         const float tip=gauss((y-1.714f-noseLift)/.0075f);
-        const float bridge=gauss(x/((woman?.0097f:.0115f)+.0012f*noseShape+.0026f*tip))*
+        float bridge=gauss(x/((woman?.0097f:.0115f)+.0012f*noseShape+.0026f*tip))*
             p.nose*(woman?.707f:.838f)*(1.f+.156f*noseShape);
+        // Raise the dorsum between the tip and brow. Scaling the existing
+        // cross-section keeps both edges continuous at every nose width.
+        if(bridgeHeight!=0){
+            const float rise=glm::smoothstep(1.718f+noseLift,1.737f,y)*
+                (1.f-glm::smoothstep(1.746f,1.767f,y));
+            bridge*=1.f+.59f*bridgeHeight*rise;
+        }
         const float wing=gauss((ax-wingX)/.0057f)*gauss((y-1.710f-noseLift)/.0067f);
         const float philtrum=gauss((ax-.0043f)/.0034f)*gauss((y-1.696f-.5f*(lipLift+noseLift))/.006f);
         const float muzzle=gauss(x/.022f)*gauss((y-mouthY-.003f)/.012f);
@@ -282,6 +296,21 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             p.z-=.0018f*chin;
             p.x*=1.f+.027f*lift*glm::smoothstep(.032f,.058f,std::abs(p.x));
         }
+        // Project the floor and front of the jaw together. The neck and
+        // lips keep their attachment points as the chin moves in profile.
+        if(projection!=0)
+            p.z+=projection*glm::smoothstep(.019f,.083f,p.z)*glm::smoothstep(1.620f,1.644f,p.y)*
+                (1.f-glm::smoothstep(1.653f,1.680f,p.y));
+        // Sweep the cheek outward and forward, fading before the ear,
+        // nose and lower lid. Detail patches sample the resulting loft.
+        if(cheekbones!=0 && p.z>.011f){
+            const float x=std::abs(p.x);
+            const float y=p.y-.18f*(x-.042f);
+            const float cheek=cheekbones*glm::smoothstep(.011f,.051f,p.z)*glm::smoothstep(.017f,.035f,x)*
+                glm::smoothstep(1.687f,1.717f,y)*(1.f-glm::smoothstep(1.720f,1.739f,y));
+            p.x*=1.f+.103f*cheek;
+            p.z+=.0067f*cheek*gauss((x-.043f)/.023f);
+        }
         return p;
     };
     constexpr int jawEnd=8; // rejoin the shared face below the lower lip
@@ -296,7 +325,7 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
     const int faceRows=detail?2*controls-1:int(std::size(distantRows));
     const unsigned faceBegin=unsigned(g.mesh.vertices.size());
     const int columns=detail?faceSegments:farFaceSegments;
-    const bool bare=!helmet && (Bodice(look)==1 || Bodice(look)==2);
+    const bool bare=!helmet && OpenCollar(look);
     auto azimuth=[](float a){return a+.56f*std::cos(a);};
     auto landmark=[&](int i,float a){
         a=azimuth(a);
@@ -425,9 +454,6 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
         const float blush=gauss((x-.042f)/.020f)*gauss((y-1.720f)/.014f);
         const float underLip=gauss(x/.014f)*gauss((y-mouthY+.010f)/.004f);
         const float fold=gauss((x-wingX-.006f+.37f*(ny-1.704f))/.0038f)*gauss((ny-1.697f)/.012f);
-        const float stubble=(1.f-glm::smoothstep(1.663f+.51f*x,1.683f+.55f*x,y))*
-            (1.f-.85f*gauss(x/.020f)*gauss((y-mouthY+.004f)/.012f))+
-            .48f*gauss((y-mouthY-.011f+.14f*x)/.0058f)*gauss((x-.011f)/.012f);
         const float corner=gauss((x-mouthWidth)/.0038f)*gauss((y-lipLine(p.x/mouthWidth))/.0033f);
         const float temple=gauss((x-.060f)/.013f)*gauss((y-1.759f)/.033f);
         const float hollow=gauss((x-.053f)/.018f)*gauss((y-1.698f)/.023f);
@@ -441,15 +467,16 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
         v.color*=std::max(.025f,1.f-.64f*nostril-.39f*orbit-.285f*underLip-.10f*fold-.33f*corner-
                     .23f*temple-.107f*hollow-.122f*flank-.22f*trough+.14f*bridge+.122f*cheeks)*
                     (V(1)+tip*V(.114f,-.06f,-.057f));
-        if(!woman)v.color*=V(1)-stubble*V(.47f,.36f,.235f)*glm::smoothstep(.038f,.065f,p.z);
+        finish.Tone(v);
         // Sample each vertex independently to avoid interference stripes
         // between the grain and the meridians of the jaw.
         unsigned seed=unsigned(i-faceBegin)*747796405u+2891336453u;
         seed=((seed>>((seed>>28u)+4u))^seed)*277803737u;
         const float grain=float(seed>>8)*(2.f/16777216.f)-1.f;
-        v.color*=1.f+(.022f+(woman?0.f:.048f*stubble))*grain;
+        v.color*=1.f+.022f*grain;
         v.normal=glm::normalize(v.normal+.010f*grain*V(1,-.51f,.27f));
     }
+    finish.Beard(g,faceBegin,faceRows,columns);
     if(helmet){
         g.cylinder({0,1.595f,0},{0,1.699f,0},.056f,seal,16,Fabric);
         g.oval({0,1.629f,.012f},{.083f,.031f,.061f},seal,18,9,Fabric);
@@ -562,6 +589,8 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             if(i && j)g.mesh.indices.insert(g.mesh.indices.end(),{d-ny-1,d-1,d,d-ny-1,d,d-ny});
         }
     };
+    finish.Marks(g,surface,patch);
+    finish.Moustache(g,surface,patch,lipLine);
     // Each lip has a separate roll, meeting at a shaded line between
     // the corners. A subtle dip breaks up the bow of the upper lip.
     patch(detail?59:7,detail?23:5,[&](float u,float t){
@@ -595,11 +624,11 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             state=state*1664525u+1013904223u;
             return float(state>>8)*(1.f/16777216.f);
         };
-        for(int i=0;detail && i<39;++i){
+        for(int i=0;detail && look[Appearance::Blemishes]==1 && i<49;++i){
             const float x=s*(.016f+.034f*sample01());
             const float y=1.713f+.16f*(std::abs(x)-.017f)+.012f*(sample01()+sample01()-1.f);
-            const float r=.00031f+.00064f*sample01();
-            const float amount=(makeup?.15f:.26f)*(.37f+.63f*sample01());
+            const float r=.00041f+.00081f*sample01();
+            const float amount=(makeup?.36f:.52f)*(.37f+.63f*sample01());
             if(y>eyeY-.013f || std::abs(x)<wingX+.006f)continue;
             const auto p=surface(x,y);
             const V point(x,y,p.z+.00017f);
@@ -626,10 +655,13 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
         // reveal part of the iris. Both lids meet the same corneal edge.
         auto eye=[&](float u,float t,int lid){
             const float x=center+halfWidth*u,out=u*s;
-            const float span=std::pow(1.001f-u*u,woman?.81f:.87f);
-            const float line=eyeY+out*(woman?.00233f:.00152f)+.00027f*s;
-            const float upper=span*(woman?.00551f:.00457f)*(1.f-.174f*out+.028f*out*out+.029f*s);
-            const float lower=span*(woman?.00503f:.00411f)*(1.f+.248f*out-.023f*s);
+            // Flatten the canthus angle as the opening rounds. Use the
+            // same arcs for the cornea, both animated rims and lash roots.
+            const float span=std::pow(1.001f-u*u,(woman?.81f:.87f)-.13f*eyeShape);
+            const float tilt=(woman?.00233f:.00152f)*(1.f-.65f*eyeShape);
+            const float line=eyeY+out*tilt+.00027f*s;
+            const float upper=span*(woman?.00551f:.00457f)*(1.f-.174f*out+.028f*out*out+.029f*s)*aperture;
+            const float lower=span*(woman?.00503f:.00411f)*(1.f+.248f*out-.023f*s)*aperture;
             const float edge=lid<0?0.f:lid>0?1.f:t;
             const float distance=lid<0?1-t:lid>0?t:0.f;
             const float y=line+glm::mix(-lower,upper,edge)+
@@ -734,7 +766,8 @@ void CrewFace(Suit& g,bool woman,bool detail,bool helmet,const Appearance::Look&
             const float strand=215*t-(3+23*t)*v+1.29f*std::cos(61*t)+.68f*s;
             const float fibre=.98f+.24f*std::sin(strand)+.185f*std::sin(177*t-(4+12*t)*v+.8f*s);
             const float edge=std::min(v,1-v)+.045f*std::sin(strand)*taper;
-            const float density=taper*glm::smoothstep(.014f,.31f,edge)*(.902f+.092f*std::sin(strand+.9f));
+            const float density=taper*glm::smoothstep(.014f,.31f,edge)*(.902f+.092f*std::sin(strand+.9f))*
+                finish.BrowDensity(x,y);
             const V color=glm::mix(p.tint,brow*fibre,density);
             return g.vertex({x,y,p.z+.00014f+.00061f*density},p.normal,color,skinFinish);
         });
@@ -1017,6 +1050,61 @@ void DistantLocks(Suit& g,unsigned cut,const Appearance::Look& look){
 }
 }
 
+namespace {
+// Tint in bind space so the same patch follows the wearer's proportions
+// and bends with the skin, even when the outfit changes.
+void BodyBruises(Mesh& mesh,const Appearance::Look& look,bool woman,V skin){
+    const unsigned torso=look[Appearance::TorsoBruises],arms=look[Appearance::ArmBruises],
+                   legs=look[Appearance::LegBruises];
+    if(!look[Appearance::Mode] || !(torso || arms || legs))return;
+    const auto patch=[](V& color,V p,V center,V radii,unsigned level){
+        const float strength=float(level&7)/7.f;
+        if(strength==0)return;
+        V d=(p-center)/(radii*(.74f+.26f*strength));
+        d.y+=.23f*d.x;
+        const float r2=glm::dot(d,d);
+        if(r2>1.32f)return;
+        const float variation=std::sin(4.1f*d.x+3.6f*d.z)*std::cos(4.6f*d.y-1.7f*d.x);
+        const float depth=1.f-glm::smoothstep(.025f,1.f,r2*(1.f+.22f*variation));
+        // A warm, diffuse rim around a cooler centre. Modulate the wearer's
+        // own complexion so faded marks retain the underlying skin tone.
+        const V brown(.81f,.61f,.42f),indigo(.22f,.32f,.68f),purple(.47f,.17f,.55f);
+        const V core=glm::mix(indigo,purple,.54f+.34f*variation);
+        const V tint=glm::mix(brown,core,depth*glm::smoothstep(.06f,.81f,strength));
+        color=glm::mix(color,color*tint,.84f*strength*depth);
+    };
+    for(auto& v:mesh.vertices){
+        const int joint=int(v.joint);
+        if(joint==Head)continue;
+        // Bare knees and thighs retain their fractional bend tags. The
+        // legwear cut gives only exposed vertices the exact skin albedo.
+        const bool leg=joint>=ThighX && joint<=ShinNegX;
+        if(v.material!=skinFinish && !(leg && v.color==skin &&
+            (v.material==TrouserKnee || v.material==float(Fabric)+.125f)))continue;
+        auto p=v.position;
+        if(joint==Body){
+            patch(v.color,p,{.026f,1.499f,.081f},{.057f,.036f,.035f},torso);
+            patch(v.color,p,{-.085f,1.408f,-.12f},{.059f,.054f,.033f},torso);
+            patch(v.color,p,{-.064f,1.162f,.104f},{.061f,.063f,.041f},torso>>3);
+            patch(v.color,p,{.131f,1.10f,-.043f},{.044f,.052f,.046f},torso>>3);
+        }else if(joint>=ArmX && joint<=ForearmNegX){
+            const bool right=joint>=ArmNegX;
+            const unsigned level=right?arms>>3:arms;
+            p.x=std::abs(p.x);
+            patch(v.color,p,{woman?.249f:.266f,right?1.098f:1.041f,right?.023f:.045f},
+                  {.038f,.074f,.036f},level);
+            patch(v.color,p,{woman?.238f:.259f,1.314f,-.012f},{.039f,.064f,.045f},level);
+        }else if(leg){
+            const bool right=joint>=ThighNegX;
+            const unsigned level=right?legs>>3:legs;
+            p.x=std::abs(p.x);
+            patch(v.color,p,{.115f,right?.465f:.504f,.076f},{.049f,.068f,.035f},level);
+            patch(v.color,p,{.17f,.665f,.037f},{.044f,.066f,.055f},level);
+        }
+    }
+}
+}
+
 // The pod shows the fitted thermal layer on its own. Use the pressure
 // suit's joint order and vertical landmarks, but bring the limbs in to
 // their natural resting width without the rigid arm and hip bearings.
@@ -1049,16 +1137,19 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
         {1.552f,0,.085f,.083f,-.011f},{1.557f,0,.082f,.082f,-.012f},
         {1.579f,0,.076f,.075f,-.012f},{1.584f,0,.075f,.074f,-.011f},
         {1.594f,0,.074f,.072f,-.01f},{1.597f,0,.07f,.07f,-.01f}};
-    const bool bare=Bodice(look)==1 || Bodice(look)==2;
+    const bool bare=OpenCollar(look);
     const int width=bare?(detailed?faceSegments:farFaceSegments):(detailed?80:16);
-    const int span=bare?37:int(std::size(torso));
     const int bodice=Bodice(look);
+    const bool sleeveless=bodice>=Appearance::Brassiere;
+    const FittedBodice fitted{woman,bodice};
+    const int span=sleeveless?FittedBodice::rows:bare?37:int(std::size(torso));
     std::array<float,faceSegments> neckline{};
     // Cut the shirt, seam, clavicles and lower neck from one continuous
     // surface. Its last ring shares the head's angular parameterization.
     g.loft(span,width,knit,Fabric,[&](int i,int j,float a){
         a+=.56f*std::cos(a);
         float x=std::cos(a),z=std::sin(a);
+        if(sleeveless)return fitted.Point(i,x,z);
         Ring p=torso[std::min(i,int(std::size(torso))-1)];
         const bool upper=bare && i>=15;
         if(upper){
@@ -1121,13 +1212,15 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
         return point;
     },!bare);
     const auto dye=Uniform(look,false);
+    const auto skin=CrewSkin(woman,look);
     for(int i=0;i<span;++i)for(int j=0;j<width;++j){
         auto& v=g.mesh.vertices[i*width+j];
+        if(sleeveless){fitted.Finish(v,i,skin,dye);continue;}
         if(bare && i>=21){
             v.material=i>=23?float(skinFinish):float(Matte);
             // A turned knit binding has a brighter rolled edge, followed
             // by a short contact shadow where the fabric meets the skin.
-            if(i>=23)v.color=CrewSkin(woman,look)*(i==23?.79f:i==24?.956f:1.f);
+            if(i>=23)v.color=skin*(i==23?.79f:i==24?.956f:1.f);
             else v.color=glm::mix(dye.shade,dye.cloth,i==21?.13f:.46f);
             continue;
         }
@@ -1145,8 +1238,10 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
         g.box({0,1.559f,woman?.064f:.068f},{.014f,.024f,.008f},.003f,rim,Metal,
               glm::mat3(X,collar,glm::cross(X,collar)));
     }
-    g.box({0,1.066f,.115f},{.081f,.032f,.01f},.004f,storm,Matte);
-    g.box({0,1.066f,.12f},{.035f,.009f,.002f},0,rim,Metal);
+    if(!sleeveless && look[Appearance::Bottom]<Appearance::Briefs){
+        g.box({0,1.066f,.115f},{.081f,.032f,.01f},.004f,storm,Matte);
+        g.box({0,1.066f,.12f},{.035f,.009f,.002f},0,rim,Metal);
+    }
     g.joint=Head;
     const unsigned faceStart=unsigned(g.mesh.vertices.size());
     CrewFace(g,woman,detailed,false,look,cut);
@@ -1166,6 +1261,7 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
         }
     }
 
+    CivilianLegwear legs(g,look);
     for(int i=0;i<2;++i){
         const float s=i?-1.f:1.f,arm=woman?.89f:1.f,leg=woman?.94f:1.f;
         const float shoulder=woman?.157f:.176f;
@@ -1387,6 +1483,8 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
             }
         }
 
+        legs.Record(i,rows,n);
+        if(legs.CustomFeet())continue;
         // A gently splayed toe box with layers of rubber, contrasting
         // midsole, knitted vamp and three instep straps in the shoe surface.
         constexpr Ring shoe[]={
@@ -1426,6 +1524,8 @@ Mesh BuildUnderlayer(Style style,int* baseIndexCount,const Appearance::Look& loo
     // The bun is the last index range. All other cuts share the same
     // head and clothing without drawing the bun under the new strands.
     TailorUnderlayer(g.mesh,style,look);
+    legs.Finish();
+    BodyBruises(g.mesh,look,woman,skin);
     if(baseIndexCount)*baseIndexCount=int(g.mesh.indices.size());
     if(woman && !look[Appearance::Hat] && (detailed || !cut)){
         g.joint=Head;

@@ -65,6 +65,18 @@ inline std::array<glm::vec3,3> Centres(const Profile& p){
     }
     if(cache.size()==32)cache.pop_front();cache.push_back({p.seed,p.seaLevel,p.oceanOnly,p.mappedEarth,p.layeredTerrain,centres});return centres;
 }
+// Keep the ocean and the short indoor spectrum on the same dispersion law.
+inline void SetWave(State& s,int i,glm::vec3 k,float height,double seconds){
+    s.spectrum[i]={k,height};
+    const double omega=std::sqrt(9.81*glm::length(k));
+    const double phase=-seconds*omega+i*1.618;
+    const auto wrap=[](double angle){return static_cast<float>(std::remainder(angle,glm::two_pi<double>()));};
+    s.phases[i]=wrap(phase);
+    // Scale the continuous phase first. Scaling a wrapped angle by a
+    // fractional factor makes its sine or cosine jump at each base cycle.
+    s.ripplePhases[i]=wrap(phase*std::sqrt(static_cast<double>(rippleFrequencies[i])));
+    if(i==0)s.foamPhase=wrap(phase*.3);
+}
 inline State Make(const Profile& p,double seconds,float windScale=1,float stormScale=1){
     State s;
     s.climate=p;
@@ -113,15 +125,7 @@ inline State Make(const Profile& p,double seconds,float windScale=1,float stormS
         const float elevation=(i%2?-.65f:.45f)+.3f*Unit(p.seed+421+i);
         const auto direction=glm::vec3(std::cos(angle)*std::cos(elevation),std::sin(elevation),std::sin(angle)*std::cos(elevation));
         const auto k=glm::round(direction*count)*(glm::two_pi<float>()/4096.f);
-        s.spectrum[i]={k,height[i]};
-        const double omega=std::sqrt(9.81*glm::length(k));
-        const double phase=-seconds*omega+i*1.618;
-        const auto wrap=[](double angle){return static_cast<float>(std::remainder(angle,glm::two_pi<double>()));};
-        s.phases[i]=wrap(phase);
-        // Scale the continuous phase first. Scaling a wrapped angle by a
-        // fractional factor makes its sine or cosine jump at each base cycle.
-        s.ripplePhases[i]=wrap(phase*std::sqrt(static_cast<double>(rippleFrequencies[i])));
-        if(i==0)s.foamPhase=wrap(phase*.3);
+        SetWave(s,i,k,height[i],seconds);
     }
     return s;
 }

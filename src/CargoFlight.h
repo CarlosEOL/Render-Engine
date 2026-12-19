@@ -4,6 +4,7 @@
 #include "RingDeck.h"
 #include <algorithm>
 #include <array>
+#include <span>
 
 namespace CargoFlight {
 using Ship=Multiplayer::ShipState;
@@ -68,7 +69,9 @@ struct Bindings {
         return inside;
     }
     void Place(Ship& ship,const Ship& carrier) const {
-        const auto& mount=mounting[ship.owner];
+        Place(ship,carrier,mounting[ship.owner]);
+    }
+    static void Place(Ship& ship,const Ship& carrier,const Mount& mount){
         const Axes axes(carrier.axes);
         const V offset=axes*mount.offset;
         ship.body=carrier.body;ship.system=carrier.system;
@@ -142,6 +145,75 @@ inline bool Latch(const Ship& s,const Ship& carrier,Mount& mount,unsigned genera
        !Footprint(p,attitude,s.fighter!=0,s.variant).Fits())return false;
     p.y=CargoDeck::floor+gear;
     mount={carrier.owner,generation,p,attitude};
+    return true;
+}
+
+// Host contacts arrive as a pair. Recover their shared deck transform
+// before a locally simulated parent advances another orbital tick.
+inline void RecoverLanding(Bindings& freight,const Ship& ship,std::span<const Ship> snapshot){
+    if(ship.owner>=none || freight.mounting[ship.owner].parent!=none)return;
+    for(const auto& parent:snapshot)
+        if(Multiplayer::GrandYacht(parent.variant) && Latch(ship,parent,freight.mounting[ship.owner],0))break;
+}
+
+// A planet's radial surface cannot describe the floor inside a moving
+// yacht. Sweep the landing feet in deck coordinates before resolving a
+// hull impact. Both footprints must already be inside the hangar, so a
+// fast crossing of a wall, the closed gate or the roof stays a collision.
+inline bool Touchdown(Ship& ship,const Ship& carrier,V start,V priorVelocity,V prediction,Bindings* freight){
+    if(!carrier.carrier || !Multiplayer::GrandYacht(carrier.variant) || ship.carrier ||
+       ship.owner>=none || carrier.owner>=none || ship.owner==carrier.owner ||
+       ship.body<0 || ship.body!=carrier.body || ship.system!=carrier.system ||
+       ship.health<=0 || carrier.health<=0 || ship.InTransit() || carrier.InTransit() ||
+       ship.Moored() || Multiplayer::Station(ship.variant))return false;
+    const Axes frame(carrier.axes),inverse=glm::transpose(frame);
+    const auto before=inverse*start;
+    auto local=inverse*((ship.position-carrier.position)+prediction);
+    constexpr double deck=CargoDeck::floor+gear;
+    if(before.y<deck-.001 || before.y+gear>CargoGravity::ceiling || local.y>=before.y ||
+       !CargoDeck::Inside(local))return false;
+    // A long tick may already have brought the craft to rest on the
+    // terrain below the bay. Test its speed before that impulse.
+    const auto speed=(ship.grounded?priorVelocity:ship.velocity)-carrier.velocity-
+        glm::cross(carrier.angularVelocity,frame*local);
+    if(glm::dot(speed,frame[1])>=0 || glm::length(speed)>4.)return false;
+    const auto attitude=inverse*Axes(ship.axes);
+    if(attitude[1].y<.98)return false;
+    const V up(0,1,0),side=glm::normalize(glm::cross(up,attitude[2]));
+    double contact=deck;
+    if(!ship.gearUp && !ship.fighter && ship.variant==0){
+        // The Explorer has individually modelled feet. A slight pitch
+        // puts one pair on the floor before the other.
+        const auto normal=glm::transpose(attitude)*up;
+        for(const auto& part:BodyPhysics::shipBoxes)
+            contact=std::max(contact,CargoDeck::floor+glm::dot(glm::abs(normal),part.half)-glm::dot(normal,part.center));
+    }
+    if(local.y>contact+.001)return false;
+    const Axes level(side,up,glm::cross(side,up));
+    if(!Footprint(before,level,ship.fighter!=0,ship.variant).Fits() ||
+       !Footprint(local,level,ship.fighter!=0,ship.variant).Fits())return false;
+    local.y=deck;
+    const Mount mount{carrier.owner,0,local,level};
+    if(freight)freight->mounting[ship.owner]=mount;
+    Bindings::Place(ship,carrier,mount);
+    ship.gearUp=ship.manualGear=0;
+    ship.assist=ship.stabilizing=ship.landingMode=0;
+    return true;
+}
+
+// The low-altitude forward assist normally commands a 14 m/s climb.
+// Inside a yacht, track walking speed relative to the moving deck instead.
+inline bool Guide(ExplorerFlight& pilot,const Ship& carrier,int system,double dt){
+    if(!carrier.carrier || !Multiplayer::GrandYacht(carrier.variant) || !carrier.health ||
+       carrier.body!=pilot.body || carrier.system!=system || carrier.InTransit())return false;
+    // Unattended carriers have already taken this frame's step.
+    const V offset=pilot.position-carrier.position+carrier.velocity*dt;
+    const auto local=glm::transpose(Axes(carrier.axes))*offset;
+    if(local.y<0 || local.y>CargoGravity::ceiling || std::abs(local.x)>CargoDeck::halfWidth ||
+       local.z>CargoDeck::front || local.z<CargoDeck::rear-(carrier.cargoOpen?2.*CargoDeck::rampLength:0.))return false;
+    pilot.launching=pilot.boost=false;
+    pilot.requestedVelocity/=std::max(1.,glm::length(pilot.requestedVelocity)/3.);
+    pilot.requestedVelocity+=carrier.velocity+glm::cross(carrier.angularVelocity,offset);
     return true;
 }
 }

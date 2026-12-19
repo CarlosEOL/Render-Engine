@@ -16,6 +16,7 @@ inline constexpr Footprint bulkhead{4.79f,-10.125f,6.38f,.25f};
 inline constexpr Footprint screen{1.75f,-15.81f,.30f,4.36f};
 inline constexpr Footprint jamb{1.75f,-11.11f,.30f,1.72f};
 inline constexpr Footprint bed{4.86f,-16.35f,2.12f,2.70f};
+inline constexpr float pillowSide=.49f,pillowZ=-17.19f,quilt=.698f+.135f*.5f;
 inline constexpr Footprint head{4.86f,-17.49f,4.02f,.92f};
 inline constexpr Footprint desk{7.42f,-12.13f,.84f,2.66f};
 inline constexpr Footprint counter{4.99f,-9.46f,5.08f,1.08f};

@@ -1,6 +1,6 @@
 #pragma once
 #include "LuxuryLayout.h"
-#include "SuitPhysics.h"
+#include "CabinMotion.h"
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -16,6 +16,9 @@ struct LuxuryAmenities {
     int active=-1;
     float age=0;
     int sleepSlot=1;
+    using Rig=CabinMotion::ArmRig;
+    Rig rig=Rig::Suit;
+    enum class Bed { Yacht, Grand, Suite, Medical, Residence };
     bool Sleeping()const{return active==bed;}
     bool Busy()const{return active>=0;}
     bool Drink()const{return active==LuxuryMesh::Flute || active==LuxuryMesh::Tea || active==LuxuryMesh::Water ||
@@ -37,10 +40,13 @@ struct LuxuryAmenities {
         if(item==bed && pelvis.z>LuxuryMesh::berthZ+LuxuryMesh::berthHalfWidth)return false;
         return glm::distance(pelvis,Target(item,deck,pelvis.z))<1.72f;
     }
-    static glm::vec3 Berth(float deck,float scale=1.f,int slot=1){
+    static float BackClearance(float scale,Rig rig){
+        // A dressed hip is 14 cm deep. Only a pressure suit has the pack.
+        return (rig==Rig::Suit?.43f:.14f)*scale;
+    }
+    static glm::vec3 Berth(float deck,float scale=1.f,int slot=1,Rig rig=Rig::Suit){
         // Scale about the pillow, keeping each helmet above its own cushion.
-        // The back of the pressure pack sits 42 cm behind the pelvis plane.
-        return {LuxuryMesh::berthX-.76f+.845f*scale,deck+.70f+.43f*scale,LuxuryMesh::BerthLane(slot)};
+        return {LuxuryMesh::berthX-.76f+.845f*scale,deck+.70f+BackClearance(scale,rig),LuxuryMesh::BerthLane(slot)};
     }
     bool Advance(float dt,bool canUse,glm::vec2 input){
         if(!Busy())return false;
@@ -93,7 +99,7 @@ struct LuxuryAmenities {
         if(unsigned(active)>=bed)return;
         const bool casual=unsigned(style)<2 && look[Appearance::Mode];
         const bool woman=style==Style::Woman;
-        const float lift=Lift(),scale=Scale(style);
+        const float lift=Lift(),scale=Scale(style,look);
         const auto body=pose[AstronautMesh::Body];
         const auto& grip=grips[active];
         const vec3 shoulder=casual?vec3(woman?-.157f:-.176f,1.454f,-.019f):vec3(-.29f,1.48f,0);
@@ -137,7 +143,7 @@ struct LuxuryAmenities {
         blend(ArmNegX,{-.29f,1.48f,0},body,raised);
         blend(ForearmNegX,{-.34f,1.16f,0},pose[ArmNegX],bent);
     }
-    SuitPhysics::Pose RestPose(float scale=1.f)const{
+    SuitPhysics::Pose RestPose(float scale=1.f,Bed surface=Bed::Yacht)const{
         using namespace AstronautMesh;
         using glm::mat4;
         using glm::vec3;
@@ -147,41 +153,58 @@ struct LuxuryAmenities {
         };
         // Bind +Y points toward the headboard, +Z toward the ceiling.
         const auto root=glm::translate(mat4(glm::mat3(-z,-x,y)),vec3(0,-.91f,0));
-        const float lane=float(sleepSlot-1);
+        const float lane=surface==Bed::Residence?float(2*sleepSlot-1):float(sleepSlot-1);
         const float breathing=.005f*std::sin(1.5707963f*age+lane*2.f);
-        // Smaller suits need more incline to reach the full-size pillow.
-        const float incline=.49f*(1-scale)-.008f+breathing;
+        // Raise a civilian's shoulders just enough for the nape to meet
+        // the cushion. A pressure pack already props the whole torso up.
+        const bool casual=rig!=Rig::Suit;
+        const float pillow=surface==Bed::Grand?.245f:surface==Bed::Suite || surface==Bed::Residence?.116f:
+                           surface==Bed::Medical?.091f:.205f;
+        const float incline=(casual?pillow:.49f*(1-scale)-.008f)+breathing;
         SuitPhysics::Pose bones;
         bones[Body]=pivot(root,{0,.91f,0},incline,x);
         constexpr vec3 neck(0,1.59f,0);
-        bones[Head]=pivot(pivot(bones[Body],neck,-.115f,x),neck,.16f*lane,y);
+        bones[Head]=pivot(pivot(bones[Body],neck,casual?.055f:-.115f,x),neck,.16f*lane,y);
         for(int i=0;i<2;++i){
             const float side=i?-1.f:1.f;
             const float bias=lane*side;
-            // Roll the shoulders forward and fold the forearms over the
-            // torso. The sleeve displays and elbows stay in this lane.
-            const auto shoulders=glm::translate(bones[Body],vec3(-.033f*side,0,.066f));
-            const auto arm=pivot(shoulders,{.29f*side,1.48f,0},-.31f-.028f*bias,x);
-            bones[ArmX+2*i]=arm;
-            const vec3 elbow(.34f*side,1.16f,0);
-            const auto along=glm::normalize(vec3(.165f*side,.167f+.025f*bias,-.151f));
-            const auto across=glm::normalize(glm::cross(side*z,along));
-            mat4 sleeve=bones[Body]*mat4(glm::mat3(glm::cross(along,across),along,across));
-            sleeve[3]=arm*glm::vec4(elbow,1);
-            bones[ForearmX+2*i]=glm::translate(sleeve,-elbow);
+            if(casual){
+                // The narrower sleeves meet over the abdomen. Publish the
+                // usual suit pivots so CasualPose can fit either outfit.
+                bones[ArmX+2*i]=bones[ForearmX+2*i]=bones[Body];
+                CabinMotion::Reach(bones,i,{side*.103f,1.12f+.022f*side,.166f},1.f,rig);
+            }else{
+                // Keep sleeve displays and elbows in their own lane.
+                const auto shoulders=glm::translate(bones[Body],vec3(-.033f*side,0,.066f));
+                const auto arm=pivot(shoulders,{.29f*side,1.48f,0},-.31f-.028f*bias,x);
+                bones[ArmX+2*i]=arm;
+                const vec3 elbow(.34f*side,1.16f,0);
+                const auto along=glm::normalize(vec3(.165f*side,.167f+.025f*bias,-.151f));
+                const auto across=glm::normalize(glm::cross(side*z,along));
+                mat4 sleeve=bones[Body]*mat4(glm::mat3(glm::cross(along,across),along,across));
+                sleeve[3]=arm*glm::vec4(elbow,1);
+                bones[ForearmX+2*i]=glm::translate(sleeve,-elbow);
+            }
 
             // Vary knee flexion without lifting the heels off the runner.
             // Hip-to-ankle drop = thigh and shin lengths projected down.
-            const float thighAngle=.19f+.028f*bias;
-            const float shinAngle=std::asin((.236f-.42f*std::sin(thighAngle))/.36f);
+            const float thighAngle=casual?-.108f+.027f*side:.19f+.028f*bias;
+            const float drop=casual?(surface==Bed::Residence?0.f:
+                surface==Bed::Yacht || surface==Bed::Grand?.020f:.048f):.236f;
+            const float shinAngle=std::asin((drop-.42f*std::sin(thighAngle))/.36f);
             const auto thigh=pivot(root,{.145f*side,.91f,0},thighAngle,x);
             const auto shin=pivot(thigh,{.145f*side,.49f,0},shinAngle-thighAngle,x);
             bones[ThighX+2*i]=thigh;
             bones[ShinX+2*i]=shin;
             const vec3 ankle(.145f*side,.13f,0);
-            const auto foot=pivot(shin,ankle,.155f-shinAngle,x);
+            const auto foot=pivot(shin,ankle,(casual?.014f:.155f)-shinAngle,x);
             bones[BootX+i]=pivot(foot,ankle,side*(.19f+.032f*bias),y);
         }
         return bones;
+    }
+    glm::vec3 RestEye(float scale,Bed surface)const{
+        if(rig==Rig::Suit)return glm::vec3(-.78f,.15f,0)*scale;
+        const auto eyes=AstronautMesh::CasualHeadPoint({0,1.744f,.103f});
+        return CabinMotion::Point(RestPose(scale,surface)[AstronautMesh::Head],eyes)*scale;
     }
 };

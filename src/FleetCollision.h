@@ -266,6 +266,52 @@ inline bool ThroughHatch(const Ship& s,V local){
         local.z>=ExplorerCabin::sill && local.z<=ExplorerCabin::innerStop+.45 &&
         local.y>=ExplorerCabin::deck+.84 && local.y<=ExplorerCabin::CameraCeiling(ExplorerCabin::sill)-.88;
 }
+// A hatch crossing takes precedence over a ramp, and a ramp over an
+// interaction with a nearby door. Compare contacts in metres, independently
+// of the order in which the server delivered the hulls.
+struct GroundBoarding {
+    enum Contact { None, Door, Ramp, Gate, Hatch };
+    const Ship* ship=nullptr;
+    V local{};
+    Contact contact=None;
+    double score=0;
+    void Consider(const Ship& s,V p,V velocity,bool interact){
+        using C=ExplorerCabin;
+        Contact kind=None;
+        double distance=0;
+        if(ThroughHatch(s,p)){
+            kind=Hatch;
+            distance=std::hypot(p.x,p.y-C::deck-.88);
+        }else{
+            const bool gate=s.carrier && s.cargoOpen && CargoDeck::OnRamp(p) &&
+                            std::abs(p.x)<=CargoDeck::rampWidth*.5-.44;
+            const bool ramp=s.open && s.hatch>=.999f && s.rampEnabled && s.ramp>=.999f &&
+                            std::abs(p.x)<C::rampHalfWidth && p.z>=C::edge && p.z<C::sill;
+            if(gate || ramp){
+                const double floor=gate?CargoDeck::Level(p):glm::mix(double(s.rampFoot),double(C::deck),
+                                                     (p.z-C::edge)/(C::sill-C::edge));
+                const double gap=std::abs(p.y-floor-.88);
+                if(gap<=.48){
+                    kind=gate?Gate:Ramp;
+                    // Prefer the deck at boot height, then the aisle being entered.
+                    distance=gap+.05*std::abs(p.x)/(gate?CargoDeck::rampWidth*.5:C::rampHalfWidth)
+                             -.08*glm::clamp(velocity.z,-1.,1.);
+                }
+            }
+            if(kind==None && interact && std::abs(p.x)<=2.75 && std::abs(p.y+C::belly)<=3.5 &&
+               p.z>=-15 && p.z<=C::sill-.1){
+                kind=Door;
+                distance=std::hypot(p.x,p.z-C::edge);
+            }
+        }
+        if(kind==None)return;
+        const int rank=kind==Gate?int(Ramp):int(kind);
+        const int best=contact==Gate?int(Ramp):int(contact);
+        if(ship && (rank<best || (rank==best && (distance>score ||
+           (distance==score && s.owner>=ship->owner)))))return;
+        ship=&s;local=p;contact=kind;score=distance;
+    }
+};
 inline bool OnBridge(const Ship& s,V local){
     if(!s.open || s.hatch<.999f || !s.rampEnabled || s.ramp<.999f || std::abs(local.x)>.72 ||
        local.z<ExplorerCabin::edge+.38 || local.z>ExplorerCabin::sill+.25)return false;

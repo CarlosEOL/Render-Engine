@@ -335,7 +335,7 @@ void WindowManager::SelectPlacedTable(){
     if(found->model<0)placedProps.erase(found);
     if(slot!=cargoSlot)PublishSurfaceFleet();
     placedDirty=true;
-    gamePanel.practice={};
+    gamePanel.ResetSource(aboard?Multiplayer::deckGameBase:Multiplayer::surfaceGameBase+Multiplayer::ShipId(0,slot));
     gamePanel.hinted=Multiplayer::gameLimit;
 }
 
@@ -344,7 +344,7 @@ void WindowManager::DismissVehicle(unsigned slot){
     if(slot==cargoSlot && MarketLocked())return;
     if(Fleet::Game(surfaceVehicles[slot].model)){
         const auto key=slot==cargoSlot?Multiplayer::deckGameBase:Multiplayer::surfaceGameBase+Multiplayer::ShipId(0,slot);
-        if(gamePanel.practice.game.ship==key)gamePanel.practice={};
+        gamePanel.ResetSource(key);
         gamePanel.hinted=Multiplayer::gameLimit;
     }
     if(vehicleFocus.model>=0 && vehicleFocus.owner==session.Self() && vehicleFocus.slot==slot)EndShipFocus();
@@ -514,7 +514,7 @@ void WindowManager::SpawnCabinProp(const SpawnPlacement& p){
     item.deckSerial=cabinSpawnSerial;
     item.spawnOrder=fleetSlots.NextSpawnOrder();
     cabin.gesture.Wrist();
-    if(gamePanel.practice.game.ship==Multiplayer::deckGameBase)gamePanel.practice={};
+    gamePanel.ResetSource(Multiplayer::deckGameBase);
     if(!surfaceVehicles[cargoSlot].held)pickupUV=glm::vec2(-1);
     sceneCacheValid=false;
     nextFlightStatus=glfwGetTime()+1.6;
@@ -534,7 +534,7 @@ bool WindowManager::FitEvaProp(SpawnPlacement& p)const{
     p.axes=inverse*glm::dmat3(orientation);
     const auto half=glm::dvec3(Fleet::Get(p.id).halfSize);
     const double radius=glm::length(half)+.05;
-    const auto start=suit.position+p.axes[1]*.78;
+    const auto start=suit.position+p.axes[1]*double(DropEyeOffset());
     const auto step=inverse*glm::dvec3(cameraFront)*(radius+1.65);
     const auto centre=start+step;
     p.position=centre-p.axes[1]*half.y;
@@ -847,6 +847,8 @@ void WindowManager::SpawnSurfaceAt(const SpawnPlacement& target,unsigned slot,bo
     // A station can always be placed, even when all network vehicle IDs
     // are in use. The live table is selected by proximity.
     const bool stored=model.kind==Fleet::Kind::Station && (slot>=cargoSlot || index==Fleet::changingPod);
+    if(!stored && Fleet::Game(index))
+        gamePanel.ResetSource(Multiplayer::surfaceGameBase+Multiplayer::ShipId(0,slot));
     auto& object=stored?placedProps.emplace_back():prop && !dropping?NewPropSlot():surfaceVehicles[slot];
     if(dropping){
         const auto condition=object.condition;
@@ -910,7 +912,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
         else if(vehicleFocus.owner<Multiplayer::MaxPlayers)
             focused=&remoteVehicles[vehicleFocus.owner*surfaceStride+vehicleFocus.slot];
     }
-    auto draw=[&](const ParkedVehicle& object){
+    auto draw=[&](const ParkedVehicle& object,unsigned owner=Multiplayer::MaxPlayers,unsigned slot=surfaceStride){
         const int body=object.body;
         glm::mat4 transform(1);
         if(object.cabinProp && (pilot.Active() || concourse.Inside()) && object.deck.owner==PropDeck()){
@@ -967,7 +969,7 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             figure.haircut=podChoice<0?astronaut.Haircut(figure.style):std::uint8_t(podHaircut);
             figure.look=astronaut.look;
             figure.axes=glm::mat3(transform)*glm::mat3(glm::rotate(glm::mat4(1.f),3.14159265f,glm::vec3(0,1,0)));
-            const float scale=.395f*AstronautMesh::Scale(AstronautMesh::Style(figure.style));
+            const float scale=.395f*AstronautMesh::Scale(AstronautMesh::Style(figure.style),figure.look);
             figure.bones.fill(glm::scale(glm::mat4(1.f),glm::vec3(scale)));
             astronaut.AddVisitor(figure,glm::vec3(transform*glm::vec4(Fleet::projector,1)));
         }
@@ -978,6 +980,10 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
                 Multiplayer::Pose suit;
                 suit.mode=Multiplayer::Pose::Suit;
                 suit.style=unsigned(style);
+                suit.look=child?astronaut.look:remoteDrivers[object.passenger].look;
+                suit.outfit=child?astronaut.outfit:remoteDrivers[object.passenger].outfit;
+                suit.visorRaised=child?astronaut.visorRaised:remoteDrivers[object.passenger].visorRaised;
+                suit.haircut=child?astronaut.Haircut(suit.style):remoteDrivers[object.passenger].haircut;
                 suit.axes=glm::mat3(transform);
                 suit.bones=SeatedSuit::Pose(1,true);
                 SuitPhysics::SizePose(suit.bones,style,{});
@@ -988,7 +994,9 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
         if((mine || object.driver<vacant) && (object.model<VehicleSeats::count || Formula::Car(object.model)) &&
            Fleet::Get(object.model).kind==Fleet::Kind::Vehicle){
             const auto style=mine?astronaut.style:remoteDrivers[object.driver].style;
-            const auto rider=VehicleRider::Sample(object.model,mine?riderMotion:remoteDrivers[object.driver].motion,style);
+            const auto& look=mine?astronaut.look:remoteDrivers[object.driver].look;
+            const auto rider=VehicleRider::Sample(object.model,mine?riderMotion:remoteDrivers[object.driver].motion,
+                style,CabinMotion::RigFor(style,look),mine?riderOrigin:remoteDrivers[object.driver].origin,look);
             astronaut.AddVehicle(object.model,transform,float(object.condition.wear),float(object.condition.Health()),style,&rider,
                                  object.HasWheels()?&object.wheels:nullptr);
             transform*=rider.chassis;
@@ -999,7 +1007,9 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
             suit.style=unsigned(style);
             suit.inventory=mine?astronaut.inventory:remoteDrivers[object.driver].inventory;
             suit.haircut=mine?astronaut.Haircut(suit.style):remoteDrivers[object.driver].haircut;
-            suit.look=mine?astronaut.look:remoteDrivers[object.driver].look;
+            suit.look=look;
+            suit.outfit=mine?astronaut.outfit:remoteDrivers[object.driver].outfit;
+            suit.visorRaised=mine?astronaut.visorRaised:remoteDrivers[object.driver].visorRaised;
             if(AstronautMesh::Helmeted(style,suit.look))SuitPhysics::SeatHelmet(suit.bones);
             suit.prop.wornMods=mine?astronaut.wornMods:remoteDrivers[object.driver].wornMods;
             astronaut.AddVisitor(suit,glm::vec3(transform*glm::vec4(rider.pelvis,1)));
@@ -1011,19 +1021,21 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
                 if(PickupMesh::Pair(model))return; // Each forearm supplies its own transform.
                 const auto style=(&object==&surfaceVehicles[cargoSlot] || object.driver>=vacant)?
                     astronaut.style:remoteDrivers[object.driver].style;
-                const float scale=AstronautMesh::Scale(style);
-                model=PickupMesh::ForSize(model,scale<1.f);
+                const auto& wearer=(&object==&surfaceVehicles[cargoSlot] || object.driver>=vacant)?
+                    astronaut.look:remoteDrivers[object.driver].look;
+                const float scale=AstronautMesh::Scale(style,wearer);
+                model=PickupMesh::ForSize(model,AstronautMesh::Scale(style)<1.f);
                 transform=glm::scale(transform,glm::vec3(scale));
             }
-            if(object.held && PickupView::Compact(model)){
+            if(object.held && PickupView::Supported(model)){
                 const bool local=&object==&surfaceVehicles[cargoSlot];
                 if(!local && object.driver>=vacant)return;
                 const auto style=local?astronaut.style:remoteDrivers[object.driver].style;
-                transform=glm::scale(transform,glm::vec3(AstronautMesh::Scale(style)));
+                if(PickupView::Compact(model))transform=glm::scale(transform,glm::vec3(AstronautMesh::Scale(style)));
                 // Recover the exact camera-relative socket used by the displayed
                 // prop, including the interpolated rotation on other clients.
                 const auto bind=PickupMesh::mount(PickupMesh::Kind(model-PickupMesh::first));
-                astronaut.BindGloves(local?vacant:object.driver,
+                astronaut.BindPickup(local?vacant:object.driver,model,
                     glm::translate(transform,bind.origin)*glm::mat4(bind.rest()));
             }
             const auto up=object.cabinProp?glm::normalize(glm::vec3(transform[1])):
@@ -1045,8 +1057,18 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
                     }
                 }
             }
-        }else astronaut.AddVehicle(object.model,transform,float(object.condition.wear),float(object.condition.Health()),
-                                   AstronautMesh::Style::Man,nullptr,object.HasWheels()?&object.wheels:nullptr);
+        }else{
+            astronaut.AddVehicle(object.model,transform,float(object.condition.wear),float(object.condition.Health()),
+                                 AstronautMesh::Style::Man,nullptr,object.HasWheels()?&object.wheels:nullptr);
+            if(Fleet::Game(object.model) && !object.condition.Destroyed() && owner<Multiplayer::MaxPlayers &&
+               (object.cabinProp?slot==cargoSlot:slot<cargoSlot)){
+                const auto source=object.cabinProp?Multiplayer::deckGameBase+owner:
+                    Multiplayer::surfaceGameBase+Multiplayer::ShipId(owner,slot);
+                // GameFurniture turns the complete stationary model through 180 degrees.
+                QueueGame(source,Fleet::GameIndex(object.model),object.cabinProp?object.deckSerial:0,
+                          glm::scale(transform,glm::vec3(-1,1,-1)));
+            }
+        }
         if(carried){
             auto mount=Fleet::Get(object.model).companionMount;
             if(Hybrid::Human(carried))mount.y+=.036f;
@@ -1063,9 +1085,10 @@ void WindowManager::ShowParkedVehicle(glm::dvec3 eye,glm::vec3 seatOffset){
         const auto uv=.5f+glm::vec2(point.x*h/w,-point.y)*(focal/-point.z);
         if(uv.x>=0 && uv.x<=1 && uv.y>=0 && uv.y<=1)pickupUV=uv;
     };
-    for(const auto& object:surfaceVehicles)draw(object);
-    for(const auto& object:remoteVehicles)draw(object);
-    VisitPlaced(draw);
+    const unsigned localOwner=session.Active()?session.Self():0;
+    for(unsigned slot=0;slot<surfaceStride;++slot)draw(surfaceVehicles[slot],localOwner,slot);
+    for(unsigned i=0;i<remoteVehicles.size();++i)draw(remoteVehicles[i],i/surfaceStride,i%surfaceStride);
+    VisitPlaced(draw); // Stored props do not own a live game key.
 }
 
 void WindowManager::ExitVehicle(){
@@ -1193,6 +1216,7 @@ bool WindowManager::PodKey(int key){
         return true;
     }else if(key==GLFW_KEY_ENTER || key==GLFW_KEY_KP_ENTER || key==GLFW_KEY_E){
         astronaut.style=Style(podChoice);
+        SyncSuitEquipment();
         const bool saved=podChoice>=2 || ApplyHaircut(podChoice,podHaircut);
         ShowStatusToast(std::string("Equipped   ")+AstronautMesh::styles[podChoice]+
                         (saved?"":"   Hair saved for this session only"));
@@ -1489,10 +1513,15 @@ void WindowManager::UpdateVehicles(float dt){
         if(p && p->mode==Multiplayer::Pose::Suit)driver.style=AstronautMesh::Style(p->style);
         if(!p || p->mode!=Multiplayer::Pose::Camera || p->controls.target>=vacant)continue;
         driver.inventory=p->inventory;
+        driver.outfit=p->outfit;
+        driver.visorRaised=p->visorRaised;
         driver.wornMods=p->prop.wornMods;
         driver.style=AstronautMesh::Style(p->style);
-        if(glm::all(glm::lessThanEqual(glm::abs(p->crew),glm::vec3(1))) && std::abs(p->crew.y)>=.5f)
+        if(glm::all(glm::lessThanEqual(glm::abs(p->crew),glm::vec3(1))) && std::abs(p->crew.y)>=.5f &&
+           (p->crew.x>=0 || glm::all(glm::lessThanEqual(glm::abs(p->radial),glm::vec3(8))))){
             driver.motion=p->crew;
+            if(p->crew.x<0)driver.origin=p->radial;
+        }
     }
     for(unsigned owner=0;owner<vacant;++owner){
         const auto* peer=peers[owner];
@@ -1528,6 +1557,7 @@ void WindowManager::UpdateVehicles(float dt){
             if(onboard){
                 object.fixed=false;
                 object.deck={hull,packet->seed,packet->position,glm::dmat3(packet->axes)};
+                object.deckSerial=packet->DeckSerial();
                 object.deck.motion.velocity=packet->velocity;
             }else if(!object.fixed)object.velocity=packet->velocity;
             if(object.HasWheels() && slot!=cargoSlot)object.wheels=(*fleet)[slot].wheels;
@@ -1601,8 +1631,9 @@ void WindowManager::UpdateVehicles(float dt){
             if(!push && astronaut.active)ShowStatusToast(child?"Baby seat unavailable":"Driver seat unavailable");
             vehicleActionUntil=0;vehicleControls={};
         }else if(!push && (local?driver==vacant:driver==self)){
-            const double side=glm::dot(selected.axes[0],SuitInteractionPoint()-selected.position);
-            riderMotion={VehicleSeats::Bike(selected.model)?0.f:1.f,side<0?-1.f:1.f,0.f};
+            riderOrigin=glm::vec3(glm::transpose(selected.axes)*(SuitInteractionPoint()-selected.position));
+            const float side=riderOrigin.x<0?-1.f:1.f;
+            riderMotion={child?1.f:-1.f,side,0.f};
             LeaveAstronaut();
             priorLens=visionProfile;priorField=fieldOfView;
             ApplyVisionProfile(0);fieldOfView=66;
@@ -1623,10 +1654,10 @@ void WindowManager::UpdateVehicles(float dt){
         vehicleControls.keys=static_cast<std::uint8_t>((held(GLFW_KEY_D)?DriveRight:0) |
             (held(GLFW_KEY_A)?DriveLeft:0) | (held(GLFW_KEY_W)?DriveAhead:0) |
             (held(GLFW_KEY_S)?DriveBack:0) | (held(GLFW_KEY_SPACE)?DriveBrake:0));
-        if(VehicleSeats::Bike(selected.model)){
+        if(selected.model<VehicleSeats::count || Formula::Car(selected.model)){
             const auto velocity=selected.deck.Active()?selected.deck.motion.velocity:selected.velocity;
             const bool grounded=drivingRemote?std::abs(glm::dot(velocity,selected.axes[1]))<.25:selected.grounded;
-            VehicleRider::Advance(riderMotion,dt,float(glm::length(velocity)),grounded);
+            VehicleRider::Advance(riderMotion,dt,float(glm::length(velocity)),grounded,selected.model,riderOrigin);
             if(riderMotion.x<1.f)vehicleControls.keys=DriveBrake;
         }
         const float turn=float(bool(vehicleControls.keys&DriveRight))-float(bool(vehicleControls.keys&DriveLeft));
@@ -1786,7 +1817,8 @@ void WindowManager::UpdateVehicles(float dt){
                 status<<Fleet::models[selected.model].label<<"   "<<int(glm::length(selected.velocity)*3.6)
                       <<" km/h   Health "<<int(std::round(selected.condition.Health()*100))
                       <<"%   Wear "<<int(std::round(selected.condition.wear*100))
-                      <<(child?"%   Baby seat":"%   WASD drive   Space brake")<<"   Hold Alt to look   E exit";
+                      <<(child?"%   Baby seat":riderMotion.x<1.f?"%   Boarding":"%   WASD drive   Space brake")
+                      <<"   Hold Alt to look   E exit";
                 ShowStatusToast(status.str());
             }
         }

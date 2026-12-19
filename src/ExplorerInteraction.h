@@ -12,7 +12,8 @@ struct ExplorerInteraction {
                         Champagne, Strawberry, Macaron, ChocolateSquare, OrangeSoda, Cola, LimeSoda, Chocolate,
                         Tea, Praline, TrayMacaron, Water, Ration, Sleep, Lift, Television, Rename, Dock, Gear,
                         AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair,
-                        PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower };
+                        PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower,
+                        LowerBunk, UpperBunk };
     enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
     static bool ControlChoice(Action action){
         return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;
@@ -208,7 +209,7 @@ struct ExplorerInteraction {
         const auto right=glm::normalize(across),up=glm::cross(right,look);
         const float focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
         // The yacht's remote bridge repeats the same controls at arm's reach.
-        const auto eye=CockpitEye();
+        const auto eye=cabin.HelmEye();
         const auto project=[&](glm::vec3 p){
             const auto d=p-eye;
             const float z=glm::dot(d,look);
@@ -343,7 +344,9 @@ struct ExplorerInteraction {
                               int(LuxuryMesh::TrayMacaron),int(LuxuryMesh::Water),int(LuxuryMesh::Ration),LuxuryAmenities::bed}){
                     if(!cabin.CanReachAmenity(item))continue;
                     const auto shift=cabin.BedOffset();
-                    const auto delta=shift+LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z-shift.z)-eye;
+                    const auto point=item==LuxuryAmenities::bed?cabin.BedTarget(eye,look):
+                        shift+LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z-shift.z);
+                    const auto delta=point-eye;
                     const float depth=glm::dot(delta,look);
                     if(depth<.06f)continue;
                     const auto offset=glm::vec2(glm::dot(delta,x),-glm::dot(delta,y))*(focal/depth);

@@ -8,13 +8,17 @@
 #include <random>
 #include <stdexcept>
 #include <algorithm>
+#include <execution>
+#include <future>
 #include <numeric>
 #include <queue>
 #include <functional>
 #include <limits>
+#include <thread>
 
 namespace {
 constexpr int legacyLocalStarCount=1024;
+constexpr int minBoundSize=64;
 
 // Keep the original anchor on cache hits. Leave ample headroom for rounding
 // in world coordinates and in the galaxy-local rotation and cell tests.
@@ -223,32 +227,59 @@ glm::dvec3 Universe::StarPosition(int index, std::uint64_t seed) {
 void Universe::Catalog::Generate(std::uint64_t seed) {
   streamCells.clear();streamStars.clear();streamRanges.clear();streamMagnitude=-100;++streamRevision;
   streamQueryValid=nearestQueryValid=false;
-  positions.clear();
-  positions.reserve(StarCount);
-  for (int index = 0; index < StarCount; ++index) {
-    const auto p = StarPosition(index, seed);
-    positions.push_back(p);
-  }
-  std::vector<int> indices(StarCount);std::iota(indices.begin(),indices.end(),0);
-  tree.clear();tree.reserve(StarCount);treeBounds.clear();treeBounds.reserve(StarCount/32);
-  Bounds bounds;BuildTree(indices,0,StarCount,0,bounds);
-  drawOrder=std::move(indices);
+  drawOrder.resize(StarCount);
+  std::iota(drawOrder.begin(),drawOrder.end(),0);
+  positions.resize(StarCount);
+  std::transform(std::execution::par,drawOrder.begin(),drawOrder.end(),positions.begin(),
+                 [seed](int index){return StarPosition(index,seed);});
+
+  // At depth d each region contains at most floor(StarCount / 2^d) stars.
+  // Allocate complete bounded levels up front so workers never grow a vector.
+  int regions=0;
+  for(int width=1;StarCount/width>=minBoundSize;width*=2)regions+=width;
+  treeBounds.resize(regions);
+  tree.resize(StarCount);
+  BuildTree({0,StarCount,0,0},0,std::clamp(std::thread::hardware_concurrency(),1u,16u));
 }
-int Universe::Catalog::BuildTree(std::vector<int>& indices,int begin,int end,int depth,Bounds& bounds){
-  if(begin>=end)return -1;
+void Universe::Catalog::BuildTree(TreeRange range,int depth,unsigned workers){
+  const auto [begin,end,node,region]=range;
   const int mid=(begin+end)/2,axis=depth%3;
-  std::nth_element(indices.begin()+begin,indices.begin()+mid,indices.begin()+end,[&](int a,int b){return positions[a][axis]<positions[b][axis];});
-  const int node=static_cast<int>(tree.size());tree.push_back({indices[mid],-1,-1,axis});
-  bounds.low=bounds.high=positions[indices[mid]];
-  Bounds child;
-  const int left=BuildTree(indices,begin,mid,depth+1,child);
-  if(left>=0){bounds.low=glm::min(bounds.low,child.low);bounds.high=glm::max(bounds.high,child.high);}
-  const int right=BuildTree(indices,mid+1,end,depth+1,child);
-  if(right>=0){bounds.low=glm::min(bounds.low,child.low);bounds.high=glm::max(bounds.high,child.high);}
-  tree[node].left=left;tree[node].right=right;
-  // Bound spatial regions, not every leaf: retain compact per-star nodes.
-  if(end-begin>=64){tree[node].bounds=static_cast<int>(treeBounds.size());treeBounds.push_back(bounds);}
-  return node;
+  if(end-begin==1){tree[node]={drawOrder[mid],-1,-1,axis};return;}
+  std::nth_element(drawOrder.begin()+begin,drawOrder.begin()+mid,drawOrder.begin()+end,
+                   [&](int a,int b){return positions[a][axis]<positions[b][axis];});
+
+  // Keep the original preorder node layout. The left subtree occupies exactly
+  // mid-begin slots, and each child has a disjoint range in the draw order.
+  const TreeRange left{begin,mid,node+1,2*region+1};
+  const TreeRange right{mid+1,end,node+1+(mid-begin),2*region+2};
+  const bool hasRight=right.begin<end;
+  tree[node]={drawOrder[mid],left.node,hasRight?right.node:-1,axis,end-begin>=minBoundSize?region:-1};
+  if(workers>1 && hasRight){
+    auto pending=std::async([=,this]{BuildTree(left,depth+1,workers/2);});
+    BuildTree(right,depth+1,workers-workers/2);
+    pending.get();
+  }else{
+    BuildTree(left,depth+1,1);
+    if(hasRight)BuildTree(right,depth+1,1);
+  }
+
+  if(end-begin<minBoundSize)return;
+  auto& bounds=treeBounds[region];
+  bounds.low=bounds.high=positions[drawOrder[mid]];
+  if(right.end-right.begin>=minBoundSize){
+    for(int child:{left.region,right.region}){
+      bounds.low=glm::min(bounds.low,treeBounds[child].low);
+      bounds.high=glm::max(bounds.high,treeBounds[child].high);
+    }
+  }else{
+    // This is the lowest bounded level. Skip computing and merging a box
+    // for every individual leaf in the subtrees below it.
+    for(int i=begin;i<end;++i){
+      const auto& p=positions[drawOrder[i]];
+      bounds.low=glm::min(bounds.low,p);
+      bounds.high=glm::max(bounds.high,p);
+    }
+  }
 }
 void Universe::Catalog::SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared,double& competitor) const{
   if(node<0)return;

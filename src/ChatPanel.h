@@ -19,7 +19,15 @@ inline std::wstring Wide(const std::string& utf8){
     return result;
 }
 
-inline bool Render(const std::vector<std::string>& history,const std::string& draft,bool typing,
+inline bool PartyCommand(const std::string& draft){
+    const auto start=draft.find_first_not_of(' ');
+    if(start==std::string::npos || draft[start]!='/')return false;
+    auto command=draft.substr(start,draft.find(' ',start)-start);
+    for(char& c:command)if(c>='A' && c<='Z')c=char(c-'A'+'a');
+    return command=="/p" || command=="/party";
+}
+
+inline bool Render(const std::vector<std::string>& history,const std::string& draft,bool typing,bool partyDraft,
                    const std::string& playerName,int availableW,int availableH,int dpi,
                    int& width,int& height,std::vector<unsigned char>& pixels){
     width=height=0;
@@ -68,7 +76,8 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
     const int inputLines=std::clamp(int(compose.size()),1,2);
     const float footer=typing?70+step*inputLines:14.f;
     const float room=std::max(220.f,(typing?.56f:.35f)*availableH/scale)-footer-52;
-    const Color amber(252,201,128),blue(157,201,255);
+    const Color amber(252,201,128),blue(157,201,255),green(134,241,165);
+    const bool party=typing && (partyDraft || PartyCommand(draft));
     struct Message {std::wstring sender;Color color;float indent;std::vector<std::wstring> lines;};
     std::vector<Message> messages;
     float used=0;
@@ -76,11 +85,13 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         // TcpChat prefixes player messages with the name and three spaces.
         // /help and /players responses also use that spacing between columns.
         auto split=it->find("   ");
-        if(it->starts_with('/') || (it->starts_with('[') && it->find(" (you)   ")!=std::string::npos))
+        const bool privateLine=it->starts_with("[Party] ");
+        if(it->starts_with('/') || it->starts_with("[Fleet] ") || it->starts_with("Fleet of ") ||
+           (!privateLine && it->starts_with('[') && it->find(" (you)")!=std::string::npos))
             split=std::string::npos;
         const bool system=split==std::string::npos;
         const auto name=system?std::string{}:it->substr(0,split);
-        Message msg{Wide(name),system?amber:name==playerName?cyan:blue,16.f,{}};
+        Message msg{Wide(name),system?amber:privateLine?green:name==playerName?cyan:blue,16.f,{}};
         if(!system)msg.indent=std::min(.38f*w,measure(msg.sender.data(),int(msg.sender.size()),bold)+3)+12;
         msg.lines=wrap(Wide(system?*it:it->substr(split+3)),w-40-msg.indent);
         if(msg.lines.empty())continue;
@@ -107,7 +118,7 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         g.DrawPolygon(&stroke,bubble,7);
         SolidBrush dot(cyan);
         for(int x:{23,28,33})g.FillEllipse(&dot,x,22,2,2);
-        Text(g,L"Session chat",49,23,116,17,white);
+        Text(g,party?L"Party chat":L"Session chat",49,23,116,17,party?green:white);
         if(typing)Text(g,Wide(playerName),171,23,w-190,14,cyan,StringAlignmentFar);
         else{
             SuitPanel::Key(g,L"Enter",w-116,24,false,46);
@@ -126,10 +137,10 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
             y+=5;
         }
         if(!typing)return;
-        Box(g,{15,y+4,w-30,18+step*inputLines},9,Color(104,3,12,22),Color(185,89,219,219));
+        Box(g,{15,y+4,w-30,18+step*inputLines},9,Color(104,3,12,22),party?green:Color(185,89,219,219));
         y+=13;
         SolidBrush ink(white);
-        if(compose.empty())Text(g,L"Message everyone",34,y+10,w-64,15,sub,StringAlignmentNear,false);
+        if(compose.empty())Text(g,party?L"Message your fleet":L"Message everyone",34,y+10,w-64,15,sub,StringAlignmentNear,false);
         for(int i=std::max(0,int(compose.size())-inputLines);i<int(compose.size());++i){
             g.DrawString(compose[i].c_str(),-1,&regular,RectF(29,y,w-58,step),&format,&ink);
             if(i+1<int(compose.size()))y+=step;
@@ -140,7 +151,7 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         Text(g,L"Send",71,h-26,39,13,white);
         SuitPanel::Key(g,L"Esc",120,h-25,false,35);
         Text(g,L"Cancel",162,h-26,47,13,sub);
-        Text(g,L"/help   Commands",213,h-26,w-232,13,cyan,StringAlignmentFar);
+        Text(g,party?L"Fleet only":L"/help   Commands",213,h-26,w-232,13,party?green:cyan,StringAlignmentFar);
     });
 }
 }

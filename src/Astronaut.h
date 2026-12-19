@@ -15,6 +15,7 @@
 #include "CameraOptics.h"
 #include "ExplorerExhaust.h"
 #include "Precipitation.h"
+#include "SpaWater.h"
 #include "ShipLandingGear.h"
 #include "FighterEffects.h"
 #include "VehicleBuilder.h"
@@ -73,10 +74,14 @@ public:
     bool Airborne() const {return Carried() || ((limp || recovering)?ragdoll.Airborne():physics.Airborne());}
     float Height() const {return Carried()?carryHeight:(limp || recovering)?ragdoll.Height():physics.Height();}
     const SuitPhysics& Gait() const {return physics;}
+    void BoardOnFoot(ExplorerCabin& cabin,glm::mat3 deck,float localHeight)const;
+    void DisembarkOnFoot(const ExplorerCabin& cabin,glm::mat3 deck,double radius);
+    glm::vec3 WalkBoom(glm::vec3 front,glm::vec3 up,float run,float minRise)const;
+    static float RecoverBoom(float previous,float limit,float seconds);
     void KeepHeadingForStep(){physics.KeepHeadingForStep();}
     void SetStrideScale(float scale){physics.strideScale=scale;}
     void SetStance(bool low,bool quiet){crouching=low;sneaking=quiet;}
-    void SetDescent(float density,bool enabled){physics.SetDescent(density,enabled);}
+    void SetDescent(float density,bool enabled){physics.SetDescent(density,enabled && Helmeted());}
     glm::vec3 EvaVelocity() const {
         auto v=physics.Velocity();
         return basis*glm::vec3(v.x,physics.VerticalSpeed(),v.y);
@@ -84,6 +89,7 @@ public:
     void FloatEva(float height,glm::vec3 velocity,glm::vec3 front,float seconds);
     void PlantEvaBoots(){physics=SuitPhysics{};}
     bool Ragdoll() const {return limp;}
+    const SuitImpact::Contact& RagdollContact()const{return ragdoll.Impact();}
     bool Recovering() const {return recovering;}
     bool Carried() const {return carried!=0;}
     void SetRagdoll(bool enabled);
@@ -107,6 +113,10 @@ public:
     bool SwimmingFully() const {return swim>=.99f;}
     bool HelmetView() const {return helmetView;}
     glm::vec3 RootOffset() const {return glm::vec3(root[3]);}
+    void ShiftChaseEye(glm::vec3 delta,bool visor){
+        root[3]-=glm::vec4(delta,0);
+        helmetView=visor;
+    }
     void ConstrainVertical(double rejected,bool swimming){
         if(Carried() || std::abs(rejected)<1e-6)return;
         if(swimming){
@@ -140,6 +150,7 @@ public:
         else if(Helmeted())SuitPhysics::SeatHelmet(pose);
     }
 #ifdef RENDER_SANDBOX
+    void StagePickup(Multiplayer::Pose& actor,glm::vec3 relative,int model,float seconds);
     // World renderers call Draw without a clock. Keep their nested draws on
     // the preview timeline without changing the normal renderer's interface.
     struct PreviewFrame {
@@ -179,6 +190,7 @@ public:
         handSockets.fill(std::nullopt);
         for(auto& mesh:vehicleMeshes)mesh.count=0;
         parkedCount=0;wheelPoses.clear();
+        gameCount=0;
         preview.count=0;
     }
     void AddVehicle(int index,const glm::mat4& cameraRelativeMetres,float wear=0,float health=1,
@@ -186,9 +198,10 @@ public:
                     const VehicleRider::Frame* riding=nullptr,const WheelRig::Poses* wheels=nullptr);
     void AddGear(int model,const glm::mat4& transform,GearMods::Set mask,float wear=0,float health=1,
                  glm::vec3 up={0,1,0},float propMotion=0);
-    void BindGloves(unsigned wearer,const glm::mat4& socket){
-        if(wearer<handSockets.size())handSockets[wearer]=socket;
+    void BindPickup(unsigned wearer,int model,const glm::mat4& socket){
+        if(wearer<handSockets.size())handSockets[wearer]=HandSocket{model,socket};
     }
+    bool AddGamePieces(const glm::mat4& transform,Lounge::View view,unsigned viewer,unsigned discard,float frame);
     void SetSharedProps(const SharedProp::Catalog& catalog);
     glm::mat4 HoldShared(int model);
     void AddSpawnPreview(int catalogId,glm::vec3 relativeMetres,glm::mat3 axes,bool valid);
@@ -218,7 +231,7 @@ public:
         return CabinMotion::RigFor(style,look);
     }
     static SuitPhysics::Pose PilotPose(glm::vec4 sticks,glm::vec3 look,float seated=1.f,
-                                       CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit);
+                                       CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit,float stature=1.f);
     void AddFittingModel(glm::mat4 transform,AstronautMesh::Style body,unsigned haircut);
     void AddCrew(const Multiplayer::Pose& visitor,glm::vec3 relative,unsigned player,float gravity,bool hideHead=false);
     void AddVisitor(const Multiplayer::Pose& visitor,glm::vec3 relative,bool self=false,
@@ -256,6 +269,7 @@ private:
         float gravity=9.81f;
         unsigned haircut=0;
         bool visorRaised=false;
+        bool sleeping=false;
         Appearance::Look look{};
         struct Helm {glm::vec4 sticks;glm::vec3 crew;};
         std::optional<Helm> helm;
@@ -264,7 +278,8 @@ private:
     std::array<FittingRange,2> underlayers{};
     int portGuide=0;
     // The final slot is reserved for the local suit, even in solo play.
-    std::array<std::optional<glm::mat4>,Multiplayer::MaxPlayers+1> handSockets;
+    struct HandSocket {int model;glm::mat4 frame;};
+    std::array<std::optional<HandSocket>,Multiplayer::MaxPlayers+1> handSockets;
     glm::vec4 visorLight{};
     // Exposure at boots, thighs, chest and helmet, from bottom to top.
     glm::vec4 suitBlood{},suitWater{};
@@ -306,7 +321,8 @@ private:
     void AddInfant(unsigned form,const glm::mat4& transform,bool seated,float gait);
     void AddHybrid(unsigned form,const glm::mat4& feet,float gait=0);
     void QueueMesh(unsigned index,const glm::mat4& transform,float wear,float health,
-                   const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0,float companionGait=0);
+                   const WheelRig::Poses* wheels=nullptr,glm::vec3 up={},float propMotion=0,float companionGait=0,
+                   float door=0);
     // A nearby carrier can contribute four crew displays, three readers and
     // a cargo display. Allocate instance storage only for meshes in use.
     struct VehicleInstance {
@@ -315,6 +331,7 @@ private:
         int wheels=-1;
         float propMotion=0;
         float companionGait=0;
+        float door=0;
         glm::vec3 up{};
     };
     struct Bounds {
@@ -340,6 +357,16 @@ private:
     struct PropLook {int model;GearMods::Set mask;};
     std::vector<PropLook> propLooks;
     std::vector<VehicleMesh> vehicleMeshes;
+    struct GameMesh {
+        glm::mat4 transform{1};
+        Lounge::View view{};
+        unsigned viewer=0,discard=0;
+        float frame=0;
+        unsigned vao=0,vbo=0;
+        int vertices=0;
+    };
+    std::vector<GameMesh> gameMeshes;
+    unsigned gameCount=0;
     std::vector<WheelRig::Poses> wheelPoses;
     VehicleMesh& EnsureMesh(unsigned index);
     struct SpawnPreview {
@@ -353,6 +380,7 @@ private:
     unsigned parkedCount=0;
     ExplorerExhaust exhaust;
     mutable Precipitation::Renderer shower;
+    mutable SpaWater spaWater;
     FighterEffects pulses;
     struct SuitRanges {
         std::array<int,AstronautMesh::JointCount+1> joints{};
@@ -413,7 +441,7 @@ private:
         int wovenNormal,viewProjection,light,radial,bone,solenne,spaTime,wayfarer,projectionSide;
         int headlamp,visorLight,shipModel,pressureFrame,vehicleSize,fixtureType,fixtureFrame,fixtureThrust,fixtureGain;
         int suitBlood,suitWater,vehicleWearDamage,enginePower,liftPower;
-        int spaVideo,spaScreen,spaShower,suitPaint,fittingFrame,portGuide,eyeMotion;
+        int spaVideo,spaScreen,suitPaint,fittingFrame,portGuide,eyeMotion;
         int hairTurn,hairOffset,pelvisTurn;
     } drawUniform{};
     struct PreviewUniforms {int viewProjection,bone,projectionColor,sweep;} previewUniform{};

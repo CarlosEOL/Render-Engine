@@ -65,6 +65,16 @@ struct ExplorerCabin {
     glm::vec2 feet{0,-14};
     glm::vec2 rescuerFeet{}; // Hull-local support while carried, independent of the back/shoulder offset.
     SuitPhysics suit;
+    // Surface chase settings remain relative to the walker while the hull
+    // owns movement. The long loading gate has its own pair of endpoints.
+    float chaseLag=0,chaseSprint=0,chaseFraction=1;
+    float SurfaceView()const{
+        if(!FreeToFly() || upper || ring.aboard || ring.riding || Inside())return 0;
+        if(CargoFloor(feet))
+            return 1.f-glm::smoothstep(CargoDeck::rear-CargoDeck::rampLength,CargoDeck::rear,feet.y);
+        const float side=glm::smoothstep(hatchClearance,rampClearance,std::abs(feet.x));
+        return glm::mix(1.f-glm::smoothstep(edge,sill,feet.y),1.f,side);
+    }
     CabinMotion::Gesture gesture;
     void ConsoleSwitch(int hand=0){
         if(SeatedPilot())gesture.Stick(hand);
@@ -112,7 +122,58 @@ struct ExplorerCabin {
         if(!GrandSalon())return {};
         return {GrandDeck::bedX-LuxuryMesh::berthX,GrandDeck::floor-deck,GrandDeck::bedZ-LuxuryMesh::berthZ};
     }
+    // Each residence deck has two mirrored cabins. The feet stay at the
+    // entry point while resting, so the selected room is stable until wake.
+    bool ResidenceBed()const{return carrier && upper && !GrandSalon();}
+    int BedPlaces()const{return ResidenceBed()?2:LuxuryMesh::berthSpots;}
+    glm::vec3 BedCenter()const{
+        if(ResidenceBed()){
+            const auto& bed=Wayfarer::Rooms::bed;
+            return {std::copysign(bed.x,feet.x),upperDeck,bed.z};
+        }
+        return BedOffset()+glm::vec3(LuxuryMesh::berthX,deck,LuxuryMesh::berthZ);
+    }
+    glm::mat3 BedAxes()const{
+        // RestPose faces the foot of the mattress along +X. Both residence
+        // beds point towards the forward bulkhead (+Z).
+        const glm::mat3 along(0,0,1, 0,1,0, -1,0,0);
+        if(ring.aboard)return ring.BunkFrame(amenities.sleepSlot)*along;
+        return ResidenceBed()?along:glm::mat3(1);
+    }
+    glm::vec3 BedAnchor(float scale,int slot,CabinMotion::ArmRig rig)const{
+        if(ring.aboard)return ring.BunkPoint(slot,scale,LuxuryAmenities::BackClearance(scale,rig));
+        if(!ResidenceBed())return BedOffset()+LuxuryAmenities::Berth(deck,scale,slot,rig);
+        using namespace Wayfarer::Rooms;
+        return BedCenter()+glm::vec3(slot?-pillowSide:pillowSide,
+            quilt+LuxuryAmenities::BackClearance(scale,rig),pillowZ-bed.z+.82f*scale);
+    }
+    bool OnBed(glm::vec3 point,float scale,int slot,CabinMotion::ArmRig rig)const{
+        if(slot<0 || slot>=BedPlaces())return false;
+        if(glm::distance(point,BedAnchor(scale,slot,rig))<=.10f)return true;
+        // Older civilian clients sent a pressure-pack height on the yachts.
+        return !ResidenceBed() && glm::distance(point,BedAnchor(scale,slot,CabinMotion::ArmRig::Suit))<=.10f;
+    }
+    glm::vec3 BedTarget(glm::vec3 eye,glm::vec3 look)const{
+        const bool room=ResidenceBed();
+        const auto& bed=Wayfarer::Rooms::bed;
+        const auto center=BedCenter()+glm::vec3(0,room?Wayfarer::Rooms::quilt:.70f,0);
+        const glm::vec3 span=room?glm::vec3(bed.width*.5f,0,bed.length*.5f):
+            glm::vec3(LuxuryMesh::berthHalfLength,0,LuxuryMesh::berthHalfWidth);
+        // Aim at any visible pillow, edge or patch of quilt.
+        if(look.y>=-.001f)return center;
+        const auto hit=eye+look*((center.y-eye.y)/look.y);
+        return glm::clamp(hit,center-span,center+span);
+    }
+    LuxuryAmenities::Bed BedSurface()const{
+        if(ring.aboard)return LuxuryAmenities::Bed::Suite;
+        if(ResidenceBed())return LuxuryAmenities::Bed::Residence;
+        return GrandSalon()?LuxuryAmenities::Bed::Grand:LuxuryAmenities::Bed::Yacht;
+    }
     bool CanReachAmenity(int item)const{
+        if(ResidenceBed() && item==LuxuryAmenities::bed){
+            const auto p=Pelvis();
+            return p.z>Wayfarer::Rooms::bed.z-.55f && glm::distance(p,BedTarget(p,{0,-1,0}))<1.35f;
+        }
         if(GrandSalon())return item==LuxuryAmenities::bed?LuxuryAmenities::Reach(item,Pelvis()-BedOffset(),deck):
             item>=LuxuryMesh::Flute && item<=LuxuryMesh::DippedBerry && BarServing()>=0;
         if(upper || ring.aboard || !Inside())return false;
@@ -218,7 +279,8 @@ struct ExplorerCabin {
     }
     void StandOn(float floor){
         const auto style=suit.style;
-        suit={};suit.style=style;
+        const float height=suit.adultScale;
+        suit={};suit.style=style;suit.adultScale=height;
         suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[&](glm::vec2){return floor;});
     }
     void StartClimb(glm::vec3 from){
@@ -302,7 +364,11 @@ struct ExplorerCabin {
             const auto start=pickup*t+stride;
             ring.lane=start.x;ring.arc=start.y;
             const bool hop=HopOff(input,step);
-            AcceptStep(step,ring.Move(step));
+            // The last braking steps of a sprint can travel farther than the
+            // boarding pad. Keep that drift inside the car unless steering off.
+            const bool steering=glm::dot(input,input)>.01f;
+            const auto travel=steering?step:glm::clamp(stride+step,glm::vec2(-.34f),glm::vec2(.34f))-stride;
+            AcceptStep(step,ring.Move(travel));
             if(hop || glm::any(glm::greaterThan(glm::abs(stride),glm::vec2(.37f)))){
                 liftTime=0;
                 StepDown(0);
@@ -427,8 +493,21 @@ struct ExplorerCabin {
         const auto stride=suit.Velocity();
         return {stride.x,suit.VerticalSpeed(),stride.y};
     }
+    LuxuryAmenities Resting()const{
+        auto rest=amenities;
+        if(ring.aboard)rest.sleepSlot=1; // Every bunk has a single, centred pillow.
+        return rest;
+    }
     SuitPhysics::Pose WalkingPose(glm::vec3 look)const{
-        if(amenities.Sleeping())return amenities.RestPose(AstronautMesh::Scale(suit.style));
+        if(amenities.Sleeping()){
+            auto bones=Resting().RestPose(suit.Size(),BedSurface());
+            if(ResidenceBed() || ring.aboard){
+                // The renderer applies the tangent frame once, after blending.
+                const auto axes=glm::transpose(ring.Frame())*BedAxes();
+                for(auto& bone:bones)bone=glm::mat4(axes)*bone;
+            }
+            return bones;
+        }
         auto pose=suit.Bones(0,gait,glm::min(1.f,glm::length(suit.Velocity())),0);
         if(!thirdPerson)SuitPhysics::AimHead(pose,look);
         if(Climbing()){
@@ -462,14 +541,22 @@ struct ExplorerCabin {
     SeatView lastView{};
     float seatFov=0;
     SuitPhysics::Pose startBones{};
+    glm::vec3 PilotAnchor()const{
+        return AstronautMesh::Scale(suit.style)<1.f?glm::vec3(0,.79f,.42f):glm::vec3(0);
+    }
     glm::vec3 ChairAnchor()const{
         // Scale smaller suits about the front of the cushion so their
         // lower legs hang over the lip, clear of the seat frame.
         if(!upper)return .29f*PassengerSeats::Facing(passenger)+glm::vec3(0,-.17f,0);
         return {0,-.12f,0};
     }
-    SuitPhysics::Pose ChairPose()const{
+    SuitPhysics::Pose ChairPose(CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit)const{
         auto bones=SeatedSuit::Pose(PassengerSeats::Side(passenger),upper);
+        // Rest hands over the thighs, allowing for the width of the suit.
+        for(int i=0;i<2;++i){
+            const float spread=rig==CabinMotion::ArmRig::Suit?.225f:.164f;
+            CabinMotion::Reach(bones,i,{i?-spread:spread,1.003f,.316f},1.f,rig);
+        }
         auto root=glm::translate(glm::mat4(1),glm::vec3(0,-.60f,0));
         if(GrandSalon())root=glm::rotate(root,swivel,glm::vec3(0,1,0));
         for(auto& bone:bones)bone=root*bone;
@@ -477,7 +564,8 @@ struct ExplorerCabin {
     }
     float TransferDuration()const{return pilotTransfer?helmDuration:bedTransfer?bedDuration:chairDuration;}
     float Progress()const{return glm::clamp(1.f-seatTime/TransferDuration(),0.f,1.f);}
-    void Transfer(glm::vec3 eye,glm::vec3 look,bool helm=false,bool bed=false){
+    void Transfer(glm::vec3 eye,glm::vec3 look,bool helm=false,bool bed=false,
+                  CabinMotion::ArmRig rig=CabinMotion::ArmRig::Suit){
         pilotTransfer=helm;bedTransfer=bed;
         manualSeatLook=false;
         leavingSeat=helm?(!walking || helmSeated):bed?amenities.Sleeping():passenger>=0;
@@ -486,11 +574,35 @@ struct ExplorerCabin {
         seatFov=lastView.fov;
         lastView={};
         startPelvis=helm && leavingSeat?PilotSeat::pelvis:Pelvis();
-        startAnchor=!leavingSeat?glm::vec3(0,-.91f,0):helm?glm::vec3(0,.79f,.42f):
+        if(bed && ring.aboard){
+            // Store both endpoints in the aisle frame. The ring can turn
+            // by nearly 45 degrees over the course of a transfer.
+            const auto inverse=glm::transpose(ring.Frame());
+            startPelvis=inverse*(startPelvis-ring.Point(0));
+            seatStart=inverse*(seatStart-ring.Point(0));
+            seatLook=inverse*seatLook;
+            look=inverse*look;
+        }
+        startAnchor=!leavingSeat?glm::vec3(0,suit.FootAnchor(),0):helm?PilotAnchor():
                     bed?glm::vec3(0):ChairAnchor();
-        startBones=passenger>=0?ChairPose():WalkingPose(look);
+        startBones=passenger>=0?ChairPose(rig):WalkingPose(look);
         seatTime=TransferDuration();
         gesture={};
+    }
+    void SleepInBed(glm::vec3 look,int slot,CabinMotion::ArmRig rig){
+        Transfer(Eye(),look,false,true,rig);
+        amenities={LuxuryAmenities::bed,0,slot,rig};
+        // Keep the unobstructed aisle position, but discard approach momentum.
+        StandOn(ring.aboard?0.f:LiftFloor());
+    }
+    void WakeFromBed(glm::vec3 look){
+        // Capture the fitted resting pose before restoring the standing anchor.
+        Transfer(Eye(),look,false,true,amenities.rig);
+        amenities={};
+    }
+    std::uint8_t SleepSlot()const{
+        if(!amenities.Sleeping() || (seatTime>0 && Progress()<(ring.aboard?.98f:.80f)))return 0;
+        return std::uint8_t(amenities.sleepSlot+1);
     }
     float SeatWeight()const{
         if(seatTime<=0)return helmSeated || !walking?1.f:0.f;
@@ -498,13 +610,24 @@ struct ExplorerCabin {
     }
     float PoseProgress()const{
         const float t=leavingSeat?1.f-Progress():Progress();
-        const float sit=glm::smoothstep(pilotTransfer?.55f:bedTransfer?.22f:.19f,1.f,t);
+        const float sit=bedTransfer && ring.aboard?glm::smoothstep(.12f,.63f,t):
+            glm::smoothstep(pilotTransfer?.55f:bedTransfer?.22f:.19f,1.f,t);
         return leavingSeat?1.f-sit:sit;
     }
     glm::vec3 SeatPelvis()const{
         using V=glm::vec3;
         if(seatTime<=0)return SeatedPilot()?PilotSeat::pelvis:Pelvis();
         const V destination=pilotTransfer && !leavingSeat?PilotSeat::pelvis:Pelvis();
+        if(bedTransfer && ring.aboard){
+            const auto frame=ring.Frame();
+            const V origin=ring.Point(0),to=glm::transpose(frame)*(destination-origin);
+            const V stand=leavingSeat?to:startPelvis,bed=leavingSeat?startPelvis:to;
+            const float t=leavingSeat?1.f-Progress():Progress();
+            // Recline in the aisle, then slide under the low shelf.
+            V p=glm::mix(stand,bed,glm::smoothstep(.02f,.60f,t));
+            p.x=glm::mix(stand.x,bed.x,glm::smoothstep(.56f,.98f,t));
+            return origin+frame*p;
+        }
         const V stand=leavingSeat?destination:startPelvis,seat=leavingSeat?startPelvis:destination;
         const float t=leavingSeat?1.f-Progress():Progress();
         auto ease=[&](float a,float b){return glm::smoothstep(a,b,t);};
@@ -528,8 +651,16 @@ struct ExplorerCabin {
         }
         if(bedTransfer){
             // Line up with the free mattress lane before crossing its edge.
-            auto p=glm::mix(stand,V(seat.x+1.48f,stand.y,seat.z),ease(0,.27f));
-            p.x=glm::mix(p.x,seat.x,ease(.27f,1.f));
+            auto approach=V(seat.x+1.48f,stand.y,seat.z);
+            if(ResidenceBed()){
+                const auto center=BedCenter();
+                const auto& bed=Wayfarer::Rooms::bed;
+                const bool side=stand.z<center.z+bed.length*.5f &&
+                    (seat.x-center.x)*(stand.x-center.x)>0;
+                approach=side?V(center.x+std::copysign(bed.width*.5f+.4f,stand.x-center.x),stand.y,seat.z):
+                    V(seat.x,stand.y,center.z+bed.length*.5f+.4f);
+            }
+            auto p=glm::mix(glm::mix(stand,approach,ease(0,.27f)),seat,ease(.27f,1.f));
             p.y=glm::mix(p.y,seat.y,ease(.27f,.64f))+.265f*ease(.30f,.60f)*(1-ease(.76f,1.f));
             return p;
         }
@@ -546,18 +677,25 @@ struct ExplorerCabin {
             const float w=PoseProgress();
             pelvis=SeatPelvis();
             anchor=glm::mix(startAnchor,anchor,w);
+            const auto seated=leavingSeat?startBones:pose;
             CabinMotion::Blend(pose,startBones,w,step);
+            if(!bedTransfer){
+                const auto seat=leavingSeat?startPelvis:pilotTransfer?PilotSeat::pelvis:Pelvis();
+                CabinMotion::Settle(pose,seated,seat-pelvis,t,pilotTransfer,rig);
+            }
         }else if(!amenities.Busy() && !downed){
-            gesture.Apply(pose,pelvis,AstronautMesh::Scale(suit.style),anchor,sticks,rig);
+            gesture.Apply(pose,pelvis,suit.Size(),anchor,sticks,rig);
         }
     }
     void BlendSeat(glm::vec3& eye,glm::vec3& look,float* fov=nullptr)const{
         if(seatTime<=0)return;
         const auto goal=pilotTransfer && !leavingSeat?PilotSeat::pelvis:Pelvis();
         const float t=glm::smoothstep(0.f,1.f,Progress());
-        eye=SeatPelvis()+glm::mix(seatStart-startPelvis,eye-goal,t);
+        const auto frame=bedTransfer && ring.aboard?ring.Frame():glm::mat3(1);
+        eye=SeatPelvis()+glm::mix(frame*(seatStart-startPelvis),eye-goal,t);
         if(fov && seatFov>0)*fov=glm::mix(seatFov,*fov,t);
         if(manualSeatLook)return;
+        look=glm::transpose(frame)*look;
         // Interpolate yaw across the shortest arc, including a 180 degree turn.
         const float yaw=std::atan2(seatLook.x,seatLook.z);
         float turn=std::remainder(std::atan2(look.x,look.z)-yaw,6.2831853f);
@@ -566,7 +704,7 @@ struct ExplorerCabin {
         const float a=yaw+t*turn;
         const float y=glm::clamp(glm::mix(seatLook.y,look.y,t),-.995f,.995f);
         const float r=std::sqrt(1-y*y);
-        look={r*std::sin(a),y,r*std::cos(a)};
+        look=frame*glm::vec3(r*std::sin(a),y,r*std::cos(a));
     }
 
     bool Inside(glm::vec2 p)const{return upper || (p.y>sill && p.y<3 && std::abs(p.x)<(luxury?3.75f:1.65f));}
@@ -609,7 +747,10 @@ struct ExplorerCabin {
     bool SeatedPilot()const{
         return !consolePilot && (!walking || helmSeated || (pilotTransfer && seatTime>0 && passenger<0 && !downed));
     }
-    glm::vec3 PilotEye()const{return consolePilot?Eye():PilotSeat::eye;}
+    glm::vec3 HelmEye()const{
+        return PilotSeat::eye+(suit.adultScale-1.f)*(PilotSeat::eye-PilotSeat::pelvis);
+    }
+    glm::vec3 PilotEye()const{return consolePilot?Eye():HelmEye();}
     bool AtDoor()const{return !upper && std::abs(feet.x)<2.8f && feet.y>=-15 && feet.y<-2;}
     float RampTip()const{return glm::mix(sill,edge,RampExtension(ramp));}
     bool OnThreshold(glm::vec2 p)const{
@@ -620,6 +761,13 @@ struct ExplorerCabin {
         return !upper && ramp>0 && std::abs(p.x)<rampClearance && p.y>RampTip()-.38f && p.y<=innerStop+.06f;
     }
     bool OnRamp()const{return OnRamp(feet);}
+    bool LeftGroundRamp()const{
+        if(!FreeToFly() || Inside() || ring.aboard || CargoFloor(feet) || OnRamp())return false;
+        // OnRamp extends a boot length past the toe and either side. That
+        // margin prevents a shuffle at the edge from repeatedly reboarding.
+        return glm::length(feet)>18.f || (ramp>=.999f && feet.y<outerStop &&
+            (feet.y<edge || std::abs(feet.x)>=rampClearance));
+    }
     bool SupportedAtLaunch(bool carried)const{
         const auto p=carried?rescuerFeet:feet;
         return Inside(p) || OnRamp(p) || CargoFloor(p);
@@ -778,9 +926,9 @@ struct ExplorerCabin {
         return ground;
     }
     using Sweep=std::function<glm::vec3(glm::vec3)>;
-    float WalkingGravity(glm::vec3 acceleration,bool pack,bool inTransit)const{
+    float WalkingGravity(glm::vec3 acceleration,bool pack,bool inTransit,bool suited=true)const{
         const float gravity=std::max(0.f,-acceleration.y);
-        if(gravity>=.04f || pack || inTransit || !FreeToFly() ||
+        if(gravity>=.04f || !suited || pack || inTransit || !FreeToFly() ||
            !MagneticBoots::LowGravity(glm::length(acceleration)))return gravity;
         const bool covered=CoveredDeck();
         if(!covered && !OnRamp() && !CargoFloor(feet))return gravity;
@@ -914,8 +1062,8 @@ struct ExplorerCabin {
     glm::vec3 Pelvis()const{
         if(inPortLift)return portPelvis;
         if(helmSeated)return PilotSeat::pelvis;
+        if(amenities.Sleeping())return BedAnchor(suit.Size(),amenities.sleepSlot,amenities.rig);
         if(ring.riding || ring.aboard)return ring.Point(suit.Height());
-        if(amenities.Sleeping())return BedOffset()+LuxuryAmenities::Berth(deck,AstronautMesh::Scale(suit.style),amenities.sleepSlot);
         if(GrandSalon() && passenger>=0)return GrandDeck::Seat(passenger);
         return passenger>=0?PassengerSeats::Pelvis(passenger,upper):glm::vec3(feet.x,suit.Height(),feet.y);
     }
@@ -923,16 +1071,16 @@ struct ExplorerCabin {
         return walking || consolePilot?glm::dvec3(Pelvis()):glm::dvec3(0,0,helmsman);
     }
     glm::vec3 Eye()const{
-        if(inPortLift)return portPelvis+portAxes[1]*.78f;
-        if(helmSeated)return PilotSeat::eye;
-        if(ring.aboard || ring.riding)return Pelvis()+ring.Frame()[1]*.78f;
-        if(amenities.Sleeping())return Pelvis()+glm::vec3(-.78f,.15f,0)*AstronautMesh::Scale(suit.style);
-        if(GrandSalon() && passenger>=0)return Pelvis()+glm::vec3(.22f*std::sin(swivel),.81f,.22f*std::cos(swivel));
+        if(inPortLift)return portPelvis+portAxes[1]*suit.EyeOffset();
+        if(helmSeated)return HelmEye();
+        if(amenities.Sleeping())return Pelvis()+BedAxes()*Resting().RestEye(suit.Size(),BedSurface());
+        if(ring.aboard || ring.riding)return Pelvis()+ring.Frame()[1]*suit.EyeOffset();
         if(passenger>=0){
-            const auto eye=.22f*PassengerSeats::Facing(passenger,upper)+glm::vec3(0,.81f,0);
-            return Pelvis()+glm::mix(ChairAnchor(),eye,AstronautMesh::Scale(suit.style));
+            const auto facing=GrandSalon()?glm::vec3(std::sin(swivel),0,std::cos(swivel)):PassengerSeats::Facing(passenger,upper);
+            const auto eye=.22f*facing+glm::vec3(0,.81f,0);
+            return Pelvis()+glm::mix(ChairAnchor(),eye,suit.Size());
         }
-        return Pelvis()+glm::vec3(0,.78f,0);
+        return Pelvis()+glm::vec3(0,suit.EyeOffset(),0);
     }
     // Initial framing in deck metres. The seat fixes the pivot, not the gaze.
     struct CrewView {
@@ -941,9 +1089,10 @@ struct ExplorerCabin {
     };
     bool BedView()const{return amenities.Sleeping() || (bedTransfer && seatTime>0);}
     CrewView CrewFraming()const{
+        if(ring.aboard && BedView())
+            return {Pelvis(),ring.BunkFrame(amenities.sleepSlot)*glm::vec3(-2.05f,.27f,.12f)};
         if(BedView()){
-            const auto centre=BedOffset()+glm::vec3(LuxuryMesh::berthX,deck+1.06f,LuxuryMesh::berthZ);
-            return {centre,{1.99f,1.34f,.18f}};
+            return {BedCenter()+glm::vec3(0,1.06f,0),BedAxes()*glm::vec3(1.99f,1.34f,.18f)};
         }
         const auto focus=Pelvis()+glm::vec3(0,.32f,0);
         if(GrandSalon()){
@@ -960,7 +1109,7 @@ struct ExplorerCabin {
             const auto view=CrewFraming();
             return glm::normalize(view.spa?GrandDeck::television-view.pivot-view.boom:-view.boom);
         }
-        if(amenities.Sleeping())return glm::normalize(glm::vec3(1,.48f,0));
+        if(amenities.Sleeping())return BedAxes()*glm::normalize(glm::vec3(1,.48f,0));
         if(!GrandSalon())return PassengerSeats::Facing(passenger,upper);
         if(passenger>=GrandDeck::officeSeats)return glm::normalize(GrandDeck::television-Eye());
         return {std::sin(swivel),0,std::cos(swivel)};

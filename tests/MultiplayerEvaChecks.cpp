@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
+#include "HullWalk.h"
 #include "ShipDocking.h"
 #include "StationDock.h"
 #include "StationShop.h"
@@ -54,6 +55,122 @@ void localStation(){
         fleet.push_back(module);
     }
     check(purchase(0,1).result==Result::Occupied && wallet.credits==before,"no charge without delivery");
+}
+void sweptBoarding(){
+    ShipState ship;
+    ship.owner=0;ship.body=2;ship.position={0,6900000,0};ship.velocity={7800,0,0};
+    ship.open=1;ship.hatch=1;
+    auto prior=ship;
+    prior.position-=ship.velocity*.1;
+    ship.angularVelocity={0,.3,0};
+    ship.axes=glm::mat3_cast(glm::angleAxis(.03f,glm::vec3(0,1,0)));
+    ExplorerDrop suit;
+    suit.body=ship.body;suit.downed=true;
+    const glm::dmat3 axes(ship.axes);
+    const V offset=axes*V(0,-.1,-3.5);
+    suit.position=ship.position+offset;
+    suit.velocity=HullWalk::Velocity(ship,false,offset)+axes*V(0,0,18);
+    const auto cross=[&](double x){
+        HullWalk::Boarding entry;
+        entry.Consider(ship,suit,false,prior.position+V(x,-.1,-5.3),.1,&prior);
+        return entry;
+    };
+    const auto hit=cross(0);
+    check(hit.contact==HullWalk::Boarding::Interior && glm::distance(hit.velocity,V(0,0,18))<.001,
+          "swept EVA crossing lost rotating-frame momentum");
+    check(!cross(1.5).ship,"EVA crossed beside the opening");
+    ship.hatch=.5f;
+    check(!cross(0).ship,"EVA crossed a partially opened door");
+    ship.hatch=1;ship.open=0;
+    check(!cross(0).ship,"EVA crossed a sealed door");
+}
+
+// A suit leaves its own ship and crosses the open hatch of a different
+// fleet. Drive the same sweep and frame selection used in AdvanceDrop.
+void transfer(bool dedicated){
+    Session host,owner,crew,guest;
+    check(host.Host(0,dedicated,true),"EVA host");
+    for(auto* client:{&owner,&crew,&guest})
+        check(client->Join("127.0.0.1",host.BoundPort()),"EVA join");
+    Pose suit{};
+    suit.mode=Pose::Suit;suit.body=2;suit.bones.fill(glm::mat4(1));
+    double clock=100;int rate=0;bool live=true;
+    auto tick=[&]{
+        double t=clock;int r=0;bool play=true;
+        owner.Tick({},t,r,play);crew.Tick({},t,r,play);guest.Tick(suit,t,r,play);
+        host.Tick({},clock,rate,live);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    auto wait=[&](auto ready,const char* why){
+        for(int i=0;i<300 && !ready();++i)tick();
+        check(ready(),why);
+    };
+    wait([&]{return owner.ChatReady() && crew.ChatReady() && guest.ChatReady();},"EVA chat");
+    ShipState a,b;
+    a.body=2;a.owner=ShipId(guest.Self(),0);a.position={0,6900000,0};
+    a.open=1;a.hatch=1;
+    b=a;b.owner=ShipId(owner.Self(),1);b.position.z-=30;
+    b.axes[0]*=-1.f;b.axes[2]*=-1.f;
+    guest.PublishShip(a);owner.PublishShip(b);
+    wait([&]{return guest.ShipById(b.owner) && owner.ShipById(a.owner) &&
+        owner.ShipGeneration(b.owner) && crew.ShipGeneration(b.owner);},"EVA ships");
+    unsigned move=0;
+    check(owner.RenameShip(b.owner,"Northstar"),"EVA nickname");
+    wait([&]{return guest.ShipNickname(b.owner)=="Northstar";},"EVA name replication");
+    check(crew.SubmitChat("/fleet join "+std::to_string(owner.Self()+1),move),"EVA party");
+    auto count=[](const Session& client,const std::string& text){
+        const auto& lines=client.ChatHistory();
+        return std::count_if(lines.begin(),lines.end(),[&](const auto& line){return line.find(text)!=std::string::npos;});
+    };
+    wait([&]{return count(crew,"joined the fleet") && count(owner,"joined the fleet");},"EVA membership");
+    auto attached=[&](const Session& client,unsigned id){
+        for(const auto& peer:client.Visitors())if(peer.id==guest.Self())return peer.pose.walking==id;
+        return false;
+    };
+    auto observed=[&](unsigned id){
+        return attached(host,id) && attached(owner,id) && attached(crew,id);
+    };
+    const auto source=*guest.ShipById(a.owner),target=*guest.ShipById(b.owner);
+    check(source.open && target.open && target.hatch>=.999f,"EVA hatch state");
+    ExplorerCabin cabin;
+    cabin.walking=cabin.open=true;cabin.door=1;cabin.feet={0,-4.7f};
+    cabin.suit.SetAirborneMotion(-.1f,{0,0,-5.93f});
+    suit.walking=a.owner+1;suit.crew=cabin.Pelvis();
+    suit.position=(source.position+V(suit.crew))/Astronomy::metresPerAu;
+    wait([&]{return observed(a.owner+1);},"EVA initial deck");
+    ExplorerFlight flight;flight.body=2;flight.position=source.position;
+    cabin.feet.y=-4.81f;
+    ExplorerDrop drop;
+    check(drop.Begin(flight,cabin,glm::dmat3(1)),"EVA release");
+    suit.walking=0;suit.crew={};suit.position=drop.position/Astronomy::metresPerAu;
+    wait([&]{return observed(0);},"EVA still aboard after exit");
+    constexpr double dt=1./60;
+    for(int frame=0;frame<240 && !suit.walking;++frame){
+        const auto before=drop.position;
+        drop.position+=drop.velocity*dt;
+        for(auto* hull:{&source,&target})
+            FleetCollision::Sweep(*hull,before,drop.position,drop.velocity,{0,1,0},dt,hull,nullptr,false,-1,true);
+        HullWalk::Boarding entry;
+        for(auto* hull:{&source,&target})entry.Consider(*hull,drop,false,before,dt,hull);
+        suit.position=drop.position/Astronomy::metresPerAu;
+        if(entry.ship){
+            check(entry.ship==&target && entry.contact==HullWalk::Boarding::Interior,"EVA wrong deck");
+            check(std::abs(entry.velocity.z-5.93)<.001 && entry.local.z>=ExplorerCabin::sill,"EVA momentum");
+            suit.walking=entry.ship->owner+1;suit.crew=entry.local;
+        }else check(!count(owner,"Unknown boarder") && !count(crew,"Unknown boarder"),"EVA premature alert");
+        tick();
+    }
+    check(suit.walking==b.owner+1,"EVA missed open hatch above 5 m/s");
+    wait([&]{return observed(b.owner+1) && count(owner,"Unknown boarder") && count(crew,"Unknown boarder");},
+         "EVA boarding replication or party notice");
+    for(int i=0;i<60;++i){suit.ragdoll=i<30;tick();}
+    for(auto* member:{&owner,&crew}){
+        check(count(*member,"Unknown boarder")==1 && count(*member,"boarded "+owner.PlayerName(owner.Self())+
+            "'s Northstar.")==1,"EVA duplicate or unnamed notice");
+    }
+    check(!count(guest,"Unknown boarder") && !count(host,"Unknown boarder") &&
+          !host.CanAccess(b.owner,guest.Self()) && observed(b.owner+1),"EVA privacy or permissions");
+    std::cout<<(dedicated?"Dedicated":"Player hosted")<<" ship-to-ship EVA and named fleet alert passed"<<std::endl;
 }
 void run(bool dedicated){
     Session host,a,b;
@@ -884,5 +1001,5 @@ void run(bool dedicated){
     std::cout<<(dedicated?"Dedicated":"Player hosted")<<" two clients: permission, hatch, ramp, cabin, close passed"<<std::endl;
 }
 int main(){try{
-    check(FleetArt::Load("assets/fleet/finish.bin"),"fleet");localStation();run(false);run(true);
+    check(FleetArt::Load("assets/fleet/finish.bin"),"fleet");localStation();sweptBoarding();transfer(false);transfer(true);run(false);run(true);
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}}

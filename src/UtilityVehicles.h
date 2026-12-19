@@ -119,9 +119,14 @@ inline void Atlas(Builder& b)
         const V A(1.282f*s,1.886f,2.776f), B(1.282f*s,2.854f,2.445f);
         const V C(A.x,A.y,1.151f), D(B.x,B.y,1.151f);
         const V E(0,A.y,A.z), F(0,B.y,B.z);
-        b.box({1.3f*s,1.556f,1.92f},{.071f,.342f,.842f},amber,Paint,.034f);
+        b.box({1.3f*s,1.556f,2.556f},{.071f,.342f,.206f},amber,Paint,.034f);
         Cockpit::Window(b,E,F,B,A,dark,glazing);
-        Cockpit::Window(b,A,B,D,C,dark,glazing);
+        const V lower(A.x,A.y,2.35f),upper(B.x,B.y,2.35f);
+        Cockpit::Window(b,A,B,upper,lower,dark,glazing);
+        b.slidingDoor(s,1.31f);
+        b.box({1.3f*s,1.556f,1.714f},{.071f,.342f,.636f},amber,Paint,.034f);
+        Cockpit::Window(b,lower,upper,D,C,dark,glazing);
+        b.section();
         b.beam(A,B,.063f,.063f,amber,Paint,.026f);
         b.beam(C,D,.058f,.058f,dark,Rubber);
         b.box({s*1.023f,1.567f,2.88f},{.254f,.139f,.05f},dark,Metal,.043f);
@@ -130,10 +135,12 @@ inline void Atlas(Builder& b)
         b.box({s*.976f,2.955f,1.13f},{.132f,.02f,.13f},dark,Metal,.014f);
         b.tube({s*.976f,2.971f,1.13f},{s*.976f,3.03f,1.13f},.089f,signal,Light,12);
         if (!b.detail) continue;
+        b.slidingDoor(s,1.31f);
         b.beam({s*1.295f,1.875f,2.23f},{s*1.295f,2.85f,2.23f},.035f,.033f,dark,Metal);
         b.box({s*1.377f,1.585f,1.797f},{.012f,.208f,.461f},dark,Rubber,.01f);
         b.box({s*1.393f,1.585f,1.797f},{.014f,.186f,.438f},amber,Paint,.01f);
         b.box({s*1.42f,1.69f,1.529f},{.019f,.029f,.092f},dark,Metal,.013f);
+        b.section();
         b.box({s*1.481f,1.314f,1.798f},{.119f,.028f,.482f},steel,Metal,.017f);
         for (float z : {1.24f,2.355f}) {
             V lo(s*1.365f,1.459f,z), hi(s*1.365f,1.873f,z);

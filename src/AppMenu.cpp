@@ -26,8 +26,6 @@ void AppMenu::Create(void *nativeParent, const std::vector<std::string> &names)
         controls.push_back(control);
         if(std::wstring(type)==L"BUTTON")UiTheme::Button(control);
     };
-    add(L"STATIC", L"", 3000);
-    UiTheme::Canvas(GetDlgItem(window,3000));
     add(L"STATIC", L"Render Engine", 3001, SS_LEFT);
     add(L"STATIC", L"", 3002, SS_LEFT);
     add(L"STATIC",L"SIMULATION LABORATORY",3005,SS_LEFT);
@@ -76,6 +74,10 @@ void AppMenu::Create(void *nativeParent, const std::vector<std::string> &names)
     add(L"EDIT", L"", 3021, ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL);
     add(L"BUTTON", L"Open selected state", 3014, WS_TABSTOP);
     add(L"BUTTON", L"Back", 3015, WS_TABSTOP);
+    // Windows puts each new child at the bottom of the sibling z-order.
+    // Clip the canvas there so late startup paints cannot erase the title.
+    add(L"STATIC", L"", 3000, WS_CLIPSIBLINGS);
+    UiTheme::Canvas(GetDlgItem(window,3000));
     Show(Page::Home);
 }
 

@@ -60,10 +60,20 @@ inline void Parts(const Ship& s,Visit visit){
         box({0,0,0},{4,2,7});
         box({0,-1,-7},{18,1.1,4});
         box({0,-1.95,-35},{21,.3,24});
-        box({0,8,-11},{7,4,12});
-        if(Multiplayer::GrandYacht(s.variant))box({0,14,-6},{8,2.4,9});
+        const bool yacht=Multiplayer::GrandYacht(s.variant);
+        if(yacht){
+            // The salon sits above the parking bays. Keep the approach
+            // clear under the liner and between the two gate jambs.
+            box({0,7.86,-35},{20,.6,24});
+            box({0,10,-11},{7,2,12});
+            box({0,3,-9},{20,4.5,2});
+            box({0,14,-6},{8,2.4,9});
+        }else box({0,8,-11},{7,4,12});
         for(double side:{-1.,1.}){
-            box({side*22.,0,-35},{2,2.1,24});
+            if(yacht){
+                box({side*22.,2.6,-35},{2,4.7,24});
+                box({side*19.5,2.93,-58.32},{.5,4.61,.78});
+            }else box({side*22.,0,-35},{2,2.1,24});
             box({side*27.,.2,-42},{5,2.45,17});
         }
         if(!s.cargoOpen)box({0,4.35,stern},{19,6,.2});
@@ -220,7 +230,11 @@ inline bool Resolve(Ship& a,V beforeA,Ship& b,V beforeB,bool fixedA=false,bool f
 // tick that it crosses a parked roof. Sweep with its pre-touchdown speed
 // and retain the earlier hull hit instead of treating both as parked.
 inline bool Advance(Ship& a,Previous first,Ship& b,Previous second,bool fixedA=false,bool fixedB=false,
-                    V prediction={},V* lossA=nullptr,V* lossB=nullptr){
+                    V prediction={},V* lossA=nullptr,V* lossB=nullptr,CargoFlight::Bindings* freight=nullptr){
+    if(b.carrier && !fixedA && first.airborne &&
+       CargoFlight::Touchdown(a,b,first.position-second.position,first.velocity,prediction,freight))return true;
+    if(a.carrier && !fixedB && second.airborne &&
+       CargoFlight::Touchdown(b,a,second.position-first.position,second.velocity,-prediction,freight))return true;
     const bool landedA=a.grounded && first.airborne,landedB=b.grounded && second.airborne;
     const auto va=a.velocity,vb=b.velocity;
     if(landedA){a.grounded=0;a.velocity=first.velocity;}

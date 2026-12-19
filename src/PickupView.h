@@ -16,6 +16,18 @@ struct PickupView {
         return model==pulse || model==arc || PickupMesh::Blaster(model) ||
             (model>=PickupMesh::first+int(PickupMesh::Kind::Heritage) && model<=PickupMesh::Id(PickupMesh::Kind::Vector));
     }
+    // Palm centres in the prop's authored grip frame. The right hand
+    // holds the handle. The support hand wraps the grip, takes the magazine
+    // well or cups the fore-end, depending on the authored shell.
+    static constexpr bool MagazineGrip(int model){
+        return model==PickupMesh::Id(PickupMesh::Kind::Ridge) || model==PickupMesh::Id(PickupMesh::Kind::Vector);
+    }
+    static constexpr glm::vec3 CivilianPalm(int model,int hand){
+        if(Compact(model))return hand?glm::vec3(-.046f,-.026f,-.022f):glm::vec3(.048f,-.042f,.012f);
+        if(hand)return {-.046f,-.006f,-.012f};
+        if(MagazineGrip(model))return {.058f,-.028f,.155f};
+        return model==pulse?glm::vec3(.018f,.009f,.128f):glm::vec3(.018f,.007f,.174f);
+    }
 
     int item=-1,pressed=-1;
     float blend=0;

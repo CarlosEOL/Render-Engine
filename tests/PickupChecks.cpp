@@ -3,6 +3,7 @@
 #include "HeldMotion.h"
 #include "MeleeMotion.h"
 #include "SurfaceFleet.h"
+#include "CasinoLive.h"
 #include "GearMods.h"
 #include "GearArt.h"
 #include "VehiclePhysics.h"
@@ -18,6 +19,88 @@
 namespace {
 void Check(bool ok,const char* label,const char* what){
     if(!ok)throw std::runtime_error(std::string(label)+"  "+what);
+}
+
+void CheckCasinoPlay(){
+    namespace C=Fleet::Casino;
+    constexpr auto name="Live casino";
+    Lounge::Table table;
+    std::mt19937 rng(73);
+    auto play=[&](unsigned seat,Lounge::Move move,unsigned discard=0){
+        const auto& v=table.game;
+        const Lounge::Request request{v.ship,v.generation,v.station,1,v.round,move,discard};
+        Check(table.Act(seat,request,0.,{},rng)==Lounge::Result::Ok,name,"Test move rejected");
+    };
+    auto geometry=[&](const Lounge::View& view,float frame){
+        std::vector<AstronautMesh::Vertex> mesh;
+        Fleet::Builder b{mesh,true};
+        C::RoundPieces(b,view,0,0,frame);
+        const auto h=Fleet::models[Fleet::firstGame+std::min(2u,view.station)].halfSize;
+        Check(mesh.size()%3==0,name,"Partial live triangle");
+        for(const auto& vertex:mesh){
+            const auto p=vertex.position;
+            Check(std::abs(p.x)<=h.x+.001f && std::abs(p.z)<=h.z+.001f && p.y>=0 && p.y<=2*h.y+.001f &&
+                  std::abs(glm::length(vertex.normal)-1)<.001f,name,"Invalid live geometry");
+        }
+        return mesh.size();
+    };
+
+    table.Reset(3,1,Lounge::blackjack);
+    Check(!geometry(table.For(0,0),0),name,"Idle table showed a sample hand");
+    auto& game=table.game;
+    game.playing=game.waiting=1;
+    game.net[0]=-int(Lounge::stake);
+    game.hands[0]={{5,6},2}; // 15
+    game.dealer={{8,19},2}; // 18
+    table.deck[0]=4; // hit to 21
+    table.deadline=45;
+    auto before=table.For(0,0);
+    auto dealer=C::VisibleHand(before,Lounge::bot+1,0);
+    Check(dealer.count==2 && dealer.values[0]==8 && dealer.values[1]==-1 &&
+          C::ChipsAtSeat(before,0)==10 && geometry(before,0),name,"Dealer hole card or stake");
+    play(0,Lounge::Move::Hit);
+    auto after=table.For(0,0);
+    Check(C::VisibleHand(after,0,0).values[2]==4 && C::VisibleHand(after,Lounge::bot+1,0).values[1]==19 &&
+          C::ChipsAtSeat(after,0)==20 && geometry(after,0),name,"Hit, dealer reveal or payout");
+    for(int net:{-10,0,15}){
+        after.net[0]=net;
+        Check(C::ChipsAtSeat(after,0)==unsigned(net+10),name,"Loss, push or natural payout");
+    }
+
+    table.Reset(5,2,Lounge::poker);
+    for(unsigned seat=0;seat<4;++seat)play(seat,Lounge::Move::Practice);
+    play(0,Lounge::Move::Deal);
+    before=table.For(0,0);
+    const auto covered=C::VisibleHand(before,1,0);
+    Check(covered.count==5 && std::all_of(std::begin(covered.values),std::begin(covered.values)+5,
+        [](int value){return value==-1;}) && before.pot==40 && C::ChipsAtSeat(before,0)==0 &&
+        geometry(before,0),name,"Hidden opponent or poker pot");
+    play(0,Lounge::Move::Draw,5);
+    const auto hand=C::VisibleHand(table.For(0,0),0,0);
+    Check(hand.values[0]!=before.hands[0].cards[0] && hand.values[1]==before.hands[0].cards[1] &&
+          hand.values[2]!=before.hands[0].cards[2],name,"Wrong replacement cards");
+    play(1,Lounge::Move::Fold);
+    play(2,Lounge::Move::Draw);
+    play(3,Lounge::Move::Draw);
+    after=table.For(0,0);
+    unsigned returns=0;
+    for(unsigned i=0;i<4;++i)returns+=C::ChipsAtSeat(after,i);
+    Check(returns==after.pot && !C::VisibleHand(after,1,0).count && C::VisibleHand(after,2,0).values[0]>=0 &&
+          geometry(after,0),name,"Showdown, fold or pot split");
+
+    for(unsigned station:{2u,3u}){
+        table.Reset(4,1,station);
+        play(0,Lounge::Move::FreeSpin);
+        Check(Lounge::SpinFrame(table.deadline,0)==0 && Lounge::SpinFrame(table.deadline,1.5)==36,
+              name,"Spin duration");
+        for(float f:{0.f,8.5f,19.f,27.f,35.f,36.f})
+            Check(geometry(table.For(0,0),f)>0,name,"Missing reels");
+        for(unsigned symbol=0;symbol<6;++symbol){
+            game.reels.fill(symbol);
+            for(int i=0;i<3;++i)for(float frame:{float(Lounge::ReelStop(i)),36.f})
+                Check(C::ReelSymbol(game.reels,i,frame)==symbol,name,"Reel missed the server outcome");
+        }
+    }
 }
 
 void CheckGearMods(){
@@ -446,22 +529,42 @@ void CheckPickups(){
         const auto& model=Fleet::models[id];
         catalog.Add(id,model.label,model.tags);
     }
+    CheckCasinoPlay();
     auto games=catalog;
     for(unsigned char ch:std::string_view("casino"))games.Type(ch);
     Check(games.hits.size()==3,"casino","Missing or extra game stations");
     for(int hit:games.hits){
         const int id=games.entries[hit].id;
         Check(Fleet::Game(id) && Fleet::Fixed(id),"casino","Not a fixed game station");
-        const auto& model=Fleet::models[id];
+    }
+    // The fourth station is the ice cabinet, available in the salon only.
+    for(int index=0;index<int(std::size(GrandDeck::stations));++index){
+        const auto& model=Fleet::models[Fleet::firstGame+std::min(index,2)];
+        const auto& station=GrandDeck::stations[index];
+        const glm::vec3 origin(station.x,GrandDeck::floor,GrandDeck::origin+station.z);
+        size_t distant=0;
         for(bool detailed:{false,true}){
             std::vector<AstronautMesh::Vertex> mesh;
             Fleet::Builder builder{mesh,detailed};
-            model.generate(builder);
-            Check(!mesh.empty(),model.label,"Missing game geometry");
-            for(const auto& vertex:mesh){
-                const auto p=vertex.position,h=model.halfSize;
+            if(index<Fleet::gameCount)model.generate(builder);
+            else Fleet::GameFurniture(builder,index,{},false,true);
+            const auto n=mesh.size();
+            Check(n && n%3==0,model.label,"Incomplete game geometry");
+            if(!detailed)distant=n;
+            else Check(n>distant,model.label,"Casino LOD identical to near mesh");
+            Fleet::GameFurniture(builder,index,origin);
+            Check(mesh.size()==2*n,model.label,"Salon and placed meshes diverged");
+            for(size_t k=0;k<n;++k){
+                const auto& a=mesh[k];
+                const auto& b=mesh[n+k];
+                const auto p=a.position,h=model.halfSize;
                 Check(std::abs(p.x)<=h.x+.001f && std::abs(p.z)<=h.z+.001f &&
                       p.y>=-.001f && p.y<=2*h.y+.001f,model.label,"Game exceeds placement bounds");
+                const glm::vec3 turn(-1,1,-1);
+                Check(glm::length(a.normal)>.999f && glm::length(a.normal)<1.001f &&
+                      glm::length(b.normal-turn*a.normal)<.0001f &&
+                      glm::length(b.position-origin-turn*p)<.0001f,
+                      model.label,"Invalid casino normal or mirrored engraving");
             }
         }
     }

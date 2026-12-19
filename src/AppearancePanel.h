@@ -12,7 +12,7 @@ using SuitPanel::white;
 using SuitPanel::sub;
 constexpr int width=1000,height=712,bagX=20,bagY=76;
 constexpr int off=-1,rotate=10,zoom=11,prevSlot=12,nextSlot=13,save=14,load=15,
-              reset=16,apply=17,close=18,activity=22,pauseMotion=29,previous=100,next=200,slider=300;
+              reset=16,apply=17,close=18,activity=22,pauseMotion=29,ensemble=30,previous=100,next=200,slider=300;
 inline std::wstring Wide(const char* text){return {text,text+std::char_traits<char>::length(text)};}
 struct Layout {
     int x,y,w,h;
@@ -29,25 +29,31 @@ struct Layout {
         return result;
     }
 };
-constexpr int rows[7][12]={
+constexpr int rows[7][15]={
     {-1},
-    {bodyChoice,presetChoice,Muscle,Fat,Chest,Breast,Shoulders,Hips,Thighs,Calves,Abdomen,-1},
-    {Face,Brows,EyeHeight,EyeSpacing,NoseShape,NoseHeight,MouthShape,MouthHeight,Lashes,-1},
-    {bodyChoice,Skin,hairChoice,HairColor,EyeColor,Makeup,-1},
-    {Mode,Top,Bottom,Hat,Accessory,FabricColor,-1},
+    {bodyChoice,presetChoice,Muscle,Fat,Chest,Breast,Shoulders,Hips,Thighs,Calves,Abdomen,Height,-1},
+    {faceChoice,Face,Cheekbones,Jaw,Brows,EyeHeight,EyeSpacing,EyeShape,Bridge,NoseShape,NoseHeight,MouthShape,MouthHeight,Lashes,-1},
+    {bodyChoice,Skin,hairChoice,HairColor,EyeColor,Makeup,FacialHair,Blemishes,Scars,-1},
+    {Mode,Top,Bottom,Hosiery,Footwear,Hat,Accessory,FabricColor,-1},
     {Mode,Suit,Armor,FabricColor,-1},
     {Personality,-1}
 };
 inline int Maximum(int id){
+    if(id==faceChoice)return FacePresets::count-1;
     if(id==presetChoice)return BodyPresets::count-1;
     return id==bodyChoice?1:id==hairChoice?CrewStyles::Count-1:options[id].Max();
 }
 inline std::wstring Choice(const Profile& p,int id){
+    if(id==faceChoice){
+        const int i=FacePresets::Find(p.look);
+        return i>=0?Wide(FacePresets::shapes[i].name):L"Custom";
+    }
     if(id==presetChoice){
         const int i=BodyPresets::Find(p.look,p.body==1);
         return i>=0?BodyPresets::names[i]:L"Custom";
     }
-    if(id==Top && p.look[Bottom]>=8)return L"One-piece";
+    if(id==Top && Dress(p.look[Bottom]))return L"One-piece";
+    if(id==Bottom && !p.look[Bottom] && p.look[Top]==Leotard)return L"One-piece";
     if(id==bodyChoice)return p.body?L"Female":L"Male";
     if(id==hairChoice)return Wide(CrewStyles::names[p.body][p.hair]);
     return Wide(options[id].choices[p.look.values[id]]);
@@ -55,7 +61,13 @@ inline std::wstring Choice(const Profile& p,int id){
 inline constexpr float trackX=213,trackW=192;
 inline int Slide(float x){return std::clamp(int(std::round(100.f*(x-trackX)/trackW)),0,100);}
 inline bool Range(int id){return id<int(Count) && options[id].Slider();}
-inline float RowY(Page page,int n){return page==Body?193.f+40.5f*n:page>=Clothes?208.f+53.f*n:202.f+45.f*n;}
+inline float RowY(Page page,int n){
+    if(page==Features)return 191.f+32.f*n;
+    if(page==Beauty)return 202.f+39.f*n;
+    if(page==Clothes)return 204.f+44.f*n;
+    return page==Body?193.f+37.5f*n:page>=Clothes?208.f+53.f*n:202.f+45.f*n;
+}
+inline RectF EnsembleButton(int i){return {38.f+i*85.f,137,80,35};}
 struct Control {int code;RectF rect;const wchar_t* label;};
 inline const Control tabs[]={
     {Inventory,{19,14,148,46},L"Inventory"},{Body,{170,14,166,46},L"Appearance"},
@@ -81,11 +93,13 @@ inline int Hit(const Editor& e,PointF p){
     if(Styling(e.page))for(const auto& b:sections)if(b.rect.Contains(p))return b.code;
     if(e.page==Movement)for(int i=0;i<5;++i)
         if(RectF(38.f+85.f*i,297,80,38).Contains(p))return activity+i;
+    if(e.page==Clothes)for(int i=0;i<int(std::size(collection));++i)
+        if(EnsembleButton(i).Contains(p))return ensemble+i;
     for(int n=0;rows[e.page][n]>=0;++n){
         const int id=rows[e.page][n];
-        if(id==Top && e.draft.look[Bottom]>=8)continue;
+        if(id==Top && Dress(e.draft.look[Bottom]))continue;
         const float y=RowY(e.page,n);
-        if(std::abs(p.Y-y)>19)continue;
+        if(std::abs(p.Y-y)>(e.page==Features?15.5f:19.f))continue;
         if(Range(id)){
             if(p.X>=trackX-10 && p.X<=trackX+trackW+10)return slider+id;
         }else{
@@ -117,21 +131,25 @@ inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot
         Text(g,e.page==Clothes?L"Off-duty wardrobe":e.page==ArmorPage?L"Suit & armor":L"Character",39,99,380,22,white);
         if(Styling(e.page)){
             for(const auto& b:sections)Button(g,b.rect,b.label,e.hot==b.code,e.page==b.code);
+        }else if(e.page==Clothes){
+            Text(g,L"Lingerie and swimwear inspired by Victoria's Secret",39,120,420,14,sub);
+            for(int i=0;i<int(std::size(collection));++i)
+                Button(g,EnsembleButton(i),Wide(collection[i].name).c_str(),e.hot==ensemble+i,collection[i].Matches(e.draft.look),15);
         }else{
-            Text(g,e.page==Clothes?L"Pick a garment to preview your off-duty look.":L"Pick a suit or armor to preview your EVA gear.",
+            Text(g,L"Pick a suit or armor to preview your EVA gear.",
                  39,136,410,15,sub,StringAlignmentNear,false);
         }
         for(int n=0;rows[e.page][n]>=0;++n){
             const int id=rows[e.page][n];
-            if(id==Top && e.draft.look[Bottom]>=8){
+            if(id==Top && Dress(e.draft.look[Bottom])){
                 Text(g,L"Dress replaces shirt",40,RowY(e.page,n),380,16,sub);
                 continue;
             }
             const auto& option=options[id<int(Count)?id:0];
             const float y=RowY(e.page,n);
             const bool hot=e.hot==slider+id || e.drag==slider+id;
-            if(n>0)Box(g,{39,y-(e.page==Body?20.f:22.f),418,1},.5f,Color(28,47,63));
-            Text(g,id==bodyChoice?L"Body type":id==presetChoice?L"Body preset":id==hairChoice?L"Hair style":Wide(option.label),
+            if(n>0)Box(g,{39,(y+RowY(e.page,n-1))*.5f,418,1},.5f,Color(28,47,63));
+            Text(g,id==faceChoice?L"Face preset":id==bodyChoice?L"Body type":id==presetChoice?L"Body preset":id==hairChoice?L"Hair style":Wide(option.label),
                  40,y,155,16,hot?cyan:white);
             if(Range(id)){
                 const float x=trackX+trackW*e.Value(id)/100.f;
@@ -147,7 +165,10 @@ inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot
                 }else if(x-trackX>4)Box(g,{trackX,y-2,x-trackX,4},2,cyan);
                 Box(g,{trackX+trackW*.5f-1,y-4,2,8},1,Color(163,192,202));
                 Box(g,{x-7,y-7,14,14},7,hot?white:cyan);
-                Text(g,std::to_wstring(e.Value(id)),417,y,38,16,cyan,StringAlignmentFar);
+                if(id==Height){
+                    const int inches=HeightInches(e.draft.look);
+                    Text(g,std::to_wstring(inches/12)+L"\u2032"+std::to_wstring(inches%12)+L"\u2033",411,y,52,16,cyan,StringAlignmentFar);
+                }else Text(g,std::to_wstring(e.Value(id)),417,y,38,16,cyan,StringAlignmentFar);
             }else{
                 Button(g,{201,y-17,36,34},L"\u2039",e.hot==previous+id,false,24);
                 Button(g,{421,y-17,36,34},L"\u203a",e.hot==next+id,false,24);

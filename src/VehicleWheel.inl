@@ -36,8 +36,14 @@ inline void Builder::finishSections(){
     std::copy(ordered.begin(),ordered.end(),vertices.begin()+first);
 }
 
-inline glm::mat4 WheelPart::Transform(const glm::mat4& chassis,const WheelRig::Poses& poses)const{
+inline glm::mat4 WheelPart::Transform(const glm::mat4& chassis,const WheelRig::Poses& poses,float door)const{
     if(motion==Motion::Fixed)return chassis;
+    if(motion==Motion::Door){
+        // The selected door first clears its seal, then slides aft.
+        const float t=door*hub.x;
+        return glm::translate(chassis,V(anchor.x*glm::smoothstep(0.f,.32f,t),0,
+                                        anchor.z*glm::smoothstep(.18f,1.f,t)));
+    }
     const auto& wheel=poses[slot];
     const bool crawler=motion==Motion::Track || motion==Motion::Roller;
     const float travel=crawler?.5f*(wheel.travel+poses[slot+1].travel):wheel.travel;

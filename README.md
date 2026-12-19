@@ -84,6 +84,12 @@ On the upper bridge of Meridian or Vespera, stand at a forward console, hold **F
 
 Each yacht has a separate bedroom off the upper passage. Hold **F** at the bed and choose **Sleep** to take one of three places. Press **E** or **Space** to wake.
 
+Wayfarer, Meridian and Vespera also have a double bed in each of the two residence cabins. Face the mattress and press **E** to take a free place. On Endurance, stand beside a bunk and press **E** for the lower berth or **Shift+E** for the upper one.
+
+To park inside Meridian or Vespera, open the cargo doors and fly in through the stern. Align with the deck, slow to **4 m/s or less relative to the yacht** and descend gently. Press **Space** to lift off.
+
+Your first ship starts a [fleet party](docs/SERVER_SETUP.md#fleet-parties) for the session unless you're already in one. Press **Shift+Enter** to talk to your fleet. Members hear when someone joins, leaves or boards a fleet ship as an outsider. Boarding alerts include the ship's name. **F12** toggles your own boarding announcements and leaves party chat on.
+
 These are Blender studio renders of the yacht meshes. Lighting and reflections differ in the running engine. Select a view to open it at full resolution.
 
 | Meridian | Vespera |
@@ -271,9 +277,9 @@ Open **Player > Appearance** or press **I** in Astronaut mode and select **Appea
 
 | Tab | What you can change |
 | --- | --- |
-| **Body** | Start with Neutral, Ectomorph, Mesomorph, Endomorph, Defined, Athletic, Broad or Fuller. Adjust muscle density, body fat, chest and breast size, shoulder and hip width, thigh and calf shape, and waist profile. Switching presets leaves your skin tone, face and outfits intact. |
-| **Face** | Shape the face, nose and lips. Move the brows, nose and mouth, adjust eye height and spacing, and set lash length. |
-| **Hair & makeup** | Set **Skin tone** with the slider. Choose from [four hairstyles per model](#visiting-the-concourse), ten hair colours, eight eye colours and seven makeup options. |
+| **Body** | Set adult height from **4′11″ to 6′11″** in one-inch steps. Start with Neutral, Ectomorph, Mesomorph, Endomorph, Defined, Athletic, Broad or Fuller. Adjust muscle density, body fat, chest and breast size, shoulder and hip width, thigh and calf shape, and waist profile. Switching presets leaves height, skin tone, face and outfits intact. |
+| **Face** | Choose Balanced, High bridge, High cheeks, Strong jaw, Soft oval or Angular, then adjust cheekbones, nose bridge, eye roundness and jaw projection independently. You can also edit the brows, nose, lips, eye height, spacing and lashes. |
+| **Hair & makeup** | Set skin tone, [hairstyle](#visiting-the-concourse), hair and eye colour, and makeup. Choose stubble, a moustache, a goatee or a short or full beard. Combine freckles, beauty marks, blemishes or vitiligo with brow, cheek or chin scars. |
 | **Motion** | Choose Balanced, Relaxed, Confident, Energetic, Reserved or Feminine. Preview your walk, run, jump, crouch or sneak. Use **Pause** to inspect a pose from different angles. |
 
 | Body · Athletic preset | Motion · Confident run |
@@ -282,9 +288,12 @@ Open **Player > Appearance** or press **I** in Astronaut mode and select **Appea
 
 #### Clothes and space suits
 
+Bruises appear on exposed skin after an injury and fade with healing. Appearance presets save permanent details such as scars. The health system tracks bruises separately.
+
 Each look keeps two outfits that share one **Palette**. Picking a garment or accessory switches the preview to **Clothes**. Picking a suit or armor switches it to **Space suit**. Use **Active outfit** to choose which set to wear before pressing **Apply**.
 
 - **Clothes & Accessories** pairs shirts, jackets and uniforms with pants or skirts. A flared or wrap dress replaces the shirt. Finish the look with headwear and an accessory such as aviators, a pendant or a comms headset.
+- **Rose**, **Noir**, **Bikini**, **Leotard** and **G-string** apply matching sets to either adult civilian model. Mix a brassiere or bikini top with briefs, bikini bottoms or a G-string. The leotard includes a matching lower half. Choose stockings and heels separately under **Hosiery** and **Footwear**. Automatic footwear gives swim outfits bare feet when stockings are off. In the Render Engine sandbox, press **X** to cycle through the sets.
 - **Armor** offers Classic, Polar survey, Solar rescue and Deep orbit suits. Wear one on its own or add Recon, Vanguard or Bastion armor. Wearing a space suit reduces cold exposure. The armor styles are cosmetic and leave purchased gear and inventory unchanged.
 
 | Clothes & Accessories · Sailor blouse and pleated skirt | Armor · Solar rescue suit with Vanguard armor |
@@ -333,7 +342,7 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | --- | --- |
 | Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
 | Crouch or sneak | On foot, hold **Ctrl** to crouch or the **grave accent** key to sneak. Change these controls under **Settings > Keybinds**. |
-| Flight pack | Press **C** on foot. In free fall and zero gravity, thrust with **WASD**, **Space** and **Ctrl**. Turn with the mouse and roll with **Q/R** inside or **Q/E** outside. The pack also brakes fast descents automatically. |
+| Flight pack | Wear a space suit and press **C** on foot. In free fall and zero gravity, thrust with **WASD**, **Space** and **Ctrl**. Turn with the mouse and roll with **Q/R** inside or **Q/E** outside. The pack brakes fast descents automatically. Removing the suit disables the pack and preserves your momentum. |
 | Magnetic boots | In low gravity, approach the hull slowly. Hold **Backspace** to match its speed, then press **C** to switch off the pack. The boots turn toward the hull and lock within reach. Use **WASD** to walk and **Shift** to run. Press **Space** or **J** to push off, or **C** to fly again. |
 | Match hull motion | With the pack on, hold **Backspace** within 150 m of a ship’s centre. The pack brakes relative to the nearest hull, including its rotation. Hold **Shift** for more thrust. |
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
@@ -568,7 +577,11 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | Chat command | What it does |
 | --- | --- |
 | `/name Red Dune` | Choose a unique display name for this session. Names can include spaces and Unicode and have a 24-character limit. |
-| `/players` | See your number and the names and numbers of explorers you can meet. |
+| `/players` | List connected players by number and see who leads a fleet. |
+| `/fleet` | List your fleet leader, members and each player's live ship count. Your first ship starts your own fleet unless you already belong to one. |
+| `/fleet join Nova` or `/fleet join 2` | Join a leader by name or player number. Your ships come with you. Ownership, keycards and pilot rights stay unchanged. |
+| `/fleet leave` | Leave with your ships. Owners return to individual fleets. Players without ships become unaffiliated. |
+| `/p Hold position` or `/party Hold position` | Send only to members of your current fleet. **Shift+Enter** opens the same channel directly. |
 | `/weather rain` | The in-game host can set local weather within 20 km. Use `clear`, `rain`, `snow`, `thunderstorm` or `blizzard`. Use `/weather auto` to restore the forecast. |
 | `/balance` | Check your credits and tokens for this session. |
 | `/market` | Show sale commands and ore prices. Open [Multiplayer > Market](docs/SERVER_SETUP.md#market-and-moderators) to see your ships and available sales. |

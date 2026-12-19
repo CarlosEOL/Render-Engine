@@ -28,7 +28,13 @@ inline const auto rooms=[](){
     return result;
 }();
 enum class Action {Bed,Medical,Seat,Refresh};
-struct Fixture {Action action;V point;P facing;int room;};
+struct Fixture {
+    Action action;
+    V point;
+    P facing;
+    int room;
+    bool Reclined()const{return action==Action::Bed || action==Action::Medical;}
+};
 inline constexpr double medX=1.58,bedZ=1.30,sofaZ=2.18,barX=2.48;
 inline constexpr double seatX(int n){return -1.96+1.08*n;}
 inline const auto fixtures=[](){
@@ -39,8 +45,9 @@ inline const auto fixtures=[](){
             const auto p=rooms[i].World({x,z});
             result[n++]={action,{p.x,y,p.y},-rooms[i].out,i};
         };
-        if(i%3==0)put(Action::Bed,0,.79,bedZ);
-        if(i%3==1)for(double x:{-medX,medX})put(Action::Medical,x,.92,bedZ);
+        // Top of the quilt or cot. The occupant supplies the back clearance.
+        if(i%3==0)put(Action::Bed,0,.681+.060,bedZ);
+        if(i%3==1)for(double x:{-medX,medX})put(Action::Medical,x,.78+.081,bedZ);
         if(i%3==2){
             for(int j=0;j<3;++j)put(Action::Seat,seatX(j),.60,sofaZ);
             put(Action::Refresh,barX,1.17,1.51);

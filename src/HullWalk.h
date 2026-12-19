@@ -15,6 +15,51 @@ inline V Velocity(const Ship& ship,bool rotor,V offset){
     if(rotor)spin-=V(ship.axes[1])*double(ship.rotor.Speed());
     return ship.velocity+glm::cross(spin,offset);
 }
+// A pressure-door crossing changes the suit's reference frame. Gravity,
+// thrust and impact response are resolved after the transfer.
+struct Boarding {
+    enum Contact { None, Door, Ramp, Interior };
+    const Ship* ship=nullptr;
+    Contact contact=None;
+    V local{},velocity{};
+    double distance=0;
+
+    void Consider(const Ship& hull,const ExplorerDrop& suit,bool interact,
+                  V before={},double dt=0,const Ship* previous=nullptr){
+        const auto inverse=glm::transpose(Frame(hull.axes));
+        const auto offset=suit.position-hull.position;
+        if(!FleetCollision::Near(hull,offset,1.1))return;
+        const auto p=inverse*offset;
+        const auto speed=inverse*(suit.velocity-Velocity(hull,false,offset));
+        const auto cargo=[&](V at){
+            return hull.carrier && hull.cargoOpen && std::abs(at.x)<CargoDeck::rampWidth*.5-.44;
+        };
+        bool inside=FleetCollision::ThroughHatch(hull,p) || (cargo(p) &&
+            std::abs(p.z-CargoDeck::rear)<.8 && p.y>=CargoDeck::Level(p)+.84 && p.y<=5.44);
+        // Use the collision-resolved segment. A fast suit can completely
+        // clear the narrow trigger in one tick, even at ordinary EVA speeds.
+        if(!inside && dt>0){
+            const auto from=previous?glm::transpose(Frame(previous->axes))*(before-previous->position):
+                inverse*((before-hull.position)+hull.velocity*dt);
+            const auto crosses=[&](double z,auto admits){
+                if(from.z>=z || p.z<z)return false;
+                auto hit=glm::mix(from,p,(z-from.z)/(p.z-from.z));
+                hit.z=z;
+                return admits(hit);
+            };
+            inside=crosses(ExplorerCabin::sill,[&](V hit){return FleetCollision::ThroughHatch(hull,hit);}) ||
+                crosses(CargoDeck::rear,[&](V hit){return cargo(hit) && hit.y>=CargoDeck::floor+.84 && hit.y<=5.44;});
+        }
+        const bool ramp=FleetCollision::OnBridge(hull,p) || (cargo(p) && CargoDeck::OnRamp(p) &&
+            std::abs(p.y-CargoDeck::Level(p)-.9)<.45);
+        const auto kind=inside?Interior:ramp?Ramp:interact && FleetCollision::AtAirlock(p)?Door:None;
+        if(kind==None || kind<contact || (!interact && speed.z<-.05))return;
+        const double score=std::hypot(p.x,p.z-(cargo(p) && p.z<CargoDeck::front?CargoDeck::rear:ExplorerCabin::sill));
+        if(kind==contact && (score>distance || (score==distance && hull.owner>=ship->owner)))return;
+        ship=&hull;contact=kind;local=p;velocity=speed;distance=score;
+    }
+};
+
 // Brake relative to the moving hull, never against the planet-frame orbital speed.
 // Return delta-v instead of setting velocity, so the two half-burn steps still
 // integrate gravity and a pilot can feather the approach without overshoot.

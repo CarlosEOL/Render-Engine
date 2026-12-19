@@ -50,8 +50,10 @@ struct Decor {
         for(int k=-4;k<=4;++k)
             box(bed.x+.255f*k,1.16f,-17.65f,.246f,1.25f,.16f,teal,.05f,cloth);
         for(float v:{-1.f,1.f}){
-            box(bed.x+v*.49f,.789f,-17.19f,.89f,.22f,.533f,linen,.092f,cloth);
-            box(bed.x+v*.41f,.884f,-16.942f,.52f,.31f,.231f,jade,.082f,cloth);
+            box(bed.x+v*pillowSide,.789f,pillowZ,.89f,.22f,.533f,linen,.092f,cloth);
+            // Keep the decorative cushions against the headboard, clear
+            // of the sleepers' shoulders and life support packs.
+            box(bed.x+v*pillowSide,.94f,-17.51f,.53f,.34f,.106f,jade,.045f,cloth);
             float x=bed.x+v*1.592f;
             box(x,.417f,head.z,.779f,.38f,.891f,oak,.046f);
             box(x,.64f,head.z,.794f,.07f,.911f,cream,.031f);

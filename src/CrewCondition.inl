@@ -11,9 +11,12 @@ void WindowManager::FitAppearance(){
     e.fitness=int(std::lround(100*metabolism.Fitness()));
     e.fatigue=int(std::lround(100*metabolism.Fatigue()));
     e.cold=int(std::lround(100*metabolism.Cold()));
-    const auto fitted=baseLook.Worn(e.gain,e.fullness);
+    e.bruises=adult?condition.Bruising():std::array<std::uint8_t,4>{};
+    const auto fitted=baseLook.Worn(e.gain,e.fullness,e.bruises);
     if(astronaut.look!=fitted){
+        const bool outfitChanged=astronaut.look[Appearance::Mode]!=fitted[Appearance::Mode];
         astronaut.look=fitted;
+        if(outfitChanged)SyncSuitEquipment();
         e.dirty=true;
         sceneCacheValid=false;
     }
@@ -51,8 +54,12 @@ float WindowManager::AthleticScale()const{
     return float(condition.SpeedScale()*metabolism.SpeedScale(load));
 }
 
-void WindowManager::RecordImpact(double speed,bool landing){
+void WindowManager::RecordImpact(double speed,bool landing,bool alreadyDown){
     if(!SuitImpact::Hard(speed) || unsigned(astronaut.style)>=2)return;
+    // A new ragdoll inherits the incoming velocity. Do not charge the
+    // initial collision again as the torso and limbs settle on that surface.
+    if(alreadyDown && activity.impactDelay>0)return;
+    activity.impactDelay=.22f;
     using namespace CrewHealth;
     const auto severity=std::clamp(.12+(speed-SuitImpact::threshold)/18.,.12,1.);
     if(landing){
@@ -70,6 +77,7 @@ void WindowManager::RecordImpact(double speed,bool landing){
 
 void WindowManager::UpdateCondition(float dt){
     if(!(dt>0) || unsigned(astronaut.style)>=2)return;
+    activity.impactDelay=std::max(0.f,activity.impactDelay-dt);
     const bool outside=astronaut.active && !eva.active && (inStarSystem?starSystem.IsLanded():landed);
     const bool swimming=outside && astronaut.SwimmingFully();
     const bool deck=pilot.Active() && cabin.walking && !cabin.downed && cabin.passenger<0 &&

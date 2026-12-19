@@ -39,6 +39,22 @@ void CheckExplorerDrop(){
         }
         check(!visitor.Climbing() && visitor.Inside() && !visitor.rampEnabled,"Climb moved the ramp");
     }
+    {
+        // Turn to face the helm near the ramp tip. The trailing boot can
+        // reach past the ramp edge, where a terrain probe hits a high bank.
+        ExplorerCabin visitor;
+        visitor.walking=visitor.thirdPerson=visitor.open=visitor.rampEnabled=true;
+        visitor.door=visitor.ramp=1;
+        visitor.feet={0,visitor.edge+.4f};
+        const auto bank=[](glm::vec2){return 5.25f;};
+        visitor.Walk(0,{},{0,-1},false,3.7323f,bank);
+        for(int i=0;i<720 && !visitor.AtControls();++i){
+            const auto hit=visitor.Walk(1.f/60,{0,1},{0,1},false,3.7323f,bank);
+            check(!hit.Hard() && visitor.suit.Height()<visitor.Floor(visitor.feet,visitor.rampFoot)+1.2f,
+                  "Turning at the ramp edge launched the astronaut");
+        }
+        check(visitor.AtControls(),"Ramp approach stopped before the helm");
+    }
     for(int i=0;i<LuxuryMesh::berthSpots;++i){
         ExplorerCabin guest;
         guest.walking=true;
@@ -149,6 +165,47 @@ void CheckExplorerDrop(){
         crew.suit.SetAirborneMotion(1.5f,{});
         check(crew.WalkingGravity({},false,false)>0 && crew.WalkingGravity({},true,false)==0,
               "Stopped centrifuge did not use its local deck");
+    }
+    {
+        // Exercise each rendered alcove, including the arc wrap, both
+        // levels, and a rotor that moves during entry, sleep and wake.
+        int count=0;
+        for(int module=0;module<12;++module)RingDeck::Furnish(module,[&](RingDeck::Bay bay){
+            if(bay.type!=RingDeck::Fixture::Bunk)return;
+            ExplorerCabin sleeper;
+            sleeper.walking=sleeper.endurance=sleeper.ring.aboard=true;
+            auto& ring=sleeper.ring;
+            ring.arc=RingDeck::Along(bay.arc,0);
+            ring.lane=-1.1f;
+            check(ring.BunkPair()<0,"Medical cabinet offered a bunk through the aisle");
+            ring.lane=1.1f;
+            ring.drive.off=0;ring.drive.rate=65535;
+            sleeper.StandOn(0);
+            check(ring.BunkPair()==count && RingDeck::Clear(ring.lane,ring.arc),"Bunk unreachable from aisle");
+            for(int tier=0;tier<2;++tier,++count){
+                const auto rig=tier?CabinMotion::ArmRig::Suit:CabinMotion::ArmRig::Man;
+                const auto before=sleeper.Pelvis();
+                sleeper.SleepInBed(ring.Frame()[0],count,rig);
+                check(glm::distance(before,sleeper.SeatPelvis())<.001f,"Bunk transfer snapped across aisle");
+                ring.drive.Advance(1.f);
+                sleeper.AnimateCrewTime(1.f);
+                check(RingDrive::InRing(sleeper.SeatPelvis()),"Bunk transfer left the rotating deck");
+                sleeper.AnimateCrewTime(1.f);
+                const auto local=glm::transpose(ring.drive.Rotation())*sleeper.Pelvis();
+                const auto eyes=glm::transpose(ring.BunkFrame(count))*(sleeper.Eye()-sleeper.Pelvis());
+                check(sleeper.SleepSlot()==count+1 && !sleeper.FreeToFly() && eyes.z<-.5f &&
+                      RingDrive::InRing(sleeper.Eye()),"Sleeper missed the selected bunk or pillow");
+                ring.drive.Advance(3.f);
+                check(glm::distance(sleeper.Pelvis(),ring.drive.Rotation()*local)<.001f,
+                      "Sleeping occupant slipped off a spinning bunk");
+                sleeper.WakeFromBed(sleeper.InitialCrewLook());
+                check(sleeper.SleepSlot()==0 && RingDrive::InRing(sleeper.SeatPelvis()),"Bunk wake lost the rotor");
+                sleeper.AnimateCrewTime(2.f);
+                check(sleeper.FreeToFly() && glm::distance(sleeper.Pelvis(),ring.Point(sleeper.suit.Height()))<.001f &&
+                      RingDeck::Clear(ring.lane,ring.arc),"Wake did not restore a clear aisle");
+            }
+        });
+        check(count==RingDeck::bunkCount,"Some Endurance beds are missing");
     }
     ExplorerCabin cabin;
     cabin.walking=true;

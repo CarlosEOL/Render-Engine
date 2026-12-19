@@ -26,7 +26,7 @@ Owners can hold **F** at the helm and select **Rename ship**. The name appears f
 
 The first guest joining starts a paused clock and caps faster speeds at 1,000×. The world keeps running even when the host opens the main menu. Guests follow the host's speed. A dedicated server runs at 1×.
 
-Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. Press **C** on foot to toggle the flight pack. In free fall and zero gravity, use **WASD** for thrust and hold **Space** to rise or **Ctrl** to descend. Under gravity, the armed pack brakes a fast fall automatically. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
+Astronaut mode applies the same limit when playing alone. **Space** jumps on solid ground. Wear a space suit and press **C** on foot to toggle the flight pack. In free fall and zero gravity, use **WASD** for thrust and hold **Space** to rise or **Ctrl** to descend. Under gravity, the armed pack brakes a fast fall automatically. After the last guest disconnects, you can pause and use higher speeds again once you leave Astronaut mode.
 
 ## Graphics on each computer
 
@@ -74,6 +74,18 @@ The server prints local addresses. Add `--public-address` to check the router fo
 1. Use the address the host shared. To play on the dedicated server computer, use `127.0.0.1` with the local port.
 2. Open **Planetorium**, choose **Solar System**, then select **Multiplayer → Join by IP**. Paste the address and press **Enter**. You can also choose **Join IP address from clipboard** or launch with `--join 192.168.1.10:27841`. An explicit port in the address overrides the default or `--port`.
 3. Wait for the window title to change from **Connecting...** to **Online**. Press **Enter**, type `/players` and press **Enter** again. Use [chat and teleport commands](../README.md#meet-players-and-chat) to meet another player.
+
+## Fleet parties
+
+Your first active ship starts a fleet if you haven't joined one. You can belong to one fleet per session. You can join without a ship, and any ships you own or deploy later follow you. Each owner keeps control of their ships, access cards and pilot permissions.
+
+1. Press **Enter** and type `/players` to find a fleet leader. Use `/fleet join Nova` or `/fleet join 2` to join by name or player number.
+2. Type `/fleet` to see the leader, members and each member's active ship count. Membership automatically connects you to party chat. Press **Shift+Enter** to talk to the fleet, or use `/p` or `/party` followed by your message in session chat.
+3. Use `/fleet leave` to leave with your ships, or join another fleet directly. If you own ships, leaving starts your own fleet again. If the leader leaves, disconnects or loses their last ship, another ship owner in the fleet takes over. The fleet disbands when no owner remains.
+
+The fleet gets a notice when a member joins, leaves or disconnects. When someone outside the fleet boards, everyone in the fleet sees the boarder's name, the ship owner and the custom ship name or model. When a fleet member boards a teammate's ship, only the owner gets the notice. Press **F12** to toggle your own boarding announcements. This leaves party messages and membership notices enabled.
+
+During EVA, fly through a fully open hatch to board. You can keep floating in zero gravity. The suit carries its velocity relative to the new ship, so hold **Backspace** with the flight pack enabled to match speed before entering. A fast entry can cause an impact inside the cabin. Changing between floating, walking and ragdoll on the same ship does not repeat the boarding notice.
 
 ## Local weather
 

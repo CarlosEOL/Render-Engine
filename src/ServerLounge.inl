@@ -53,6 +53,41 @@ unsigned Session::State::NearTable(unsigned slot,unsigned& generation,SurfaceTab
     return station<0?~0u:id*4+unsigned(station);
 }
 
+bool Session::State::CanWatchTable(unsigned slot,const Lounge::View& v)const{
+    const auto& p=peers[slot].pose;
+    const auto matches=[&](const PropPose& prop){
+        return prop.health>0 && prop.system==p.system && prop.body==p.body &&
+               Fleet::Game(prop.model) && unsigned(Fleet::GameIndex(prop.model))==v.station;
+    };
+    if(v.ship>=surfaceGameBase && v.ship<deckGameBase){
+        if(p.walking)return false;
+        const unsigned id=v.ship-surfaceGameBase,owner=ShipPlayer(id),index=ShipSlot(id);
+        const auto& fleet=fleets[owner];
+        if(!(fleet.mask&(1u<<index)) || v.generation!=(owner?peers[owner].occupant:1u))return false;
+        const auto& item=fleet.vehicles[index];
+        return matches(item) && glm::distance(p.position*Astronomy::metresPerAu,item.position)<=20.;
+    }
+    if(!p.walking || p.walking>MaxShips || v.ship>=gameLimit)return false;
+    const unsigned id=p.walking-1;
+    const auto& hull=ships[id].current;
+    if(!hull.generation || !hull.ship.health || hull.ship.body!=p.body || hull.ship.system!=p.system)return false;
+    if(v.ship<MaxShips)return v.ship==id && v.generation==hull.generation && GrandYacht(hull.ship.variant);
+    const auto& prop=peers[v.ship-deckGameBase].pose.prop;
+    return matches(prop) && prop.DeckShip()==id && prop.seed==hull.generation && prop.DeckSerial()==v.generation;
+}
+
+void Session::State::RecordTable(const Lounge::View& v,unsigned seq,double now,double remaining,bool focused){
+    if(!v.generation || v.ship>=gameLimit || v.station>=4 || !std::isfinite(remaining))return;
+    // All stations in one host tick share a sequence. Order updates per station,
+    // independently of the one private snapshot that acknowledges player moves.
+    auto& frame=tableScenes[Lounge::TableKey(v.ship,v.station)];
+    if(seq<=frame.sequence)return;
+    double stop=now+std::clamp(remaining,0.,Lounge::spinDuration);
+    if(frame.view.generation==v.generation && frame.view.round==v.round && frame.expires>now)
+        stop=std::min(stop,frame.stop);
+    frame={v,seq,now+.65,stop,focused};
+}
+
 void Session::State::Tables(double now,unsigned actor,Lounge::Request request){
     nextTableSync=now+.14;
     if(!host){
@@ -94,21 +129,51 @@ void Session::State::Tables(double now,unsigned actor,Lounge::Request request){
     ++tableSequence;
     for(unsigned i=0;i<MaxPlayers;++i){
         if(i && before[i]!=wallets[i]->credits)chat.PublishWallet(i,*wallets[i]);
+        auto publish=[&](const Lounge::View& v,bool focused){
+            // Remaining wall time fits the existing header and needs no shared clock.
+            const double remaining=v.Slots()?std::max(0.,tables.at(Lounge::TableKey(v.ship,v.station)).deadline-now):0.;
+            if(!i){
+                if(focused)tableView=v;
+                RecordTable(v,tableSequence,now,remaining,focused);
+                return;
+            }
+            Message m;
+            m.kind=focused?TableSnapshot:TableSpectator;m.ticket=peers[i].ticket;m.nonce=peers[i].nonce;
+            m.recipient=i;m.seq=tableSequence;m.seconds=remaining;m.Set(v);
+            Send(peers[i].address,m);
+        };
+        if(i?(peers[i].seq && now-peers[i].last<.6):!dedicated){
+            for(const auto& [key,table]:tables){
+                const auto& game=table.game;
+                if(key==station[i] || (!game.joined && !game.playing && !(game.Slots() && game.round)))continue;
+                // No spectator owns a hand, including the house bot's hand.
+                if(CanWatchTable(i,game))publish(table.For(Lounge::bot+1,now),false);
+            }
+        }
         // Clear the previous private view when a station is packed or left.
         // Repeat the empty snapshot briefly to cover dropped datagrams.
         if(station[i]!=~0u)accounts[i].tableVisibleUntil=now+.65;
         else if(i && actor!=i && now>=accounts[i].tableVisibleUntil)continue;
         auto v=station[i]==~0u?Lounge::View{}:tables.at(station[i]).For(i,now);
         v.ack=accounts[i].playSerial;v.result=accounts[i].playResult;
-        if(!i){tableView=v;continue;}
-        Message m;
-        m.kind=TableSnapshot;m.ticket=peers[i].ticket;m.nonce=peers[i].nonce;
-        m.recipient=i;m.seq=tableSequence;m.Set(v);
-        Send(peers[i].address,m);
+        publish(v,true);
     }
 }
 
 Lounge::View Session::TableView()const{return state?state->tableView:Lounge::View{};}
+Lounge::View Session::TableScene(unsigned source,unsigned station,float& spinFrame)const{
+    spinFrame=float(Lounge::spinFrames);
+    if(!state || source>=gameLimit || station>=4)return {};
+    const auto it=state->tableScenes.find(Lounge::TableKey(source,station));
+    if(it==state->tableScenes.end())return {};
+    const auto& frame=it->second;
+    const double now=Now();
+    // A change of focus invalidates the old private hand immediately, even
+    // when the replacement public packet was lost or arrives out of order.
+    if(now>=frame.expires || (frame.focused && frame.sequence!=state->tableSequence))return {};
+    if(frame.view.Slots())spinFrame=Lounge::SpinFrame(frame.stop,now);
+    return frame.view;
+}
 bool Session::PlayTable(unsigned ship,unsigned station,Lounge::Move move,unsigned discard){
     if(!state || ship>=gameLimit || station>=4)return false;
     auto& s=*state;

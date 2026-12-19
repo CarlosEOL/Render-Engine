@@ -38,6 +38,25 @@ Press **5** for a five-second crouch sequence. The actor lowers, holds still, ta
 
 Drag the timeline to freeze a pose. Drop an exported appearance XML onto the window to try your character. The preview never overwrites the original. On **Hold hands**, cycle **C** for two suits, two civilian outfits or one of each. **F12** saves beside the sandbox executable under `captures/`.
 
+### Boarding and seating
+
+Press **8**, then **Down** to step through the boarding clips. Use **C** to compare civilian and astronaut outfits and **M** to change body type. Pause with **Space** and step with **Left** or **Right** to inspect the hands and feet.
+
+| Clip names | What to inspect |
+| --- | --- |
+| Mount Kestrel, Mount Flux | Step onto the near peg, swing over the saddle and balance at rest |
+| Enter Meridian, Enter Atlas | Sliding door, step up to the cab and grip placement |
+| Enter Pioneer, Enter Scout, Enter Formula | Entry into an open cockpit and placement on the pedals |
+| Passenger seat, Pilot seat | Sit down, settle on the cushion and stand up in an isolated Explorer seat |
+| Aim pistol, Aim carbine | Raise the weapon, aim, fire twice and lower it. Press **J** to inspect both hands through recoil. |
+| Sleep in bed | Enter the Solenne berth, rest and wake up. Press **K** to inspect pillow contact at rest. |
+
+Press **X** on a crew clip to cycle through Rose, Noir, Bikini, Leotard and G-string, then return to the loaded outfit. Use **M** to compare both adult rigs. Choose a set from the command line with `--collection rose`, `noir`, `bikini`, `leotard` or `g-string`.
+
+Press **K** for a close-up and **Z** to cycle face presets. For a repeatable preview, use `--face` with `balanced`, `high-bridge`, `high-cheeks`, `strong-jaw`, `soft-oval` or `angular`. Drag a saved appearance XML into the sandbox to preview your own slider values.
+
+Use `--height-inches 59` through `--height-inches 83` for adult height. The `--height` flag sets the window height in pixels. Combine `--facial-hair short-beard`, `--skin-detail freckles` and `--scars cheek` for a portrait. Preview temporary injury shading with `--bruises 70` on a scale from 0 to 100. These options affect only the sandbox.
+
 ## Repeat a camera angle
 
 Run these examples from the repository root in PowerShell. Use `--list` to get current names and `--help` for the available options.
@@ -47,6 +66,8 @@ $preview = '.\build\sandbox\bin\Render-Sandbox-DX12.exe'
 & $preview --list
 & $preview --warp --clip 'Hold hands' --outfit mixed --focus hands --time 1.4 --yaw 20 --capture build/sandbox/checks/grip.png
 & $preview --warp --clip Run --outfit civilian --yaw 70 --time 1.4 --frames 6 --fps 12 --capture build/sandbox/checks/run.png
+& $preview --clip 'Mount Kestrel' --outfit civilian --time .9 --yaw 55 --capture build/sandbox/checks/mount.png
+& $preview --clip 'Enter Atlas' --outfit suit --time 1.2 --yaw 72 --capture build/sandbox/checks/cab.png
 & $preview --warp --model Explorer --time 2 --yaw 145 --capture build/sandbox/checks/ramp.png
 ```
 

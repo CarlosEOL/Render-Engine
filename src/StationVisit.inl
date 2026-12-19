@@ -198,6 +198,23 @@ const char* WindowManager::HubFixtureLabel()const{
     return nullptr;
 }
 
+namespace {
+struct HubRest {
+    LuxuryAmenities rest;
+    LuxuryAmenities::Bed surface;
+    glm::mat3 frame;
+    float scale;
+    HubRest(const HubRooms::Fixture& fixture,float age,const Astronaut& actor)
+        :rest{LuxuryAmenities::bed,age,1,actor.PilotRig()},
+         surface(fixture.action==HubRooms::Action::Bed?LuxuryAmenities::Bed::Suite:LuxuryAmenities::Bed::Medical),
+         scale(AstronautMesh::Scale(actor.style,actor.look)){
+        const auto facing=glm::vec3(HubDeck::Lift(fixture.facing,0));
+        constexpr glm::vec3 up(0,1,0);
+        frame={facing,up,glm::cross(facing,up)};
+    }
+};
+}
+
 bool WindowManager::UseHubFixture(){
     auto& h=concourse;
     auto& b=fallingSuit.boots;
@@ -222,6 +239,7 @@ bool WindowManager::UseHubFixture(){
     }
     h.standPoint=b.pelvis;h.fixture=id;h.restSeconds=0;
     b.pelvis=item.point;
+    if(item.Reclined())b.pelvis.y+=LuxuryAmenities::BackClearance(AstronautMesh::Scale(astronaut.style,astronaut.look),astronaut.PilotRig());
     b.suit.ConstrainMotion(b.suit.Velocity(),{});
     if(item.action==HubRooms::Action::Medical)HubNotice("Decontamination    Remain on the cot for three seconds");
     else if(item.action==HubRooms::Action::Bed)HubNotice("Resting    Move or press E to stand");
@@ -258,8 +276,9 @@ void WindowManager::WalkHub(const Multiplayer::ShipState& hub,float dt,glm::vec2
         }
         nextFlightStatus=now+1;
         UpdateDropView();
-        if(fixture.action!=HubRooms::Action::Seat){
-            const auto eye=HubDeck::Lift(-fixture.facing*.76,.23)*double(AstronautMesh::Scale(astronaut.style));
+        if(fixture.Reclined()){
+            const HubRest bed(fixture,concourse.restSeconds,astronaut);
+            const glm::dvec3 eye(bed.frame*bed.rest.RestEye(bed.scale,bed.surface));
             (inStarSystem?starSystem.camera:cameraPos)+=glm::dmat3(b.view)*(eye-glm::dvec3(0,.78,0))/Astronomy::metresPerAu;
         }
         return;
@@ -355,6 +374,7 @@ void WindowManager::TransferHub(const Multiplayer::ShipState& hub,int port,bool 
     }
     // A clear EVA egress above the arm, short of the mating face and
     // beyond the communications masts. Inherit the hub's velocity here.
+    if(!astronaut.Helmeted()){HubNotice("Equip a space suit to use EVA");return;}
     const auto radial=StationDock::Direction(hub,port);
     const auto axes=glm::dmat3(hub.axes);
     const auto offset=axes*(radial*332.+glm::dvec3(0,26,0));
@@ -370,9 +390,7 @@ void WindowManager::TransferHub(const Multiplayer::ShipState& hub,int port,bool 
     const auto basis=ShipFrame(hub.body,simulationTime)*axes;
     cameraFront=glm::vec3(basis*glm::normalize(radial-glm::dvec3(0,.68,0)));
     cameraUp=glm::vec3(basis[1]);
-    if(!suitFlight)orbitAutoPack=true;
-    suitFlight=true;
-    engineMenu.Check(1461,true);
+    SetFlightPack(true,true);
     nextFlightStatus=glfwGetTime()+3.;
     SyncCameraAngles();UpdateDropView();
     ShowStatusToast("EVA   Alt+E near the arm to return");
@@ -511,7 +529,7 @@ bool WindowManager::StationKey(int key,int mods){
     if(key==GLFW_KEY_P || key==1447 ||
        key==GLFW_KEY_C || key==1461 ||
        (key==GLFW_KEY_D && (mods&GLFW_MOD_ALT))){
-        HubNotice("Use a numbered lift to return to EVA");return true;
+        HubNotice(astronaut.Helmeted()?"Use a numbered lift to return to EVA":"Equip a space suit for EVA");return true;
     }
     return false;
 }
@@ -583,7 +601,10 @@ void WindowManager::StationReceipt(const Economy::Receipt& receipt){
         HubNotice("Pack calibrated   Faster EVA braking for ten minutes");
     }else{
         if(item.visor!=StationShop::Visor::Keep)SetVisorRaised(item.visor==StationShop::Visor::Open);
-        if(item.mask==1)astronaut.style=item.bits?AstronautMesh::Style::Woman:AstronautMesh::Style::Man;
+        if(item.mask==1){
+            astronaut.style=item.bits?AstronautMesh::Style::Woman:AstronautMesh::Style::Man;
+            SyncSuitEquipment();
+        }
         astronaut.outfit=StationOutfit();
         if(item.mask==1 && concourse.fitting==Concourse::Hair && item.bits==unsigned(concourse.selection)){
             const bool saved=ApplyHaircut(item.bits,concourse.haircut);

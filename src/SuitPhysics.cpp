@@ -12,6 +12,7 @@ constexpr float upper=.42f, lower=.36f, sole=.13f, hipWidth=.145f;
 // Keep a small bend at full extension. Near a locked knee a millimetre
 // of ankle travel otherwise produces a large change in shin angle.
 constexpr float legReach=upper+lower-.008f;
+constexpr float maxStepHeight=.40f;
 constexpr vec3 up(0,1,0);
 vec2 Side(vec2 f){return {f.y,-f.x};}
 vec3 Horizontal(vec2 p){return {p.x,0,p.y};}
@@ -198,6 +199,7 @@ SuitPhysics::Foot SuitPhysics::LoadedFoot(Foot contact) const {
 }
 
 void SuitPhysics::SetMovement(const Appearance::Look& look,bool crouch,bool sneak){
+    adultScale=unsigned(style)<2?Appearance::HeightScale(look):1.f;
     targetStance={float(crouch),float(sneak && !crouch)};
     using namespace Appearance;
     // Vary the work done per step, never the requested world velocity or
@@ -230,7 +232,7 @@ void SuitPhysics::SetMovement(const Appearance::Look& look,bool crouch,bool snea
         // less lateral weight transfer. Keep space for a skirt at the hips.
         movement.track=std::max(-.05f,movement.track-.037f);
         movement.sway*=.72f;
-        movement.spread-=look[Bottom]>=4?.016f:.075f;
+        movement.spread-=look[Bottom]>=4 && look[Bottom]<Briefs?.016f:.075f;
         movement.elbow+=.072f;
     }
 }
@@ -245,9 +247,19 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     contact={};
     brakeOutput=0;
     if(style!=AstronautMesh::Style::Man && style!=AstronautMesh::Style::Woman)movement={};
+    vec2 travel(0);
+    const Floor local=[&](vec2 p){return floor(travel+p);};
+    // A turning boot can overhang the edge of a ramp. A high surface beyond
+    // it is a wall, not a foothold. Keep the full terrain for collision checks.
+    float support=0;
+    const Floor footing=[&](vec2 p){
+        const float height=local(p);
+        return height>support+maxStepHeight?support:height;
+    };
     if(!initialized || (!airborne && swing<0 && !feet[0].planted && !feet[1].planted && immersion<.99f)){
         if(!initialized)heading=forward;
-        for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*((i?-1.f:1.f)*(.16f+movement.track)),heading,floor);
+        support=local({});
+        for(int i=0;i<2;++i)feet[i]=Probe(Side(heading)*((i?-1.f:1.f)*(.16f+movement.track)),heading,footing);
         pelvis=std::min(feet[0].height,feet[1].height)+.88f;
         initialized=true;
     }
@@ -261,8 +273,6 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
         elevation=0;
     }
     keepHeading=false;
-    vec2 travel(0);
-    const Floor local=[&](vec2 p){return floor(travel+p);};
     const float dt=glm::clamp(seconds,0.f,.1f);
     const int steps=std::max(1,int(std::ceil(dt*120.f)));
     g=std::max(.01f,g);
@@ -306,7 +316,9 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
         }else{
             if(!airborne && !jumpRequested)
                 for(auto& foot:feet)foot.offset-=delta;
-            Gait(h,g,pace,speed,local,firstPerson);
+            support=local({});
+            if(airborne)support=std::max(support,pelvis-.88f);
+            Gait(h,g,pace,speed,footing,firstPerson);
         }
         jumpRequested=false;
         Balance(h,g,(velocity-before)/h,pace,speed,immersion);
@@ -395,14 +407,14 @@ void SuitPhysics::Integrate(float dt,vec2 desired,bool run,float g,float water,c
         const float rise=floor(dir*.32f)-base;
         // Reject a ledge taller than the suit can step over. Grade also
         // reduces horizontal speed for a given distance along the ground.
-        if(rise>.40f){
+        if(rise>maxStepHeight){
             // The gait blocks tall ledges before a mesh sweep. Estimate the
             // face direction at the riser so skating along it is harmless.
             if(SuitImpact::Hard(travel)){
                 float nearEdge=0,farEdge=.32f;
                 for(int i=0;i<5;++i){
                     const float mid=.5f*(nearEdge+farEdge);
-                    if(floor(dir*mid)>base+.40f)farEdge=mid;
+                    if(floor(dir*mid)>base+maxStepHeight)farEdge=mid;
                     else nearEdge=mid;
                 }
                 const vec2 edge=dir*(.5f*(nearEdge+farEdge));
@@ -893,8 +905,8 @@ void SuitPhysics::Balance(float dt,float gravity,vec2 acceleration,float run,flo
     }
 }
 
-void SuitPhysics::SizePose(Pose& pose,AstronautMesh::Style style,vec3 anchor){
-    const float scale=AstronautMesh::Scale(style);
+void SuitPhysics::SizePose(Pose& pose,AstronautMesh::Style style,vec3 anchor,const Appearance::Look& look){
+    const float scale=AstronautMesh::Scale(style,look);
     if(scale==1.f)return;
     const auto transform=glm::scale(Shift(anchor*(1.f-scale)),vec3(scale));
     for(auto& joint:pose)joint=transform*joint;

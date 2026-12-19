@@ -7,7 +7,30 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <string_view>
+#include <vector>
+
+// Check each seeded position and every draw batch against the serial median
+// partitions outside the startup and query timings.
+static bool CheckGeneration(const Universe::Catalog& catalog){
+    using namespace Universe;
+    const auto& positions=catalog.Positions();
+    if(positions.size()!=StarCount)return false;
+    for(int i=0;i<StarCount;++i)if(positions[i]!=StarPosition(i))return false;
+    std::vector<int> referenceOrder(StarCount);
+    std::iota(referenceOrder.begin(),referenceOrder.end(),0);
+    const auto partition=[&](const auto& self,int begin,int end,int depth)->void{
+        if(begin>=end)return;
+        const int mid=(begin+end)/2,axis=depth%3;
+        std::nth_element(referenceOrder.begin()+begin,referenceOrder.begin()+mid,referenceOrder.begin()+end,
+                         [&](int a,int b){return positions[a][axis]<positions[b][axis];});
+        self(self,begin,mid,depth+1);
+        self(self,mid+1,end,depth+1);
+    };
+    partition(partition,0,StarCount,0);
+    return catalog.DrawOrder()==referenceOrder;
+}
 
 int main(int argc,char** argv){
     using namespace Universe;
@@ -15,7 +38,15 @@ int main(int argc,char** argv){
     std::ofstream trace;
     if(argc==2){trace.open(argv[1]);if(!trace)return 2;}
     Catalog catalog;
+    const auto generationStart=Clock::now();
     catalog.Generate();
+    const auto generationTime=std::chrono::duration<double,std::milli>(Clock::now()-generationStart);
+    std::cout<<"Catalogue generation ms="<<generationTime.count()<<std::endl;
+
+    if(!CheckGeneration(catalog)){
+        std::cerr<<"Catalogue positions or draw order differ from serial generation\n";
+        return 1;
+    }
     const auto record=[&](int id,bool changed){
         if(!trace.is_open())return;
         trace<<id<<' '<<changed<<' '<<catalog.StreamRevision()<<' '<<catalog.ResidentCells()<<' '<<catalog.StreamStars().size();

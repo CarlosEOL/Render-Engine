@@ -19,8 +19,8 @@ namespace Multiplayer {
 // binary prop chunk. Only the host assigns sender slots and model IDs.
 class TcpChat {
     static constexpr unsigned NameTag=128,PropTag=160,PropReply=161,NoticeTag=254,Unknown=255;
-    static constexpr unsigned TradeTag=162,ReceiptTag=163,WalletTag=164,WeatherTag=165;
-    static constexpr size_t MaxBytes=256,MaxPending=8192,MaxConnections=16;
+    static constexpr unsigned TradeTag=162,ReceiptTag=163,WalletTag=164,WeatherTag=165,PartyTag=166;
+    static constexpr size_t MaxPending=8192,MaxConnections=16;
     struct Link {
         SOCKET socket=INVALID_SOCKET;
         bool connecting=false,readable=true;
@@ -83,10 +83,13 @@ class TcpChat {
     PropTransfers props;
     double retryAt=0;
     bool hosting=false;
-    static bool Valid(const std::string& text){
-        if(text.empty() || text.size()>MaxBytes || text.find_first_not_of(' ')==std::string::npos)return false;
-        wchar_t decoded[MaxBytes];
-        const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),decoded,MaxBytes);
+public:
+    // A server line can include a full message, a 24-character UTF-8 name and a channel prefix.
+    static constexpr size_t MaxBytes=256,MaxLine=384;
+    static bool Valid(const std::string& text,size_t limit=MaxBytes){
+        if(text.empty() || text.size()>std::min(limit,MaxLine) || text.find_first_not_of(' ')==std::string::npos)return false;
+        wchar_t decoded[MaxLine];
+        const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),int(text.size()),decoded,MaxLine);
         if(!n)return false;
         for(int i=0;i<n;++i){
             const auto c=decoded[i];
@@ -94,6 +97,7 @@ class TcpChat {
         }
         return true;
     }
+private:
     static std::wstring Wide(const std::string& s){
         wchar_t buf[MaxBytes];
         const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),int(s.size()),buf,MaxBytes);
@@ -112,7 +116,8 @@ public:
     }
 private:
     static bool ValidName(const std::string& name){
-        return ValidLabel(name,24) && name.front()!='/' && name.find("  ")==std::string::npos &&
+        return ValidLabel(name,24) && name.front()!='/' && !name.starts_with("[Party]") && !name.starts_with("[Fleet]") &&
+               name.find("  ")==std::string::npos &&
                name.find_first_not_of("0123456789")!=std::string::npos;
     }
     static std::string DefaultName(unsigned slot){return "Player "+std::to_string(slot+1);}
@@ -177,9 +182,11 @@ private:
         while(c.in.size()>=3){
             const size_t len=(std::uint8_t(c.in[0])<<8)|std::uint8_t(c.in[1]);
             const unsigned tag=std::uint8_t(c.in[2]);
-            if(!len || len>(tag==PropTag?PropTransfers::MaxFrame:MaxBytes))return false;
+            const auto limit=tag==PropTag?PropTransfers::MaxFrame:
+                tag==NoticeTag && !hosting?MaxLine:tag==PartyTag && hosting?MaxBytes+sizeof(unsigned):MaxBytes;
+            if(!len || len>limit)return false;
             if(c.in.size()<3+len)break;
-            const auto text=c.in.substr(3,len);
+            auto text=c.in.substr(3,len);
             c.in.erase(0,len+3);
             if(tag==PropTag){
                 if(c.slot>=MaxPlayers || (hosting && !c.supportsProps))return false;
@@ -220,14 +227,21 @@ private:
                 if(c.slot>=MaxPlayers || !ReceiveWeather(text))return false;
                 continue;
             }
-            if(!Valid(text))return false;
+            unsigned channel=0;
+            if(tag==PartyTag){
+                if(!hosting || !partyMessage || c.slot>=MaxPlayers || len<=sizeof(channel))return false;
+                std::memcpy(&channel,text.data(),sizeof(channel));
+                text.erase(0,sizeof(channel));
+            }
+            if(!Valid(text,tag==NoticeTag?MaxLine:MaxBytes))return false;
             if(hosting){
-                if(tag!=c.slot && tag!=NameTag+c.slot)return false;
+                if(tag!=c.slot && tag!=NameTag+c.slot && tag!=PartyTag)return false;
                 c.allowance=std::min(5.,c.allowance+(now-c.refill)*2.);
                 c.refill=now;
                 if(c.allowance<1)continue;
                 --c.allowance;
-                if(tag==NameTag+c.slot)Rename(c.slot,text,&c);
+                if(tag==PartyTag)partyMessage(c.slot,channel,text);
+                else if(tag==NameTag+c.slot)Rename(c.slot,text,&c);
                 else Broadcast(c.slot,text);
             }else if(tag<MaxPlayers)Record(tag,text);
             else if(tag==NoticeTag)AppendLocal(text);
@@ -247,6 +261,7 @@ public:
             if(c.slot!=Unknown && !c.Queue(WeatherTag,frame))c.Close();
     }
     std::function<Economy::Receipt(unsigned,const Economy::Order&)> exchange;
+    std::function<void(unsigned,unsigned,const std::string&)> partyMessage;
     Economy::Receipt receipt{};
     Economy::Wallet wallet{};
     void PublishWallet(unsigned slot,const Economy::Wallet& value){
@@ -261,9 +276,17 @@ public:
            client.Queue(TradeTag,std::string(reinterpret_cast<const char*>(&order),sizeof(order))))
             client.sentOrder=order.serial;
     }
-    void Notify(unsigned slot,const std::string& text){
-        if(!hosting || slot>=MaxPlayers || !Valid(text))return;
-        for(auto& c:connections)if(c.slot==slot && !c.Queue(NoticeTag,text))c.Close();
+    bool SendParty(unsigned channel,const std::string& text){
+        if(hosting || !Ready() || !channel || !Valid(text))return false;
+        return client.Queue(PartyTag,std::string(reinterpret_cast<const char*>(&channel),sizeof(channel))+text);
+    }
+    bool Notify(unsigned slot,const std::string& text,std::uint64_t ticket=0){
+        if(!hosting || slot>=MaxPlayers || !Valid(text,MaxLine))return false;
+        for(auto& c:connections)if(c.slot==slot && (!ticket || c.ticket==ticket)){
+            if(c.Queue(NoticeTag,text))return true;
+            c.Close();
+        }
+        return false;
     }
     const SharedProp::Catalog& Props()const{return props.Models();}
     glm::vec3 PropHalfSize(size_t index)const{return props.HalfSize(index);}

@@ -10,6 +10,14 @@ namespace Lounge {
 using Card=std::uint8_t;
 constexpr unsigned players=8,bot=players,stake=10;
 constexpr int blackjack=0,poker=1;
+constexpr int spinFrames=36;
+constexpr double animationHz=24.;
+constexpr double spinDuration=spinFrames/animationHz;
+inline constexpr int ReelStop(int index){return 19+index*8;}
+inline float SpinFrame(double deadline,double now){
+    return float(std::clamp(spinFrames-(deadline-now)*animationHz,0.,double(spinFrames)));
+}
+constexpr unsigned TableKey(unsigned source,unsigned station){return source*4+station;}
 constexpr const char* names[]={"Blackjack","Five-card draw","Gold slots","Ice slots"};
 enum class Move:unsigned { None,Practice,Join,Deal,Leave,Hit,Stand,Draw,Fold,Spin,FreeSpin };
 enum class Result:unsigned { Ok,Unavailable,Changed,Funds,Wait,NeedTwo,Full };
@@ -21,6 +29,7 @@ struct Request {
 struct Hand {
     std::array<Card,12> cards{};
     unsigned count=0;
+    bool operator==(const Hand&)const=default;
     int Sum()const{
         int total=0,aces=0;
         for(unsigned i=0;i<count && i<cards.size();++i){
@@ -66,6 +75,7 @@ struct View {
     std::array<unsigned,3> reels{};
     std::array<int,players+1> net{};
     unsigned pot=0;
+    bool operator==(const View&)const=default;
     bool Finished()const{return playing && !waiting;}
     bool Slots()const{return station>=2;}
 };
@@ -164,7 +174,7 @@ struct Table {
             for(auto& symbol:v.reels)symbol=std::uniform_int_distribution<unsigned>(0,5)(rng);
             v.spinner=id;
             Pay(id,stake*Multiplier(v.reels),accounts);
-            ++v.round;++v.revision;deadline=now+1.5;
+            ++v.round;++v.revision;deadline=now+spinDuration;
             return Result::Ok;
         }
         if(!v.waiting){

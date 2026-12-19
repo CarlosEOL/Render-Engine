@@ -107,7 +107,8 @@ inline void Meridian(Builder& b){
         // Armored nose, inset navigation lamps, windscreen seals and external wipers.
         V pane(.518f*s,2.f,2.17f);
         Cockpit::Window(b,contour[3],contour[4],contour[4]+half*s,contour[3]+half*s,seal,glazing);
-        b.box({s*1.109f,1.225f,1.055f},{.033f,.318f,1.305f},ceramic,Paint,.025f);
+        b.box({s*1.109f,1.225f,.058f},{.033f,.318f,.308f},ceramic,Paint,.025f);
+        b.box({s*1.109f,1.225f,1.833f},{.033f,.318f,.527f},ceramic,Paint,.025f);
         b.box({s*1.109f,2.512f,.646f},{.033f,.068f,.897f},ceramic,Paint,.021f);
         b.box({s*1.109f,1.992f,.058f},{.033f,.464f,.308f},ceramic,Paint,.022f);
         b.tri(contour[4]+s*half,contour[5]+s*half,{1.11f*s,2.46f,1.54f},ceramic);
@@ -131,10 +132,13 @@ inline void Meridian(Builder& b){
                         contour[4]+s*half,contour[3]+s*half,seal,glazing);
 
         // Pressure door over a recessed two-step stirrup between wheel stations.
+        b.slidingDoor(s,1.03f);
+        b.box({s*1.109f,1.225f,.836f},{.033f,.318f,.47f},ceramic,Paint,.025f);
         b.box({1.15f*s,1.349f,.839f},{.039f,.251f,.449f},ceramic,Paint,.036f);
         Cockpit::Window(b,{1.138f*s,1.581f,.365f},{1.138f*s,2.456f,.365f},
                         {1.138f*s,2.456f,1.306f},{1.138f*s,1.581f,1.306f},seal,glazing);
         b.box({1.19f*s,1.412f,.839f},{.006f,.087f,.448f},vermilion);
+        b.section();
         b.box({1.111f*s,1.412f,1.926f},{.008f,.087f,.612f},vermilion);
         b.box({1.111f*s,1.412f,.065f},{.008f,.087f,.314f},vermilion);
         for(int k=0;k<2;k++){
@@ -151,9 +155,11 @@ inline void Meridian(Builder& b){
             for(float y:{1.362f,2.248f})
                 b.tube({1.095f*s,y,.226f},{1.273f*s,y,.226f},.034f,graphite);
             b.tube({1.27f*s,1.362f,.226f},{1.27f*s,2.248f,.226f},.025f,alloy);
+            b.slidingDoor(s,1.03f);
             b.box({1.202f*s,1.508f,.569f},{.022f,.057f,.104f},graphite,Metal,.015f);
             b.tube({1.227f*s,1.519f,.501f},{1.227f*s,1.519f,.639f},.016f,alloy);
             crest(b,{1.199f*s,1.342f,.99f},{0,0,-s*.113f},{0,.168f,0},ceramic);
+            b.section();
             b.box({1.16f*s,2.535f,.84f},{.099f,.041f,.30f},graphite,Metal,.018f);
             b.box({1.241f*s,2.49f,.84f},{.012f,.008f,.238f},ice,Light);
         }

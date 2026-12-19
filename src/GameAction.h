@@ -4,6 +4,7 @@
 #include "Astronomy.h"
 #include "PickupView.h"
 #include "SurfaceFleet.h"
+#include "SuitRagdoll.h"
 #include <span>
 
 namespace Multiplayer {
@@ -37,10 +38,11 @@ inline GameHit EvaluateAction(const GameAction& action,std::span<const Visitor> 
     for(const auto& v:visitors){
         const auto& p=v.pose;
         if(v.id==action.actor || v.id>=MaxPlayers || p.mode!=Pose::Suit || p.walking ||
-           p.ragdoll || p.system!=action.system || p.body!=action.body)continue;
+           p.system!=action.system || p.body!=action.body)continue;
         const auto inverse=glm::transpose(glm::dmat3(p.axes));
         const auto origin=inverse*(action.origin-p.position*Astronomy::metresPerAu);
-        consider(HitKind::Suit,v.id,BodyPhysics::CameraFraction(origin,inverse*travel,0.,false));
+        consider(HitKind::Suit,v.id,p.ragdoll?SuitRagdoll::HitFraction(p.bones,origin,inverse*travel):
+                 BodyPhysics::CameraFraction(origin,inverse*travel,0.,false));
     }
     for(const auto& ship:ships){
         if(ship.owner>=MaxShips || ship.health<=0 || ship.system!=action.system || ship.body!=action.body)continue;

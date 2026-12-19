@@ -11,6 +11,8 @@
 #include "Astronaut.h"
 #include "CrewOutfit.h"
 #include "CrewGrip.h"
+#include "FacePresets.h"
+#include "PickupGeometry.h"
 #include "HybridCompanion.h"
 #include "HybridMesh.h"
 #include "VehicleRider.h"
@@ -71,6 +73,7 @@
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <set>
 #ifdef _MSC_VER
@@ -120,7 +123,48 @@ void CheckAppearanceProfiles(){
     };
     Profile sample;
     roundTrip(sample);
-    for(unsigned i=0;i<Count;++i){
+    for(int index=0;index<FacePresets::count;++index){
+        Profile p;
+        p.look[Skin]=34;p.look[HairColor]=2;
+        FacePresets::Apply(p.look,index);
+        Require(FacePresets::Find(p.look)==index && p.look[Skin]==34 && p.look[HairColor]==2,
+                "Face preset changed hair or skin");
+        p.look[Jaw]=100;
+        Require(FacePresets::Find(p.look)==-1,"Face presets locked the jaw slider");
+        roundTrip(p);
+    }
+    for(const auto& set:collection){
+        Profile p;
+        p.look[HairColor]=3;
+        set.Wear(p.look);
+        Require(set.Matches(p.look) && p.look[HairColor]==3,"Clothing set changed character identity");
+        roundTrip(p);
+        auto legacy=Xml(p);
+        legacy.erase(legacy.find("\n  hosiery="));
+        Profile loaded;
+        Require(Parse(legacy+"\n/>",loaded) && !loaded.look[Hosiery] && !loaded.look[Footwear] &&
+                loaded.look[Top]==p.look[Top],"Older preset failed to restore with default footwear");
+        Require(!Parse(legacy+"\n  hosiery=\"1\"\n/>",loaded),"Partial legwear import accepted");
+    }
+    for(int inches=59;inches<=83;++inches){
+        Profile p;
+        p.look[Height]=HeightSetting(inches);
+        Require(HeightInches(p.look)==inches,"Height slider skipped an inch");
+        roundTrip(p);
+    }
+    {
+        CrewHealth::State injury;
+        injury.Hit(CrewHealth::Head,CrewHealth::Injury::Blunt,.4);
+        injury.Hit(CrewHealth::RightLeg,CrewHealth::Injury::Blunt,.6);
+        const auto marks=injury.Bruising();
+        Require(marks[0] && !marks[1] && !marks[2] && !(marks[3]&7) && marks[3]>>3,"Bruise location mismatch");
+        Profile hurt,restored;
+        hurt.look=sample.look.Worn(0,0,marks);
+        Require(hurt.look[Bruises] && Parse(Xml(hurt),restored) && restored==sample,"Bruises saved as cosmetics");
+        injury.Advance(35,false,true);
+        Require(injury.Bruising()==std::array<std::uint8_t,4>{},"Bruises remained after healing");
+    }
+    for(unsigned i=0;i<Bruises;++i){
         const auto field=Field(i);
         const auto& spec=options[i];
         Require(spec.key && *spec.key && spec.label && *spec.label,"Missing appearance label or XML key");
@@ -190,6 +234,33 @@ void CheckBerthAndEva(){
         Require(glm::distance(ranger.offset,before)<.25,"Shuttle jumped during capture");
     }
     Require(ranger.phase==RangerBerth::Latched && ranger.offset==glm::dvec3(0),"Failed to latch");
+    for(auto style:{AstronautMesh::Style::Man,AstronautMesh::Style::Woman}){
+        auto actor=std::make_unique<Astronaut>();
+        actor->style=style;
+        actor->visorRaised=true;
+        actor->FloatEva(100,{0,-65,0},{0,0,1},0);
+        auto fall=[&]{
+            actor->SetDescent(0,true);
+            actor->Step({},false,.025f,{0,0,1},{0,1,0},0,9.81f,[](glm::vec3){return 0.f;});
+            return actor->Gait().BrakeOutput();
+        };
+        Require(fall()>.9f,"Raising the visor disabled a worn space suit");
+        const float speed=actor->Gait().VerticalSpeed();
+        actor->look[Appearance::Mode]=1;
+        Require(fall()==0 && actor->Gait().VerticalSpeed()<speed-.24f,
+                "Civilian kept the descent brake after removing the space suit");
+        ExplorerCabin cabin;
+        cabin.walking=true;
+        cabin.feet={0,-2.5f};
+        cabin.StandOn(cabin.deck);
+        Require(cabin.WalkingGravity({},false,false,actor->Helmeted())==0 &&
+                cabin.WalkingGravity({0,-9.81f,0},false,false,actor->Helmeted())==9.81f,
+                "Civilian cabin gravity should come from the ship's acceleration alone");
+        actor->look[Appearance::Mode]=0;
+        Require(cabin.WalkingGravity({},false,false,actor->Helmeted())==MagneticBoots::traction &&
+                cabin.WalkingGravity({},true,false,actor->Helmeted())==0,
+                "Re-equipping the suit failed to restore boot and flight modes");
+    }
     SuitPack::Attitude jets;
     glm::vec3 gaze(0,0,1),up(0,1,0);
     jets.aim={0,glm::pi<float>()};
@@ -662,7 +733,7 @@ void CheckPilotHands(){
             auto bones=Appearance::CasualPose(Astronaut::PilotPose(sticks,ExplorerInteraction::CockpitLook(),
                 1.f,woman?Rig::Woman:Rig::Man),woman);
             const Appearance::NeckRig rig(bones);
-            const Appearance::HelmGrip hands(bones,woman,sticks,PilotSeat::pelvis);
+            const Appearance::HandGrip hands(bones,woman,sticks,PilotSeat::pelvis);
             for(int i=0;i<2;++i){
                 const float side=i?-1.f:1.f;
                 const auto inv=glm::inverse(PilotSeat::GripFrame(side,sticks));
@@ -694,15 +765,131 @@ void CheckPilotHands(){
                             "Folded finger surface in pilot grip");
                 }
                 bones[ForearmX][3].y+=.10f;
-                const Appearance::HelmGrip reaching(bones,woman,sticks,PilotSeat::pelvis);
+                const Appearance::HandGrip reaching(bones,woman,sticks,PilotSeat::pelvis);
                 Require(reaching.sides[0].weight==0 && reaching.sides[1].weight==1,"Pilot released the wrong hand");
             }
         }
     }
 }
 
+void CheckGroundRampStride(){
+    using V=glm::vec3;
+    const V up(0,1,0),front(0,0,1);
+    auto actor=std::make_unique<Astronaut>();
+    const auto deck=glm::mat3_cast(glm::angleAxis(1.17f,up));
+    for(bool running:{false,true}){
+        for(int i=0;i<47;++i)
+            actor->Step({0,0,1},running,1.f/60,front,up,0,9.81f,[](V){return 0.f;});
+        const auto velocity=actor->EvaVelocity();
+        const auto before=actor->Gait();
+        ExplorerCabin cabin;
+        actor->BoardOnFoot(cabin,deck,before.Height()-2.25f);
+        Require(glm::length(velocity)>.5f && glm::distance(deck*cabin.Velocity(),velocity)<.001f,
+                "Lost stride on boarding");
+        actor->DisembarkOnFoot(cabin,deck,before.Height());
+        Require(glm::distance(actor->EvaVelocity(),velocity)<.001f,"Lost momentum stepping off ramp");
+        for(int i=0;i<2;++i){
+            const auto& foot=actor->Gait().Boot(i);
+            Require(glm::distance(foot.offset,before.Boot(i).offset)<.0001f &&
+                    std::abs(foot.height-before.Boot(i).height)<.0001f &&
+                    foot.planted==before.Boot(i).planted,"Lost planted boot at ship boundary");
+        }
+    }
+}
+
+void CheckCivilianGunHandling(){
+    using namespace AstronautMesh;
+    using Kind=PickupMesh::Kind;
+    using V=glm::vec3;
+    constexpr float dt=1.f/60.f;
+    const V up(0,1,0),ahead(0,0,1);
+    for(int inches:{59,71,83})for(bool woman:{false,true})for(auto kind:{Kind::Heritage,Kind::Ridge,Kind::Pulse,Kind::Arc}){
+        auto actor=std::make_unique<Astronaut>();
+        actor->style=woman?Style::Woman:Style::Man;
+        actor->look[Appearance::Mode]=1;
+        actor->look[Appearance::Height]=Appearance::HeightSetting(inches);
+        actor->active=true;
+        const int model=PickupMesh::Id(kind);
+        const auto mount=PickupMesh::mount(kind);
+        const auto frame=[&](V view,float action=0.f){
+            actor->pickupView.Advance(model,true,dt);
+            actor->Step({},false,dt,view,up,0,9.81f,[](V){return 0.f;});
+            actor->Follow(view,up,glm::mat3(1),0,0,0,dt,[](glm::dvec3,glm::dvec3){return 1.;});
+            const auto gun=actor->HoldPickup(model,view,up,GearMods::Default(model),action);
+            const auto socket=glm::translate(gun,mount.origin)*glm::mat4(mount.rest());
+            // Measure the final civilian bones after the renderer changes their pivots.
+            Multiplayer::Pose avatar{};
+            actor->Export(avatar);
+            const auto scale=Appearance::HeightScale(avatar.look);
+            Require(std::abs(scale-inches/71.f)<.0001f,"Lost civilian height in network pose");
+            const auto inverse=glm::scale(glm::mat4(1),V(1.f/scale));
+            for(auto& joint:avatar.bones)joint=inverse*joint;
+            const auto bones=Appearance::CasualPose(avatar.bones,woman);
+            const auto body=glm::scale(glm::translate(glm::mat4(1),actor->RootOffset())*glm::mat4(avatar.axes),V(scale));
+            const Appearance::HandGrip grip(bones,woman,model,glm::inverse(body)*socket);
+            for(int hand=0;hand<2;++hand){
+                Require(grip.sides[hand].weight==1.f,"Civilian weapon hand lost its socket");
+                Require(std::abs(glm::determinant(glm::mat3(grip.sides[hand].stick))-1.f)<.001f,
+                        "Civilian weapon grip changed hand size");
+                const auto& form=*grip.sides[hand].form;
+                for(const auto& digit:form.fingers)for(const auto& joint:digit)
+                    Require(std::abs(glm::determinant(glm::mat3(joint))-1.f)<.001f,"Mirrored civilian weapon finger");
+                const auto arm=CabinMotion::BindArm(hand,actor->PilotRig());
+                const auto palm=CabinMotion::Point(body*bones[ForearmX+2*hand],arm.palm);
+                const auto target=CabinMotion::Point(socket,PickupView::CivilianPalm(model,hand));
+                Require(glm::distance(palm,target)<.004f,hand?"Civilian trigger hand slipped":"Civilian support hand slipped");
+            }
+            const V barrel(socket[2]);
+            Require(std::abs(glm::determinant(glm::mat3(socket))-1.f)<.001f && glm::dot(barrel,view)>.94f,
+                    "Civilian weapon lost its orientation");
+            if(actor->pickupView.Focus()==1.f && action==0.f)
+                Require(glm::dot(barrel,view)>.9999f,"Civilian sights diverged from the camera");
+            return barrel;
+        };
+        frame(ahead);
+        Require(!actor->HelmetView(),"Ready weapon forced a first-person view");
+        actor->firstPerson=true;
+        frame(ahead);
+        actor->firstPerson=false;
+        actor->pickupView.pressed=model;
+        for(int i=0;i<12;++i)frame(ahead);
+        Require(actor->pickupView.Focus()==1.f && actor->HelmetView(),"Civilian weapon failed to raise");
+        const auto turn=glm::normalize(V(.93f,.16f,-.28f));
+        const auto aimed=frame(turn);
+        const auto kicked=frame(turn,.23f);
+        Require(glm::distance(kicked,aimed)>.0001f,"Civilian weapon had no recoil");
+    }
+}
+
 void CheckCrewModels(){
     using namespace AstronautMesh;
+    using Rig=CabinMotion::ArmRig;
+    for(int model:{0,1,2,3,4,5,Formula::first})for(float side:{-1.f,1.f})
+    for(auto rig:{Rig::Suit,Rig::Man,Rig::Woman}){
+        const auto style=rig==Rig::Woman?Style::Woman:Style::Man;
+        const auto start=VehicleSeats::Stand(model,side)+glm::vec3(.46f*side,0,-.84f);
+        glm::vec3 motion(-1,side,0),last=start;
+        for(int tick=0;tick<=360;++tick){
+            const auto frame=VehicleRider::Sample(model,motion,style,rig,start);
+            Require(glm::distance(frame.pelvis,last)<(tick?.066f:.0001f),"Mount skipped an approach step");
+            last=frame.pelvis;
+            const auto bones=rig==Rig::Suit?frame.bones:Appearance::CasualPose(frame.bones,style==Style::Woman);
+            for(int i=0;i<2;++i){
+                const auto arm=CabinMotion::BindArm(i,rig);
+                const auto& sleeve=bones[ForearmX+2*i];
+                Require(glm::distance(CabinMotion::Point(bones[ArmX+2*i],arm.elbow),
+                                      CabinMotion::Point(sleeve,arm.elbow))<.001f,"Rider sleeve detached");
+                if(motion.x==1){
+                    const auto palm=last+CabinMotion::Point(sleeve,arm.palm);
+                    const auto grip=VehicleSeats::Grip(model,i?-1.f:1.f);
+                    Require(glm::distance(palm,grip)<.035f,"Rider missed vehicle controls");
+                }
+            }
+            if(motion.x==1)break;
+            VehicleRider::Advance(motion,1.f/120,3,true,model,start);
+        }
+        Require(motion.x==1 && glm::distance(last,VehicleSeats::Pelvis(model))<.0001f,"Driver missed seat");
+    }
     auto finite=[](glm::vec3 v){return std::isfinite(glm::dot(v,v));};
     Require(Blink::Closure(1.91,0)==1.f && Blink::Closure(1.91,1)==0.f &&
             Blink::Closure(2.07,0)==0.f,"Crew blink timing or staggering failed");
@@ -761,6 +948,39 @@ void CheckCrewModels(){
     for(auto style:{Style::Man,Style::Woman}){
         int baseCount=0;
         const auto body=BuildUnderlayer(style,&baseCount);
+        for(const auto& set:Appearance::collection)for(bool detailed:{true,false}){
+            Appearance::Look look;
+            set.Wear(look);
+            const auto model=BuildUnderlayer(style,nullptr,look,detailed);
+            const auto detail=Wardrobe(detailed,style,look);
+            Require(!model.indices.empty(),"Missing civilian wardrobe model");
+            float sole[2]={2,2},toe[2]={2,2},heel[2]={2,2},arch[2]={2,2};
+            for(const auto* piece:{&model,&detail}){
+                Require(piece->indices.size()%3==0,"Incomplete clothing triangle");
+                for(auto index:piece->indices){
+                    const auto& v=piece->vertices.at(index);
+                    Require(finite(v.position) && finite(v.color) && finite(v.normal) &&
+                            v.joint>=0 && v.joint<JointCount,"Invalid garment vertex or attachment");
+                    if(v.joint==BootX || v.joint==BootNegX){
+                        const int foot=int(v.joint)==BootNegX;
+                        const auto p=v.position;
+                        sole[foot]=std::min(sole[foot],p.y);
+                        if(p.z>.07f)toe[foot]=std::min(toe[foot],p.y);
+                        if(p.z<-.025f)heel[foot]=std::min(heel[foot],p.y);
+                        if(std::abs(p.z)<.02f)arch[foot]=std::min(arch[foot],p.y);
+                    }
+                }
+            }
+            for(float y:sole)Require(std::abs(y)<.012f,"Footwear no longer rests on the floor");
+            if(look[Appearance::Footwear])for(int i=0;i<2;++i)
+                Require(toe[i]<.006f && heel[i]<.006f && arch[i]>.025f && arch[i]<.17f,
+                        "Heels lost their arch or a ground contact");
+        }
+        for(auto child:{Style::Boy,Style::Girl}){
+            Appearance::Look look;Appearance::collection[0].Wear(look);
+            Require(BuildUnderlayer(child,nullptr,look).indices.empty() &&
+                    Wardrobe(true,child,look).indices.empty(),"Adult garments leaked to a child model");
+        }
         Require(baseCount>0 && baseCount%3==0 && size_t(baseCount)<=body.indices.size() &&
                 (style==Style::Woman)==(size_t(baseCount)<body.indices.size()),"Invalid hairstyle range");
         for(size_t i=baseCount;i<body.indices.size();++i)
@@ -833,6 +1053,36 @@ void CheckCrewModels(){
             }
         }
         checkEyes(body);
+        for(int face=0;face<FacePresets::count;++face){
+            Appearance::Look look;
+            Appearance::collection[2].Wear(look);
+            FacePresets::Apply(look,face);
+            look[Appearance::FacialHair]=std::uint8_t(face);
+            look[Appearance::Scars]=std::uint8_t(face%5);
+            look[Appearance::Blemishes]=std::uint8_t((face+2)%5);
+            const auto clear=BuildUnderlayer(style,nullptr,look);
+            checkEyes(clear);
+            const auto bruised=BuildUnderlayer(style,nullptr,look.Worn(0,0,{100,63,63,63}));
+            Require(clear.vertices.size()==bruised.vertices.size(),"Bruising changed body topology");
+            int headMarks=0,bodyMarks=0;
+            for(size_t i=0;i<clear.vertices.size();++i){
+                const auto& a=clear.vertices[i];const auto& b=bruised.vertices[i];
+                Require(finite(b.position) && finite(b.normal) && finite(b.color),"Invalid facial detail vertex");
+                if(a.color!=b.color)(a.joint==Head?headMarks:bodyMarks)++;
+            }
+            Require(headMarks>0 && bodyMarks>0,"Damage did not reach exposed skin");
+        }
+        for(int inches:{59,71,83}){
+            Appearance::Look look;
+            look[Appearance::Height]=Appearance::HeightSetting(inches);
+            SuitPhysics::Pose test{};
+            test.fill(glm::mat4(1));
+            const glm::vec3 pivot(0,-.91f,0);
+            SuitPhysics::SizePose(test,style,pivot,look);
+            Require(glm::distance(CabinMotion::Point(test[BootX],pivot),pivot)<.0001f &&
+                    std::abs(glm::length(glm::vec3(test[Head][1]))-inches/71.f)<.0001f,
+                    "Height adjustment moved the feet or lost the head scale");
+        }
         // Exercise the actual clothing fit as well as the undressed bind mesh.
         // Hair, hats and loose braids must not change the height measurement.
         Appearance::Look everyday;
@@ -1078,8 +1328,128 @@ void CheckLoungeGames(){
         Require(GrandDeck::Station(p)==i && GrandDeck::CanStand({p.x,p.z}),"Game station is inaccessible");
     }
 }
+void CheckResidenceBeds(){
+    using Rig=CabinMotion::ArmRig;
+    using Action=ExplorerInteraction::Action;
+    using namespace Wayfarer::Rooms;
+    const glm::vec2 size(1600,900);
+    for(bool grand:{false,true})for(float side:{-1.f,1.f})for(int slot:{0,1}){
+        ExplorerCabin c;
+        c.walking=c.carrier=c.upper=true;
+        c.grand=grand;
+        const float x=side*bed.x+(slot?-pillowSide:pillowSide);
+        c.feet={x,-14.3f};
+        c.StandOn(c.upperDeck);
+        const auto aisle=c.Pelvis();
+        const glm::vec3 pillow(x,c.upperDeck+.899f,pillowZ);
+        const auto look=glm::normalize(pillow-c.Eye());
+        ExplorerInteraction controls;
+        const auto action=[&](){
+            controls.Layout(c,true,false,false,false,look,68,size);
+            return controls.Quick(size);
+        };
+        Require(c.CanStand(c.feet) && c.BedPlaces()==2 && action()==Action::Sleep,
+                "Residence pillow did not offer sleep");
+        c.SleepInBed(look,slot,Rig::Man);
+        c.AnimateCrewTime(c.bedDuration);
+        const auto hip=c.Pelvis();
+        const auto head=hip+CabinMotion::Point(c.WalkingPose(look)[AstronautMesh::Head],{0,1.71f,-.095f});
+        Require(glm::distance(head,pillow)<.07f && c.Eye().z<hip.z-.65f &&
+                c.InitialCrewLook().z>.8f && action()==Action::Sleep,"Residence bed faces away from its pillow");
+        Require(c.OnBed(hip,1,slot,Rig::Man) && !c.OnBed(hip,1,1-slot,Rig::Man) &&
+                !c.OnBed(hip,1,2,Rig::Man),"Double bed occupancy leaked across pillows");
+        c.WakeFromBed(look);
+        c.AnimateCrewTime(c.bedDuration);
+        Require(glm::distance(aisle,c.Pelvis())<.001f && !c.BedView(),"Failed to leave residence bed");
+        c.feet.x=-c.feet.x;
+        Require(!c.OnBed(hip,1,slot,Rig::Man),"Sleeper occupied the opposite cabin");
+        if(grand){
+            c.sky=true;
+            Require(c.BedPlaces()==3 && !c.OnBed(hip,1,slot,Rig::Man),"Sleeper occupied a different deck");
+        }
+        c.sky=false;
+        c.feet={side*1.f,bed.z};
+        Require(!c.CanReachAmenity(LuxuryAmenities::bed),"Reached a residence bed through the corridor wall");
+    }
+}
+void CheckCivilianRest(){
+    using namespace AstronautMesh;
+    using Rig=CabinMotion::ArmRig;
+    using CabinMotion::Point;
+    const glm::vec3 look(-1,0,0);
+    for(bool woman:{false,true})for(bool upper:{false,true})for(int slot=0;slot<LuxuryMesh::berthSpots;++slot){
+        const auto rig=woman?Rig::Woman:Rig::Man;
+        ExplorerCabin cabin;
+        cabin.walking=true;cabin.luxury=1;
+        cabin.carrier=cabin.upper=cabin.grand=cabin.sky=upper;
+        cabin.suit.style=woman?Style::Woman:Style::Man;
+        const auto offset=cabin.BedOffset();
+        cabin.feet={offset.x-1.f,offset.z+LuxuryMesh::BerthLane(slot)};
+        cabin.StandOn(cabin.LiftFloor());
+        const auto stand=cabin.Pelvis();
+        Require(cabin.CanReachAmenity(LuxuryAmenities::bed),"Bed unreachable from its aisle");
+        cabin.SleepInBed(look,slot,rig);
+        Require(cabin.SleepSlot()==0 && glm::distance(stand,cabin.SeatPelvis())<.001f,
+                "Crew member fell asleep before reaching the mattress");
+        cabin.AnimateCrewTime(cabin.bedDuration);
+        Require(!cabin.FreeToFly() && cabin.SleepSlot()==slot+1 && cabin.amenities.Advance(1.f,true,{}),
+                "Sleeping civilian detached from the berth");
+        const auto hip=cabin.Pelvis()-offset-glm::vec3(LuxuryMesh::berthX,cabin.deck,LuxuryMesh::BerthLane(slot));
+        const auto pose=cabin.WalkingPose(look);
+        const auto fitted=Appearance::CasualPose(pose,woman);
+        const auto back=hip+Point(fitted[Body],{0,.917f,-.143f});
+        const auto head=hip+Point(fitted[Head],CasualHeadPoint({0,1.73f,-.088f}));
+        Require(std::abs(back.y-.70f)<.018f && std::abs(head.y-(upper?.93f:.89f))<.05f &&
+                std::abs(head.x+.72f)<.09f && std::abs(head.z)<.05f,"Civilian missed the quilt or pillow");
+        Require(cabin.Eye().y>cabin.Pelvis().y+.24f,"Reclined camera buried in the pillow");
+        for(int i=0;i<2;++i){
+            const float side=i?-1.f:1.f;
+            const auto heel=hip+Point(fitted[BootX+i],{side*.145f,.021f,-.089f});
+            const auto palm=Point(fitted[ForearmX+2*i],CabinMotion::BindArm(i,rig).palm);
+            Require(std::abs(heel.y-.73f)<.015f && heel.x<LuxuryMesh::berthHalfLength,
+                    "Resting civilian shoe missed the runner");
+            Require(glm::distance(palm,Point(fitted[Body],{side*.103f,1.12f+.022f*side,.166f}))<.003f,
+                    "Sleeping civilian hands missed the abdomen");
+        }
+        Require(Blink::Motion(.4,1,cabin.SleepSlot()!=0)==glm::vec3(1,0,0),"Sleeping civilian eyes stayed open");
+        cabin.WakeFromBed(look);
+        Require(cabin.SleepSlot()==0 && cabin.BedView() && cabin.startBones[Head]==pose[Head],
+                "Wake animation lost its starting pose");
+        cabin.AnimateCrewTime(cabin.bedDuration);
+        Require(!cabin.BedView() && cabin.FreeToFly() && glm::distance(stand,cabin.Pelvis())<.001f,
+                "Waking civilian did not return to the aisle");
+    }
+    Require(std::abs(LuxuryAmenities::Berth(0).y-1.13f)<.001f,"Pressure-pack clearance changed");
+}
 void CheckCabinMotion(){
     using namespace AstronautMesh;
+    using Rig=CabinMotion::ArmRig;
+    for(int chair:{-1,0,1})for(auto rig:{Rig::Suit,Rig::Man,Rig::Woman}){
+        ExplorerCabin rider;
+        rider.walking=true;
+        rider.feet={0,chair<0?PilotSeat::stand:PassengerSeats::Origin(chair).z};
+        rider.StandOn(rider.deck);
+        const glm::vec3 ahead(0,0,1);
+        rider.Transfer(rider.Eye(),ahead,chair<0,false,rig);
+        rider.helmSeated=chair<0;
+        rider.passenger=chair;
+        const auto seated=chair<0?Astronaut::PilotPose({},ahead,1,rig):rider.ChairPose(rig);
+        for(int frame=0;frame<=120;++frame){
+            auto bones=seated;
+            auto pelvis=rider.Pelvis();
+            glm::vec3 anchor{};
+            rider.AnimateCrew(bones,pelvis,anchor,{},rig);
+            for(int i=0;i<2;++i){
+                const glm::vec3 ankle(i?-.145f:.145f,.13f,0);
+                const auto foot=CabinMotion::Point(bones[BootX+i],ankle);
+                Require(glm::distance(foot,CabinMotion::Point(bones[ShinX+2*i],ankle))<.001f,
+                        "Seat transfer detached a boot");
+                if(frame>=111)Require(glm::distance(pelvis+foot,rider.Pelvis()+
+                    CabinMotion::Point(seated[BootX+i],ankle))<.005f,"Boot slid while settling into seat");
+            }
+            rider.AnimateCrewTime(rider.TransferDuration()/120);
+        }
+    }
     ExplorerCabin c;
     c.walking=true;c.feet={0,PilotSeat::stand};c.StandOn(c.deck);
     glm::vec3 look(0,0,1);
@@ -1148,6 +1518,8 @@ void CheckCabinMotion(){
     }
 }
 void CheckExplorerFlight(){
+    CheckResidenceBeds();
+    CheckCivilianRest();
     CheckCabinMotion();
     CheckLoungeGames();
     ExplorerCabin cabin;
@@ -1561,7 +1933,119 @@ void CheckSystemFlight(){
     }
     std::cout<<"Camera and FTL flights: smooth launch, cruise, handoff and local arrival through 1e15 AU passed\n";
 }
+void CheckHangarLanding(){
+    using Ship=Multiplayer::ShipState;
+    using V=glm::dvec3;
+    constexpr double deck=CargoDeck::floor+CargoFlight::gear;
+    const V spot(-6.,deck,-36.),above=spot+V(0,.08,0),below=spot-V(0,.02,0);
+    for(unsigned variant:{Multiplayer::MeridianHull,Multiplayer::VesperaHull}){
+        Ship yacht;
+        yacht.owner=0;yacht.body=2;yacht.variant=std::uint16_t(variant);
+        yacht.carrier=yacht.cargoOpen=1;
+        yacht.position={0,6700000,0};
+        yacht.axes=glm::mat3_cast(glm::angleAxis(.73f,glm::vec3(0,1,0)));
+        if(variant==Multiplayer::MeridianHull)yacht.grounded=1;
+        else yacht.velocity={7640,0,80};
+        const glm::dmat3 axes(yacht.axes);
+        const auto world=[&](V local){return yacht.position+axes*local;};
+        Ship craft;
+        craft.owner=1;craft.body=yacht.body;craft.powered=1;craft.axes=yacht.axes;
+        // Compare trajectories in the same tick, including common orbital travel.
+        const auto sweep=[&](Ship& incoming,V from,V to,V speed,bool parentFirst=false,CargoFlight::Bindings* freight=nullptr){
+            Ship parent=yacht;
+            incoming.position=world(to);
+            incoming.velocity=parent.velocity+axes*speed;
+            ShipCollision::Previous a(world(from)-parent.velocity*.05,incoming.velocity,true),b(parent);
+            b.position-=parent.velocity*.05;
+            return parentFirst?ShipCollision::Advance(parent,b,incoming,a,false,false,{},nullptr,nullptr,freight):
+                               ShipCollision::Advance(incoming,a,parent,b,false,false,{},nullptr,nullptr,freight);
+        };
+        for(bool parentFirst:{false,true})for(bool fighter:{false,true}){
+            auto incoming=craft;
+            incoming.fighter=fighter;incoming.gearUp=1;incoming.landingMode=1;
+            CargoFlight::Bindings freight;
+            Require(sweep(incoming,above,below,{0,-2,0},parentFirst,&freight) && incoming.grounded &&
+                    !incoming.gearUp && !incoming.landingMode && incoming.health==1 &&
+                    glm::distance(incoming.position,world(spot))<.001 &&
+                    glm::distance(incoming.velocity,yacht.velocity)<.001,
+                    "Gentle hangar touchdown failed to settle on the parking deck");
+            CargoFlight::Mount mount;
+            Require(freight.Linked(yacht.owner,incoming.owner) && CargoFlight::Latch(incoming,yacht,mount,9) &&
+                    !CargoFlight::BlocksGate(yacht,incoming),
+                    "Parked hull could not latch clear of the loading gate");
+            auto moved=yacht;
+            moved.grounded=moved.cargoOpen=0;moved.position+=V(5,0,1);moved.angularVelocity={0,.1,0};
+            freight.Place(incoming,moved);
+            Require(glm::distance(incoming.position,moved.position+axes*spot)<.001 &&
+                    glm::distance(incoming.velocity,moved.velocity+glm::cross(moved.angularVelocity,axes*spot))<.001,
+                    "Parked hull lost its position or momentum after closing the hangar");
+        }
+        auto incoming=craft;
+        sweep(incoming,below,above,{0,2,0});
+        Require(!incoming.grounded,"Lifting off recaptured a parked ship");
+        incoming=craft;
+        sweep(incoming,above+V(22,0,0),below+V(22,0,0),{0,-2,0});
+        Require(!incoming.grounded,"Hangar accepted a wing through the side wall");
+        incoming=craft;incoming.variant=Multiplayer::EnduranceHull;
+        sweep(incoming,above,below,{0,-2,0});
+        Require(!incoming.grounded,"Hangar accepted an oversized ring ship");
+        incoming=craft;
+        sweep(incoming,above+V(0,12,0),below,{0,-2,0});
+        Require(!incoming.grounded,"Roof crossing was mistaken for an interior touchdown");
+        incoming=craft;
+        Require(sweep(incoming,spot+V(0,.58,0),below,{0,-12,0}) && !incoming.grounded && incoming.health<1,
+                "Hard hangar impact bypassed collision damage");
+        if(yacht.grounded){
+            // Terrain may already have stopped the craft below the deck this tick.
+            incoming=craft;incoming.grounded=1;incoming.position=world({spot.x,0,spot.z});
+            Require(ShipCollision::Advance(incoming,{world(above),{0,-3,0},true},yacht,ShipCollision::Previous(yacht)) &&
+                    incoming.grounded && glm::distance(incoming.position,world(spot))<.001,
+                    "Terrain landing hid earlier parking deck contact");
+        }
+        const V entry(0,1.4,CargoDeck::rear-15),inside(0,1.4,-36);
+        ExplorerFlight approach;
+        approach.body=yacht.body;
+        approach.position=world(entry)-yacht.velocity*.05;
+        approach.launching=approach.boost=true;
+        approach.requestedVelocity=axes[2]*16.;
+        Require(CargoFlight::Guide(approach,yacht,yacht.system,.05) && !approach.launching && !approach.boost &&
+                glm::distance(approach.requestedVelocity,yacht.velocity+axes[2]*3.)<.001,
+                "Hangar guidance failed to match the moving carrier or suppress launch assist");
+        incoming=craft;
+        Require(!sweep(incoming,entry,inside,{0,0,3}),"Open loading gate blocked an airborne approach");
+        yacht.cargoOpen=0;
+        Require(!CargoFlight::Guide(approach,yacht,yacht.system,.05),"Hangar guidance engaged outside a closed gate");
+        Require(sweep(incoming,entry,inside,{0,0,3}) && !incoming.grounded,
+                "Closed loading gate admitted a ship");
+        incoming=craft;
+        Require(sweep(incoming,above,below,{0,-2,0}) && incoming.grounded,
+                "Closing the gate blocked touchdown for a ship already inside");
+        CargoFlight::Bindings replica;
+        CargoFlight::RecoverLanding(replica,incoming,std::span<const Ship>(&yacht,1));
+        Require(replica.Linked(yacht.owner,incoming.owner),"Host landing lost its deck attachment on the replica");
+    }
+}
 void CheckFleet(){
+    CheckHangarLanding();
+    for(int model:{0,4})for(bool detail:{false,true}){
+        std::vector<AstronautMesh::Vertex> vertices;
+        std::vector<Fleet::WheelPart> sections;
+        Fleet::Builder body{vertices,detail,&sections};
+        Fleet::Get(model).generate(body);
+        body.finishSections();
+        for(float side:{-1.f,1.f}){
+            const auto entry=VehicleRider::Sample(model,{.50f,side,0});
+            Require(entry.door==side && VehicleRider::Sample(model,{1,side,0}).door==0,
+                    "Cab door timing did not follow driver");
+            int open=0,closed=0;
+            for(const auto& part:sections)if(part.motion==Fleet::Motion::Door){
+                const auto moved=part.Transform(glm::mat4(1),{},entry.door);
+                if(part.hub.x==side && moved[3].z<-1.f && moved[3].x*side>.2f)++open;
+                if(part.hub.x==-side && moved==glm::mat4(1))++closed;
+            }
+            Require(open==1 && closed==1,"Driver opened the wrong side of the cab");
+        }
+    }
     ExplorerCabin cabin;
     cabin.walking=cabin.carrier=true;
     cabin.feet={0,-2.5f};
@@ -2025,6 +2509,8 @@ int main()
     CheckFleetCollision();
     CheckCrewModels();
     CheckPilotHands();
+    CheckCivilianGunHandling();
+    CheckGroundRampStride();
     CheckExplorerFlight();
     CheckExplorerDrop();
     CheckExplorerOrbit();

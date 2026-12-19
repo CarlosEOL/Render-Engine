@@ -12,6 +12,11 @@ static_assert(sizeof(styles)/sizeof(*styles)==unsigned(Style::Count));
 inline constexpr float Scale(Style style){
     return style==Style::Boy || style==Style::Girl?.56f:1.f;
 }
+// The style-only size selects junior equipment. Adult stature is a
+// separate, per-wearer transform shared by the suit and civilian rigs.
+inline constexpr float Scale(Style style,const Appearance::Look& look){
+    return style==Style::Man || style==Style::Woman?Appearance::HeightScale(look):Scale(style);
+}
 inline bool Helmeted(Style style,const Appearance::Look& look){
     return (style!=Style::Man && style!=Style::Woman) || !look[Appearance::Mode];
 }
@@ -55,7 +60,8 @@ inline float Closure(double seconds,unsigned wearer){
 }
 // Hold each fixation between short eye movements. The two eyes share
 // a target in head space, independent of the camera and the time scale.
-inline glm::vec3 Motion(double seconds,unsigned wearer){
+inline glm::vec3 Motion(double seconds,unsigned wearer,bool sleeping=false){
+    if(sleeping)return {1,0,0};
     struct Fixation { float start,x,y; };
     constexpr Fixation points[]={
         {0.f,0,0},{1.13f,.38f,-.12f},{1.55f,.19f,-.09f},{2.87f,-.52f,.08f},

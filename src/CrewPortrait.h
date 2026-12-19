@@ -106,8 +106,11 @@ inline void Raster(Editor::Preview& p){
     const int ss=p.dragging?1:2,W=ss*width,H=ss*height;
     const auto view=glm::mat3(glm::rotate(glm::mat4(1),p.angle,V(0,1,0)));
     const bool jumping=p.posed && p.activity==Jump;
-    const float centre=p.face?1.70f:jumping?1.17f:.924f;
-    const float scale=H/(p.face?.413f:jumping?2.97f:2.285f);
+    // Frame every height against the same floor and camera. The face tab
+    // stays a close-up regardless of the subject's stature.
+    const float stature=p.face || p.form>=2?1.f:HeightScale(p.profile.look);
+    const float centre=p.face?1.70f:jumping?1.34f:1.06f;
+    const float scale=H/(p.face?.413f:jumping?3.32f:2.61f);
     struct Sample {float depth=-1.e5f;V tint{},n{};int finish=0;};
     std::vector<Sample> samples(W*H);
     auto vertices=p.mesh.vertices;
@@ -127,7 +130,7 @@ inline void Raster(Editor::Preview& p){
             v.position=V(m*glm::vec4(v.position,1));
             v.normal=glm::mat3(m)*v.normal;
         }
-        V a=view*v.position;
+        V a=view*(v.position*stature);
         v.normal=view*v.normal;
         v.position=V(W*.5f+scale*a.x,H*.5f-scale*(a.y-centre),scale*a.z);
     }
@@ -183,7 +186,7 @@ inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0){
     auto& p=e.preview;
     const bool inventory=e.page==Inventory;
     auto model=inventory?e.saved:e.draft;
-    model.look=model.look.Worn(e.gain,e.fullness);
+    model.look=model.look.Worn(e.gain,e.fullness,e.bruises);
     const auto form=inventory?e.equippedBody:model.body;
     const int motion=e.page==Movement?int(e.activity):-1;
     const bool start=motion!=p.activity || p.profile!=model;

@@ -60,6 +60,32 @@ float Collapse(float gravity,float slope,float datum,int hz){
 }
 
 void CheckSuitRagdoll(){
+    {
+        const auto flat=[](glm::vec2){return 0.f;};
+        SuitPhysics gait;
+        gait.Advance(0,{},{0,1},false,9.81f,0,flat);
+        const auto pose=gait.Bones(0,0,0,0);
+        SuitRagdoll falling;
+        falling.Begin(pose,6.f,{},false);
+        bool hit=false;
+        for(int tick=0;tick<240;++tick){
+            falling.Advance(1.f/60,9.81f,flat);
+            hit|=falling.Impact().Hard();
+            if(tick>180)Require(!falling.Impact().Hard(),"Resting ragdoll took repeated damage");
+        }
+        Require(hit,"Ragdoll missed a hard landing");
+        falling.Begin(pose,2.f,{9,0,0},false);
+        const auto slide=falling.Advance(.02f,0,flat);
+        Require(!falling.Impact().Hard(),"Free drift injured a ragdoll");
+        falling.ConstrainMotion(slide,{});
+        Require(falling.Impact().Hard(),"Ragdoll missed a wall impact");
+        falling.Advance(0,0,flat);
+        Require(!falling.Impact().Hard(),"Ragdoll retained a stale hit");
+        falling.Begin(pose,2.f,{0,7,0},false);
+        falling.Advance(.02f,0,flat);
+        falling.ConstrainHeight(2.f);
+        Require(falling.Impact().Hard(),"Ragdoll missed a ceiling impact");
+    }
     const float earth=Collapse(9.81f,0,0,60);
     const float moon=Collapse(1.62f,0,0,60);
     Require(moon>earth+.07f,"Fall ignored local gravity");

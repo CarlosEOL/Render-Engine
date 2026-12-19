@@ -318,6 +318,7 @@ public:
     std::string Status() const;
     // The host owns the simulation clock. Rendering and input stay local.
     void Tick(const Pose& local,double& seconds,int& rate,bool& playing);
+    bool commsEnabled=true;
     // Blocks only on a dedicated host. Call between simulation ticks.
     void WaitForActivity();
     std::vector<Visitor> Visitors(std::size_t extraCapacity=0) const;
@@ -421,6 +422,8 @@ public:
     unsigned StationOwned() const;
     bool Buy(Economy::Order order);
     Lounge::View TableView() const;
+    // The focused player sees their own hand. Other stations expose only public cards.
+    Lounge::View TableScene(unsigned source,unsigned station,float& spinFrame) const;
     bool PlayTable(unsigned ship,unsigned station,Lounge::Move move,unsigned discard=0);
     bool SandboxMarket() const;
     bool Sell(Economy::Order order);

@@ -435,6 +435,21 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             if(GetWindowLongPtrW(child,GWL_STYLE)&WS_VISIBLE)reinterpret_cast<std::vector<HWND>*>(data)->push_back(child);
             return TRUE;
         },reinterpret_cast<LPARAM>(&children));
+        // The capture composites the background first. Also check the real
+        // Win32 stacking order so a repaint cannot hide a valid title.
+        const bool home=std::string_view(name).starts_with("ui-main-menu");
+        RECT titleBounds{};
+        if(home){
+            const auto title=GetDlgItem(native,3001),background=GetDlgItem(native,3000);
+            const auto heading=std::find(children.begin(),children.end(),title);
+            const auto canvas=std::find(children.begin(),children.end(),background);
+            if(canvas==children.end() || heading>=canvas || UiTheme::Label(title)!=L"Render Engine" ||
+               !(GetWindowLongPtrW(background,GWL_STYLE)&WS_CLIPSIBLINGS)){
+                std::cerr<<name<<" missing or obscured startup title\n";fail();
+            }
+            GetWindowRect(title,&titleBounds);
+            MapWindowPoints(nullptr,native,reinterpret_cast<POINT*>(&titleBounds),2);
+        }
         std::stable_sort(children.begin(),children.end(),[](HWND a,HWND b){return (GetDlgCtrlID(a)==3000 || GetDlgCtrlID(a)==2099) && GetDlgCtrlID(b)!=3000 && GetDlgCtrlID(b)!=2099;});
         for(auto child:children){
             const int id=GetDlgCtrlID(child);
@@ -462,6 +477,16 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         }
         if(!target && engineMenu.Visible())engineMenu.Composite(dc);
         GdiFlush();std::ofstream file(std::filesystem::path(directory)/(std::string(name)+".ppm"),std::ios::binary);
+        if(home){
+            RECT area{};
+            IntersectRect(&area,&rect,&titleBounds);
+            unsigned ink=0;
+            for(int y=area.top;y<area.bottom;++y)for(int x=area.left;x<area.right;++x){
+                const auto p=pixels+(static_cast<size_t>(y)*rect.right+x)*4;
+                if(p[0]>150 && p[1]>150 && p[2]>150)++ink;
+            }
+            if(ink<80){std::cerr<<name<<" title appears blank\n";fail();}
+        }
         file<<"P6\n"<<rect.right<<' '<<rect.bottom<<"\n255\n";
         for(int y=0;y<rect.bottom;++y)for(int x=0;x<rect.right;++x){const auto p=pixels+(static_cast<size_t>(y)*rect.right+x)*4;const char rgb[]={char(p[2]),char(p[1]),char(p[0])};file.write(rgb,3);}
         if(!file){std::cerr<<"UI capture save failed\n";fail();}
@@ -473,11 +498,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
     // Focused scene checks don't need to repeat the launcher screenshots,
     // input probes and background catalogue search on every invocation.
     if(check==RenderCheck::UI || check==RenderCheck::All){
-    mainMenu.Show(AppMenu::Page::Home);captureUi("ui-main-menu");
+    captureUi("ui-main-menu");
     mainMenu.Show(AppMenu::Page::Planetorium);captureUi("ui-destinations");
     HandleInterfaceCommand(3011,BN_CLICKED);captureUi("ui-quantum-library");
     int uiWidth,uiHeight;glfwGetWindowSize(window,&uiWidth,&uiHeight);
     glfwSetWindowSize(window,997,733);
+    mainMenu.Show(AppMenu::Page::Home);captureUi("ui-main-menu-compact");
     mainMenu.Show(AppMenu::Page::Planetorium);captureUi("ui-destinations-compact");
     HandleInterfaceCommand(3011,BN_CLICKED);captureUi("ui-quantum-library-compact");
     glfwSetWindowSize(window,uiWidth,uiHeight);
@@ -1125,6 +1151,8 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         yachtView("meridian",{-65,49,59},{0,4,-24},39);
         yachtView("vespera",{64,56,56},{0,4,-24},39,true);
         yachtView("meridian-spa",room(1.28f,1.54f,-2.19f),room(4.26f,1.40f,-5.12f),79);
+        yachtView("meridian-spa-water",room(2.55f,2.65f,-3.40f),room(4.4f,.53f,-4.92f),57);
+        yachtView("vespera-spa-water",room(2.55f,2.65f,-3.40f),room(4.4f,.53f,-4.92f),57,true);
         view("meridian-shower",room(1.28f,1.54f,-2.19f),room(4.26f,1.40f,-5.12f),up,79,
              0,ahead,0,0,{-.43f,.86f,.58f},-1,false,nullptr,false,Multiplayer::MeridianHull,true,false,{},false,-1,true);
         yachtView("meridian-suite",room(5.98f,1.54f,1.39f),room(2.49f,1.02f,.16f),54);
@@ -2020,6 +2048,23 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         cabin.feet={0,-2.5f};
         cabin.suit.SetAirborneMotion(ExplorerCabin::deck+1.38f,{0,.12f,.02f});
         cameraFront=shipAxes[2];cameraUp=shipAxes[0];
+        {
+            const auto savedStyle=astronaut.style;
+            const auto savedLook=baseLook;
+            const auto drift=cabin.Velocity();
+            if(!suitFlight)return false;
+            astronaut.style=AstronautMesh::Style::Woman;
+            baseLook[Appearance::Mode]=1;
+            FitAppearance();
+            if(suitFlight || CabinEva() || cabin.Velocity()!=drift)fail();
+            KeyCallback(window,GLFW_KEY_C,0,GLFW_PRESS,0);
+            SetFlightPack(true,true);
+            if(suitFlight || orbitAutoPack || CabinEva() || cabin.Velocity()!=drift)fail();
+            astronaut.style=savedStyle;
+            baseLook=savedLook;
+            FitAppearance();
+            SetFlightPack(true);
+        }
         KeyCallback(window,GLFW_KEY_C,0,GLFW_PRESS,0);
         if(suitFlight || !cabin.suit.Airborne() || CabinFloating())return false;
         for(int i=0;i<100;++i)FlyShip(1.f/60);
@@ -2042,6 +2087,39 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         cabin.Animate(ExplorerCabin::helmDuration);
         if(!CabinEva() || cabin.Velocity()!=glm::vec3(0))return false;
         std::cout<<"Rolled cabin EVA, E to sit, flight control and zero-g release passed\n";
+        // Stowed ramps, facing airlocks, no artificial gravity. Test the
+        // rendered camera at both handoffs and coast between them in EVA.
+        {
+            const unsigned source=activeShipSlot,target=source==0?1:0;
+            cabin.thirdPerson=true;cabin.open=true;cabin.door=1;
+            cabin.rampEnabled=false;cabin.ramp=0;
+            cabin.feet={0,ExplorerCabin::sill+.19f};
+            cabin.suit.SetAirborneMotion(-.1f,{0,0,-5.93f});
+            cameraFront=-shipAxes[2];cameraUp=shipAxes[1];SyncCameraAngles();
+            auto destination=ShipSnapshot();
+            destination.owner=LocalShipId(target);
+            destination.axes[0]*=-1.f;destination.axes[2]*=-1.f;
+            destination.position-=heading[2]*30.;
+            unattended[target]=destination;
+            suitChase={};boardingBlend=deckAlignTime=0;
+            constexpr float dt=1.f/60;
+            RenderFrame(dt);
+            if(!pilot.Active() || activeShipSlot!=source)return false;
+            const auto exitRay=suitChase.lastRay;
+            RenderFrame(dt);
+            if(!fallingSuit.Active() || glm::distance(exitRay,suitChase.lastRay)>.2f)return false;
+            for(int i=0;i<240 && fallingSuit.Active();++i){
+                const auto before=suitChase.lastRay;
+                RenderFrame(dt);
+                if(glm::distance(before,suitChase.lastRay)>.35f){
+                    std::cerr<<"EVA camera discontinuity at frame "<<i<<"\n";return false;
+                }
+                if((i%30)==0)glfwPollEvents();
+            }
+            if(!pilot.Active() || activeShipSlot!=target || !cabin.Inside() || !CabinEva() ||
+               std::abs(cabin.Velocity().z-5.93f)>.02f)return false;
+            std::cout<<"Ship-to-ship EVA, velocity and chase camera continuity passed\n";
+        }
         suitFlight=false;
         // A Ranger can command only the Endurance at its own mated port.
         Multiplayer::ShipState ranger;
@@ -2197,6 +2275,29 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
            pilot.position+glm::dmat3(ShipSnapshot().axes)*glm::dmat3(ring.drive.Rotation())*anchor)>.003)
             return ringFailure("rotating crate");
         CycleVehicle(true);
+        {
+            const auto transfer=ring;
+            const auto gait=cabin.suit;
+            for(int slot=0;slot<RingDeck::bunkCount;++slot){
+                ring.lane=1.16f;
+                ring.arc=RingDeck::BunkArc(slot);
+                cabin.StandOn(0);
+                cameraFront=shipAxes*ring.Frame()[0];
+                cameraUp=shipAxes*ring.Frame()[1];
+                KeyCallback(window,GLFW_KEY_E,0,GLFW_PRESS,slot&1?GLFW_MOD_SHIFT:0);
+                cabin.AnimateCrewTime(ExplorerCabin::bedDuration);
+                if(!cabin.BedView() || cabin.SleepSlot()!=slot+1)return ringFailure("bunk selection");
+                ring.drive.Advance(.1f);
+                if(glm::distance(cabin.Pelvis(),cabin.BedAnchor(AstronautMesh::Scale(astronaut.style),slot,
+                    astronaut.PilotRig()))>.002f)return ringFailure("bunk rotation");
+                KeyCallback(window,GLFW_KEY_E,0,GLFW_PRESS,0);
+                cabin.AnimateCrewTime(ExplorerCabin::bedDuration);
+                if(cabin.BedView() || cabin.SleepSlot() || ring.BunkPair()!=(slot&~1))return ringFailure("bunk wake");
+            }
+            std::cout<<"All Endurance bunks selected and released on the rotating ring\n";
+            ring=transfer;
+            cabin.suit=gait;
+        }
         cameraFront=shipAxes*ring.Frame()[2];
         cameraUp=shipAxes*ring.Frame()[1];
         bool opposite=false;
@@ -2216,6 +2317,38 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         finishRide();
         if(ring.aboard || !cabin.Inside())return ringFailure("return lift arrival");
         std::cout<<"Ranger docking lift, dock-only controls, spin down/up and full ring walk passed\n";
+        const auto checkBed=[&](glm::vec2 aisle,bool woman){
+            const auto savedFeet=cabin.feet;
+            const auto savedLook=baseLook;
+            const auto savedStyle=astronaut.style;
+            const auto front=cameraFront,up=cameraUp;
+            astronaut.style=woman?AstronautMesh::Style::Woman:AstronautMesh::Style::Man;
+            baseLook[Appearance::Mode]=1;FitAppearance();
+            cabin.suit.style=astronaut.style;
+            cabin.feet=aisle;
+            const float floor=cabin.upper?cabin.UpperFloor():ExplorerCabin::deck;
+            cabin.StandOn(floor);
+            cameraFront=shipAxes*glm::normalize(cabin.BedCenter()+glm::vec3(0,.74f,0)-cabin.Eye());
+            cameraUp=shipAxes[1];
+            const auto use=[&]{KeyCallback(window,GLFW_KEY_E,0,GLFW_PRESS,0);};
+            if(!cabin.CanStand(aisle) || ShipControls(false,true)!=ShipAction::Sleep){
+                std::cerr<<"No bed interaction at "<<aisle.x<<","<<aisle.y<<" on deck "<<floor<<"\n";fail();
+            }else{
+                use();
+                if(!cabin.amenities.Sleeping() || cabin.amenities.rig!=astronaut.PilotRig())fail();
+                cabin.AnimateCrewTime(ExplorerCabin::bedDuration);
+                if(!cabin.BedView() || !cabin.SleepSlot() || cabin.SleepSlot()>cabin.BedPlaces())fail();
+                use();
+                cabin.AnimateCrewTime(ExplorerCabin::bedDuration);
+                if(cabin.BedView() || cabin.SleepSlot() || cabin.feet!=aisle || !cabin.CanStand(cabin.feet))fail();
+            }
+            baseLook=savedLook;astronaut.style=savedStyle;FitAppearance();
+            cameraFront=front;cameraUp=up;
+            cabin.suit.style=savedStyle;cabin.feet=savedFeet;cabin.StandOn(floor);
+        };
+        const auto checkResidences=[&]{
+            for(float side:{-1.f,1.f})checkBed({side*Wayfarer::Rooms::bed.x,-14.3f},side>0);
+        };
         for(unsigned tier:{1u,2u}){
             auto suite=ranger;
             suite.variant=tier;
@@ -2246,6 +2379,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 for(int i=0;i<110;++i)WalkShip(1.f/60,{},false);
                 if(cabin.amenities.Busy())fail();
             }
+            checkBed({-1.f,LuxuryMesh::berthZ},tier==2);
         }
         {
             auto carrier=ranger;carrier.carrier=1;carrier.variant=0;
@@ -2262,8 +2396,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 }
                 return cabin.liftTime==0;
             };
-            if(!ride() || !cabin.AtLift() || cabin.upper || !ride() || !cabin.upper ||
-               !ride() || cabin.upper || !ride(GLFW_MOD_SHIFT) || !cabin.AtParkingLift()){
+            if(!ride() || !cabin.AtLift() || cabin.upper || !ride() || !cabin.upper)return false;
+            checkResidences();
+            if(!ride() || cabin.upper || !ride(GLFW_MOD_SHIFT) || !cabin.AtParkingLift()){
                 std::cerr<<"Wayfarer elevator route failed at "<<cabin.feet.y<<" upper="<<cabin.upper<<"\n";
                 return false;
             }
@@ -2277,6 +2412,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             use();
             for(int i=0;i<360 && cabin.liftTime>0;++i)WalkShip(1.f/60,{},false);
             if(!cabin.upper || !cabin.grand)return false;
+            checkResidences();
             cameraFront=-shipAxes[2];
             for(int i=0;i<220 && !cabin.AtSkyLift();++i)WalkShip(1.f/60,{0,1},false);
             use();
@@ -2302,6 +2438,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 if(cabin.passenger!=-1 || !cabin.CanStand(cabin.feet))return false;
                 cabin.AnimateCrewTime(cabin.TransferDuration());
             }
+            checkBed({GrandDeck::bedX+LuxuryMesh::berthHalfLength+.65f,GrandDeck::bedZ},variant==Multiplayer::VesperaHull);
             cabin.feet={GrandDeck::bedX+LuxuryMesh::berthHalfLength+.65f,GrandDeck::bedZ};
             WalkShip(0,{},false);
             if(!cabin.CanStand(cabin.feet))return false;
@@ -3124,6 +3261,13 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                    !containsLine("Meet at the ridge") || !containsLine("[1] Nova (you)   [2] Red Dune"))fail();
                 KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
                 if(typingChat)fail();
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,GLFW_MOD_SHIFT);
+                for(char c:std::string("Hold position"))AppendChat(c);
+                if(!typingChat || !partyDraft || !DrawChat(800,600) || !chatHud.party)fail();
+                KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
+                KeyCallback(window,GLFW_KEY_ENTER,0,GLFW_PRESS,0);
+                if(!typingChat || partyDraft || !chatDraft.empty())fail();
+                KeyCallback(window,GLFW_KEY_ESCAPE,0,GLFW_PRESS,0);
                 {
                     using Status=Multiplayer::SocialStatus;
                     using Action=Multiplayer::SocialAction;
@@ -3538,6 +3682,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                     const auto axesBefore=bike.axes;
                     checkRideLook();
                     if(bike.axes!=axesBefore)fail();
+                    if(riderMotion.x>=0){fail();return false;}
+                    for(int tick=0;tick<300 && riderMotion.x<.50f;++tick)UpdateVehicles(1.f/60);
+                    if(!driving || riderMotion.x<.50f || riderMotion.x>.52f){fail();return false;}
+                    if(!player)capture("bike-mount");
+                    for(int tick=0;tick<75;++tick)UpdateVehicles(1.f/60);
+                    if(!driving || riderMotion.x!=1){fail();return false;}
                     if(!player)capture("bike-free-look");
                     // Exercise the same wheel-to-fleet path used when a guest
                     // borrows a moving bike. Only the front wheel meets the lip.
@@ -3805,6 +3955,13 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 if(appearance.draft.body!=1)fail();
                 click(437,234);
                 if(appearance.Value(A::presetChoice)!=1)fail();
+                const auto heightSetting=appearance.draft.look[A::Height];
+                click(213,606);
+                if(A::HeightInches(appearance.draft.look)!=59)fail();
+                click(405,606);
+                if(A::HeightInches(appearance.draft.look)!=83)fail();
+                capture("appearance-height");
+                appearance.Change(A::Height,heightSetting);
                 click(213,274);
                 if(appearance.draft.look[A::Muscle]!=0)fail();
                 click(405,274);
@@ -3822,6 +3979,13 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 click(155,140);
                 if(appearance.page!=A::Features)fail();
                 capture("appearance-portrait");
+                const auto initialFace=appearance.draft.look;
+                click(438,191);
+                if(appearance.Value(A::faceChoice)!=1)fail();
+                click(405,255);
+                if(appearance.draft.look[A::Cheekbones]!=100 || appearance.Value(A::faceChoice)!=-1)fail();
+                capture("appearance-face-profile");
+                appearance.draft.look=initialFace;appearance.dirty=true;
                 click(409,142);
                 if(appearance.page!=A::Movement)fail();
                 click(438,208);
@@ -3854,6 +4018,17 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 click(461,37);
                 if(appearance.page!=A::Clothes)fail();
                 capture("appearance-wardrobe");
+                const auto dressed=appearance.draft;
+                for(int i=0;i<int(std::size(A::collection));++i){
+                    click(78+85*i,154);
+                    if(!A::collection[i].Matches(appearance.draft.look))fail();
+                    if(i==0)capture("appearance-rose");
+                    if(i==2)capture("appearance-bikini");
+                }
+                click(439,336);
+                click(439,380);
+                if(!appearance.draft.look[A::Hosiery] || !appearance.draft.look[A::Footwear])fail();
+                appearance.draft=dressed;appearance.dirty=true;
                 click(914,670);
                 shipKey(GLFW_KEY_I);
                 if(inventoryOpen || astronaut.look!=appearance.draft.look || !astronaut.look[A::Mode])fail();
@@ -3865,6 +4040,16 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 click(277,140);
                 click(326,247);
                 if(appearance.draft.look[A::Skin]!=59)fail();
+                {
+                    const auto before=appearance.draft;
+                    click(438,436);
+                    click(438,475);
+                    click(438,514);
+                    if(!appearance.draft.look[A::FacialHair] || !appearance.draft.look[A::Blemishes] ||
+                       !appearance.draft.look[A::Scars])fail();
+                    capture("appearance-skin-details");
+                    appearance.draft=before;appearance.dirty=true;
+                }
                 appearance.Change(A::Makeup,0);
                 appearance.Change(A::EyeColor,2);
                 appearance.Change(A::Lashes,38);
@@ -3894,6 +4079,12 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 cabin.amenities=oldService;
                 if(metabolism.Bloat()<=0 || condition.Alcohol()<=0 || astronaut.look[A::Abdomen]<=baseLook[A::Abdomen])fail();
                 RecordImpact(13,true);
+                const auto firstInjury=condition.Encode();
+                RecordImpact(13,false,true);
+                if(condition.Encode()!=firstInjury)fail();
+                activity.impactDelay=0;
+                RecordImpact(13,false,true);
+                if(condition.Encode()==firstInjury)fail();
                 condition.Hit(CrewHealth::LeftHand,CrewHealth::Injury::Missing);
                 condition.Hit(CrewHealth::Chest,CrewHealth::Injury::Puncture,.25);
                 shipKey(GLFW_KEY_H);
@@ -3960,6 +4151,34 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 if(spawnMenu.Selected()!=GearMods::CatalogId(0))fail();
                 shipKey(GLFW_KEY_ENTER);
                 if(gearBag.stock[0]!=priorBag.stock[0]+1 || sample.model!=-1)fail();
+                {
+                    const auto previousLook=baseLook;
+                    const auto previousStyle=astronaut.style;
+                    baseLook[Appearance::Mode]=1;
+                    for(const int model:{PickupMesh::Id(PickupMesh::Kind::Heritage),PickupView::arc}){
+                        const bool pistol=PickupView::Compact(model);
+                        astronaut.style=pistol?AstronautMesh::Style::Woman:AstronautMesh::Style::Man;
+                        FitAppearance();
+                        int held=model;
+                        if(!astronaut.inventory.Exchange(0,held) || held!=-1){fail();break;}
+                        UseInventory(0);
+                        SetMouseCaptured(true);
+                        astronaut.firstPerson=false;
+                        capture(pistol?"civilian-pistol-chase":"civilian-arc-chase",false,[&]{RenderFrame(.15f);});
+                        astronaut.firstPerson=true;
+                        capture(pistol?"civilian-pistol-ready":"civilian-arc-ready");
+                        right(GLFW_PRESS);
+                        capture(pistol?"civilian-pistol-sights":"civilian-arc-sights",false,[&]{RenderFrame(.21f);});
+                        if(astronaut.Helmeted() || astronaut.pickupView.Focus()!=1 || !sample.held ||
+                           sample.model!=model || !mouseCaptured)fail();
+                        right(GLFW_RELEASE);
+                        astronaut.pickupView.Advance(model,true,.16f);
+                        DismissVehicle(cargoSlot);
+                    }
+                    baseLook=previousLook;
+                    astronaut.style=previousStyle;
+                    FitAppearance();
+                }
                 for(int model:{PickupView::pulse,PickupView::arc}){
                     // Start once in the visor and once on the chase boom.
                     astronaut.firstPerson=model==PickupView::pulse;
@@ -4914,15 +5133,27 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             AdvanceCompanion(60);
             const auto walkToControls=[&](bool approved){
                 hull.position=atRamp();
-                if(!publishHull() || !BoardNearby(approved) || !cabin.walking || !cabin.OnRamp() || !replica ||
+                const auto blocked=[&](const char* stage){
+                    std::cerr<<"Boarding check failed at "<<stage<<" variant="<<unsigned(hull.variant)
+                             <<" fighter="<<unsigned(hull.fighter)<<" carrier="<<unsigned(hull.carrier)
+                             <<" approved="<<approved<<" feet="<<cabin.feet.x<<","<<cabin.feet.y
+                             <<" height="<<cabin.suit.Height()<<" ramp="<<cabin.ramp<<" door="<<cabin.door
+                             <<" downed="<<cabin.downed<<" allowed="<<ShipAllowed(hull.owner)<<"\n";
+                    return false;
+                };
+                if(!publishHull())return blocked("ship replication");
+                if(!BoardNearby(approved) || !cabin.walking || !cabin.OnRamp() || !replica ||
                    ShipOwner()!=hull.owner || boardedGeneration!=guest.ShipGeneration(hull.owner) ||
-                   fighterHull!=(hull.fighter!=0) || carrierHull!=(hull.carrier!=0) || shipVariant!=hull.variant)return false;
+                   fighterHull!=(hull.fighter!=0) || carrierHull!=(hull.carrier!=0) || shipVariant!=hull.variant)
+                    return blocked("ramp entry");
                 cameraFront=shipAxes[2];
                 FlyShip(0);
                 for(int step=0;step<720 && !cabin.AtControls();++step)WalkShip(1.f/60,{0,1},false);
                 constexpr int cargoCrate=6;
-                return cabin.AtControls() && replica && cabin.walking && ShipAllowed(hull.owner)==approved &&
-                       (CabinPropBlock(cargoCrate)==nullptr)==approved;
+                if(!cabin.AtControls() || !replica || !cabin.walking)return blocked("walk to helm");
+                if(ShipAllowed(hull.owner)!=approved || (CabinPropBlock(cargoCrate)==nullptr)!=approved)
+                    return blocked("crew permissions");
+                return true;
             };
             for(unsigned model=0;model<=Multiplayer::VesperaHull+2;++model){
                 const auto previousGeneration=session.ShipGeneration(hull.owner);

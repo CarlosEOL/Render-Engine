@@ -1,3 +1,33 @@
+// The world pass runs even when F is released. Read snapshots directly,
+// never the last painted panel, which can belong to a different station.
+void WindowManager::QueueGame(unsigned source,unsigned station,unsigned generation,const glm::mat4& transform){
+    if(source>=Multiplayer::gameLimit || station>=4)return;
+    const glm::vec3 distance(transform[3]);
+    if(glm::dot(distance,distance)>25.f*25.f)return;
+    Lounge::View view;
+    float frame=Lounge::spinFrames;
+    const bool online=session.Active();
+    if(online){
+        view=session.TableScene(source,station,frame);
+        if(generation && generation!=view.generation)return;
+    }else{
+        const auto it=gamePanel.practice.find(Lounge::TableKey(source,station));
+        if(it==gamePanel.practice.end())return;
+        auto& table=it->second;
+        const double now=glfwGetTime();
+        table.Update(now,1,{});
+        view=table.For(0,now);
+        if(view.Slots())frame=Lounge::SpinFrame(table.deadline,now);
+    }
+    if(!view.generation || view.ship!=source || view.station!=station ||
+       (view.Slots()?!view.round:!view.playing))return;
+    const auto& panel=gamePanel.display;
+    const unsigned discard=shipFocus && panel.ship==source && panel.station==station &&
+        panel.generation==view.generation && panel.round==view.round?gamePanel.discard:0;
+    if(astronaut.AddGamePieces(transform,view,online?session.Self():0,discard,frame))
+        sceneCacheValid=false;
+}
+
 // The table remains part of the cabin. F only exposes its controls.
 int WindowManager::NearbyGame(unsigned* source)const{
     using namespace Multiplayer;
@@ -51,7 +81,9 @@ void WindowManager::PlayGame(){
             if(!session.PlayTable(v.ship,index,action,panel.discard))return;
         }else{
             const Request request{v.ship,v.generation,v.station,1,v.round,action,panel.discard};
-            panel.practice.Act(0,request,glfwGetTime(),{},panel.random);
+            const auto table=panel.practice.find(TableKey(v.ship,v.station));
+            if(table==panel.practice.end() || action==Move::Spin || action==Move::Join)return;
+            table->second.Act(0,request,glfwGetTime(),{},panel.random);
         }
     }
     if(!pilot.Active()){astronaut.panelGesture.Wrist();return;}
@@ -73,12 +105,19 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
     const bool online=session.Active();
     const unsigned me=online?session.Self():0;
     if(me>=players)return ShipAction::None;
-    if(!online){
-        auto& p=panel.practice;
-        if(!p.game.generation || p.game.ship!=ship || p.game.station!=station)p.Reset(ship,1,station);
+    float reelFrame=spinFrames;
+    Lounge::View v;
+    if(online){
+        // Only the private, focused snapshot may authorize the controls.
+        v=session.TableView();
+        if(v.Slots() && v.round)session.TableScene(ship,station,reelFrame);
+    }else{
+        auto& p=panel.practice[TableKey(ship,station)];
+        if(!p.game.generation)p.Reset(ship,1,station);
         p.Update(now,1,{});
+        v=p.For(0,now);
+        if(v.Slots() && v.round)reelFrame=SpinFrame(p.deadline,now);
     }
-    auto v=online?session.TableView():panel.practice.For(0,now);
     const bool ready=v.generation && v.ship==ship && v.station==station;
     if(!ready){v={};v.station=station;v.ship=ship;}
     if(v.round!=panel.seenRound || v.generation!=panel.display.generation ||
@@ -90,11 +129,14 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
     const unsigned bit=1u<<me;
     const bool mine=v.waiting&bit,joined=v.joined&bit,show=v.Finished();
     if(!mine)panel.discard=0;
-    const int frame=v.round?std::clamp(int((now-panel.start)*24),0,v.Slots()?36:11):0;
-    const bool spin=v.Slots() && v.round && frame<36;
-    const float scale=std::min({viewport.x*.91f/720.f,viewport.y*.85f/432.f,1.45f});
+    const int frame=!v.Slots() && v.round?std::clamp(int((now-panel.start)*animationHz),0,11):0;
+    const bool spin=v.Slots() && v.round && reelFrame<spinFrames;
+    // Dock the controls at the lower left so the physical game remains visible.
+    const float scale=std::min({viewport.x*.92f/720.f,viewport.y*.76f/432.f,
+                                std::clamp(viewport.x*.40f/720.f,.76f,1.35f)});
     const glm::vec2 size=glm::floor(glm::vec2(720,432)*scale);
-    const auto mouse=(shipCursor-(viewport-size)*.5f)/scale;
+    const glm::vec2 corner=glm::floor(glm::vec2(viewport.x*.018f,viewport.y*.974f-size.y));
+    const auto mouse=(shipCursor-corner)/scale;
     struct Button { Move move;const wchar_t* label; };
     Button buttons[2]{};
     int count=0;
@@ -128,8 +170,19 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
     if(!draw)return hit;
     auto& tag=shipPrompts[0];
     const auto wallet=session.Balance().credits;
+    // Cache the visible symbols. Fractional steps animate the drums in 3D
+    // but the panel only changes when a different symbol crosses the line.
+    std::array<unsigned,3> symbols{5,5,5};
+    unsigned paintFrame=unsigned(frame);
+    if(v.Slots() && v.round){
+        paintFrame=unsigned(spin);
+        for(int i=0;i<3;++i){
+            symbols[i]=Fleet::Casino::ReelSymbol(v.reels,i,reelFrame);
+            paintFrame=paintFrame*6+symbols[i];
+        }
+    }
     const decltype(panel.painted) key{ship,station,v.generation,v.revision,v.round,v.ack,
-        unsigned(panel.button+1),panel.discard,unsigned(frame),v.seconds,std::uint64_t(wallet),me,online};
+        unsigned(panel.button+1),panel.discard,paintFrame,v.seconds,std::uint64_t(wallet),me,online};
     const int width=int(size.x),height=int(size.y);
     if(tag.label!="game" || panel.painted!=key || tag.width!=width || tag.height!=height){
         std::vector<unsigned char> pixels;
@@ -167,13 +220,12 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
             };
             std::wstring hint;
             if(v.Slots()){
-                const wchar_t* symbols[]={L"BAR",L"\u2665",L"\u2666",L"\u2663",L"\u2605",L"7"};
+                const wchar_t* marks[]={L"BAR",L"\u2665",L"\u2666",L"\u2663",L"\u2605",L"7"};
                 for(int i=0;i<3;++i){
                     const float x=129.f+i*158;
-                    const int stop=19+i*8;
-                    const int symbol=v.round?(frame<stop?(frame+i*3)%6:v.reels[i]%6):5;
+                    const unsigned symbol=symbols[i];
                     Box(g,{x,97,146,122},10,paper,trim);
-                    text(symbols[symbol],x,158,146,symbol?75.f:39.f,symbol%2?red:navy,true);
+                    text(marks[symbol],x,158,146,symbol?75.f:39.f,symbol%2?red:navy,true);
                 }
                 text(L"Pair   1x      Triple   10x      Three sevens   36x",32,259,656,18,trim,true);
                 hint=spin?L"Spinning...":v.round && v.spinner<players?name(v.spinner)+L"    "+net(v.net[v.spinner]):
@@ -247,7 +299,8 @@ WindowManager::ShipAction WindowManager::GameControls(int index,unsigned ship,gl
         UploadPanel(tag.texture,width,height,pixels);
         tag.label="game";panel.painted=key;tag.width=width;tag.height=height;
     }
-    glUniform4f(overlayUniform.bounds,0,0,size.x/viewport.x,size.y/viewport.y);
+    glUniform4f(overlayUniform.bounds,(2*corner.x+size.x)/viewport.x-1,
+                1-(2*corner.y+size.y)/viewport.y,size.x/viewport.x,size.y/viewport.y);
     glUniform1f(overlayUniform.opacity,1);
     glBindTexture(GL_TEXTURE_2D,tag.texture);glDrawArrays(GL_TRIANGLES,0,6);
     return hit;

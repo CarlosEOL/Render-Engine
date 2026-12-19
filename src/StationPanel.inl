@@ -22,8 +22,10 @@ void WindowManager::DrawConcourse(int width,int height){
         else if(const auto label=HubFixtureLabel())hint=std::string("F / E    ")+label;
         else if(port>=0){
             hint="Port "+HubDeck::Number(port);
-            if(AtStationAirlock())hint+="    Walk to doors or F / E / Y to board    Alt+E  EVA";
-            else hint+="    E  Exit to EVA";
+            if(AtStationAirlock()){
+                hint+="    Walk to doors or F / E / Y to board";
+                if(astronaut.Helmeted())hint+="    Alt+E  EVA";
+            }else hint+=astronaut.Helmeted()?"    E  Exit to EVA":"    Equip a space suit for EVA";
         }else if(counter>=0)hint="F    "+std::string(HubDeck::names[counter]);
         else hint="Concourse    F  Services    E  Port lift";
         if(h.route>=0 && port!=h.route && !notice){

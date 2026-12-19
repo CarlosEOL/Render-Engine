@@ -27,8 +27,12 @@ struct Subject {
 
 inline std::vector<Subject> Library(){
     std::vector<Subject> result;
-    for(int i=0;i<int(Clip::Count);++i)
-        result.push_back({Group::Crew,i,SandboxActors::names[i],1.f,i==int(Clip::Jump)?1.10f:.97f,0});
+    for(int i=0;i<int(Clip::Count);++i){
+        const int model=SandboxActors::Vehicle(Clip(i));
+        const float radius=model<0?1.f:VehicleSeats::Bike(model)?1.35f:1.87f;
+        const float centre=model<0?(i==int(Clip::Jump)?1.10f:.97f):.65f+.45f*VehicleSeats::Pelvis(model).y;
+        result.push_back({Group::Crew,i,SandboxActors::names[i],radius,centre,0});
+    }
     using S=SpawnCatalog;
     S ships;
     ships.AddShips(false);

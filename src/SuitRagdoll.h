@@ -30,6 +30,14 @@ class SuitRagdoll {
     M body{1};
     double height=0;
     bool airborne=false;
+    SuitImpact::Contact impact{};
+
+    static int JointFor(int i){
+        using namespace AstronautMesh;
+        const int side=i%2;
+        return i<Helmet?Body:i==Helmet?Head:i<Glove?ArmX+2*side:
+               i<Knee?ForearmX+2*side:i<Ankle?ThighX+2*side:i<Toe?ShinX+2*side:BootX+side;
+    }
 
     static V Unit(V v,V fallback){
         return glm::dot(v,v)>1.e-10f?glm::normalize(v):fallback;
@@ -127,8 +135,38 @@ class SuitRagdoll {
         FitTorso();
     }
 public:
+    // Sweep the action against the same contact spheres as the lying
+    // player. Fill the spaces between limb joints in the published pose.
+    static double HitFraction(const Pose& pose,glm::dvec3 start,glm::dvec3 travel){
+        const double length=glm::length(travel);
+        if(!(length>0))return 1;
+        const auto ray=travel/length;
+        double best=length;
+        auto test=[&](glm::dvec3 centre,double r){
+            if(!(glm::dot(centre,centre)<4.))return;
+            const auto delta=centre-start;
+            const double along=glm::dot(delta,ray);
+            const double d=r*r-glm::dot(delta,delta)+along*along;
+            if(d<0 || along+std::sqrt(d)<0)return;
+            best=std::min(best,std::max(0.,along-std::sqrt(d)));
+        };
+        glm::dvec3 centres[Count];
+        for(int i=0;i<Count;++i){
+            const auto& bone=pose[JointFor(i)];
+            centres[i]=V(bone*glm::vec4(bind[i],1));
+            const double scale=glm::clamp(double(glm::length(V(bone[0]))),.55,1.);
+            test(centres[i],scale*radius[i]);
+            if(i>=Elbow && i<Toe){
+                const int parent=i<Glove?Shoulder+i%2:i<Knee?Elbow+i%2:i<Ankle?Hip+i%2:Knee+i%2;
+                test((centres[parent]+centres[i])*.5,scale*std::min(radius[parent],radius[i]));
+            }
+        }
+        return best/length;
+    }
+    const SuitImpact::Contact& Impact()const{return impact;}
     void Begin(const Pose& pose,float pelvisHeight,V velocity,bool impulse=true){
         using namespace AstronautMesh;
+        impact={};
         body=M(pose[Body]);
         height=pelvisHeight;
         airborne=true;
@@ -137,9 +175,7 @@ public:
         const V spin=impulse?body*V(2.f,0,-.9f):V(0);
         V mean(0);
         for(int i=0;i<Count;++i){
-            int side=i%2;
-            int joint=i<Helmet?Body:i==Helmet?Head:i<Glove?ArmX+2*side:
-                i<Knee?ForearmX+2*side:i<Ankle?ThighX+2*side:i<Toe?ShinX+2*side:BootX+side;
+            const int joint=JointFor(i);
             auto& p=point[i];
             p.pos=V(pose[joint]*glm::vec4(bind[i],1));
             p.speed=glm::cross(spin,p.pos);
@@ -157,13 +193,16 @@ public:
     void ConstrainMotion(glm::vec2 attempted,glm::vec2 accepted){
         const auto blocked=attempted-accepted;
         const V normal=Unit({blocked.x,0,blocked.y},{});
+        impact.Record(glm::dot(Velocity(),normal),Velocity());
         for(auto& p:point)p.speed-=normal*glm::max(0.f,glm::dot(p.speed,normal));
     }
     void ConstrainHeight(float acceptedHeight){
+        if(height!=acceptedHeight)impact.Record(height>acceptedHeight?Velocity().y:-Velocity().y,Velocity());
         for(auto& p:point)if(p.speed.y*(height-acceptedHeight)>0)p.speed.y=0;
         height=acceptedHeight;
     }
     glm::vec2 Advance(float seconds,float gravity,const SuitPhysics::Floor& floor){
+        impact={};
         const float dt=glm::clamp(seconds,0.f,.1f);
         if(dt<=0)return {};
         const int steps=int(std::ceil(dt*120));
@@ -172,10 +211,12 @@ public:
         for(int step=0;step<steps;++step){
             V start[Count];
             float support[Count];
+            V incoming(0);
             for(int i=0;i<Count;++i){
                 auto& p=point[i];
                 start[i]=p.pos;
                 p.speed.y-=gravity*h;
+                incoming+=p.speed/float(Count);
                 p.pos+=p.speed*h;
                 // Project the rigid chest instruments and belt corners on the
                 // vertical, including when the torso rolls onto one side.
@@ -204,6 +245,9 @@ public:
                     p.y=support[i];
                 }
             }
+            // A collision is one event across all particles and solver
+            // iterations. Ignore internal limb motion and resting friction.
+            if(!airborne)impact.Record(-incoming.y,incoming);
             const V shift=Centre();
             height+=shift.y;
             travel+=glm::vec2(shift.x,shift.z);

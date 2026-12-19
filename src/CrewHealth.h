@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #ifdef _WIN32
@@ -43,6 +44,26 @@ class State {
     static constexpr double Unit(double value){return std::clamp(value,0.,1.);}
     static constexpr unsigned ChainEnd(unsigned region){return region<LeftThigh?LeftThigh:Count;}
 public:
+    // Quantize the visible marks to keep gradual healing out of the mesh
+    // cache key until a shade actually changes. Hidden injuries stay local.
+    std::array<std::uint8_t,4> Bruising()const{
+        const auto level=[&](Region region){
+            const auto& p=parts[region];
+            return std::max(p.trauma,p.puncture);
+        };
+        const auto shade=[](double value){
+            return int(std::ceil(7.*std::clamp(value,0.,1.)));
+        };
+        const auto pair=[&](double a,double b){return std::uint8_t(shade(a)|(shade(b)<<3));};
+        const auto arm=[&](unsigned side){
+            return std::max({level(Region(LeftArm+side)),level(Region(LeftForearm+side)),level(Region(LeftHand+side))});
+        };
+        const auto leg=[&](unsigned side){
+            return std::max({level(Region(LeftThigh+side)),level(Region(LeftLeg+side)),level(Region(LeftFoot+side))});
+        };
+        return {std::uint8_t((100*shade(level(Head))+3)/7),pair(level(Chest),level(Abdomen)),
+                pair(arm(0),arm(1)),pair(leg(0),leg(1))};
+    }
     const Part& operator[](unsigned region)const{
         static constexpr Part none{};
         return region<Count?parts[region]:none;

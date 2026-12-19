@@ -39,11 +39,59 @@ void WindowManager::ToggleCentrifuge(){
     nextFlightStatus=glfwGetTime()+2.;
 }
 
+unsigned WindowManager::BunkOccupant(int slot)const{
+    unsigned occupant=Multiplayer::MaxPlayers;
+    if(!session.Connected())return occupant;
+    for(const auto& visitor:session.Visitors()){
+        const auto& p=visitor.pose;
+        if(visitor.id!=session.Self() && p.mode==Multiplayer::Pose::Suit &&
+           p.walking==ShipOwner()+1 && p.variant==Multiplayer::EnduranceHull &&
+           p.sleepSlot==slot+1 && !p.ragdoll && !p.rescuable && RingDrive::InRing(p.crew))
+            occupant=std::min(occupant,visitor.id);
+    }
+    return occupant;
+}
+
+void WindowManager::UseRingBunk(bool upper){
+    if(!cabin.ring.aboard || !cabin.walking || cabin.liftTime>0 || cabin.seatTime>0 || cabin.downed)return;
+    const auto look=glm::transpose(shipAxes)*cameraFront;
+    const int pair=cabin.ring.BunkPair();
+    if(cabin.amenities.Sleeping()){
+        cabin.WakeFromBed(look);
+        cameraFront=shipAxes*cabin.ring.Frame()[2];
+    }else if(pair>=0){
+        nextFlightStatus=glfwGetTime()+1.5;
+        if(!ShipAllowed(ShipOwner())){ShowStatusToast("Crew clearance required");return;}
+        if(cabin.amenities.Busy() || RescueBusy() || surfaceVehicles[cargoSlot].held ||
+           socialStatus!=Multiplayer::SocialStatus::None){
+            ShowStatusToast("Finish the current interaction first");return;
+        }
+        const int slot=pair+int(upper);
+        if(BunkOccupant(slot)<Multiplayer::MaxPlayers){ShowStatusToast("Bunk occupied");return;}
+        cabin.suit.style=astronaut.style;
+        cabin.SleepInBed(look,slot,astronaut.PilotRig());
+        cameraFront=shipAxes*cabin.InitialCrewLook();
+    }else return;
+    cameraUp=shipAxes*cabin.ring.Frame()[1];
+    packThrust=0;evaTurn={};
+    nextFlightStatus=0;
+    sceneCacheValid=false;
+}
+
 void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     auto& ring=cabin.ring;
     auto& suit=cabin.suit;
     dt=glm::clamp(dt,0.f,.1f);
     suit.style=astronaut.style;
+    if(cabin.amenities.Sleeping()){
+        // Simultaneous requests resolve by player ID, as on the other beds.
+        const bool occupied=session.Connected() && BunkOccupant(cabin.amenities.sleepSlot)<session.Self();
+        if(occupied || !ShipAllowed(ShipOwner()) || glm::dot(input,input)>0){
+            UseRingBunk();
+            if(occupied){ShowStatusToast("Bunk occupied");nextFlightStatus=glfwGetTime()+1.5;}
+        }else Serve(dt,true,{});
+        return;
+    }
     if(cabin.amenities.Busy())Serve(dt,ShipAllowed(ShipOwner()) && !cabin.downed,input);
     const float startHeight=suit.Height();
     const auto frame=ring.Frame();
@@ -55,7 +103,7 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     glm::vec2 flat(look.x,look.z);
     flat=glm::length(flat)>.001f?glm::normalize(flat):glm::vec2(0,1);
     const auto acceleration=DeckAcceleration();
-    const float gravity=cabin.WalkingGravity(acceleration,suitFlight,pilot.passage.Active());
+    const float gravity=cabin.WalkingGravity(acceleration,suitFlight,pilot.passage.Active(),astronaut.Helmeted());
     glm::vec2 step{};
     if(gravity<.04f){
         const auto input3=PackInput(input,run);

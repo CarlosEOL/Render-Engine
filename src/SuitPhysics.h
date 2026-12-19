@@ -12,13 +12,29 @@ public:
     using Pose=std::array<glm::mat4,AstronautMesh::JointCount>;
     AstronautMesh::Style style=AstronautMesh::Style::Man;
     float strideScale=1.f;
+    float adultScale=1.f;
+    float Size()const{
+        return style==AstronautMesh::Style::Man || style==AstronautMesh::Style::Woman?
+            adultScale:AstronautMesh::Scale(style);
+    }
+    // The physics root rises and falls during a step or crouch. Keep the
+    // loaded sole at its actual floor elevation while scaling the skeleton.
+    float FootAnchor()const{
+        if(!initialized || airborne || Size()==1.f || AstronautMesh::Scale(style)<1.f)return -.91f;
+        if(feet[0].planted!=feet[1].planted)return feet[feet[1].planted?1:0].height-pelvis;
+        return glm::min(feet[0].height,feet[1].height)-pelvis;
+    }
+    float EyeOffset(float support=1.f)const{
+        return .78f*adultScale+FootAnchor()*support*(1.f-adultScale);
+    }
     // Set the requested ground stance before Advance. Height already includes
     // the suspension response. StanceDrop is for independent camera rigs.
     void SetMovement(const Appearance::Look& look,bool crouch,bool sneak);
     void KeepHeadingForStep(){keepHeading=true;}
     float StanceDrop()const{return .25f*stance.x+.115f*stance.y;}
     float StanceSpeed()const{return targetStance.x>0?.55f:targetStance.y>0?.70f:1.f;}
-    static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor);
+    static void SizePose(Pose& pose,AstronautMesh::Style style,glm::vec3 anchor,
+                         const Appearance::Look& look={});
     struct Foot {
         glm::vec2 offset{},forward{0,1};
         glm::vec3 normal{0,1,0};

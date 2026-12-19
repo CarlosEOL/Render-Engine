@@ -65,13 +65,14 @@ void WindowManager::MoveToChair(int seat){
     if(seat==cabin.passenger)return;
     EndPilotLook();
     pilotLook={};
-    cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront);
+    cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,false,false,astronaut.PilotRig());
     const bool upper=carrierHull && cabin.upper;
     const auto place=cabin.GrandSalon()?(seat>=0?GrandDeck::Seat(seat):GrandDeck::Stand(cabin.passenger)):
         seat>=0?PassengerSeats::Origin(seat,upper):
         PassengerSeats::Stand(cabin.passenger,upper);
     cabin.passenger=seat;
     cabin.suit={};cabin.suit.style=astronaut.style;
+    cabin.suit.adultScale=unsigned(astronaut.style)<2?Appearance::HeightScale(astronaut.look):1.f;
     cabin.feet={place.x,place.z};
     cameraUp=shipAxes[1];
     if(seat>=0){

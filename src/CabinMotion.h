@@ -17,8 +17,15 @@ inline M Around(M m,V hinge,V axis,float angle){
     return glm::translate(glm::rotate(glm::translate(m,hinge),angle,axis),-hinge);
 }
 inline M Joint(const M& a,const M& b,float t,V pivot,V location){
-    auto rotation=[](const M& m){return glm::normalize(glm::quat_cast(glm::mat3(m)));};
-    M m=glm::mat4_cast(glm::slerp(rotation(a),rotation(b),t));
+    // A held prop can drive a pose after SizePose. Keep the bone scale
+    // through the solve, including a partial reach during a gesture.
+    M m=b;
+    if(t<1.f){
+        const float sa=glm::length(V(a[1])),sb=glm::length(V(b[1]));
+        const auto qa=glm::normalize(glm::quat_cast(glm::mat3(a)/sa));
+        const auto qb=glm::normalize(glm::quat_cast(glm::mat3(b)/sb));
+        m=glm::scale(glm::mat4_cast(glm::slerp(qa,qb,t)),V(glm::mix(sa,sb,t)));
+    }
     m[3]=glm::vec4(location-glm::mat3(m)*pivot,1);
     return m;
 }
@@ -149,6 +156,51 @@ inline void Blend(Pose& pose,const Pose& start,float t,float step=0){
         blend(leg+1,leg,knee);
         pose[leg+1]=Around(pose[leg+1],knee,{1,0,0},.46f*lift);
         blend(BootX+i,leg+1,{s*.145f,.13f,0});
+    }
+}
+
+// Work in the seat's frame on both entry and exit. Plant the feet in
+// sequence, then bend the knees as the pelvis lowers onto the cushion.
+inline void Settle(Pose& pose,const Pose& seated,V toSeat,float t,bool helm,ArmRig rig){
+    const float begin=helm?.68f:.34f;
+    if(t<=begin || t>=1)return;
+    const float u=glm::smoothstep(begin,1.f,t);
+    const float bow=4*u*(1-u)*(rig==ArmRig::Suit?.17f:.25f);
+    const auto& torso=pose[Body];
+    const V hipCentre=Point(torso,{0,.91f,0});
+    const auto lean=Around(M(1),hipCentre,glm::normalize(V(torso[0])),bow);
+    pose[Body]=lean*torso;
+    pose[Head]=Around(lean*pose[Head],{0,1.59f,0},{1,0,0},-.6f*bow);
+    for(int i=0;i<2;++i){
+        const float side=i?-1.f:1.f;
+        const int arm=ArmX+2*i,leg=ThighX+2*i;
+        pose[arm]=lean*pose[arm];
+        pose[arm+1]=lean*pose[arm+1];
+        const float plant=glm::smoothstep(begin+.06f*i,helm?.86f+.055f*i:.66f+.09f*i,t);
+        if(plant<=0)continue;
+        const V hip(.145f*side,.91f,0),knee(.145f*side,.49f,0),ankle(.145f*side,.13f,0);
+        const V root=Point(pose[leg],hip);
+        auto& boot=pose[BootX+i];
+        const V target=glm::mix(Point(boot,ankle),toSeat+Point(seated[BootX+i],ankle),plant);
+        const V offset=target-root;
+        const float reach=glm::length(offset);
+        if(reach<.001f)continue;
+        const V axis=offset/reach;
+        const float d=glm::clamp(reach,.061f,.77999f);
+        const float along=(.42f*.42f-.36f*.36f+d*d)/(2*d);
+        V pole(seated[Body][2]);
+        pole-=axis*glm::dot(pole,axis);
+        if(glm::dot(pole,pole)<1.e-6f)continue;
+        const V bend=root+axis*along+glm::normalize(pole)*std::sqrt(glm::max(0.f,.42f*.42f-along*along));
+        const V end=root+axis*d;
+        auto aim=[&](int bone,V pivot,V from,V to){
+            const V old=glm::normalize(-V(pose[bone][1]));
+            const auto desired=glm::mat4_cast(glm::quat(old,glm::normalize(to-from)))*pose[bone];
+            pose[bone]=Joint(pose[bone],desired,plant,pivot,from);
+        };
+        aim(leg,hip,root,bend);
+        aim(leg+1,knee,Point(pose[leg],knee),end);
+        boot=Joint(boot,seated[BootX+i],plant,ankle,Point(pose[leg+1],ankle));
     }
 }
 } // namespace CabinMotion

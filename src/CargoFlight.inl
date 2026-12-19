@@ -59,15 +59,16 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     const auto localView=glm::transpose(heading)*front;
     const bool onDeck=CarryShip(current,dt);
     if(current.health<hullCondition.Health())hullCondition.Restore(current.health,current.wear);
-    if(!current.grounded){pilot.grounded=false;return false;}
-    if(onDeck){
+    if(onDeck || !current.grounded){
         pilot.position=current.position;
         pilot.velocity=current.velocity;
+        pilot.angularVelocity=current.angularVelocity;
         heading=Axes(current.axes);
         front=heading*localView;
         viewUp=heading[1];
         cabin.rampFoot=current.rampFoot;
     }
+    if(!current.grounded){pilot.grounded=false;return false;}
     const auto ships=WorldShips();
     const Ship* nearby=nullptr;
     double distance=180.;
@@ -79,9 +80,18 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
         if(other.grounded && range<distance){nearby=&other;distance=range;}
     }
     if(!nearby){pilot.velocity={};return false;}
+    const bool yacht=Multiplayer::GrandYacht(nearby->variant);
+    if(onDeck && yacht && controls && vertical>0){
+        // The flight integrator will add the inherited velocity over this
+        // tick. Start at the old pose to avoid taking the parent step twice.
+        pilot.position-=pilot.velocity*double(dt);
+        mount={};
+        return false;
+    }
     if(onDeck && (!nearby->grounded || mount.motion.loose)){
         pilot.CutThrust();
-        if(controls && (right || ahead || vertical))ShowStatusToast(mount.motion.loose?"Floating on Wayfarer   Restore deck gravity to taxi":"Secured to Wayfarer until landing");
+        if(controls && (right || ahead || vertical))ShowStatusToast(yacht?"Aboard yacht   Space to lift off":
+            mount.motion.loose?"Floating on Wayfarer   Restore deck gravity to taxi":"Secured to Wayfarer until landing");
         return true;
     }
     // Ordinary launch/assist remains available away from the carrier. On
@@ -157,7 +167,7 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     cabin.rampFoot=float(glm::clamp(footRadius-glm::length(foot),-9.,9.));
     mount={};
     if(support && Latch(ShipSnapshot(),*support,mount,session.ShipGeneration(support->owner)) && !onDeck){
-        ShowStatusToast("Wayfarer   Secured on deck   /   Reverse to unload");
+        ShowStatusToast("Secured on deck   /   Reverse to unload");
         nextFlightStatus=glfwGetTime()+1.8;
     }
     return true;

@@ -160,6 +160,8 @@
     <ClCompile>
       <AdditionalIncludeDirectories>$(ProjectDir)..\External_Lib\include;$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <!-- Staged compiles embed symbols in each object, avoiding the shared PDB service. -->
+      <DebugInformationFormat Condition="'$(StageRelease)'=='true'">OldStyle</DebugInformationFormat>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level3</WarningLevel>
       <Optimization>MaxSpeed</Optimization>
@@ -236,6 +238,11 @@
     <ClInclude Include="src\LoungeGames.h" />
     <ClInclude Include="src\LoungePanel.inl" />
     <ClInclude Include="src\LoungeModels.h" />
+    <ClInclude Include="src\CasinoArt.h" />
+    <ClInclude Include="src\CasinoCards.h" />
+    <ClInclude Include="src\CasinoTables.h" />
+    <ClInclude Include="src\CasinoSlots.h" />
+    <ClInclude Include="src\CasinoLive.h" />
     <ClInclude Include="src\MarketMenu.inl" />
     <ClInclude Include="src\InteractionList.h" />
     <ClInclude Include="src\MissionMesh.h" />

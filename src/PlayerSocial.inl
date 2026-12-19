@@ -199,7 +199,8 @@ void WindowManager::SyncSocial(float seconds){
     const auto up=deck?glm::dvec3(0,1,0):glm::normalize(SuitInteractionPoint());
     const auto flat=delta-up*glm::dot(up,delta);
     const auto distance=glm::length(flat);
-    const auto scale=.5*(AstronautMesh::Scale(astronaut.style)+AstronautMesh::Scale(AstronautMesh::Style(peer.style)));
+    const auto scale=.5*(AstronautMesh::Scale(astronaut.style,astronaut.look)+
+        AstronautMesh::Scale(AstronautMesh::Style(peer.style),peer.look));
     const bool holding=state.action==SocialAction::HoldHands;
     const double separation=holding?std::max(.68,1.02*scale):.72;
     if(distance<.001 || (!holding && distance<=separation))return;

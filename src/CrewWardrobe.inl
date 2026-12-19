@@ -14,7 +14,12 @@ int Bodice(const Appearance::Look& look){
 
 bool ShortSleeves(const Appearance::Look& look){
     const int top=Bodice(look);
-    return (top==1 || top==2) && look[Appearance::Bottom]!=wrapDress;
+    return top>=Appearance::Brassiere || ((top==1 || top==2) && look[Appearance::Bottom]!=wrapDress);
+}
+
+bool OpenCollar(const Appearance::Look& look){
+    const int top=Bodice(look);
+    return top==1 || top==2 || top>=Appearance::Brassiere;
 }
 
 UniformColors Uniform(const Appearance::Look& look,bool pressure){
@@ -25,7 +30,8 @@ UniformColors Uniform(const Appearance::Look& look,bool pressure){
     };
     static constexpr V cloth[]={
         {.061f,.153f,.201f},{.066f,.318f,.356f},{.44f,.059f,.084f},{.79f,.79f,.731f},
-        {.132f,.159f,.104f},{.038f,.066f,.122f},{.40f,.052f,.035f},{.262f,.14f,.288f}
+        {.132f,.159f,.104f},{.038f,.066f,.122f},{.40f,.052f,.035f},{.262f,.14f,.288f},
+        {.227f,.039f,.099f},{.025f,.314f,.371f},{.061f,.088f,.205f}
     };
     static constexpr V coatings[]={{.818f,.843f,.856f},{.462f,.661f,.846f},{.88f,.185f,.024f},{.065f,.084f,.131f}};
     static_assert(std::size(dyes)==Appearance::options[Appearance::FabricColor].Max()+1);
@@ -41,6 +47,8 @@ UniformColors Uniform(const Appearance::Look& look,bool pressure){
         (bottom>=flaredDress || Bodice(look)>=4?V(.878f,.535f,.157f):ivory);
     return {base,glm::mix(seal,base,.34f),trim};
 }
+
+#include "CrewLegwear.inl"
 
 void TailorSuit(Mesh& mesh,Style,const Appearance::Look& look){
     if(!look.Valid())return;
@@ -81,6 +89,7 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
         const int j=int(v.joint);
         if(j==Head)continue;
         if(j==Body && y>=1.034f){
+            if(top>=Appearance::Brassiere)continue;
             if(!top && !dyed)continue;
             if(v.material!=float(Fabric)){
                 // Keep the waist buckle. Sink the old zip inside shirts.
@@ -111,7 +120,7 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
         }else if(j>=ArmX && j<=ForearmNegX){
             if(!top && !dyed)continue;
             const bool shortSleeve=ShortSleeves(look);
-            if(y<.917f || (shortSleeve && y<=1.355f)){
+            if(top>=Appearance::Brassiere || y<.917f || (shortSleeve && y<=1.355f)){
                 v.color=skin;v.material=27;continue;
             }
             v.color=colors.cloth;
@@ -129,6 +138,7 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
             if(top==4 && y>1.421f)v.color=colors.shade;
             p+=v.normal*(fill*(1.f+.21f*ripple)*glm::smoothstep(cuff-.018f,cuff+.055f,y));
         }else if(j==Body || (j>=ThighX && j<=ShinNegX)){
+            if(bottom>=Appearance::Briefs || (top==Appearance::Leotard && !bottom))continue;
             if(!bottom && !dyed)continue;
             const bool skirt=bottom>=4;
             v.color=skirt?V(.032f,.023f,.04f):trouser;
@@ -166,6 +176,8 @@ void ClothPanel(Suit& g,int wide,int high,V color,int finish,Sample point){
         }
     }
 }
+
+#include "CrewBodice.inl"
 
 // A front pattern projected onto the quarter-zip from hip to collar. The
 // difference between these profiles is already present before body fitting.
@@ -545,7 +557,7 @@ void Jewelry(Suit& g,bool woman,const Appearance::Look& look){
             // Drape the ribbon across the actual collar width. A high
             // knit needs more clearance than a sailor or open neckline.
             const int top=Bodice(look);
-            const bool open=top==1 || top==2;
+            const bool open=OpenCollar(look);
             if(open)g.joint=Head;
             const float rx=open?(woman?.061f:.067f):top==7?.102f:top>=4?.100f:woman?.079f:.082f;
             const float rz=open?(woman?.069f:.073f):top==7?.100f:top>=4?.092f:woman?.076f:.080f;
@@ -568,7 +580,7 @@ void Jewelry(Suit& g,bool woman,const Appearance::Look& look){
             return;
         }
         const float bottom=kind==1?1.447f:1.397f;
-        const bool open=Bodice(look)==1 || Bodice(look)==2;
+        const bool open=OpenCollar(look);
         const float radius=kind==1?.0056f:.0028f;
         const int steps=g.distantLOD?24:96;
         auto arc=[&](float a){
@@ -696,8 +708,10 @@ Mesh Wardrobe(bool detailed,Style style,const Appearance::Look& look){
     const auto c=Uniform(look,!look[Appearance::Mode]);
     if(look[Appearance::Mode]){
         const bool woman=style==Style::Woman;
-        if(Bodice(look))Shirt(g,woman,look,c);
-        if(look[Appearance::Bottom])LowerCut(g,style==Style::Woman,look[Appearance::Bottom],c);
+        if(Bodice(look)>=Appearance::Brassiere)FittedBodice{woman,Bodice(look)}.Details(g,c);
+        else if(Bodice(look))Shirt(g,woman,look,c);
+        if(look[Appearance::Bottom] && look[Appearance::Bottom]<Appearance::Briefs)
+            LowerCut(g,woman,look[Appearance::Bottom],c);
         if(look[Appearance::Hat])Headwear(g,look[Appearance::Hat],c);
         if(look[Appearance::Accessory])Jewelry(g,style==Style::Woman,look);
     }else PressureGear(g,style==Style::Woman,look[Appearance::Suit],look[Appearance::Armor],c);

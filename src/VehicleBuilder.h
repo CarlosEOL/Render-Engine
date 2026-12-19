@@ -11,12 +11,12 @@ enum Finish { Matte=0,Metal=2,Light=3,Fabric=4,Paint=12,Rubber=13,Glass=14,Wood=
 
 // All parts retain chassis-space vertices so the same buffer can also be
 // rendered as one rigid model for placement previews and parked vehicles.
-enum class Motion { Fixed,Tire,Hub,Axle,Link,Fork,Track,Roller };
+enum class Motion { Fixed,Tire,Hub,Axle,Link,Fork,Track,Roller,Door };
 struct WheelPart {
     int first,count,slot;
     Motion motion;
     V hub,anchor,end;
-    glm::mat4 Transform(const glm::mat4& chassis,const WheelRig::Poses& poses)const;
+    glm::mat4 Transform(const glm::mat4& chassis,const WheelRig::Poses& poses,float door=0)const;
 };
 
 struct Builder {
@@ -25,6 +25,9 @@ struct Builder {
     std::vector<WheelPart>* parts=nullptr;
     int nextWheel=0;
     void section(int slot=-1,Motion motion=Motion::Fixed,V hub={},V anchor={},V end={});
+    void slidingDoor(float side,float travel){
+        section(-1,Motion::Door,{side,0,0},{side*.24f,0,-travel});
+    }
     void finishSections();
     void vertex(V p,V n,V tint,int mat){
         vertices.push_back({p,n,tint,0,float(mat)});

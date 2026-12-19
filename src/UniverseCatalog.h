@@ -98,7 +98,8 @@ private:
   mutable unsigned nearestQueryRevision=0;
   mutable int nearestQueryResult=-2;
   mutable size_t nearestTreeVisits=0;
-  int BuildTree(std::vector<int>& indices,int begin,int end,int depth,Bounds& bounds);
+  struct TreeRange {int begin,end,node,region;};
+  void BuildTree(TreeRange range,int depth,unsigned workers);
   void SearchTree(int node,const glm::dvec3& camera,int& nearest,double& squared,double& competitor) const;
 };
 } // namespace Universe

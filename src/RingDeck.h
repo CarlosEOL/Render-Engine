@@ -70,6 +70,31 @@ struct RingDeck {
     // bay. Meshes, placement and wall sliding all use this same plan.
     enum class Fixture { Bench, Galley, Garden, Bunk, Medical };
     struct Bay { Fixture type; float lane,arc,width,length; };
+    // Four sleeping modules, two alcoves each, lower then upper. Slot
+    // identity stays fixed even while the rotor turns between packets.
+    static constexpr int bunkCount=16;
+    static constexpr float bunkLane=wall-.32f,bunkSpacing=3.8f;
+    static constexpr float bunkBase[]={.254f,1.385f};
+    static float BunkArc(int slot){
+        return BayArc(3*(slot/4)+2)+(slot&2?bunkSpacing:-bunkSpacing);
+    }
+    int BunkPair()const{
+        if(!aboard || riding || lane<bunkLane-1.68f)return -1;
+        const int m=Module(arc);
+        const float delta=Along(arc,BayArc(m));
+        if(m%3!=2 || std::abs(std::abs(delta)-bunkSpacing)>1.23f)return -1;
+        return 4*(m/3)+(delta>0?2:0);
+    }
+    glm::mat3 BunkFrame(int slot)const{
+        return Basis(drive.Angle()+BunkArc(slot)/RingDrive::radius);
+    }
+    glm::vec3 BunkPoint(int slot,float scale,float back)const{
+        // Pillow centre is .892 m aft. Support the hips on top of the
+        // folded quilt and leave room for the pack beside the back wall.
+        const float height=bunkBase[slot&1]+.353f+back;
+        return glm::vec3(0,RingDrive::axisHeight+bunkLane-.091f,0)+
+               BunkFrame(slot)*glm::vec3(0,height-RingDrive::radius,-.892f+.845f*scale);
+    }
     template<class Emit> static void Furnish(int m,Emit emit){
         const float centre=BayArc(m);
         for(float s:{-1.f,1.f}){
@@ -78,7 +103,7 @@ struct RingDeck {
             }else if(m%3==1)
                 emit(Bay{s>0?Fixture::Galley:Fixture::Garden,s*(wall-.30f),centre,.35f,1.44f});
             else for(float t:{-1.f,1.f})
-                emit(Bay{s>0?Fixture::Bunk:Fixture::Medical,s*(wall-.32f),centre+t*3.8f,.37f,1.26f});
+                emit(Bay{s>0?Fixture::Bunk:Fixture::Medical,s*bunkLane,centre+t*bunkSpacing,.37f,1.26f});
         }
     }
     static bool Clear(float lane,float arc,float margin=.48f){

@@ -12,6 +12,7 @@
 #endif
 #include "Astronaut.h"
 #include "AppearancePreset.h"
+#include "FacePresets.h"
 #include "Astronomy.h"
 #include "SpawnCatalog.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -66,8 +67,22 @@ struct View {
     void Reset(const Subject& s){
         target={0,s.centre,0};
         yaw=s.Person()?0.f:.72f;
+        if(s.Person() && s.id>=int(Clip::Kestrel))yaw=s.id==int(Clip::Chair)?.95f:1.25f;
         pitch=s.Person()?.06f:.23f;
         distance=s.radius*(s.Person()?5.1f:4.6f);
+        if(s.group==Group::Props && Fleet::Game(s.id)){
+            // The controls face -Z. Look down onto the hands and felt for
+            // card games, but keep the reels almost square to the camera.
+            const bool table=Fleet::GameIndex(s.id)<2;
+            yaw=glm::radians(table?165.f:158.f);
+            pitch=glm::radians(table?38.f:11.f);
+        }
+        if(s.Person() && s.id==int(Clip::Bed)){
+            target={.21f,.81f,0};
+            yaw=.35f;
+            pitch=.54f;
+            distance=4.25f;
+        }
     }
     void Zoom(float factor,const Subject& s){
         distance=std::clamp(distance*factor,std::max(.055f,.004f*s.radius),s.radius*32.f);
@@ -127,17 +142,26 @@ struct Options {
         view.Reset(Item());
         if(!Item().Person())return;
         const bool pair=index==int(Clip::HoldHands);
-        if(part=="knees"){
+        if(index==int(Clip::Bed)){
+            view.target={part=="head"?-.69f:part=="knees"?.57f:0.f,.88f,0};
+            view.distance=1.9f;
+            view.pitch=.76f;
+        }else if(part=="knees"){
             view.target={pair?-.51f:0,.48f,.18f};
             view.distance=1.65f;
             view.yaw=1.85f;
         }else if(part=="head"){
             view.target={pair?-.51f:0,1.74f,.03f};
             view.distance=1.16f;
+        }else if(index==int(Clip::Pistol) || index==int(Clip::Carbine)){
+            view.target={0,1.52f,.43f};
+            view.distance=1.21f;
         }else{
             view.target={0,pair?.97f:1.34f,pair?.22f:.36f};
             view.distance=pair?1.55f:2.f;
         }
+        if(index<int(Clip::Kestrel) || index==int(Clip::Pistol) || index==int(Clip::Carbine))
+            view.target.y*=Appearance::HeightScale(look);
     }
     bool Parse(int argc,char** argv){
         std::string focus;
@@ -158,12 +182,25 @@ struct Options {
                     throw std::runtime_error("Invalid value for "+std::string(arg));
                 return x;
             };
+            const auto detail=[&](Appearance::Field field){
+                const auto name=Slug(value());
+                const auto& option=Appearance::options[field];
+                for(int n=0;n<=option.Max();++n)if(Slug(option.choices[n])==name){
+                    look[field]=std::uint8_t(n);
+                    return;
+                }
+                throw std::runtime_error("Unknown "+std::string(option.label));
+            };
             if(arg=="--list"){
                 for(const auto& s:items)std::cout<<groups[int(s.group)]<<"  "<<s.name<<'\n';
                 return false;
             }else if(arg=="--help"){
                 std::cout<<"Render Sandbox | "<<backend<<"\n"
                     "--list | --model NAME | --clip NAME   --woman --hair 0..3 --outfit suit|civilian|mixed\n"
+                    "--collection rose|noir|bikini|leotard|g-string\n"
+                    "--face balanced|high-bridge|high-cheeks|strong-jaw|soft-oval|angular\n"
+                    "--height-inches 59..83 --facial-hair clean-shaven|stubble|moustache|goatee|short-beard|full-beard\n"
+                    "--skin-detail none|freckles|beauty-marks|blemishes|vitiligo --scars none|brow|cheek|chin|multiple --bruises 0..100\n"
                     "--appearance FILE.xml   Load an exported crew appearance before other overrides\n"
                     "--background studio|black|earth|gargantua   --light 0..3 --lamp --auto --ev -8..8 --no-ao --no-clouds\n"
                     "--wire --visor --lens INDEX (0 to "<<LensCalibration::profileCount-1<<")\n"
@@ -178,6 +215,32 @@ struct Options {
                 index=int(it-items.begin());
             }else if(arg=="--appearance"){
                 if(!LoadAppearance(value()))throw std::runtime_error("Cannot load crew appearance XML");
+            }else if(arg=="--height-inches"){
+                look[Appearance::Height]=Appearance::HeightSetting(number(59,83));
+            }else if(arg=="--facial-hair"){
+                detail(Appearance::FacialHair);
+            }else if(arg=="--skin-detail"){
+                detail(Appearance::Blemishes);
+            }else if(arg=="--scars"){
+                detail(Appearance::Scars);
+            }else if(arg=="--bruises"){
+                const int strength=number(0,100);
+                look[Appearance::Bruises]=std::uint8_t(strength);
+                const auto paired=std::uint8_t(9*((7*strength+50)/100));
+                look[Appearance::TorsoBruises]=look[Appearance::ArmBruises]=look[Appearance::LegBruises]=paired;
+            }else if(arg=="--face"){
+                const auto name=Slug(value());
+                int index=0;
+                while(index<FacePresets::count && Slug(FacePresets::shapes[index].name)!=name)++index;
+                if(index>=FacePresets::count)throw std::runtime_error("Unknown face preset");
+                FacePresets::Apply(look,index);
+            }else if(arg=="--collection"){
+                const auto name=Slug(value());
+                const auto& sets=Appearance::collection;
+                const auto it=std::find_if(std::begin(sets),std::end(sets),[&](const auto& set){return Slug(set.name)==name;});
+                if(it==std::end(sets))throw std::runtime_error("Unknown clothing set");
+                it->Wear(look);
+                outfit=1;
             }else if(arg=="--outfit"){
                 const auto s=value();
                 if(s=="suit")outfit=0;
@@ -281,7 +344,31 @@ class Preview {
         case GLFW_KEY_K:o.Focus("head");break;
         case GLFW_KEY_U:o.Focus("knees");break;
         case GLFW_KEY_M:o.woman=!o.woman;break;
+        case GLFW_KEY_Z:{
+            const int index=(FacePresets::Find(actors.look)+1)%FacePresets::count;
+            FacePresets::Apply(actors.look,index);
+            Notify(FacePresets::shapes[index].name);
+            break;
+        }
         case GLFW_KEY_C:o.outfit=(o.outfit+1)%(o.index==int(Clip::HoldHands)?3:2);break;
+        case GLFW_KEY_X:{
+            const auto& sets=Appearance::collection;
+            int i=0;
+            while(i<int(std::size(sets)) && !sets[i].Matches(actors.look))++i;
+            if(i==int(std::size(sets)))i=-1;
+            if(++i==int(std::size(sets))){
+                for(const auto field:{Appearance::Top,Appearance::Bottom,Appearance::FabricColor,
+                                      Appearance::Hosiery,Appearance::Footwear})
+                    actors.look[field]=o.look[field];
+                o.outfit=o.look[Appearance::Mode];
+                Notify("Original outfit");
+            }else{
+                sets[i].Wear(actors.look);
+                o.outfit=1;
+                Notify(sets[i].name);
+            }
+            break;
+        }
         case GLFW_KEY_H:o.hair=(o.hair+1)%CrewStyles::Count;break;
         case GLFW_KEY_V:o.visor=!o.visor;break;
         case GLFW_KEY_B:o.background=(o.background+1)%std::size(backgrounds);break;

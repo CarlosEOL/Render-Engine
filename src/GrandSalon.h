@@ -190,7 +190,7 @@ struct Salon {
         box(1.1f,1.60f,-2.55f,.16f,3.21f,1.12f,timber,oak);
         box(1.1f,1.60f,-7.28f,.16f,3.21f,2.04f,timber,oak);
         box(4.11f,.015f,-5.19f,6.19f,.016f,6.21f,marble,stone);
-        const V up(0,1,0),pool=at(spaX,0,spaZ);
+        const V pool=at(spaX,0,spaZ);
         constexpr float top=4*stepRise,inner=tubHalf-rimHalf;
         const auto coping=night?V(.23f,.25f,.31f):milk;
         spaBand(.302f,.565f,.112f,marble,stone,.02f);
@@ -208,8 +208,7 @@ struct Salon {
             }
             spaRail(spaZ+s*railOffset);
         }
-        const auto aqua=night?V(.04f,.22f,.36f):V(.025f,.40f,.46f);
-        box(spaX,.526f,spaZ,2*inner+.06f,.008f,2*inner+.06f,aqua,25);
+        // The animated water is drawn after the submerged steps and crew.
         // The overhead rain plate leaves full standing room above the highest tread.
         constexpr float head=2.56f;
         box(spaX,3.11f,spaZ,head-.15f,.18f,head-.15f,timber,oak,.045f);
@@ -231,10 +230,6 @@ struct Salon {
             for(int i=-2;i<=2;++i){
                 const auto jet=pool+V(i*.64f,.549f,s*inner);
                 b.tube(jet,jet-s*.045f*V(0,0,1),.041f,steel,2,12);
-                for(int k=0;k<5;++k){
-                    const V p=jet+V(.09f*std::sin(i+2.47f*k),-.014f,-s*(.11f+.055f*k));
-                    b.ring(p,up,.016f+.005f*((k+i+3)%3),.003f,milk,2);
-                }
             }
         }
         // Flush nozzles use a single downward-facing quad each.

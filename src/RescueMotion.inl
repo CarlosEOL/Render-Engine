@@ -75,8 +75,10 @@ void WindowManager::StepDeckRagdoll(float seconds){
         deckRagdoll.ConstrainMotion(motion,stationCabin.feet-start);
         constexpr float limit=EnduranceCabin::floorY+.88f+EnduranceCabin::headroom;
         if(deckRagdoll.Height()>limit)deckRagdoll.ConstrainHeight(limit);
+        if(seconds>0)RecordImpact(deckRagdoll.Impact().speed,false,true);
         return;
     }
+    const glm::dvec3 start(cabin.feet.x,deckRagdoll.Height(),cabin.feet.y);
     const auto floor=[&](glm::vec2 delta){return cabin.Floor(cabin.feet+delta,cabin.rampFoot);};
     const auto motion=deckRagdoll.Advance(seconds,std::max(0.f,-DeckAcceleration().y),floor);
     auto step=motion;
@@ -89,6 +91,11 @@ void WindowManager::StepDeckRagdoll(float seconds){
         if(deckRagdoll.Height()>limit)deckRagdoll.ConstrainHeight(limit);
     }
     cabin.suit.SetAirborneMotion(deckRagdoll.Height(),deckRagdoll.Velocity());
+    if(seconds>0){
+        const glm::dvec3 travel(step.x,deckRagdoll.Height()-start.y,step.y);
+        const auto cargo=VehicleImpact(pilot.body,start,travel,seconds,true);
+        RecordImpact(std::max(cargo,deckRagdoll.Impact().speed),false,true);
+    }
 }
 
 void WindowManager::PlacePassenger(){

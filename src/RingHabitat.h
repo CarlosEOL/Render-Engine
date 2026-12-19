@@ -41,7 +41,7 @@ inline void Habitat(Fleet::Builder& b){
         box(0,2.485f,0,w,.065f,d,carbon,6,.025f);
         box(-.092f,2.409f,0,.084f,.009f,d-.12f,warm,Fleet::Light);
         if(f.type==F::Bunk){
-            for(float h:{.254f,1.385f}){
+            for(float h:RingDeck::bunkBase){
                 box(0,h,0,w,.052f,d-.086f,enamel,6,.02f);
                 box(0,h+.144f,0,w-.018f,.091f,d-.10f,suede,Fleet::Fabric,.043f);
                 box(-.027f,h+.28f,-.892f,.259f,.071f,.225f,enamel,Fleet::Fabric,.058f);
