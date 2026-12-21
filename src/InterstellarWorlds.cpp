@@ -115,7 +115,7 @@ double
 InterstellarWorlds::AdvanceMission(OrbitalMechanics::ParticleState &state,
                                    double &fuel, bool &firing, bool manual,
                                    double remaining, double *properElapsed,
-                                   glm::dvec3 thrustAxis) {
+                                   glm::dvec3 thrustAxis, double manualPower) {
   if (remaining <= 0)
     return 0;
   const double mu = Astronomy::gargantuaGravityAu,
@@ -127,19 +127,21 @@ InterstellarWorlds::AdvanceMission(OrbitalMechanics::ParticleState &state,
       firing = true;
   }
   double dt = std::min(remaining, .005 * std::sqrt(r * r * r / mu));
-  const double thrust = firing && fuel > 0
-                            ? EngineAccelerationMetres / Astronomy::metresPerAu
-                            : 0;
-  if (thrust > 0)
-    dt = std::min(dt, fuel / OrbitalMechanics::SchwarzschildClockRate(
-                                 state, Astronomy::gargantuaHorizonAu,
-                                 Astronomy::lightSpeedAu));
+  // Fuel is measured in seconds of full thrust on the onboard clock.
+  // Keep the automatic periapsis burn independent of the manual setting.
+  const double power = firing && fuel > 0 ? (manual ? glm::clamp(manualPower, 0., 1.) : 1.) : 0.;
+  const double thrust = power * EngineAccelerationMetres / Astronomy::metresPerAu;
+  if (power > 0) {
+    const double rate = OrbitalMechanics::SchwarzschildClockRate(
+        state, Astronomy::gargantuaHorizonAu, Astronomy::lightSpeedAu);
+    dt = std::min(dt, fuel / (rate * power));
+  }
   const double proper = OrbitalMechanics::AdvanceSchwarzschild(
       state, mu, Astronomy::lightSpeedAu, thrust, dt, thrustAxis);
   if (properElapsed)
     *properElapsed = proper;
-  if (thrust > 0)
-    fuel = std::max(0.0, fuel - proper);
+  if (power > 0)
+    fuel = std::max(0.0, fuel - proper * power);
   if (fuel < 1e-8)
     fuel = 0;
   if (fuel == 0)

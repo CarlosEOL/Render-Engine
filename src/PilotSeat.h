@@ -11,6 +11,13 @@ inline constexpr glm::vec3 eye(0,.65f,1.58f);
 inline constexpr float stand=.56f;
 inline constexpr float rearClearance=.64f;
 inline constexpr float bankEdge=2.26f;
+inline constexpr float turnout=1.45f;
+inline glm::mat4 Turn(float yaw){
+    return glm::translate(glm::rotate(glm::translate(glm::mat4(1),origin),yaw,{0,1,0}),-origin);
+}
+inline glm::vec3 Hold(float side,bool back){
+    return origin+(back?glm::vec3(side*.308f,1.19f,-.54f):glm::vec3(side*.399f,.817f,.086f));
+}
 // Shared glass surface of the three canted cockpit displays, in hull metres.
 inline constexpr glm::vec3 Screen(int panel,glm::vec2 p,float depth=0){
     return {panel*.625f+p.x,.216f+p.y,2.566f+.44f*p.y-panel*.16f*p.x-depth};

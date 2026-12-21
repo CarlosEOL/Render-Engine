@@ -16,8 +16,7 @@ void ScenePanel::Create(void *nativeParent)
     parent = nativeParent;
     const auto window = static_cast<HWND>(parent);
     const UINT dpi = GetDpiForWindow(window);
-    font = CreateFontW(-MulDiv(10, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    font = UiFont::Native(-MulDiv(10, dpi, 72));
     backgroundBrush = CreateSolidBrush(UiTheme::Panel);
     SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_CLIPCHILDREN);
     const auto add = [&](const wchar_t *type, const wchar_t *text, int id, DWORD style) {

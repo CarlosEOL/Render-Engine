@@ -46,7 +46,8 @@ unsigned WindowManager::BunkOccupant(int slot)const{
         const auto& p=visitor.pose;
         if(visitor.id!=session.Self() && p.mode==Multiplayer::Pose::Suit &&
            p.walking==ShipOwner()+1 && p.variant==Multiplayer::EnduranceHull &&
-           p.sleepSlot==slot+1 && !p.ragdoll && !p.rescuable && RingDrive::InRing(p.crew))
+           p.sleepSlot==slot+1 && !p.ragdoll && !p.rescuable && !p.vitality &&
+           !AstronautMesh::Helmeted(AstronautMesh::Style(p.style),p.look) && RingDrive::InRing(p.crew))
             occupant=std::min(occupant,visitor.id);
     }
     return occupant;
@@ -62,6 +63,7 @@ void WindowManager::UseRingBunk(bool upper){
     }else if(pair>=0){
         nextFlightStatus=glfwGetTime()+1.5;
         if(!ShipAllowed(ShipOwner())){ShowStatusToast("Crew clearance required");return;}
+        if(astronaut.Helmeted()){ShowStatusToast("Remove space suit to sleep");return;}
         if(cabin.amenities.Busy() || RescueBusy() || surfaceVehicles[cargoSlot].held ||
            socialStatus!=Multiplayer::SocialStatus::None){
             ShowStatusToast("Finish the current interaction first");return;
@@ -86,7 +88,7 @@ void WindowManager::WalkRing(float dt,glm::vec2 input,bool run){
     if(cabin.amenities.Sleeping()){
         // Simultaneous requests resolve by player ID, as on the other beds.
         const bool occupied=session.Connected() && BunkOccupant(cabin.amenities.sleepSlot)<session.Self();
-        if(occupied || !ShipAllowed(ShipOwner()) || glm::dot(input,input)>0){
+        if(occupied || astronaut.Helmeted() || !ShipAllowed(ShipOwner()) || glm::dot(input,input)>0){
             UseRingBunk();
             if(occupied){ShowStatusToast("Bunk occupied");nextFlightStatus=glfwGetTime()+1.5;}
         }else Serve(dt,true,{});

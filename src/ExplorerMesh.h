@@ -1,10 +1,13 @@
 #pragma once
 #include "AstronautMesh.h"
+#include "CombatDeck.h"
 #include "ExplorerCabin.h"
 #include "ShipLandingGear.h"
 #include "FleetArt.h"
 #include "ExplorerNozzles.h"
+#include "FlightEquipment.h"
 #include "ExplorerSeats.h"
+#include "LyraRamp.h"
 #include "LuxuryLayout.h"
 #include <array>
 #include <cmath>
@@ -14,7 +17,8 @@
 namespace ExplorerMesh {
 // These finish IDs are read by the shared suit/vehicle shader in Astronaut.cpp.
 enum Finish { Cabin=6, Enamel=9, Thermal=10, Windscreen=11 };
-enum class Airframe { Standard, Ranger, Endurance, CarrierDeck };
+enum class Airframe { Standard, Ranger, Endurance, CarrierDeck, Escort, Lyra, Kite, Survey };
+inline constexpr float escortBrow=CombatDeck::wingBay*.55f;
 
 // Sweep a stepped seal around the crown and both jambs. The 120 mm inner
 // radius clears the corner of the passage at (0.94,1.12) on both LODs.
@@ -134,8 +138,11 @@ inline void PressureSkin(Face& face,float s,float start,float z,glm::vec3 cerami
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
                    bool fighter=false,bool passengerSeats=true,bool suite=false,
                    FleetArt::Service tier=FleetArt::Service::Expedition,Airframe airframe=Airframe::Standard,
-                   ShipLandingGear::Parts* movingGear=nullptr){
+                   ShipLandingGear::Parts* movingGear=nullptr,bool upperHelm=false,
+                   const std::array<ExplorerNozzles::Jet,4>& lateral=ExplorerNozzles::sideJets){
     const bool hasSeats=!fighter && passengerSeats && !suite;
+    const bool escort=airframe==Airframe::Escort;
+    const float extra=escort?CombatDeck::wingBay:0.f;
     using namespace AstronautMesh;
     using V=glm::vec3;
     const bool nocturne=tier==FleetArt::Service::Nocturne;
@@ -181,12 +188,11 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     auto box=[&](V center,V half,V tint,int mat=Metal){
         V x(half.x,0,0),y(0,half.y,0),z(0,0,half.z);
         auto sides=[&](V a,V b,V h){
-            for(float k:{-1.f,1.f}){
-                auto p=center+k*h;
-                face(p-a-b,p+a-b,p+a+b,p-a+b,tint,mat);
-            }
+            const V p=center+h,q=center-h;
+            face(p-a-b,p+a-b,p+a+b,p-a+b,tint,mat);
+            face(q+a-b,q-a-b,q-a+b,q+a+b,tint,mat);
         };
-        sides(x,y,z);sides(z,y,x);sides(x,z,y);
+        sides(x,y,z);sides(y,z,x);sides(z,x,y);
     };
     const V lining(.39,.46,.51),dark(.065,.088,.12);
     // Cabin picks up the internal lighting rig on both daytime and night flights.
@@ -198,11 +204,17 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                   tier==FleetArt::Service::Carrier?V(.222,.278,.316):titanium;
     const V fascia=suite?(nocturne?V(.105,.042,.041):V(.035,.106,.108)):carbon;
     const V accent=suite?(nocturne?V(.56,.388,.94):V(1.04,.662,.292)):fighter?ice:cyan;
+    const bool patrol=fighter || escort || (tier==FleetArt::Service::Pilot && airframe==Airframe::Endurance);
+    const bool utility=tier==FleetArt::Service::Industrial || tier==FleetArt::Service::Carrier;
+    FlightEquipment::Console console{{batch,detailed},bezel,fascia,accent,patrol,utility};
     constexpr float deck=ExplorerCabin::deck,ceiling=ExplorerCabin::ceiling;
-    constexpr float wall=ExplorerCabin::liningX,roof=ceiling+.18f;
+    constexpr float roof=ceiling+.18f;
+    // Extend the pressure cell into the wing roots without scaling seats,
+    // hatches or the controls at the pilot's centreline.
+    const float wall=ExplorerCabin::liningX+extra,skin=1.63f+extra,roofEdge=1.36f+extra;
     const V shell(.74f,.79f,.80f),slate(.16f,.23f,.28f),warm(1,.60f,.26f);
     if(!suite)box({0,deck-.13f,-.9f},{wall,.13f,3.9f},dark,Cabin);
-    if(!suite)box({0,ceiling+.09f,-.93f},{1.38f,.09f,3.87f},titanium,Cabin);
+    if(!suite)box({0,roof-.018f,-.93f},{1.38f+extra,.018f,3.87f},titanium,Cabin);
     if(detailed && !suite)for(int j=0;j<10;++j){
         float z=-4.405f+j*.77f;
         box({0,deck+.007f,z},{.79f,.007f,.372f},slate,Cabin);
@@ -214,12 +226,16 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 face(tread(.06f,t),tread(.54f,t-.067f),tread(.54f,t-.049f),tread(.06f,t+.018f),dark,Cabin);
             }
             face(tread(.65f,-.35f),tread(.705f,-.35f),tread(.705f,.35f),tread(.65f,.35f),lining,Cabin);
-            box({s*1.17f,deck+.007f,z},{.32f,.007f,.372f},titanium,Cabin);
+            if(escort){
+                box({s*(.85f+.5f*extra),deck+.007f,z},{.5f*extra-.012f,.007f,.372f},dark,Cabin);
+                box({s*(.82f+extra),deck+.007f,z},{.013f,.007f,.28f},lining,Cabin);
+            }
+            box({s*(1.17f+extra),deck+.007f,z},{.32f,.007f,.372f},titanium,Cabin);
             // Flush tie-down tracks and paired battery-backed escape lights.
             for(int i=-2;i<=2;++i){
                 const float t=i*.14f;
-                face(tread(1.33f,t-.045f),tread(1.39f,t-.045f),
-                     tread(1.39f,t+.045f),tread(1.33f,t+.045f),carbon,Cabin);
+                face(tread(1.33f+extra,t-.045f),tread(1.39f+extra,t-.045f),
+                     tread(1.39f+extra,t+.045f),tread(1.33f+extra,t+.045f),carbon,Cabin);
             }
             box({s*.82f,deck+.007f,z},{.014f,.007f,.31f},j<2?warm:V(.035,.42,.63),Lamp);
         }
@@ -228,31 +244,42 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         if(!suite){
         // A continuous pressure liner behind the equipment bays. Keep it
         // continuous even across the expansion joints in the armour tiles.
-        box({s*(1.63f+wall)*.5f,-.025f,-.84f},{(1.63f-wall)*.5f,1.165f,3.84f},dark,Cabin);
-        face({s*1.63f,1.12f,-4.78f},{s*1.36f,roof,-4.78f},
-             {s*1.36f,roof,3},{s*1.63f,1.12f,3},dark,Cabin);
+        box({s*(skin+wall)*.5f,-.025f,-.84f},{(skin-wall)*.5f,1.165f,3.84f},dark,Cabin);
+        face({s*skin,1.12f,-4.78f},{s*roofEdge,roof,-4.78f},
+             {s*roofEdge,roof,3},{s*skin,1.12f,3},dark,Cabin);
         // Cap the canted roof shoulders where the shell meets the flat
         // hatch header and windshield frame. These stay above the leaves.
         for(float end:{-4.78f,2.94f}){
-            face({s*1.34f,1.12f,end},{s*1.63f,1.12f,end},
-                 {s*1.36f,roof,end},{s*1.34f,roof,end},titanium,Cabin);
+            face({s*(1.34f+extra),1.12f,end},{s*skin,1.12f,end},
+                 {s*roofEdge,roof,end},{s*(1.34f+extra),roof,end},titanium,Cabin);
         }
         // Close the wedge between the lining and the sloping windshield post.
         // This sits aft of the pane, leaving the sightline through glass clear.
-        face({s*1.63f,.27f,3.f},{s*1.63f,1.12f,3.f},
-             {s*1.36f,roof,3.f},{s*1.36f,roof,2.94f},titanium,Cabin);
-        face({s*1.63f,.27f,3.f},{s*1.36f,roof,2.94f},
-             {s*1.34f,roof,2.94f},{s*1.34f,.27f,3.f},carbon,Cabin);
+        face({s*skin,.27f,3.f},{s*skin,1.12f,3.f},
+             {s*roofEdge,roof,3.f},{s*roofEdge,roof,2.94f},titanium,Cabin);
+        face({s*skin,.27f,3.f},{s*roofEdge,roof,2.94f},
+             {s*(1.34f+extra),roof,2.94f},{s*(1.34f+extra),.27f,3.f},carbon,Cabin);
         // Chamfered shoulders, split maintenance panels and deck lighting.
         for(int j=0;j<(detailed?6:2);++j){
             float a=-4.78f+1.30f*j,b=(!detailed && j==1)?3.f:a+1.28f;
-            face({1.647f*s,1.12f,a},{1.36f*s,roof+.018f,a},
-                 {1.36f*s,roof+.018f,b},{1.647f*s,1.12f,b},j==0?orange:ivory,Enamel);
+            face({(1.647f+extra)*s,1.12f,a},{roofEdge*s,roof+.018f,a},
+                 {roofEdge*s,roof+.018f,b},{(1.647f+extra)*s,1.12f,b},j==0?orange:ivory,Enamel);
             if(!detailed){
-                face({0,roof+.04f,a},{s*1.36f,roof+.04f,a},{s*1.36f,roof+.04f,b},{0,roof+.04f,b},j==0?orange:ivory);
+                face({0,roof+.04f,a},{s*roofEdge,roof+.04f,a},{s*roofEdge,roof+.04f,b},{0,roof+.04f,b},j==0?orange:ivory);
                 continue;
             }
-            box({s*.69f,roof+.02f,(a+b)/2},{.669f,.022f,.634f},j==0?orange:ivory,Enamel);
+            const float mid=(a+b)*.5f;
+            box({s*(.69f+extra*.5f),roof+.02f,mid},{.669f+extra*.5f,.022f,.634f},j==0?orange:ivory,Enamel);
+            // A narrow removable spine runs between the radiator pods and
+            // the sloped shoulders, outside the centre transfer hatch.
+            if(j<4){
+                const float spine=s*(1.192f+extra);
+                box({spine,roof+.044f,mid},{.106f,.006f,.549f},carbon,Thermal);
+                box({spine,roof+.051f,mid},{.089f,.006f,.527f},bezel,Enamel);
+                for(float d:{-1.f,1.f})
+                    box({spine,roof+.059f,mid+d*.452f},{.056f,.003f,.018f},dark);
+                box({spine,roof+.059f,mid},{.016f,.003f,.301f},j?slate:accent,j?Metal:Lamp);
+            }
             if(j==0)a=-4.60f; // Leave room behind the first rib for the door cassette.
             float z=(a+b)/2;
             const float span=(b-a)*.5f-.045f;
@@ -261,26 +288,32 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             // bevel and face are visible after installation in the wall.
             auto mount=[&](float depth,UV p){return V(s*(wall-depth),p.y,z+p.x);};
             auto module=[&](UV p,UV h,float depth,V color){
-                const UV x(h.x,0),y(0,h.y);
-                const UV corners[]={p-x-y,p+x-y,p+x+y,p-x+y};
-                const auto edge=[&](int i){
-                    return mount(depth-.018f,p+glm::sign(corners[i]-p)*(h+UV(.016f)));
+                const float r=std::min(.103f,std::min(h.x,h.y)*.29f);
+                // Paired rounded rectangles form a rolled reveal. Build
+                // each front from the centre so the rim has no T-junctions.
+                auto corner=[&](int k,float lip){
+                    const int j=k%20;
+                    const float angle=((j/5)+(j%5)*.25f)*1.57079633f;
+                    const UV side(j<5 || j>=15?1.f:-1.f,j<10?1.f:-1.f);
+                    return mount(depth-lip,p+side*(h-UV(r))+UV(std::cos(angle),std::sin(angle))*(r+lip));
                 };
-                for(int i=0;i<4;++i){
-                    const int k=(i+1)%4;
-                    face(edge(i),edge(k),mount(depth,corners[k]),mount(depth,corners[i]),color*.65f,Cabin);
+                for(int k=0;k<20;++k){
+                    const V a=corner(k,0),b=corner(k+1,0);
+                    face(corner(k,.016f),corner(k+1,.016f),b,a,color*.69f,Cabin);
+                    for(auto v:{mount(depth,p),a,b})batch.push_back({v,{-s,0,0},color,0,Cabin});
                 }
-                face(mount(depth,corners[0]),mount(depth,corners[1]),
-                     mount(depth,corners[2]),mount(depth,corners[3]),color,Cabin);
             };
             auto mark=[&](UV p,UV h,float depth,V color,int material=Cabin){
                 const UV x(h.x,0),y(0,h.y);
                 face(mount(depth,p-x-y),mount(depth,p+x-y),mount(depth,p+x+y),mount(depth,p-x+y),color,material);
             };
             // Pressure ribs with an ochre grab rail between stations.
-            box(mount(.045f,{a-z,.02f}),{.045f,1.16f,.041f},slate,Cabin);
-            box(mount(.094f,{a-z,.04f}),{.008f,.92f,.022f},lining,Cabin);
-            if(hasSeats && (j==1 || j==3)){
+            box(mount(.026f,{a-z,.02f}),{.026f,1.16f,.041f},slate,Cabin);
+            box(mount(.055f,{a-z,.04f}),{.005f,.92f,.022f},lining,Cabin);
+            if((escort && j==2 && s<0) || (airframe==Airframe::Kite && s>0 && (j==1 || j==2))){
+                // The gunner's pack recess and Kite's equipment bay need a flat back.
+                module({0,-.036f},{span-.018f,.967f},.018f,slate);
+            }else if((hasSeats && (j==1 || j==3)) || (airframe==Airframe::Kite && j==1 && s<0)){
                 // Seating bays replace the grab rail and locker doors. The
                 // port navigation repeater moves to the next clear panel.
                 module({0,.02f},{span-.021f,.962f},.018f,slate);
@@ -291,9 +324,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 mark({0,.897f},{.388f,.013f},.022f,cyan,Lamp);
             }else{
                 for(float t:{-1.f,1.f})
-                    box(mount(.049f,{t*(span-.082f),-.16f}),{.049f,.04f,.026f},titanium,Cabin);
-                pod(mount(.087f,{.064f-span,-.16f}),mount(.087f,{span-.064f,-.16f}),
-                    .018f,.018f,.018f,.018f,orange,8,Cabin);
+                    box(mount(.028f,{t*(span-.082f),-.16f}),{.028f,.04f,.026f},titanium,Cabin);
+                constexpr float grip=ExplorerCabin::handleDepth,r=ExplorerCabin::handleRadius;
+                pod(mount(grip,{.064f-span,-.16f}),mount(grip,{span-.064f,-.16f}),r,r,r,r,orange,8,Cabin);
                 // Two independently latched underfloor service accesses.
                 for(float t:{-1.f,1.f}){
                     const UV door(t*span*.50f,-.566f);
@@ -302,11 +335,28 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                     box(mount(.035f,door+UV(0,.19f)),{.017f,.015f,.082f},shell,Cabin);
                     for(float u:{-1.f,1.f})
                         mark(door+UV(u*.16f,-.266f),{.036f,.009f},.021f,slate);
+                    // Flush pressure vents and a recessed latch indicator.
+                    mark(door+UV(0,-.092f),{.152f,.077f},.021f,carbon);
+                    for(int i=-2;i<=2;++i)
+                        mark(door+UV(0,-.092f+.028f*i),{.14f,.008f},.024f,slate);
+                    mark(door+UV(0,.067f),{.063f,.009f},.021f,bezel);
+                    mark(door+UV(-.09f,.067f),{.012f,.009f},.021f,accent,Lamp);
                 }
-                module({0,.494f},{span-.032f,.53f},.018f,shell);
-                mark({0,.955f},{span-.065f,.029f},.021f,slate);
-                mark({.14f-span,.955f},{.055f,.009f},.024f,j==0?amber:cyan,Lamp);
-                if((j==2 && (s>0 || hasSeats)) || (j==3 && s<0)){
+                const bool observation=airframe==Airframe::Survey && j>=4;
+                if(!observation){
+                    module({0,.494f},{span-.032f,.53f},.018f,shell);
+                    mark({0,.955f},{span-.065f,.029f},.021f,slate);
+                    mark({.14f-span,.955f},{.055f,.009f},.024f,j==0?amber:cyan,Lamp);
+                }
+                if(observation){
+                    // Return air now exits below the observation sill.
+                    module({0,.018f},{span-.028f,.073f},.018f,slate);
+                    for(int i=-1;i<=1;++i)
+                        mark({0,.018f+.026f*i},{span-.085f,.006f},.021f,dark);
+                }else if(escort && j==2){
+                    // The escort's illuminated planform occupies this bezel.
+                    module({0,.45f},{.522f,.377f},.022f,carbon);
+                }else if((j==2 && (s>0 || hasSeats)) || (j==3 && s<0)){
                     // Navigation repeater, bearing scale and separate power tape.
                     module({0,.45f},{.502f,.367f},.036f,carbon);
                     mark({0,.45f},{.466f,.336f},.039f,V(.004,.018,.032),Lamp);
@@ -354,130 +404,110 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                         const UV lid(t*(span*.5f-.014f),.434f);
                         module(lid,{span*.5f-.061f,.38f},.036f,j%2?lining:V(.53,.63,.67));
                         mark(lid+UV(-.124f*t,0),{.044f,.115f},.039f,dark);
-                        box(mount(.056f,lid+UV(-.124f*t,0)),{.021f,.086f,.016f},titanium,Cabin);
+                        box(mount(.049f,lid+UV(-.124f*t,0)),{.012f,.086f,.016f},titanium,Cabin);
                         for(float d:{-1.f,1.f})
                             box(mount(.044f,lid+UV((span*.5f-.058f)*t,d*.25f)),{.011f,.055f,.017f},slate,Cabin);
                         mark(lid+UV(.024f,.303f),{.088f,.012f},.041f,j%2?orange:teal);
                     }
                 }
             }
-            // Splayed light coves: a warm reflected wash along the curved
-            // corner and a separate, cooler, downward-facing task light.
-            auto cove=[&](float t,float shift,float end){
-                return V(s*(wall-.29f*t-shift),1.09f+t*.51f,z+end);
+            // Elliptical ribs run from the locker lintels to a raised vault.
+            auto cove=[&](float t,float inset,float end){
+                const float angle=t*1.57079633f;
+                const float x=(wall-.012f)*std::cos(angle)-.26f*std::sin(angle)*(1-t);
+                return V(s*(x-inset*std::cos(angle)),
+                         1.064f+(.536f+ExplorerCabin::vault-inset)*std::sin(angle),z+end);
             };
-            auto band=[&](float lo,float hi,float shift,float length,V color,int material=Cabin){
-                face(cove(lo,shift,-length),cove(hi,shift,-length),
-                     cove(hi,shift,length),cove(lo,shift,length),color,material);
+            auto band=[&](float t,float u,float inset,float start,float end,V color,int mat){
+                const auto A=cove(t,inset,start),B=cove(u,inset,start),C=cove(u,inset,end),D=cove(t,inset,end);
+                if(s>0)face(A,D,C,B,color,mat);else face(A,B,C,D,color,mat);
             };
-            band(0,1,0,span+.046f,dark);
-            band(.05f,.93f,.016f,span,shell);
-            band(.12f,.33f,.021f,span-.042f,slate);
-            band(.171f,.24f,.025f,span-.073f,warm,Lamp);
-            band(.37f,.84f,.021f,span-.042f,lining);
-            box({s*.91f,ceiling-.027f,z},{.142f,.029f,span},slate,Cabin);
-            box({s*.91f,ceiling-.064f,z},{.082f,.014f,span-.037f},V(.78f,1.02f,1.18f),Lamp);
-            box({s*1.13f,ceiling-.036f,z},{.036f,.036f,span+.05f},carbon,Cabin);
-            box({s*1.132f,ceiling-.072f,z},{.018f,.009f,span-.036f},titanium,Cabin);
+            constexpr float cut[]={0,.046f,.11f,.18f,.26f,.33f,.365f,.42f,.43f,.475f,.5f,.54f,.62f,.70f,.78f,.84f,.91f,.96f,1};
+            for(int k=0;k+1<int(std::size(cut));++k){
+                const float a=cut[k],b=cut[k+1];
+                const bool recess=k==1 || (k>=7 && k<=9) || k>=15;
+                band(a,b,0,-span-.045f,span+.045f,recess?dark:k<5?lining:shell,Cabin);
+                for(float d:{-1.f,1.f}){
+                    const float end=span+.044f,inner=span+.009f;
+                    band(a,b,.026f,d>0?inner:-end,d>0?end:-inner,k==5?bezel:slate,Cabin);
+                    face(cove(a,0,d*inner),cove(b,0,d*inner),cove(b,.026f,d*inner),cove(a,.026f,d*inner),lining,Cabin);
+                }
+            }
+            band(.059f,.086f,.004f,-span+.06f,span-.06f,j==0?warm:accent,Lamp);
+            band(.338f,.35f,.005f,-span,span,bezel,Cabin);
+            band(.434f,.469f,.006f,-span+.027f,span-.027f,V(.72f,1.03f,1.17f),Lamp);
+            for(int i=-3;i<=3;++i)
+                band(.87f,.933f,.009f,i*.121f-.024f,i*.121f+.024f,lining,Cabin);
         }
         }
         // Hollow jamb, with the control pads fixed to its two skins. The
         // telescoping leaves stack inside the pocket, clear of the nacelles.
         // Terminate the outer jamb above the sliding ramp cassette.
-        box({1.277f*s,.1725f,-4.85f},{.337f,1.2075f,.041f},ivory);
-        box({1.277f*s,.09f,-4.667f},{.337f,1.29f,.012f},ivory);
-        box({1.546f*s,.09f,-4.744f},{.068f,1.29f,.065f},dark,Cabin);
+        const float jamb=s*(1.277f+extra*.5f);
+        box({jamb,.1725f,-4.85f},{.337f+extra*.5f,1.2075f,.041f},ivory);
+        box({jamb,.09f,-4.667f},{.337f+extra*.5f,1.29f,.012f},ivory);
+        box({(1.546f+extra)*s,.09f,-4.744f},{.068f,1.29f,.065f},dark,Cabin);
         if(!detailed)continue;
         box({s*1.075f,.29f,-4.645f},{.112f,.205f,.013f},carbon,Cabin);
         // Keep the switch banks forward of the side aisles. The armrests
         // are on the chair itself, leaving room to step around its back.
-        const float bank=PilotSeat::bankEdge;
-        box({s*1.17f,-.49f,bank+.275f},{.24f,.55f,.275f},slate,Cabin);
-        box({s*1.15f,.08f,bank+.207f},{.255f,.022f,.207f},fascia,Cabin);
-        box({s*1.17f,-.45f,bank-.01f},{.197f,.415f,.01f},lining,Cabin);
-        box({s*1.17f,-.732f,bank-.025f},{.151f,.014f,.006f},warm,Lamp);
-        for(int j=0;j<5;++j){
-            float z=bank+.049f+j*.078f;
-            for(float x:{.991f,1.111f,1.231f})
-                box({s*x,.115f,z},{.047f,.014f,.030f},j==1?orange:titanium,Cabin);
-            box({s*1.339f,.107f,z},{.018f,.006f,.028f},j==1?amber:accent,Lamp);
-        }
-        box({s*1.2f,.72f,2.83f},{.11f,.89f,.12f},titanium,Cabin);
-        box({s*.544f,.73f,2.89f},{.025f,.88f,.045f},carbon,Cabin);
-    }
-    box({0,(roof+1.12f)*.5f,-4.777f},{1.4f,(roof-1.12f)*.5f,.122f},titanium,Cabin);
-    if(detailed && !suite)for(int j=0;j<6;++j){
-        const float z=-4.14f+j*1.3f;
-        box({0,ceiling-.01f,z},{.71f,.012f,.647f},dark,Cabin);
-        box({0,ceiling-.025f,z},{.663f,.012f,.593f},shell,Cabin);
-        // Segmented overhead service spine with paired captive fasteners.
-        box({0,ceiling-.047f,z},{.135f,.012f,.594f},slate,Cabin);
-        for(int k=-3;k<=3;++k)
-            box({0,ceiling-.061f,z+k*.143f},{.092f,.005f,.019f},carbon,Cabin);
-        for(float s:{-1.f,1.f}){
-            box({s*.585f,ceiling-.042f,z},{.011f,.006f,.546f},lining,Cabin);
-            for(float t:{-1.f,1.f})
-                box({s*.507f,ceiling-.043f,z+t*.50f},{.034f,.008f,.036f},slate,Cabin);
+        console.sideBank(s);
+        if(!suite){
+            box({s*(1.32f+extra),.72f,2.83f},{.052f,.89f,.12f},titanium,Cabin);
         }
     }
+    box({0,(roof+1.12f)*.5f,-4.777f},{1.4f+extra,(roof-1.12f)*.5f,.122f},titanium,Cabin);
+    if(detailed && !suite)for(float s:{-1.f,1.f})
+        box({s*.105f,ceiling+.093f,-.86f},{.008f,.008f,3.71f},accent,Lamp);
     // Tie the suite floor and both jamb pockets to the ramp threshold.
-    box({0,deck-.041f,-4.757f},{1.615f,.044f,.13f},titanium,Cabin);
-    // Fixed outer stops cover the clearance above and below the leaves.
-    // Keep both outside the swept tracks and above the ramp hinge.
-    box({0,-1.023f,-4.818f},{1.01f,.036f,.018f},carbon,Cabin);
-    box({0,1.113f,-4.818f},{1.01f,.034f,.018f},carbon,Cabin);
+    box({0,deck-.041f,-4.757f},{1.615f+extra,.044f,.13f},titanium,Cabin);
+    if(airframe==Airframe::Lyra){
+        // A fold-out panel seats against an inboard seal. A stop across
+        // the outside of the header would trap the door as it pivots.
+        box({0,1.111f,-4.753f},{1.01f,.028f,.015f},carbon,Cabin);
+        for(float s:{-1.f,1.f})
+            box({s*.945f,.022f,-4.753f},{.02f,1.068f,.015f},carbon,Cabin);
+    }else{
+        // Fixed outer stops cover the clearance above and below the leaves.
+        // Keep both outside the swept tracks and above the ramp hinge.
+        box({0,-1.023f,-4.818f},{1.01f,.036f,.018f},carbon,Cabin);
+        box({0,1.113f,-4.818f},{1.01f,.034f,.018f},carbon,Cabin);
+    }
     PressureFrame(face,detailed,ivory);
     if(detailed){
         FleetArt::Append(batch,0);
         // LuxuryMesh supplies the suite's tray with the actual serving models.
         if(!suite){
-            FleetArt::Append(batch,FleetArt::cabin);
-            FleetArt::Append(batch,FleetArt::service(fighter?FleetArt::Service::Pilot:tier));
+            // Retain the roof strakes. The old internal crossbars sat
+            // below the vault and would hang free of the new liner.
+            const auto& roofArt=FleetArt::parts[FleetArt::cabin];
+            for(size_t i=0;i+2<roofArt.size();i+=3)if(roofArt[i].position.y>roof)
+                batch.insert(batch.end(),roofArt.begin()+i,roofArt.begin()+i+3);
+            FleetArt::Append(batch,FleetArt::service(fighter?FleetArt::Service::Pilot:tier),{-extra,0,0});
         }
     }
-    box({0,-.59f,2.73f},{1.4f,.58f,.19f},dark,Cabin);
-    box({0,.019f,2.62f},{1.15f,.054f,.24f},bezel,Cabin);
-    // Removable avionics covers, guarded breakers and footwell lamps.
-    // Keep the hardware behind the leading lip of the console at z=2.38.
-    if(detailed)for(float s:{-1.f,1.f}){
-        box({.63f*s,-.52f,2.519f},{.249f,.43f,.023f},carbon,Cabin);
-        box({.63f*s,-.52f,2.486f},{.224f,.403f,.012f},lining,Cabin);
-        box({.63f*s,-.3f,2.47f},{.174f,.119f,.006f},dark,Cabin);
-        for(int k=0;k<5;k++){
-            float x=s*(.50f+.065f*k);
-            box({x,-.316f,2.452f},{.021f,.052f,.014f},carbon,Cabin);
-            box({x,-.292f,2.433f},{.017f,.02f,.008f},k==0?orange:titanium,Cabin);
-            box({x,-.221f,2.46f},{.012f,.005f,.005f},k==0?amber:cyan,Lamp);
+    box({0,-.59f,2.73f},{1.4f+extra,.58f,.19f},dark,Cabin);
+    if(detailed){
+        console.shelf();
+        for(float s:{-1.f,1.f}){
+            console.services(s);
+            if(upperHelm)console.registerVent(GrandDeck::helmOffset+V(s*.992f,.161f,2.606f),.055f);
         }
-        for(int k=0;k<6;k++)
-            box({s*.63f,-.57f-.035f*k,2.47f},{.153f,.008f,.006f},slate,Cabin);
-        box({s*.25f,-.089f,2.492f},{.181f,.017f,.04f},carbon,Cabin);
-        box({s*.25f,-.107f,2.49f},{.152f,.005f,.031f},ice,Lamp);
-        box({s*.18f,-.85f,2.493f},{.117f,.13f,.042f},slate,Cabin);
-        for(int k=0;k<5;k++)
-            box({s*.18f,-.774f-.038f*k,2.445f},{.09f,.008f,.009f},titanium,Cabin);
-    }
-    // The three canted displays share the hull draw. Use thin face markings
-    // in panel space so the scales stay aligned on the angled glass.
+    }else box({0,.019f,2.62f},{1.15f,.054f,.24f},bezel,Cabin);
+    // Only the surrounds and key caps are static. HelmDisplay draws the
+    // instruments from this ship's telemetry in the same panel frame.
     using P=glm::vec2;
-    if(detailed)for(int panel=-1;panel<=1;++panel){
+    if(detailed)for(int index=0;index<(upperHelm?6:3);++index){
+        const int panel=index%3-1;
+        const V panelOffset=index>=3?GrandDeck::helmOffset:V(0);
+        console.shade(panel,panelOffset);
         auto point=[&](P p,float depth){
-            return PilotSeat::Screen(panel,p,depth);
+            return PilotSeat::Screen(panel,p,depth)+panelOffset;
         };
         auto plate=[&](P center,P half,float depth,V color,int material=Lamp){
             P x(half.x,0),y(0,half.y);
             face(point(center-x-y,depth),point(center-x+y,depth),
                  point(center+x+y,depth),point(center+x-y,depth),color,material);
-        };
-        auto line=[&](P a,P b,float width,V color){
-            P n=glm::normalize(P(a.y-b.y,b.x-a.x))*(width*.5f);
-            face(point(a-n,.009f),point(a+n,.009f),point(b+n,.009f),point(b-n,.009f),color,Lamp);
-        };
-        // A shared vertical edge at the tip keeps each chevron closed.
-        auto chevron=[&](P tip,P span,float width,V color,int material=Lamp){
-            const P half(0,width*.5f),left=tip-P(span.x,span.y),right=tip+P(span.x,-span.y);
-            face(point(left-half,.009f),point(left+half,.009f),point(tip+half,.009f),point(tip-half,.009f),color,material);
-            face(point(tip-half,.009f),point(tip+half,.009f),point(right+half,.009f),point(right-half,.009f),color,material);
         };
         const P frame(.286f,.141f),outer(.30f,.154f);
         const P corners[]={{-1,-1},{-1,1},{1,1},{1,-1}};
@@ -513,89 +543,6 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         }
         for(int i=0;i<panel+2;++i)
             plate({(i-.5f*(panel+1))*.024f,.127f},{.007f,.0026f},.002f,accent);
-        const V drive(.87f,.245f,.028f),lift(.005f,.148f,.265f);
-        if(panel==0){
-            // Attitude reference, pitch ladder and altitude tapes.
-            plate({0,.052f},{.145f,.052f},.004f,V(.007,.079,.144));
-            plate({0,-.052f},{.145f,.052f},.004f,V(.035,.023,.021));
-            plate(P(0),{.145f,.0015f},.006f,ice);
-            for(float s:{-1.f,1.f}){
-                for(int i=-3;i<=3;++i){
-                    if(i!=0)plate({s*.036f,i*.026f},{i%2?.012f:.022f,.0015f},.006f,ice);
-                    plate({s*.17f,i*.028f},{i%2?.009f:.016f,.002f},.006f,cyan);
-                }
-                line({s*.012f,-.012f},{s*.035f,.01f},.006f,amber);
-                line({s*.035f,.01f},{s*.105f,.01f},.006f,amber);
-                // Repeat the two thrust lamps beside the attitude tapes.
-                plate({s*.212f,0},{.018f,.012f},.004f,s>0?amber*.35f:teal);
-                plate({s*.212f,0},{.015f,.009f},.006f,s>0?drive:lift,
-                      s>0?ExplorerNozzles::mainGlow:ExplorerNozzles::liftGlow);
-            }
-        }else if(panel>0){
-            // Local +X reads left from the pilot's seat. Fixed, thin-stroke
-            // legends stay readable while the symbols brighten with thrust.
-            auto legend=[&](float x,std::initializer_list<glm::vec4> strokes){
-                auto p=[&](float u,float v){return P(x+(8.5f-u)*.006f,.061f+v*.006f);};
-                for(auto s:strokes){
-                    P a=p(s.x,s.y),b=p(s.z,s.w),cap=glm::normalize(b-a)*.0015f;
-                    line(a-cap,b+cap,.0046f,ice);
-                }
-            };
-            legend(.12f,{ // MAIN
-                {0,0,0,5},{0,5,2,2},{2,2,4,5},{4,5,4,0},
-                {6,0,8,5},{8,5,10,0},{6.8f,2,9.2f,2},
-                {12,0,12,5},{14,0,14,5},{14,5,17,0},{17,0,17,5}});
-            legend(-.12f,{ // LIFT
-                {0,5,0,0},{0,0,3,0},{5,0,5,5},
-                {8,0,8,5},{8,5,11,5},{8,2.5f,10.4f,2.5f},
-                {13,5,17,5},{15,5,15,0}});
-            plate(P(0),{.0015f,.092f},.004f,teal*.46f);
-            for(float s:{-1.f,1.f}){
-                float x=.12f*s;
-                V keyColor=s>0?amber:cyan;
-                for(float edge:{-1.f,1.f}){
-                    plate({x+edge*.082f,.076f},{.017f,.002f},.005f,keyColor);
-                    for(int j=-2;j<=2;++j)
-                        plate({x+edge*.094f,j*.022f-.016f},{j?.005f:.009f,.0015f},.005f,teal);
-                }
-                plate({x,-.085f},{.097f,.008f},.004f,keyColor*.19f);
-                plate({x,-.085f},{.094f,.005f},.006f,s>0?drive:lift,
-                      s>0?ExplorerNozzles::mainGlow:ExplorerNozzles::liftGlow);
-                // Twin drive bells and their responsive exhaust traces.
-                float bell=.12f+.036f*s;
-                plate({bell,.027f},{.018f,.004f},.005f,amber);
-                plate({bell,-.008f},{.028f,.003f},.005f,ice);
-                for(float edge:{-1.f,1.f}){
-                    line({bell+.013f*edge,.021f},{bell+.024f*edge,-.007f},.005f,ice);
-                    plate({bell+.013f*edge,-.031f},{.003f,.013f},.006f,drive,ExplorerNozzles::mainGlow);
-                }
-                plate({bell,-.04f},{.005f,.022f},.006f,drive,ExplorerNozzles::mainGlow);
-            }
-            // Lift chevrons rise from the deck reference line.
-            for(int j=0;j<3;++j)
-                chevron({-.12f,.033f-.029f*j},{.051f,.024f},j?.011f:.005f,
-                        j?lift:cyan,j?ExplorerNozzles::liftGlow:Lamp);
-            plate({-.12f,-.06f},{.06f,.002f},.006f,ice);
-        }else{
-            // Ship-relative bearing reticle. Do not draw phantom contacts.
-            auto radial=[](int i){
-                float a=(i%24)*6.2831853f/24;
-                return P(std::cos(a),std::sin(a));
-            };
-            for(int i=0;i<24;++i){
-                P a=radial(i),b=radial(i+1);
-                for(float r:{.046f,.089f})
-                    face(point(a*(r-.002f),.005f),point(b*(r-.002f),.005f),
-                         point(b*(r+.002f),.005f),point(a*(r+.002f),.005f),teal,Lamp);
-                if(i%2==0)line(a*(i%6?.075f:.061f),a*.086f,i%6?.003f:.005f,i==6?amber:ice);
-            }
-            chevron({0,.024f},{.019f,.04f},.008f,ice);
-            chevron({0,-.006f},{.019f,.01f},.005f,ice);
-            for(float s:{-1.f,1.f}){
-                for(int i=-3;i<=3;++i)
-                    plate({s*.169f,i*.026f},{.046f-.009f*std::abs(i),.003f},.006f,i==0?cyan:teal);
-            }
-        }
     }
     const V ceramic=fighter?V(.116,.16,.22):V(.61f,.69f,.75f);
     const V steel(.16f,.22f,.29f);
@@ -617,10 +564,12 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         // Continuous chines tie the canopy to the heat shield. The shoulders
         // carry a dark glass seal above a narrow orange rescue stripe.
         struct Bow { V roof,sill,chine,keel; };
-        const Bow cabinFront{pt(1.36f,roof,2.94f),pt(1.63f,.27f,3.f),
-                             pt(1.63f,-1.19f,3.f),pt(wall,-1.31f,3.f)};
-        const Bow brow{pt(.89f,1.15f,3.88f),pt(1.3f,.21f,3.88f),
-                       pt(1.26f,-.63f,3.88f),pt(.94f,-.99f,3.88f)};
+        const Bow cabinFront{pt(roofEdge,roof,2.94f),pt(skin,.27f,3.f),
+                             pt(skin,-1.19f,3.f),pt(wall,-1.31f,3.f)};
+        const bool rescue=airframe==Airframe::Kite;
+        const float taper=escort?escortBrow:rescue?.123f:0.f;
+        const Bow brow{pt(1.08f+taper,1.33f,3.88f),pt(1.3f+taper,.21f,3.88f),
+                       pt(1.26f+taper,-.63f,3.88f),pt(.94f+taper,-.99f,3.88f)};
         const Bow nose{pt(.61f,.14f,5.76f),pt(.71f,.02f,5.76f),
                        pt(.65f,-.26f,5.76f),pt(.45f,-.4f,5.76f)};
         const Bow cap{pt(.14f,.02f,6.51f),pt(.18f,-.045f,6.51f),
@@ -646,39 +595,57 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
                 face(b.roof,b.sill,r,q,carbon);
                 face(b.sill,a.sill,s,r,carbon);
                 face(a.sill,a.roof,p,s,carbon);
-                face(p,q,r,s,V(.018f,.088f,.137f),Visor);
+                if(sign>0)face(p,q,r,s,V(.018f,.088f,.137f),Windscreen);
+                else face(s,r,q,p,V(.018f,.088f,.137f),Windscreen);
             }
-            if(panel==Panel::Window){
-                const V aEdge=a.roof-pt(.064f,0,0),bEdge=b.roof-pt(.046f,0,0);
+            if(!radome){
+                const V aEdge=a.roof-pt(rescue && panel==Panel::Window?.046f:.064f,0,0),bEdge=b.roof-pt(.046f,0,0);
                 face(a.roof,b.roof,bEdge,aEdge,carbon);
-                const V aGlass=glm::mix(aEdge,bEdge,.046f),bGlass=glm::mix(aEdge,bEdge,.91f);
-                face(aEdge,center(aEdge),center(aGlass),aGlass,carbon);
-                face(bGlass,center(bGlass),center(bEdge),bEdge,carbon);
-                // Both normals must point toward the sky for single-sided
-                // glazing, including the mirrored half of the canopy.
-                const V coating(.015f,.083f,.14f);
-                if(sign>0)face(aGlass,center(aGlass),center(bGlass),bGlass,coating,Windscreen);
-                else face(aGlass,bGlass,center(bGlass),center(aGlass),coating,Windscreen);
+                // Continuous curved glazing over the brow, without a bar
+                // crossing the pilot's horizon or join at the centre line.
+                auto dome=[&](float u,float t){
+                    V p=glm::mix(aEdge,bEdge,t);
+                    const float lift=panel==Panel::Roof?t:1-t;
+                    // Kite's deeper observation bubble curves along the
+                    // centreline as well as across it. Both end seals stay flush.
+                    const float crown=rescue?.255f*lift+.61f*t*(1-t):.138f*lift;
+                    return V(p.x*u,p.y+crown*(1-u*u),p.z);
+                };
+                const int count=detailed?10:3;
+                for(int i=0;i<count;++i){
+                    const float u=float(i)/count,v=float(i+1)/count;
+                    auto strip=[&](float lo,float hi,V col,int finish){
+                        auto A=dome(u,lo),B=dome(u,hi),C=dome(v,hi),D=dome(v,lo);
+                        if(sign>0)face(A,B,C,D,col,finish);else face(D,C,B,A,col,finish);
+                    };
+                    if(panel==Panel::Roof)strip(0,.072f,carbon,Metal);
+                    else strip(.91f,1,carbon,Metal);
+                    const float lo=panel==Panel::Roof?.072f:0.f,hi=panel==Panel::Roof?1.f:.91f;
+                    const int rows=rescue?(detailed?8:3):1;
+                    for(int j=0;j<rows;++j)
+                        strip(glm::mix(lo,hi,float(j)/rows),glm::mix(lo,hi,float(j+1)/rows),
+                              V(.015f,.083f,.14f),Windscreen);
+                }
             }else
                 face(a.roof,b.roof,center(b.roof),center(a.roof),radome?carbon:ivory,radome?Thermal:Enamel);
         };
         // The Ranger loft already includes its own glazing and ceramic bow.
         const bool ranger=airframe==Airframe::Ranger;
-        if(!ranger){
+        if(!ranger && !suite){
             bow(cabinFront,brow,Panel::Roof);
             bow(brow,nose,Panel::Window);
         }
         // Vesper joins a longer prow at the forward edge of the glazing.
-        if(!fighter && !ranger){
+        if(!fighter && !ranger && !suite){
             bow(nose,cap,Panel::Radome);
             face(cap.roof,cap.sill,center(cap.sill),center(cap.roof),titanium);
             face(cap.sill,cap.chine,center(cap.chine),center(cap.sill),carbon);
             face(cap.chine,cap.keel,center(cap.keel),center(cap.chine),titanium);
         }
-        if(detailed && !fighter && !ranger){
+        if(detailed && !fighter && !ranger && !suite){
             // Recessed pairs of forward illumination optics in the chines.
             auto projector=[&](float z,float r,float end,float q,V color,int material){
-                pod(pt(1.31f,-.185f,z),pt(1.31f,-.185f,end),r,r*.69f,q,q*.69f,color,12,material);
+                pod(pt(1.31f+taper,-.185f,z),pt(1.31f+taper,-.185f,end),r,r*.69f,q,q*.69f,color,12,material);
             };
             projector(3.42f,.236f,4.24f,.164f,titanium,Metal);
             projector(4.24f,.164f,4.295f,.134f,carbon,Metal);
@@ -751,24 +718,34 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             }
             ShipLandingGear::Take(movingGear,footPart,batch,first);
         };
-        gear(true,1.39f,1.99f);
+        gear(true,1.39f,ShipLandingGear::frontTrack);
         // The fixed bridge rests on the carrier's shoulders. Its hull already
         // supplies the wings, engines and aft skids.
         if(airframe==Airframe::CarrierDeck)continue;
-        const float offset=suite?LuxuryMesh::engineOffset:0.f;
-        gear(false,2.46f+offset,2.95f+offset);
+        const float offset=suite?LuxuryMesh::engineOffset:extra;
+        gear(false,2.46f+offset,ShipLandingGear::rearTrack+offset);
         if(!fighter && !suite && airframe==Airframe::Standard){
         // Loft a cambered section across the crank and upturned tip.
         // The last fifth of the chord forms the split elevons.
         auto section=[&](float x,float chord,float height){
-            float tip=glm::max(0.f,x-5.76f);
-            float y=.16f-.073f*x+.82f*tip;
-            float front=4.8f-1.17f*x-.43f*tip,back=-3.18f-.205f*x-.31f*tip;
+            // A progressive roll into the tip keeps the low midspan clear
+            // of the transverse jets. The navigation pod remains at 6.61 m.
+            const float u=glm::clamp((x-3.38f)/3.23f,0.f,1.f);
+            const float bow=4.f*u*(1.f-u);
+            const float tip=glm::max(0.f,(x-5.03f)/1.58f);
+            const float rise=.85f*tip*tip;
+            const float y=.16f-.073f*x+.82f*rise;
+            const float front=4.8f-1.17f*x-.43f*rise+.49f*bow;
+            const float back=-3.18f-.205f*x-.31f*rise+.267f*bow;
             return pt(x,y+(.44f-.05f*x)*height,glm::mix(front,back,chord));
         };
         auto wing=[&](float start,float end,V color){
             auto strip=[&](float a,float h,float b,float k,V tint,int material=Enamel){
-                face(section(start,a,h),section(end,a,h),section(end,b,k),section(start,b,k),tint,material);
+                const int cuts=detailed?1+int(5.f*(end-start)):1;
+                for(int i=0;i<cuts;++i){
+                    const float l=glm::mix(start,end,float(i)/cuts),r=glm::mix(start,end,float(i+1)/cuts);
+                    face(section(l,a,h),section(r,a,h),section(r,b,k),section(l,b,k),tint,material);
+                }
             };
             if(!detailed){
                 strip(0,0,.33f,.72f,color);
@@ -867,7 +844,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             // Flatten only the buried inner arc of each engine casing.
             // Leave the round intake and nozzle flange at their true radii.
             for(auto i=first;i<batch.size();++i)
-                batch[i].position.x=sign*glm::max(wall+.02f,sign*batch[i].position.x);
+                batch[i].position.x=sign*glm::max(ExplorerCabin::liningX+.02f,sign*batch[i].position.x);
         };
         // Rounded intake lip and recessed stators around the braking jet.
         if(detailed){
@@ -881,11 +858,53 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             engine(2.53f,.21f,2.91f,.16f,steel);
         }
         engine(2.52f,.59f,2.16f,.65f,carbon);
-        engine(2.16f,.65f,.85f,.93f,ceramic,Enamel);engine(.85f,.93f,.57f,.98f,orange,Enamel);
-        engine(.57f,.98f,-.97f,1.075f,ivory,Enamel);
+        if(detailed){
+            engine(2.16f,.65f,1.91f,.723f,ceramic,Enamel);
+            engine(1.91f,.723f,1.39f,.842f,ceramic,Enamel);
+            engine(1.39f,.842f,.85f,.93f,ceramic,Enamel);
+        }else engine(2.16f,.65f,.85f,.93f,ceramic,Enamel);
+        engine(.85f,.93f,.57f,.98f,orange,Enamel);
+        engine(.57f,.98f,-.16f,1.043f,ivory,Enamel);
+        engine(-.16f,1.043f,-.97f,1.075f,ivory,Enamel);
         engine(-.97f,1.075f,-1.04f,1.075f,steel);
         engine(-1.04f,1.075f,-2.85f,1.12f,ivory,Enamel);engine(-2.85f,1.12f,-3.17f,1.12f,carbon,Thermal);
-        engine(-3.17f,1.12f,-4.12f,1.04f,ivory,Enamel);engine(-4.12f,1.04f,-4.29f,.94f,orange);
+        engine(-3.17f,1.12f,-3.81f,1.093f,ivory,Enamel);
+        engine(-3.81f,1.093f,-4.12f,1.04f,ivory,Enamel);
+        engine(-4.12f,1.04f,-4.29f,.94f,orange);
+        if(!fighter && !suite && airframe==Airframe::Standard){
+            // Compound fillet between the cabin shoulder and the engine.
+            // The end of the return stays inboard of both dorsal jets.
+            struct Shoulder {float z,reach,crest,foot;};
+            constexpr Shoulder ribs[]={{-4.53f,1.84f,1.36f,.37f},{-4.22f,2.13f,1.59f,.63f},
+                {-3.71f,2.26f,1.72f,.93f},{-2.28f,2.34f,1.83f,1.03f},{-.77f,2.31f,1.78f,.99f},
+                {.41f,2.21f,1.66f,.91f},{1.4f,2.11f,1.45f,.65f},{2.05f,2.f,1.13f,.39f},
+                {2.27f,1.92f,.87f,.24f}};
+            const int steps=detailed?9:3;
+            auto shoulder=[&](const Shoulder& r,int i){
+                const float t=1.57079633f*i/steps;
+                const float root=1.61f-.27f*glm::clamp((r.crest-1.12f)/(roof-1.12f),0.f,1.f);
+                return pt(glm::mix(root,r.reach,std::sin(t)),
+                          glm::mix(r.foot,r.crest,std::cos(t)),r.z);
+            };
+            for(int j=1;j<int(std::size(ribs));++j){
+                const auto& a=ribs[j-1];const auto& c=ribs[j];
+                for(int i=0;i<steps;++i){
+                    const auto tint=i==steps-2?orange:i==steps-1?steel:j==2?carbon:ceramic;
+                    face(shoulder(a,i),shoulder(c,i),shoulder(c,i+1),shoulder(a,i+1),tint,Enamel);
+                }
+                face(shoulder(a,steps),shoulder(c,steps),pt(1.61f,c.foot-.26f,c.z),
+                     pt(1.61f,a.foot-.26f,a.z),steel,Metal);
+            }
+            for(int j:{0,int(std::size(ribs))-1}){
+                const auto& r=ribs[j];
+                const auto base=pt(1.61f,r.foot-.26f,r.z);
+                for(int i=0;i<steps;++i){
+                    const auto a=shoulder(r,i+(j!=0)),c=shoulder(r,i+(j==0));
+                    const auto n=glm::normalize(glm::cross(a-base,c-base));
+                    for(V v:{base,a,c})batch.push_back({v,n,steel,0,float(Metal)});
+                }
+            }
+        }
         if(detailed)for(int i=0;i<18;++i){
             auto radial=[&](float u,float r,float z){
                 float a=6.2831853f*(i+u)/18;
@@ -912,9 +931,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             face(pt(2.27f,1.19f,z),pt(2.77f,1.19f,z),
                  pt(2.77f,1.28f,z-.19f),pt(2.27f,1.28f,z-.19f),i==6?orange:titanium);
         }
-        if(suite){
-            for(auto k=nacelle;k<batch.size();++k)batch[k].position.x+=offset*sign;
-        }else{
+        if(offset!=0)for(auto k=nacelle;k<batch.size();++k)batch[k].position.x+=offset*sign;
+        if(!suite && airframe!=Airframe::Kite){
         // Paired dorsal radiators and recessed louvers. The fairings return
         // flush with the roof well aft of the pilot's field of view.
         pod(pt(.53f,roof,-4.69f),pt(.53f,roof+.045f,-4.15f),.32f,.06f,.5f,.2f,steel,8);
@@ -946,18 +964,35 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         if(detailed)box(pt(1.315f,-.155f,-4.962f),{.149f,.207f,.013f},carbon,Cabin);
         box(pt(1.34f,.936f,-4.959f),{.092f,.036f,.012f},ice,Lamp);
         box(pt(1.34f,-.817f,-4.96f),{.136f,.055f,.015f},orange);
+        if(detailed){
+            // Pressure equalizer above the reader and a recessed release
+            // below. Neither crosses the adjacent telescoping leaf tracks.
+            box(pt(1.34f,.578f,-4.952f),{.111f,.163f,.005f},carbon,Thermal);
+            for(int i=-3;i<=3;++i)
+                box(pt(1.34f,.578f+i*.042f,-4.962f),{.096f,.012f,.008f},bezel);
+            box(pt(1.34f,-.574f,-4.952f),{.111f,.082f,.005f},dark,Thermal);
+            for(float d:{-1.f,1.f})
+                box(pt(1.34f+d*.077f,-.574f,-4.968f),{.012f,.024f,.014f},bezel);
+            box(pt(1.34f,-.574f,-4.984f),{.088f,.012f,.009f},orange,Enamel);
+        }
         face(pt(1.1f,1.126f,-4.943f),pt(1.56f,1.126f,-4.943f),
              pt(1.34f,1.51f,-4.943f),pt(.911f,1.51f,-4.943f),ceramic);
         box(pt(1.151f,1.307f,-4.954f),{.121f,.04f,.013f},orange);
     }
-    ExplorerSeats::Append(batch,detailed,hasSeats);
+    // The helm is instanced independently so the footplates stay fixed
+    // while the pan, back and armrests turn together.
+    ExplorerSeats::Append(batch,detailed,hasSeats,-2,ExplorerSeats::Helm::Omit,escort);
     const auto jets=batch.size();
-    if(airframe!=Airframe::CarrierDeck)ExplorerNozzles::Append(batch,detailed);
+    if(airframe!=Airframe::CarrierDeck)ExplorerNozzles::Append(batch,detailed,lateral,extra);
     if(suite)for(auto k=jets;k<batch.size();++k){
         auto& x=batch[k].position.x;
         x+=glm::sign(x)*LuxuryMesh::engineOffset;
     }
     doors=int(batch.size());
+    if(airframe==Airframe::Lyra){
+        Fleet::Builder leaf{batch,detailed};
+        return LyraRamp::Append(leaf,ramp,Cabin,Enamel);
+    }
     for(int leaf=0;leaf<ExplorerCabin::leafCount;++leaf){
         const float s=leaf<2?-1.f:1.f;
         const float start=ExplorerCabin::leafPitch*(leaf%2);
@@ -986,12 +1021,21 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         for(auto p:{heel+edge,low+edge,toe+edge})
             batch.push_back({p,V(side,0,0),titanium,0,float(Cabin)});
     }
+    // Separate each tread from the two sliding runners. A broken stripe
+    // marks the usable edges and warms to amber near the hinge and toe.
+    constexpr float runner=.886f, runnerHalf=.048f, treadHalf=runner-runnerHalf-.015f;
     if(detailed){
-        for(int j=0;j<24;++j)
-            box({0,.006f,-.13f-.25f*j},{.85f,.007f,.071f},dark,Cabin);
-    }else face({-.85f,.013f,0},{.85f,.013f,0},{.85f,.013f,-6},{-.85f,.013f,-6},steel,Cabin);
+        for(int j=0;j<24;++j){
+            const float z=-.13f-.25f*j;
+            box({0,.006f,z},{treadHalf,.007f,.071f},dark,Cabin);
+            for(float s:{-1.f,1.f}){
+                const V p(s*(treadHalf-.07f),.015f,z),x(.032f,0,0),d(0,0,.063f);
+                face(p-x+d,p+x+d,p+x-d,p-x-d,j<2 || j>=22?amber:bezel,Enamel);
+            }
+        }
+    }else face({-treadHalf,.013f,0},{treadHalf,.013f,0},{treadHalf,.013f,-6},{-treadHalf,.013f,-6},steel,Cabin);
     for(float s:{-1.f,1.f}){
-        box({s*.886f,.037f,-2.935f},{.048f,.049f,2.935f},orange,Cabin);
+        box({s*runner,.037f,-2.935f},{runnerHalf,.049f,2.935f},orange,Cabin);
         for(int j=0;j<8;++j){
             const float z=-.34f-j*.75f;
             if(detailed)box({s*.886f,.086f,z},{.018f,.003f,.22f},ice,Lamp);

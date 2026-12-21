@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0.."
 call "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul
 if errorlevel 1 exit /b 1
-if not exist "build\current\checks" mkdir "build\current\checks"
+if not exist "build\staged\checks\simulation" mkdir "build\staged\checks\simulation"
 cl /nologo /EHsc /std:c++20 /MDd /I src /I "..\External_Lib\include" ^
     tests\SimulationChecks.cpp tests\SuitPhysicsChecks.cpp tests\SuitRagdollChecks.cpp tests\BodyPhysicsChecks.cpp ^
     tests\ExplorerDropChecks.cpp tests\ExplorerOrbitChecks.cpp tests\HelmOrbitChecks.cpp tests\WormholeTransitChecks.cpp tests\VehiclePhysicsChecks.cpp ^
@@ -15,8 +15,8 @@ cl /nologo /EHsc /std:c++20 /MDd /I src /I "..\External_Lib\include" ^
     src\GalacticCore.cpp src\CelestialPhenomena.cpp src\InterstellarWorlds.cpp src\KerrSpacetime.cpp src\OrbitalMechanics.cpp ^
     src\PlanetTerrain.cpp src\Atmosphere.cpp src\SaturnRings.cpp src\WormholePhysics.cpp src\KerrWormhole.cpp ^
     src\PlanetAudio.cpp src\EarthWonders.cpp src\NewYorkCity.cpp src\PlanetBirds.cpp src\PlanetMammals.cpp src\Precipitation.cpp src\glad.c ^
-    /Fo"build\current\checks\\" /Fe"build\current\checks\SimulationChecks.exe" ^
+    /Fo"build\staged\checks\simulation\\" /Fe"build\staged\checks\simulation\SimulationChecks.exe" ^
     /link /LIBPATH:"..\External_Lib\lib" glfw3.lib opengl32.lib user32.lib gdi32.lib shell32.lib
 if errorlevel 1 exit /b 1
-"build\current\checks\SimulationChecks.exe"
+"build\staged\checks\simulation\SimulationChecks.exe"
 exit /b %errorlevel%

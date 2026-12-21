@@ -5,6 +5,7 @@
 #include "Multiplayer.h"
 #include <glad/glad.h>
 #include <objbase.h>
+#include "UiFont.h"
 #include <wrl.h>
 #include <WebView2.h>
 #include <shlwapi.h>
@@ -165,12 +166,13 @@ struct SpaTelevision::Worker final : std::enable_shared_from_this<Worker> {
             0,0,r.right-r.left,r.bottom-r.top,nullptr,nullptr,cls.hInstance,this);
         if(!window){CoUninitialize();return;}
         handle=window;
+        const HFONT controlFont=UiFont::Native(-14);
         auto add=[&](int id,const wchar_t* title,int x,int y,int w){
             const bool edit=id==Address,label=id==Status;
             HWND item=CreateWindowExW(0,edit?L"EDIT":label?L"STATIC":L"BUTTON",title,
                 WS_VISIBLE|WS_CHILD|(edit?WS_BORDER|ES_AUTOHSCROLL:label?SS_LEFT:BS_PUSHBUTTON),
                 x,y,w,26,window,HMENU(INT_PTR(id)),cls.hInstance,nullptr);
-            SendMessageW(item,WM_SETFONT,WPARAM(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+            SendMessageW(item,WM_SETFONT,WPARAM(controlFont),TRUE);
         };
         add(Address,L"",10,9,655);
         SendDlgItemMessageW(window,Address,EM_SETLIMITTEXT,1024,0);
@@ -194,6 +196,7 @@ struct SpaTelevision::Worker final : std::enable_shared_from_this<Worker> {
         if(controller)controller->Close();
         web.Reset();controller.Reset();env.Reset();wic.Reset();
         DestroyWindow(window);window=nullptr;
+        DeleteObject(controlFont);
         CoUninitialize();
     }
     bool Start(){

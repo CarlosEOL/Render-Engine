@@ -3,6 +3,7 @@
 #include "Astronomy.h"
 #include "Wildlife.h"
 #include "WildlifeContacts.h"
+#include "WildlifeTissue.h"
 #include "MarineAnimalGeometry.h"
 #include "MarineAnimalShaders.h"
 #ifdef RENDER_ENGINE_DX12
@@ -69,6 +70,9 @@ public:
             glEnableVertexAttribArray(3+i);
             glVertexAttribDivisor(3+i,1);
         }
+        glVertexAttribPointer(7,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,inertia)));
+        glEnableVertexAttribArray(7);
+        glVertexAttribDivisor(7,1);
         glBindVertexArray(0);
         return true;
     }
@@ -107,7 +111,8 @@ public:
         GLint viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
         const float focalPixels=.5f*viewport[3]*glm::length(glm::vec3(
             viewProjection[0][1],viewProjection[1][1],viewProjection[2][1]));
-        const auto queue=[&](unsigned animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,float life=0,float roll=0,float bend=0){
+        const auto queue=[&](Kind animal,const glm::dvec3& location,const glm::vec3& heading,float scale,float phase,float tint,
+                             glm::vec3 velocity,WildlifeTissue::Motion* tissue,unsigned member=0,float life=0,float roll=0,float bend=0){
             const auto relative=glm::vec3(rotation*(location-cameraLocal));
             // Share a single shoulder pose with the scanner and the shader.
             // These two instance channels are otherwise used by drifting prey.
@@ -124,8 +129,22 @@ public:
             if(!rayAnimals && !onScreen)return;
             if(onScreen && life>0)++drifting;
             const bool close=onScreen && size>78.f*std::max(0.f,clip.w)*float(Astronomy::metresPerAu);
+            glm::vec4 inertia{};
+            if(close && life<=0){
+                // Pod members and grazing turtles travel on analytic paths.
+                // Keep only their visible histories, keyed by spawn identity.
+                if(!tissue){
+                    const auto it=std::find_if(visitors.begin(),visitors.end(),[&](const auto& v){
+                        return v.kind==animal && v.member==member;
+                    });
+                    tissue=it==visitors.end()?&visitors.emplace_back(Visitor{animal,member}).motion:&it->motion;
+                }
+                const auto delay=tissue->Swim(seconds,velocity,animal,scale);
+                const auto fade=1.f-glm::smoothstep(.52f*size,size,78.f*std::max(0.f,clip.w)*float(Astronomy::metresPerAu));
+                inertia=glm::vec4(glm::mat3(rotation)*delay*(fade/scale),fade);
+            }
             visible[animal+(close?0:KindCount)].push_back({glm::vec4(relative,scale),glm::vec4(glm::vec3(rotation*glm::dvec3(heading)),bend),
-                glm::vec4(life,phase,tint,roll)});
+                glm::vec4(life,phase,tint,roll),inertia});
         };
         if(submerged || rayAnimals){
             for(auto& school:schools){
@@ -144,7 +163,8 @@ public:
                     const double water=waterDepth(glm::vec3(glm::normalize(location)));
                     if(surfaceRadiusMetres-glm::length(location)>water-.20 || water<1)continue;
                     queue(fish.kind,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(fish.velocity))),
-                        fish.scale,fish.phase+residual*StrokeRate(fish),fish.tint);
+                        fish.scale,fish.phase+residual*StrokeRate(fish),fish.tint,
+                        glm::mat3(school.frame)*fish.velocity,&school.tissue[fish.id]);
                 }
                 const auto& dead=school.dead;
                 if(dead.remaining>0){
@@ -155,7 +175,7 @@ public:
                     const auto tail=FlockSteering::Direction(dead.joint[2]-dead.joint[1]);
                     if(surfaceRadiusMetres-glm::length(location)<waterDepth(glm::vec3(glm::normalize(location)))-.12)
                         queue(fish.kind,location,glm::vec3(school.frame*glm::dvec3(forward)),fish.scale,
-                            glm::dot(tail,side),fish.tint,dead.remaining,dead.roll,glm::dot(tail,glm::cross(side,forward)));
+                            glm::dot(tail,side),fish.tint,{},nullptr,0,dead.remaining,dead.roll,glm::dot(tail,glm::cross(side,forward)));
                 }
                 if(school.hasShark){
                     const auto& shark=school.shark;
@@ -163,13 +183,15 @@ public:
                     const double water=waterDepth(glm::vec3(glm::normalize(location)));
                     if(surfaceRadiusMetres-glm::length(location)<water-.6 && water>3)
                         queue(Shark,location,glm::vec3(school.frame*glm::dvec3(FlockSteering::Direction(shark.velocity))),
-                            shark.scale,shark.phase+residual*StrokeRate(shark),shark.tint);
+                            shark.scale,shark.phase+residual*StrokeRate(shark),shark.tint,
+                            glm::mat3(school.frame)*shark.velocity,&school.sharkTissue);
                 }
             }
             if(earth && std::abs(up.y)<.57 && depth<52.f)
                 AddTurtles(cameraLocal,surfaceRadiusMetres,seconds,seed,waterDepth,queue);
         }
         AddDolphins(cameraLocal,surfaceRadiusMetres,seconds,seed,submerged || rayAnimals,waterDepth,queue);
+        std::erase_if(visitors,[&](const auto& v){return v.motion.last!=seconds;});
         if(std::all_of(visible.begin(),visible.end(),[](const auto& batch){return batch.empty();}))return;
         const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE);
         glDisable(GL_BLEND);glDisable(GL_CULL_FACE);
@@ -234,10 +256,11 @@ public:
     Sighting NearestDrifting() const {return drift;}
     void ClearCount(){lastDrawn.fill(0);drifting=0;drift={};bodies.Clear();}
     void SuitContacts(SurfaceCollision& contacts)const{bodies.Collect(contacts);}
+    void PressPlants(GrassPressure& pressure,int planet)const{bodies.PressPlants(pressure,planet);}
     unsigned Scan(glm::dvec3 origin,glm::dvec3 direction,double& reach)const{
         return bodies.Sample(origin,direction,reach);
     }
-    void Reset(){schools.clear();haveTime=haveCell=false;stepRemainder=0;caught=0;ClearCount();}
+    void Reset(){schools.clear();visitors.clear();haveTime=haveCell=false;stepRemainder=0;caught=0;ClearCount();}
     void Release(){
         if(program)glDeleteProgram(program);
         if(vao)glDeleteVertexArrays(1,&vao);
@@ -310,12 +333,15 @@ private:
         }
     }
     using Vertex=MarineAnimalGeometry::Vertex;
-    struct Instance {glm::vec4 centreScale,heading,motion;};
+    struct Instance {glm::vec4 centreScale,heading,motion,inertia{};};
+    struct Visitor {Kind kind;unsigned member;WildlifeTissue::Motion motion{};};
     struct School : Wildlife::Group {
         glm::ivec3 cell;
         glm::dvec3 origin;
         glm::dmat3 frame;
         unsigned tropical=0;
+        std::array<WildlifeTissue::Motion,12> tissue{};
+        WildlifeTissue::Motion sharkTissue{};
     };
     static glm::dmat3 Frame(const glm::dvec3& up){
         const auto reference=std::abs(up.y)<.94?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
@@ -388,7 +414,8 @@ private:
             if(glm::length(location-camera)>35. || waterDepth(glm::vec3(direction))<depth+1.)continue;
             const auto travel=frame*glm::dvec3(-radius*std::sin(a),-1.38*std::cos(2*a),radius*.68*std::cos(a));
             const double phase=std::remainder(seconds*(2.1+.8*Wildlife::Unit(key+5))+6.*Wildlife::Unit(key+6),glm::two_pi<double>());
-            queue(Turtle,location,glm::vec3(glm::normalize(travel)),1.03f+.37f*Wildlife::Unit(key+7),static_cast<float>(phase),Wildlife::Unit(key+8));
+            queue(Turtle,location,glm::vec3(glm::normalize(travel)),1.03f+.37f*Wildlife::Unit(key+7),
+                  static_cast<float>(phase),Wildlife::Unit(key+8),glm::vec3(.095*travel),nullptr,key);
         }
     }
 
@@ -426,7 +453,7 @@ private:
                 const auto velocity=frame*glm::dvec3(-r*.27*std::sin(angle),rise,r*.27*std::cos(angle));
                 queue(Dolphin,location,glm::vec3(glm::normalize(velocity)),2.15f+.67f*Wildlife::Unit(member+8),
                     static_cast<float>(std::remainder(seconds*3.7+Wildlife::Unit(member+9)*6.28,glm::two_pi<double>())),
-                    Wildlife::Unit(member+10),0,airborne);
+                    Wildlife::Unit(member+10),glm::vec3(velocity),nullptr,member,0,airborne);
             }
         }
     }
@@ -436,6 +463,7 @@ private:
     std::array<size_t,KindCount> lastDrawn{};
     std::array<std::vector<Instance>,BatchCount> visible;
     std::vector<School> schools;
+    std::vector<Visitor> visitors;
     glm::ivec3 cameraCell{};
     double lastTime=0,stepRemainder=0;
     unsigned caught=0,drifting=0;

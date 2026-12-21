@@ -4,14 +4,14 @@ Updated November 12, 2026. **The primary DX12 executable now runs the complete s
 
 ## Building both renderers on main
 
-Run `Build-Release.cmd` to build both x64 Release projects in sequence. They share assets in `build/current/bin/` and keep separate intermediate files.
+Run `Build-Release.cmd` to build both x64 Release projects in sequence for testing in `build/staged/bin/`. Use `Build-Release.cmd signed` to sign and verify the pair before replacing the launchers below.
 
-| Renderer | Project | Release output |
+| Renderer | Project | Signed release |
 | --- | --- | --- |
 | DirectX 12 | `Render-Engine.DX12.vcxproj` | `build/current/bin/Render-Engine-DX12.exe` |
 | OpenGL | `Render-Engine.vcxproj` | `build/current/bin/Render-Engine.exe` |
 
-OpenGL can still be built independently without the DX12 runtime. DX12 Debug builds go to `build/dx12/Debug/bin/`. Set the `ReleaseOutputDir` environment variable to stage both Release launchers in another folder.
+OpenGL can still be built independently without the DX12 runtime. DX12 Debug builds go to `build/dx12/Debug/bin/`. The x64 Release projects use `build/staged/bin/` even with `ReleaseOutputDir` or `DX12OutputDir` set in the environment. Each project has its own directory under `build/staged/obj/`.
 
 Run `Build-DX12.cmd Debug` or `Build-DX12.cmd Release` from a Visual Studio 2022 installation with C++ and the Windows SDK. The script builds the pinned GLSL translator and acquires the official DLSS dependency in sibling `External_Lib`. Existing dependency checkouts with different revisions are reported rather than reset. Galaxy assets, translator/Assimp runtime DLLs, and the DLSS redistributable are copied beside the executable. Run from any working directory.
 

@@ -6,17 +6,22 @@
 // An inward-facing passenger module. All stations use the same local frame as
 // the seated avatar. Depth is positive toward the aisle, height above deck.
 namespace ExplorerSeats {
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool passengerSeats,int only=-2){
+enum class Helm { Complete, Omit, Plinth, Swivel };
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool passengerSeats,int only=-2,
+                   Helm section=Helm::Complete,bool escort=false){
     using V=glm::vec3;
     enum : int { cabin=6, lamp=AstronautMesh::Lamp };
     const V porcelain(.69,.74,.76),aluminium(.32,.41,.49),onyx(.031,.046,.064);
     const V graphite(.072,.096,.126),slate(.12,.185,.238),marine(.043,.174,.242);
     const V webbing(.64,.156,.041),copper(.91,.285,.056),ice(.12,.66,.89);
     Fleet::Builder b{batch,detailed};
-    for(int i=-1;i<(passengerSeats?PassengerSeats::count:0);++i){
+    // Vigil's extra gunner and four jump seats share the wider pressure deck.
+    const int seats=PassengerSeats::count+(escort?1:0);
+    for(int i=-1;i<(passengerSeats?seats:0);++i){
         if(only>=-1 && i!=only)continue;
         const bool helm=i<0;
-        const V origin=helm?PilotSeat::origin:PassengerSeats::Origin(i);
+        if(helm && section==Helm::Omit)continue;
+        const V origin=helm?PilotSeat::origin:PassengerSeats::Origin(i,false,escort);
         const V forward=helm?V(0,0,1):PassengerSeats::Facing(i),up(0,1,0);
         const glm::mat3 frame(glm::cross(up,forward),up,forward);
         auto point=[&](float x,float y,float z){return origin+frame*V(x,y,z);};
@@ -25,7 +30,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
         };
         // The pressure pack goes into the open central well. Keep the front
         // edge of its liner more than 43 cm behind the pelvis.
-        if(helm){
+        if(helm && section!=Helm::Swivel){
             // Raised plinth and two ribbed footplates. Leave the middle of
             // the back open for the pressure pack and the seat transfer.
             box({0,-.248f,0},{.337f,.027f,.316f},graphite,.016f);
@@ -33,13 +38,18 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
             box({0,-.012f,0},{.344f,.026f,.31f},slate,.017f);
             box({0,-.117f,-.202f},{.185f,.038f,.012f},onyx,.009f);
             box({0,-.117f,-.216f},{.144f,.007f,.004f},ice,0,lamp);
-            box({0,.601f,-.469f},{.37f,.33f,.019f},graphite,.018f);
             for(float s:{-1.f,1.f}){
                 box({s*.163f,-.15f,.537f},{.062f,.124f,.14f},slate,.015f);
                 box({s*.163f,-.023f,.537f},{.123f,.017f,.218f},graphite,.01f);
                 if(detailed)for(int k=-4;k<=4;++k)
                     box({s*.163f,-.005f,.537f+.046f*k},{.105f,.004f,.007f},aluminium);
             }
+            b.tube(point(0,.014f,0),point(0,.037f,0),.222f,onyx,cabin,24);
+            if(section==Helm::Plinth)continue;
+        }
+        if(helm){
+            box({0,.601f,-.469f},{.37f,.33f,.019f},graphite,.018f);
+            b.tube(point(0,.037f,0),point(0,.062f,0),.204f,aluminium,cabin,24);
         }else box({0,.94f,-.469f},{.37f,.67f,.019f},graphite,.018f);
         box({0,.41f,-.354f},{.313f,.078f,.106f},marine,.028f);
         box({0,.333f,-.043f},{.341f,.044f,.281f},porcelain,.028f);
@@ -153,6 +163,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
             for(float s:{-1.f,1.f}){
                 box({s*.308f,1.19f,-.47f},{.048f,.236f,.008f},onyx,.005f);
                 box({s*.308f,1.19f,-.479f},{.009f,.185f,.003f},ice,0,lamp);
+                for(float h:{1.065f,1.315f})
+                    b.tube(point(s*.308f,h,-.47f),point(s*.308f,h,-.54f),.019f,aluminium,cabin,10);
+                b.tube(point(s*.308f,1.055f,-.54f),point(s*.308f,1.325f,-.54f),.022f,graphite,cabin,12);
             }
             continue;
         }
@@ -161,14 +174,15 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,bool 
             box({k*.049f,1.556f,-.303f},{.002f,.059f,.003f},slate);
         // Unique bay number, lit even with the main circuit off.
         box({0,1.737f,-.379f},{.126f,.064f,.055f},graphite,.021f);
-        constexpr int digits[]={0x06,0x5b,0x4f,0x66};
+        constexpr int digits[]={0x06,0x5b,0x4f,0x66,0x6d};
         for(int segment=0;segment<7;++segment){
             if(!(digits[i]&(1<<segment)))continue;
             const bool bar=segment==0 || segment==3 || segment==6;
             float x=bar?0:segment<3?.019f:-.019f;
             float y=segment==0?.038f:segment==3?-.038f:segment==6?0:
                     segment==1 || segment==5?.019f:-.019f;
-            box({x,1.74f+y,-.322f},bar?V(.016f,.003f,.003f):V(.003f,.015f,.003f),ice,0,lamp);
+            box({x,1.74f+y,-.322f},bar?V(.016f,.003f,.003f):V(.003f,.015f,.003f),
+                i==PassengerSeats::gunner?V(1.25f,.48f,.086f):ice,0,lamp);
         }
         for(float s:{-1.f,1.f})box({s*.076f,1.74f,-.322f},{.018f,.005f,.003f},ice,0,lamp);
     }

@@ -34,10 +34,36 @@ using Mesh=std::vector<AstronautMesh::Vertex>;
 using CrewGroom::Nodes;
 constexpr V center(0,1.75f,0);
 constexpr float lockLength=.04f;
+bool Reduced(const Input& a){return a.distance>(a.helmet?1.5f:2.75f);}
+float Wet(const Input& a){return a.helmet || a.fur?0.f:std::clamp(a.wetness,0.f,1.f);}
+float Snow(const Input& a){return a.helmet || a.fur?0.f:std::clamp(a.snow,0.f,1.f);}
+V AirLoad(const Input& a){
+    if(a.helmet || a.fur)return V(0);
+    const V wind=glm::transpose(a.axes)*a.wind;
+    const float speed=glm::length(wind);
+    if(!(speed>0.f && std::isfinite(speed)))return V(0);
+    // Quadratic pressure at walking speeds, saturating as locks stream
+    // with a gust. Saturation keeps very high vehicle speeds bounded.
+    return wind*(36.f*speed/(64.f+speed*speed))*(1.f-.58f*Wet(a)-.21f*Snow(a));
+}
+struct LockMotion {float slack,spring;};
+LockMotion Motion(const Input& a,CrewGroom::Bundle kind){
+    using B=CrewGroom::Bundle;
+    if(a.fur)return {.013f,1600.f};
+    if(a.helmet)return {.006f,2350.f};
+    switch(kind){
+    case B::Bob:case B::Pony:case B::Cascade:return {.033f,740.f};
+    case B::Fringe:return {.023f,780.f};
+    case B::Braid:case B::Hem:case B::Lining:return {.025f,925.f};
+    case B::Knot:case B::Undercoat:case B::Lace:return {.007f,2100.f};
+    case B::Puff:case B::Curl:return {.012f,1540.f};
+    default:return a.woman?LockMotion{.019f,1020.f}:LockMotion{.012f,1450.f};
+    }
+}
 struct Groom {
     std::vector<CrewGroom::Guide> guides;
     std::vector<V> rest;
-    Mesh mesh;
+    Mesh mesh,reduced;
     Groom(){
         for(int axis=0;axis<3;++axis)for(float sign:{1.f,-1.f}){
             V normal(0);normal[axis]=sign;
@@ -52,7 +78,9 @@ struct Groom {
     Groom(bool woman,bool helmet,unsigned haircut):guides(CrewGroom::Build(woman,helmet,haircut)){
         for(const auto& g:guides)rest.insert(rest.end(),g.rest.begin(),g.rest.end());
         CrewGroom::Tessellate(guides,rest,mesh);
+        CrewGroom::Tessellate(guides,rest,reduced,true);
     }
+    const Mesh& Surface(const Input& a)const{return Reduced(a)?reduced:mesh;}
 };
 const Groom& Style(bool woman,bool helmet,unsigned haircut){
     // The renderer and solver may request a cut simultaneously. Build its
@@ -74,32 +102,48 @@ template<class T> bool Matches(const Input& a,const T& b){
 }
 // Dye and headwear are rendering choices. Keep the solver's rest pose
 // shared per cut and avoid resetting its motion when a player changes dye.
+bool Goggles(const Input& a){
+    const auto hat=a.look[Appearance::Hat];
+    return !a.helmet && (hat==Appearance::PilotGoggles || hat==Appearance::BandGoggles);
+}
+constexpr unsigned reducedBit=2048;
 unsigned Finish(const Input& a){
-    return a.look[Appearance::HairColor]+(!a.helmet && a.look[Appearance::Hat]?256:0)+
-           (!a.helmet && a.look[Appearance::Mode]?512:0);
+    return a.look[Appearance::HairColor]+(!a.helmet && Appearance::FullHat(a.look)?256:0)+
+           (!a.helmet && a.look[Appearance::Mode]?512:0)+(Goggles(a)?1024:0)+(Reduced(a)?reducedBit:0);
 }
 void Dress(Mesh& vertices,const Input& a){
-    if(!Finish(a))return;
+    if(!(Finish(a)&~reducedBit))return;
     const V tint=a.look[Appearance::HairColor]?
         AstronautMesh::HairTint(a.woman?AstronautMesh::Style::Woman:AstronautMesh::Style::Man,a.look)/
             (a.woman?V(.116f,.044f,.021f):V(.051f,.025f,.015f)):V(1);
-    const auto* rest=a.look[Appearance::HairColor]==9?&Style(a).mesh:nullptr;
+    const auto dye=a.look[Appearance::HairColor];
+    const auto* rest=(dye==9 || dye==11)?&Style(a).Surface(a):nullptr;
+    const bool covered=!a.helmet && Appearance::FullHat(a.look),goggles=Goggles(a);
     for(size_t i=0;i<vertices.size();++i){
         auto& v=vertices[i];
         if(v.color!=V(.24f,.12f,.042f)){
             v.color*=tint;
-            if(rest && i<rest->size())v.color*=AstronautMesh::PearlStreak((*rest)[i].position);
+            if(rest && i<rest->size())v.color*=AstronautMesh::HairPattern(dye,(*rest)[i].position);
         }
-        if(!a.helmet && a.look[Appearance::Hat]){
+        if(covered){
             auto& p=v.position;
             const float inside=glm::smoothstep(1.764f,1.80f,p.y);
             // Gather the high pony beneath the rear edge of the cap. Keep
             // the loose lengths free to swing below the nape.
-            if(a.woman && a.haircut==2 && p.z<-.082f)
+            if(a.woman && (a.haircut==2 || a.haircut==9) && p.z<-.082f)
                 p.y-=.064f*glm::smoothstep(.082f,.126f,-p.z)*glm::smoothstep(1.61f,1.79f,p.y);
+            if(a.haircut==4 || a.haircut==7){
+                p.x*=1.f-.21f*inside;
+                p.y-=.028f*inside;
+            }
             p.x*=1.f-.30f*inside;
             p.z*=1.f-.22f*inside;
             p.y-=.41f*inside*(p.y-1.77f);
+        }else if(goggles && v.position.z>.074f){
+            auto& p=v.position;
+            const float band=1.f-glm::smoothstep(.024f,.042f,std::abs(p.y-1.817f));
+            const float lens=1.f-glm::smoothstep(.030f,.042f,std::abs(std::abs(p.x)-.044f));
+            p.z-=band*lens*std::max(0.f,p.z-.095f);
         }
         if(!a.helmet && a.look[Appearance::Mode])v.position=AstronautMesh::CasualHeadPoint(v.position,&v.normal);
     }
@@ -156,12 +200,17 @@ struct Locks {
     nc::Solver& solver;
     nc::Cloth* cloth=nullptr;
     std::vector<V> points;
+    std::vector<LockMotion> locks;
     V linear{},angular{};
     Locks(const Input& a,nc::Solver& s):pose(a),groom(Style(a)),solver(s),points(groom.rest){}
     ~Locks(){
         if(cloth){solver.removeCloth(cloth);delete cloth;}
     }
     bool Attach(nc::Factory& factory){
+        for(unsigned root=0;root<points.size();root+=Nodes){
+            const auto kind=pose.fur?CrewGroom::Bundle::Loose:groom.guides[root/Nodes].bundle;
+            locks.push_back(Motion(pose,kind));
+        }
         std::vector<unsigned> phases,ends,pairs;
         std::vector<float> lengths;
         std::vector<nc::PhaseConfig> config;
@@ -194,7 +243,7 @@ struct Locks {
         cloth->setPhaseConfig(View(config));
         cloth->setSolverFrequency(360.f);
         cloth->setStiffnessFrequency(180.f);
-        cloth->setDamping(PxVec3(.16f));
+        cloth->setDamping(PxVec3(.16f+.16f*Wet(pose)+.06f*Snow(pose)));
         cloth->setAcceleationFilterWidth(1);
         // Independent scalp exclusion spheres follow each rest normal.
         // Short helmet locks get less room than the uncovered nape.
@@ -204,8 +253,7 @@ struct Locks {
             const float u=float(i%Nodes)/(Nodes-1);
             const V p=points[i]-center;
             const V normal=glm::normalize(p*V(1.64f,.8f,1.f));
-            float radius=pose.fur?.013f:pose.helmet?.006f:pose.woman?.021f:.011f;
-            motion[i]=PxVec4(Px(p),radius*u*u);
+            motion[i]=PxVec4(Px(p),locks[i/Nodes].slack*u*u);
             scalp[i]=PxVec4(Px(p-normal*(.045f+.003f*u)),.045f);
         }
         solver.addCloth(cloth);
@@ -223,15 +271,22 @@ struct Locks {
         V acceleration=limit((velocity-linear)/dt,32.f);
         V alpha=inverse*limit((omega-angular)/dt,280.f);
         const V w=inverse*omega;
+        const float wet=Wet(a),snow=Snow(a);
+        if(wet!=Wet(pose) || snow!=Snow(pose))
+            cloth->setDamping(PxVec3(.16f+.16f*wet+.06f*snow));
         pose=a;
         linear=velocity;
         angular=omega;
         cloth->setGravity(Px(inverse*(a.gravity-acceleration)));
+        const V pressure=AirLoad(a);
+        const float weight=1.f/(1.f+.38f*wet+.12f*snow);
         auto forces=cloth->getParticleAccelerations();
         for(unsigned i=0;i<points.size();++i){
+            if(i%Nodes==0){forces[i]=PxVec4(0.f);continue;}
             const V r=points[i]-center;
-            V restoring=(groom.rest[i]-points[i])*(a.helmet?2350.f:a.woman?880.f:1600.f);
-            V force=restoring-glm::cross(alpha,r)-glm::cross(w,glm::cross(w,r));
+            const float u=float(i%Nodes)/(Nodes-1);
+            const V restoring=(groom.rest[i]-points[i])*(locks[i/Nodes].spring*weight);
+            const V force=restoring+pressure*(u*u)-glm::cross(alpha,r)-glm::cross(w,glm::cross(w,r));
             forces[i]=PxVec4(Px(force),0);
         }
     }
@@ -366,8 +421,23 @@ std::vector<Result> Solver::Step(std::span<const Input> actors,double seconds){
         return result;
     }
 #endif
-    for(const auto& a:actors)
+    for(const auto& a:actors){
         result.push_back({a.id,a.woman,a.helmet,Style(a).rest,CrewStyles::Valid(a.haircut),a.fur});
+        // A build without NvCloth can still bend each guide in steady
+        // airflow. Apply the same tip limit and pinned root as the solver.
+        const V load=AirLoad(a);
+        if(glm::dot(load,load)>0){
+            const auto& guides=Style(a).guides;
+            for(size_t i=0;i<guides.size();++i){
+                const auto m=Motion(a,guides[i].bundle);
+                const V tip=load/std::max(m.spring,glm::length(load)/m.slack);
+                for(int j=1;j<Nodes;++j){
+                    const float u=float(j)/(Nodes-1);
+                    result.back().positions[i*Nodes+j]+=tip*(u*u);
+                }
+            }
+        }
+    }
     return result;
 }
 
@@ -426,10 +496,10 @@ struct Animator::Worker {
                     }
                     continue;
                 }
-                CrewGroom::Tessellate(Style(r).guides,r.positions,out.mesh);
                 out.finish=0;
                 for(const auto& actor:actors)if(Matches(actor,out)){
                     out.finish=Finish(actor);
+                    CrewGroom::Tessellate(Style(r).guides,r.positions,out.mesh,Reduced(actor),Wet(actor));
                     Dress(out.mesh,actor);
                     break;
                 }
@@ -455,16 +525,22 @@ FurPose Animator::Fur(Input a){
     return {};
 }
 std::span<const AstronautMesh::Vertex> Animator::Strands(const Input& a){
-#ifdef RENDER_ENGINE_NVCLOTH
-    if(!worker)worker=std::make_unique<Worker>();
-    auto& w=*worker;
-    if(w.frame.size()<8 && std::none_of(w.frame.begin(),w.frame.end(),[&](const auto& x){return !x.fur && x.id==a.id;})){
-        w.frame.push_back(a);
-        for(auto& out:w.visible)if(Matches(a,out) && out.finish==Finish(a))return out.mesh;
-    }
+    // Below about 30 pixels a cached shell still shows the silhouette
+    // without consuming a simulation slot or rebuilding the mesh each tick.
+    bool animate=a.distance<(a.helmet?3.f:6.f);
+#ifndef RENDER_ENGINE_NVCLOTH
+    animate=animate && !a.helmet && (Wet(a)>0.f || glm::dot(a.wind,a.wind)>0.f);
 #endif
-    if(!Finish(a))return Style(a).mesh;
-    styled=Style(a).mesh;
+    if(animate){
+        if(!worker)worker=std::make_unique<Worker>();
+        auto& w=*worker;
+        if(w.frame.size()<8 && std::none_of(w.frame.begin(),w.frame.end(),[&](const auto& x){return !x.fur && x.id==a.id;}))
+            w.frame.push_back(a);
+        for(const auto& out:w.visible)if(Matches(a,out) && out.finish==Finish(a))return out.mesh;
+    }
+    const auto& mesh=Style(a).Surface(a);
+    if(!(Finish(a)&~reducedBit))return mesh;
+    styled=mesh;
     Dress(styled,a);
     return styled;
 }

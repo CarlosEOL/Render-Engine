@@ -1,17 +1,17 @@
 // Included by WindowManager.cpp. The bed and galley need ship clearance.
+#include "BedOccupancy.h"
 namespace {
-struct BedSpots {
-    std::array<unsigned,LuxuryMesh::berthSpots> occupants;
+struct BedSpots : BedOccupancy {
     const ExplorerCabin& cabin;
     BedSpots(const Multiplayer::Session& session,unsigned hull,const ExplorerCabin& room):cabin(room){
-        occupants.fill(Multiplayer::MaxPlayers);
         const bool salon=cabin.GrandSalon();
         for(const auto& peer:session.Visitors()){
             const auto& p=peer.pose;
             if(peer.id==session.Self() || p.mode!=Multiplayer::Pose::Suit || p.walking!=hull+1 ||
-               p.ragdoll || p.rescuable)continue;
+               p.ragdoll || p.rescuable || p.vitality || !session.CanAccess(hull,peer.id))continue;
             if(cabin.ResidenceBed()?!p.carrier:salon?!Multiplayer::GrandYacht(p.variant):!Multiplayer::LuxuryTier(p.variant))continue;
             const auto style=AstronautMesh::Style(p.style);
+            if(AstronautMesh::Helmeted(style,p.look))continue;
             const auto scale=AstronautMesh::Scale(style,p.look);
             int slot=int(p.sleepSlot)-1;
             if(!p.sleepSlot){
@@ -19,13 +19,16 @@ struct BedSpots {
                 if(salon || cabin.ResidenceBed())continue;
                 const glm::vec3 previous(-2.565f-.70f*(1-scale),ExplorerCabin::deck+.70f+.32f*scale,-3.52f);
                 if(glm::distance(p.crew,previous)>.06f)continue;
-                slot=1;
+                occupants[1]=std::min(occupants[1],peer.id);
+                continue;
             }else if(!cabin.OnBed(p.crew,scale,slot,CabinMotion::RigFor(style,p.look)))continue;
-            occupants[slot]=std::min(occupants[slot],peer.id);
+            Claim(slot,peer);
         }
     }
     int Free()const{return int(std::count(occupants.begin(),occupants.begin()+cabin.BedPlaces(),Multiplayer::MaxPlayers));}
     int Nearest()const{
+        // Prefer the adjoining pillow to reaching across an empty lane.
+        if(cabin.BedPlaces()==3 && Free()==2 && occupants[1]==Multiplayer::MaxPlayers)return 1;
         int best=-1;
         const auto distance=[&](int i){
             const auto p=cabin.BedAnchor(1,i,CabinMotion::ArmRig::Suit);
@@ -60,6 +63,11 @@ bool WindowManager::UseAmenity(ShipAction action){
         return true;
     }
     if(action==ShipAction::Sleep){
+        if(astronaut.Helmeted()){
+            ShowStatusToast("Remove space suit to sleep");
+            nextFlightStatus=glfwGetTime()+1.5;
+            return true;
+        }
         const BedSpots spots(session,ShipOwner(),cabin);
         const int slot=spots.Nearest();
         if(slot<0){
@@ -70,7 +78,7 @@ bool WindowManager::UseAmenity(ShipAction action){
         cabin.suit.style=astronaut.style;
         cabin.SleepInBed(glm::transpose(shipAxes)*cameraFront,slot,astronaut.PilotRig());
         cameraFront=shipAxes*cabin.InitialCrewLook();
-    }else service={item};
+    }else if(CheckMouthAccess())service={item};
     sceneCacheValid=false;
     nextFlightStatus=0;
     return true;
@@ -78,19 +86,30 @@ bool WindowManager::UseAmenity(ShipAction action){
 
 // Replicated requests can cross. Resolve them even when the player has
 // a menu open, and keep the other sleepers in their original positions.
-void WindowManager::ResolveBedSpot(){
+void WindowManager::ResolveBedSpot(float dt){
     auto& service=cabin.amenities;
-    if(!service.Sleeping() || cabin.ring.aboard || cabin.seatTime>0 || !session.Connected())return;
-    const BedSpots spots(session,ShipOwner(),cabin);
-    if(spots.occupants[service.sleepSlot]>=session.Self())return;
-    const int slot=spots.Nearest();
-    if(slot>=0)service.sleepSlot=slot;
-    else{
-        cabin.WakeFromBed(glm::transpose(shipAxes)*cameraFront);
-        ShowStatusToast("Bed full   All spots are occupied");
-        nextFlightStatus=glfwGetTime()+1.5;
+    if(!service.Sleeping() || cabin.ring.aboard || cabin.seatTime>0)return;
+    if(astronaut.Helmeted() || !ShipAllowed(ShipOwner())){
+        UseAmenity(ShipAction::Sleep);
+        return;
     }
-    sceneCacheValid=false;
+    if(!session.Connected() && service.partner.weight<=0)return;
+    const BedSpots spots(session,ShipOwner(),cabin);
+    if(spots.occupants[service.sleepSlot]<session.Self()){
+        sceneCacheValid=false;
+        const int slot=spots.Nearest();
+        if(slot<0){
+            cabin.WakeFromBed(glm::transpose(shipAxes)*cameraFront);
+            ShowStatusToast("Bed full   All spots are occupied");
+            nextFlightStatus=glfwGetTime()+1.5;
+            return;
+        }
+        service.sleepSlot=slot;
+        service.partner={};
+    }
+    const float previous=service.partner.weight;
+    spots.Animate(service.partner,service.sleepSlot,cabin.Pelvis(),cabin.BedAxes(),dt);
+    if(previous!=service.partner.weight)sceneCacheValid=false;
 }
 
 bool WindowManager::AmenityStatus(){
@@ -109,7 +128,8 @@ bool WindowManager::AmenityStatus(){
     }else{
         const auto aim=ShipControls(false,true);
         if(!ExplorerInteraction::Amenity(aim))return false;
-        ShowStatusToast(aim==ShipAction::Sleep?"E or hold F   Sleep in bed":
+        ShowStatusToast(aim==ShipAction::Sleep && astronaut.Helmeted()?"Remove space suit to sleep":
+            aim==ShipAction::Sleep?"E or hold F   Sleep in bed":
             aim>=ShipAction::Water?"Hold F   Flask and rations":
             aim>=ShipAction::Tea?"Hold F   Tea and sweets":
             aim==ShipAction::Champagne?"Hold F   Sip champagne":

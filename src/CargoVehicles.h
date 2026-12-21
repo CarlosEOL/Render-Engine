@@ -49,12 +49,18 @@ inline void Walls(Vehicle& v,const Ship& s){
     };
     for(double side:{-1.,1.}){
         wall(side*(width+.2),(stern+bow)*.5,.2,(bow-stern)*.5);
-        if(s.cargoOpen){
+        if(s.GateReady()){
             constexpr double lip=(width-.5*CargoDeck::rampWidth)*.5;
             wall(side*(width-lip),stern-.2,lip,.2);
         }
     }
-    if(!s.cargoOpen)wall(0,stern-.2,width,.2);
+    if(!s.GateReady()){
+        wall(0,stern-.2,width,.2);
+        if(s.cargoTravel){
+            const CargoDeck::GatePose panel(s);
+            v.Barrier(s.position+basis*panel.hinge,basis*panel.axes,{panel.centre,panel.half});
+        }
+    }
     wall(0,bow+.2,width,.2);
 }
 }

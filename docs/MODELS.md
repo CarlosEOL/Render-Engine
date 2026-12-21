@@ -82,7 +82,7 @@ The shared GL and DX12 shader uses GGX highlights, roughness and metalness. Meta
 
 ## Fleet catalog
 
-![Side, top and studio renders of the seven spacecraft by manufacturer](models/Fleet.png)
+![Side, top and studio renders of seven spacecraft by manufacturer](models/Fleet.png)
 
 Hold **Tab** to open the spawn menu and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close the pinned menu. Scroll with the wheel and left-click a thumbnail to spawn immediately. The menu stays open for more surface vehicles or items and closes when you spawn a ship. Click the star on a tile to add or remove a favorite.
 
@@ -90,20 +90,52 @@ To choose the exact spot, stand on dry ground and right-click a thumbnail. You c
 
 Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufacturers, **Page Up / Page Down** cycles classes, and **Delete** clears the filters. Use the **arrow keys** to browse the grid and **Enter** to spawn and close.
 
+The **Ship catalogue** has 32 entries for 31 flyable ships, with separate spreads for Zenith and Zenith Onyx. Find it under **Tab → Equipment**, spawn the book and hold **F** to choose **Read catalogue**. Use the arrow keys or scroll to turn pages in first person. Each spread pairs a cabin photo with an exterior view, the ship’s role and operating tips. Press **Tab** while reading to open the fleet index. Search by role, filter by size or maker and choose a card to visit that spread. Values are full-health resale credits.
+
 | Manufacturer | Class | Models |
 | --- | --- | --- |
-| Halcyon Dynamics | Exploration and fighter | [Explorer](models/Explorer.png), [Vesper](models/Vesper.png) |
-| Keelworks | Cargo | [Wayfarer](models/Wayfarer.png) |
-| Solenne | Luxury | [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png), Meridian, Vespera |
-| Strata Works | Mining | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png) |
+| Halcyon Dynamics | Tender, scout, transport and combat | Wren, Petrel, Kestrel, Vigil, [Explorer](models/Explorer.png), [Vesper](models/Vesper.png) |
+| Keelworks | Vehicle and command carriers | [Wayfarer](models/Wayfarer.png), Breakwater, Zenith (standard or Onyx), Halcyon |
+| Helios | Survey, meteorology and radio astronomy | Albatross, Cirrus, Longwave |
+| Northstar | Rescue and research | Kite, Peregrine, Nacre, Kingfisher |
+| Solenne | Tourer, yachts and liner | Lyra, [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png), Meridian, Vespera, Solstice |
+| Strata Works | Mining and terrain survey | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png), Manta, Sundiver, Ibex |
+| Vector | Racing | Shrike |
 | Mission fleet | Shuttle and ring ship | Ranger, Endurance |
+
+Select a ship name to see its exterior, or a cabin link for the view aboard.
+
+| Class | Ship | Length × width | Cabin and equipment |
+| --- | --- | --- | --- |
+| Snub | [Wren](../assets/fleet/catalogue/wren-exterior.jpg) | 13 × 9 m | [One pilot seat](../assets/fleet/catalogue/wren-interior.jpg) and a rear ramp for short trips from a carrier |
+| Snub | [Kite](../assets/fleet/catalogue/kite-exterior.jpg) | 14 × 14 m | [Rescue cabin](../assets/fleet/catalogue/kite-interior.jpg) with a jump seat opposite a recovery locker, twin lift ducts and a stern hatch locator |
+| Small | [Ibex](../assets/fleet/catalogue/ibex-exterior.jpg) | 19 × 18 m | [Survey cabin](../assets/fleet/catalogue/ibex-interior.jpg) with an observer seat opposite the [mineral archive](../assets/fleet/catalogue/ibex-interior-2.jpg), four lift jets, a landing lidar and an FTL drive |
+| Small | [Cirrus](../assets/fleet/catalogue/cirrus-exterior.jpg) | 20 × 26 m | A solo [weather lab](../assets/fleet/catalogue/cirrus-interior.jpg) with a nose boom, wing probes and interstellar drive |
+| Small | [Petrel](../assets/fleet/catalogue/petrel-exterior.jpg) | 21 × 18 m | [Four passenger seats](../assets/fleet/catalogue/petrel-interior.jpg) and an FTL drive for scouting distant systems |
+| Small | [Lyra](../assets/fleet/catalogue/lyra-exterior.jpg) | 22 × 17 m | [Solo touring cabin](../assets/fleet/catalogue/lyra-interior.jpg), folding stern door with two sliding ramp sections, manual docking and an FTL drive |
+| Small | [Kestrel](../assets/fleet/catalogue/kestrel-exterior.jpg) | 23 × 17 m | [Single-seat cockpit](../assets/fleet/catalogue/kestrel-interior.jpg), paired pulse weapons, manual docking and an FTL drive |
+| Small | [Shrike](../assets/fleet/catalogue/shrike-exterior.jpg) | 21 × 14.4 m | [Racing cabin](../assets/fleet/catalogue/shrike-interior.jpg) with one seat, a course diagram and manual docking. Press **I** in solo orbit for a timed five-gate slalom. |
+| Small | [Peregrine](../assets/fleet/catalogue/peregrine-exterior.jpg) | 25 × 20.4 m | [Four jump seats](../assets/fleet/catalogue/peregrine-interior.jpg), a rear ramp and medical lockers. Bring supplies in your backpack. |
+| Medium | [Albatross](../assets/fleet/catalogue/albatross-exterior.jpg) | 30 × 52 m | [Observation roof](../assets/fleet/catalogue/albatross-interior.jpg), solar arrays and twin telescopes. Use an external port. |
+| Medium | [Sundiver](../assets/fleet/catalogue/sundiver-exterior.jpg) | 28 × 24 m | [Assay cabin](../assets/fleet/catalogue/sundiver-interior.jpg) with four jump seats, two curved collector arms and an FTL drive |
+| Medium | [Vigil](../assets/fleet/catalogue/vigil-exterior.jpg) | 27 × 29 m | [Patrol cabin](../assets/fleet/catalogue/vigil-interior.jpg) with four jump seats, independent dorsal gun, paired pilot guns, manual docking and an FTL drive |
+| Medium | [Nacre](../assets/fleet/catalogue/nacre-exterior.jpg) | 32 × 36 m | [Botanical research cabin](../assets/fleet/catalogue/nacre-interior.jpg) with four jump seats, curved observation windows, environmental instruments, seabed landing, assisted docking and an FTL drive |
+| Medium | [Kingfisher](../assets/fleet/catalogue/kingfisher-exterior.jpg) | 28 × 34 m | [Ocean survey cabin](../assets/fleet/catalogue/kingfisher-interior.jpg) with four jump seats, curved observation windows, twin keel sensors, a 2 km depth chart, seabed landing, assisted docking and an FTL drive |
+| Medium | [Manta](../assets/fleet/catalogue/manta-exterior.jpg) | 38 × 28 m | [Pilot cabin](../assets/fleet/catalogue/manta-interior.jpg), twin collectors and six ore canisters |
+| Large | [Longwave](../assets/fleet/catalogue/longwave-exterior.jpg) | 101 × 94 m | [Observation lounge](../assets/fleet/catalogue/longwave-interior.jpg), twin 30 m radio dishes, a drive-on hangar, assisted docking and an FTL drive |
+| Large | [Breakwater](../assets/fleet/catalogue/breakwater-exterior.jpg) | 90 × 74 m | [Drive-on hangar](../assets/fleet/catalogue/breakwater-interior.jpg), two crew cabins and an FTL drive |
+| Capital | [Zenith](../assets/fleet/catalogue/zenith-exterior.jpg) | 214 × 112 m | Three decks with a stern hangar, FTL drive, glazed promenade and [panoramic bridge](../assets/fleet/catalogue/zenith-interior.jpg) |
+| Capital | [Solstice](../assets/fleet/catalogue/solstice-exterior.jpg) | 240 × 124 m | Interstellar cruise liner with 24 seats on the [promenade](../assets/fleet/catalogue/solstice-interior.jpg), a stern hangar and an upper bridge |
+| Capital | [Halcyon](../assets/fleet/catalogue/halcyon-exterior.jpg) | 254 × 144 m | [Three-deck flagship](../assets/fleet/catalogue/halcyon-interior.jpg) with arched foils, a stern hangar and an FTL drive |
+
+Search **Onyx** under **Spacecraft** to choose the [satin black Zenith](../assets/fleet/catalogue/zenith-onyx-exterior.jpg). Cyan running lights trace the graphite contours. Both finishes have the same [vehicle hangar](../assets/fleet/catalogue/zenith-onyx-interior.jpg), deck layout, price and flight controls.
 
 ### Docking
 
-Hold **Tab** and search **#dock** for all 11 flyable spacecraft. Any two can dock, including two of the same model. The practice target cannot dock.
+Hold **Tab** and search **#dock** for all 31 ship designs and the Zenith Onyx finish. Any two can dock, including two of the same model. The practice target cannot dock.
 
 1. Take flight control. Both ships must be airborne near the same body. Fly at least 55 m above the surface with your doors closed and all ramps retracted.
-2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Manual dock** on the right display, or press **Alt+D**. Follow the port alignment guide and close to within 35 cm at less than 0.5 m/s with the ports aligned. For assisted approach, carriers, Ranger, Endurance, Borealis and luxury yachts can use **Auto dock** or **Alt+Shift+D**.
+2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Manual dock** on the right display, or press **Alt+D**. Follow the port alignment guide and close to within 35 cm at less than 0.5 m/s with the ports aligned. For assisted approach, carriers, Ranger, Endurance, Borealis, Manta, Sundiver, Nacre, Kingfisher and luxury yachts can use **Auto dock** or **Alt+Shift+D**.
 3. Ships with the same owner skip the request. The receiving owner has 30 seconds to respond. Click **Accept** or **Decline** in the popup, press **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel and select **Accept docking** or **Decline docking**. The receiving owner can also use **Alt+D** at the helm or type `/dock accept` or `/dock decline` in chat. A keycard alone cannot approve docking.
 4. Wait for **Docked**. To board the other ship, hold **Y** to leave the controls and use the passage below. To stay at the helm, choose a flight mode on the centre display.
 5. Select **Cancel docking** during approach or **Undock** at either helm once the passage is clear. **Alt+D** performs the same action.
@@ -111,7 +143,7 @@ Hold **Tab** and search **#dock** for all 11 flyable spacecraft. Any two can doc
 | Ship pair | How to cross |
 | --- | --- |
 | Either ship is Explorer, Vesper or Ranger | Walk aft onto the centre of the floor hatch or to the end of the other ship’s rear ramp. The lift boards one rider automatically. You can also press **F** or **E** at the pad. Look around during the ride and walk forward into the next cabin. |
-| Two carriers (Wayfarer, Meridian or Vespera) | Walk through the full-width cargo opening. |
+| Two carriers (Wayfarer, Breakwater, Longwave, Meridian, Vespera, Zenith, Solstice or Halcyon) | Walk through the full-width cargo opening. |
 | All other pairs | Walk through the enclosed passage at the rear. |
 
 **Flying while docked**
@@ -139,7 +171,7 @@ On the Endurance sled, crew elevator, vehicle bay tram and [sky lift](models/Mer
 
 ### Airlocks and card readers
 
-The [Ranger and Endurance connection](models/Ranger-Endurance.png) joins the [Ranger floor port](models/Ranger-Port.png) to the [Endurance aft airlock](models/Endurance-Airlock.png). On small ships the [closed deck panels](models/Explorer-Closed.png) slide apart for the [docking lift](models/Vesper-Open.png). Connecting the floor port leaves the rear EVA doors and ramp alone.
+The [Ranger and Endurance connection](models/Ranger-Endurance.png) joins the [Ranger floor port](models/Ranger-Port.png) to the [Endurance aft airlock](models/Endurance-Airlock.png). From the Endurance flight deck, tap **E** or **F** on the floor hatch to follow the passage to the aft lift. The amber bay farther aft serves the rotating ring. When moored to a station, the floor hatch calls the concourse lift. On small ships the [closed deck panels](models/Explorer-Closed.png) slide apart for the [docking lift](models/Vesper-Open.png). Connecting the floor port leaves the rear EVA doors and ramp alone.
 
 ![Closed airlock with separate controls and a reader](models/Airlock.png)
 
@@ -147,7 +179,7 @@ With the ship parked and powered down, hold **F** beside the large panel on the 
 
 [Open airlock](models/AirlockOpen.png) | [Outside](models/HatchControl.png) | [Inside](models/HatchInside.png) | [Locked](models/HatchLocked.png) | [In motion](models/HatchMoving.png)
 
-Anyone can enter through open doors and leave from inside. Use a Crew, Science or Command card to [request access](SERVER_SETUP.md#board-and-fly-a-shared-ship) to seats, amenities, controls and prop placement. Docking also gives the two owners access to each other's ship until undocking. Wayfarer, Meridian and Vespera have a separate cargo reader and a status panel for the pilot-controlled cargo ramp. The original mission craft keep public access.
+Anyone can enter through open doors and leave from inside. Use a Crew, Science or Command card to [request access](SERVER_SETUP.md#board-and-fly-a-shared-ship) to seats, amenities, controls and prop placement. Docking also gives the two owners access to each other's ship until undocking. All carriers have a separate cargo reader and a status panel for the pilot-controlled cargo ramp. The original mission craft keep public access.
 
 [Reader details](models/ShipScanners.png) | [Fleet installations](models/HullReaders.png) | [Public craft](models/PublicReaders.png)
 
@@ -155,7 +187,9 @@ Keep future controls on the stationary frame, clear of the door leaves and the b
 
 ### Flight sticks
 
-All spawnable spacecraft have articulated cockpit controls. While piloting, press **V** for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
+The three physical screens take their readings from the ship, including when a passenger watches the helm. The left panel shows actual main and lift output as percentages. The centre horizon rolls and pitches against a fixed aircraft symbol. Speed is relative to the rotating body and altitude uses its mean radius. On the right, the compass turns under a fixed index beside signed vertical speed. Heading is unavailable at the poles and in vertical flight. Without a planetary reference the displays mark unavailable readings with dashes. Press **U** to switch power.
+
+All 31 ships have articulated cockpit controls and project flight instruments when powered. While piloting, press **V** for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
 
 ![Analogue controls, holographic controls, hangar and lift](models/FlightDeck.png)
 
@@ -167,37 +201,87 @@ Walk down Explorer's aisle, face either of the two seats on each side, then pres
 
 ![Wayfarer in profile, plan and three-quarter view with rear gate open](models/Wayfarer.png)
 
-Land Wayfarer on level ground. While piloting, press **I** to lower or raise the loading ramp. Drive a vehicle up the ramp or taxi a grounded ship near the carrier using **W / S** to roll, **A / D** to turn and **Q / E** to slide. Move fully onto the 40 × 48 m deck. Keep the hinge clear and close both ramps before takeoff. Land, lower the loading ramp and reverse to unload.
+Land the carrier on level ground. Press **I** at the helm or hold **F** beside a hinge and choose **Lower stern ramp**. Leave 12 m clear behind the hinge and wait 5.5 seconds for the 38 m wide ramp to settle. Drive a rover aboard or taxi a grounded ship using **W / S** to roll, **A / D** to turn and **Q / E** to slide. Check the wings and tail for clearance before proceeding. Move fully onto the 40 × 48 m deck. Keep the hinge clear and close both ramps before takeoff. Land, lower the loading ramp and reverse to unload.
+
+On [Wayfarer](../assets/fleet/catalogue/wayfarer-exterior.jpg), follow the overhead lights to one of four numbered bays in the [hold](../assets/fleet/catalogue/wayfarer-interior-4.jpg). Upstairs, look opposite the galley for the [loading plan](../assets/fleet/catalogue/wayfarer-interior-2.jpg) before entering the [observation lounge](../assets/fleet/catalogue/wayfarer-interior.jpg).
 
 ### Wayfarer observation deck
 
-Hold **Y** to release flight control. Walk aft to the lit chevrons in the lower cabin and press **E** to ride the lift. The upper deck has four forward-facing seats, a panoramic lounge, a galley and two private sleeping cabins. Walk to the front of a seat and press **E** to sit or stand. Use **E** on the lift pad to return to the flight deck.
+On Wayfarer or Breakwater, hold **Y** to release flight control. Walk aft to the lit chevrons in the lower cabin and press **E** to ride the lift. The upper deck measures 18 m across and 26 m from the aft wall to the observation windows. Walk along either side of the galley to reach the lounge, where a curved glass bow wraps around four forward-facing seats. The two private sleeping cabins are aft. Walk to the front of a seat and press **E** to sit or stand. Use **E** on the lift pad to return to the flight deck.
 
-![Wayfarer panoramic lounge, bedroom, galley and seat view with an illustrative orbital backdrop](models/WayfarerLiving.png)
+![Earlier Wayfarer lounge, bedroom, galley and seat view with an illustrative orbital backdrop](models/WayfarerLiving.png)
+
+### Solenne solo tourer
+
+**Underwater survey** is available on Kingfisher and Nacre. Close both the hatch and ramp and release any docking link. Descend into the water with **Ctrl**. The helm switches to a depth chart and shows the clearance beneath the landing gear. In water, **WASD** moves parallel to the surface even if you pitch the cockpit down. Release the controls to brake and hover. **L** settles the landing gear on the mapped seabed. Press **Space** to ascend. The pressure lock releases once the hull clears the water.
+
+**Cirrus** reads the local weather column up to 16 km above the reference radius. Headwind, tailwind and crosswind use the hull’s horizontal bearing. A vertical climb leaves only wind speed. The drift arrow points downwind. The wind tunnel and the three stowed dropsondes are display models.
+
+**Ship catalogue** photographs use the shared flight meshes. Press **1** to inspect the exterior, **2** to cycle through cabin photographs or **B** to open the technical drawing. Each drawing includes a cutaway, plan, profile and the overall dimensions with gear retracted. On the carriers the drives project aft of the hangar gate, so the overall length exceeds the gate-to-bow length listed in the table. Run `tools\ExportBlueprints.cmd` after a geometry change to regenerate drawings. To update one ship, append its catalogue ID.
+
+Both launchers display the same photographs. To refresh them, build the staged pair and use a DXR-capable GPU. Run these commands from the project root in CMD.
+
+```bat
+if not exist build\staged\checks\catalogue-dxr mkdir build\staged\checks\catalogue-dxr
+build\staged\bin\Render-Engine-DX12.exe --catalogue-check build\staged\checks\catalogue-dxr > build\staged\checks\catalogue-dxr\verify.log 2>&1
+if not errorlevel 1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ExportFleetPhotos.ps1
+```
+
+The capture uses Ultra settings at native 3960 × 2160 with DLSS off. Each photograph must contain solid geometry and complete a hardware ray pass. The exporter checks the run and scene validation log before replacing any photos. Set framing in `tools/FleetPhotos.csv` in 1980 × 1080 coordinates. A zero crop selects the centred 16:9 frame. The exporter keeps every pixel in the doubled crop. Rebuild staged to deploy the photos and check framing in the reader.
+
+**Loading ramps** extend a recessed end section as the stern gate lowers. The first half of the motion releases the seal and lifts the sliding tread flush. The second half lowers the 12 m ramp to the ground. Collision uses the same gate angle and sliding offset as the visible mesh.
+
+**Skin lighting** uses an estimated thickness attached to each exposed skin vertex. The backlight response is strongest through cartilage and fingers. Toggle **Settings > Performance > Skin subsurface scattering** to compare the character editor and game lighting. OpenGL and DX12 share the same material code.
+
+**Kite** carries a pilot and one passenger on local rescue trips. In multiplayer, the airborne helm shows the nearest free EVA suit within 2 km. The marks on the dial show the direction from the hatch. Read the vertical offset separately. Bring the ship to the astronaut, match velocity and grant boarding access as usual. Once aboard, the passenger can look at the jump seat and press **E**. The rescue locker is decorative. Kite has manual docking, no weapons and no FTL drive. It sells for 9,800 credits at full health.
+
+**Lyra** has one pilot seat, a full-health resale value of 42,000 credits and no weapons. Stand clear of the stern, open the hatch and wait for both sliding sections to reach the ground. Walk up the treaded face of the door to reach the helm. Close it from inside before departure. The daybed and travel case are furnishings.
 
 ### Solenne living quarters
 
-[Tour the Meridian and Vespera yachts](../README.md#inside-the-solenne-yachts) to see the two bridge consoles, private bedrooms and combined bath and rainfall shower. The upper suites share the same three sleeping positions. Meridian features a gold wave relief and teal upholstery. Vespera pairs a copper sunburst with crimson velvet.
+[Meridian and Vespera](../README.md#inside-the-solenne-yachts) measure 197 m from the aft cargo hinge to the twin bows, with an 86 m beam. Meridian is widest amidships. Vespera has swept shoulders that broaden toward the stern. The forward hulls leave a channel below the promenade so the lower docking pilot can see ahead.
+
+On deck two, cross the brass compass in the lounge and follow the centre aisle through the arch. The promenade widens to 23 m. The [FTL engine room](../assets/fleet/catalogue/meridian-interior-6.jpg) faces the [crew workshop](../assets/fleet/catalogue/vespera-interior-7.jpg). Continue to [reception](../assets/fleet/catalogue/meridian-interior-2.jpg) for the deck guide.
+
+Four [guest rooms](../assets/fleet/catalogue/meridian-interior-3.jpg) flank the aisle before the [dining area](../assets/fleet/catalogue/vespera-interior-3.jpg). Beyond the tables, follow the handrails into the [pool](../assets/fleet/catalogue/vespera-interior-2.jpg), opposite the [captain’s quarters](../assets/fleet/catalogue/vespera-interior-4.jpg) and [VIP suite](../assets/fleet/catalogue/meridian-interior-4.jpg). The [dance floor](../assets/fleet/catalogue/vespera-interior-5.jpg) sits between the [DJ booth](../assets/fleet/catalogue/vespera-interior-6.jpg) and the [bar](../assets/fleet/catalogue/meridian-interior-7.jpg) under the curved bow windows.
+
+On deck three, Meridian, Vespera, Solstice, Halcyon and both Zenith finishes share a [23.2 m wide bridge](../assets/fleet/catalogue/meridian-interior-8.jpg). The windscreen flares outward to meet a curved ceiling that rises to 3.42 m at the centre. Walk through the lit arch from the casino and around either side console to reach the windows. The low chart projector sits directly ahead of the captain.
+
+Both upper suites have three sleeping positions, a bath and a rainfall shower. Meridian features a gold wave relief and teal upholstery. Vespera pairs a copper sunburst with crimson velvet.
+
+Switch to **Clothes** before using a bed or a bunk. Two players sharing a mattress turn toward one another, bend their knees and wrap an arm around each other. A third sleeper returns everyone to individual resting poses. Single bunks stay independent. To eat or drink in a pressure suit, raise the visor with **Alt+V**.
 
 ![Walkable Solenne interiors](models/Solenne.png)
 
-Aurelia pairs ivory and teal upholstery with brass inlays, a backlit island panorama and a marble tea bar. Nocturne pairs plum upholstery and dark wood with copper trim, an eclipse relief and an espresso bar. [Compare the lounges and wall art](models/SolenneArt.png).
+Aurelia and Nocturne have a panoramic canopy that sweeps back from the bow into the skylight. Aurelia pairs ivory and teal upholstery with brass inlays, a backlit island panorama and a marble tea bar. Nocturne pairs plum upholstery and dark wood with copper trim, an eclipse relief and an espresso bar. [Compare the lounges and wall art](models/SolenneArt.png).
 
 Both salons have a central skylight, pendant lighting, a [screened berth and fitted galley](models/SolenneDetails.png). Each bed has three sleeping spots. Hold **F** at the side of the bed and select **Sleep** for the nearest available spot. The menu shows how many places are free. Press **E** or **Space** to wake. Try the champagne and snacks at the lounge tables, then visit the galley for soda and the chocolate fountain.
 
 ### Strata Works mining
 
-Power up with **U** if needed. At 30 km altitude or above, press **I** to survey a nearby cluster. Aim at a rock within 160 m and hold **J** or the captured left mouse button. The display tracks iron, nickel and water ice. Prospector extracts 50 kg/s into a 2,000 kg hold. Borealis extracts 100 kg/s into a 12,000 kg hold.
+Power up with **U** if needed. At 30 km altitude or above, press **I** to survey a nearby cluster. Aim at a rock within 160 m and hold **J** or the captured left mouse button. The display tracks iron, nickel and water ice. Prospector extracts 50 kg/s into a 2,000 kg hold. Sundiver extracts 85 kg/s into an 8,000 kg hold and can jump to another system with the ore aboard. Borealis extracts 100 kg/s into a 12,000 kg hold. Manta extracts 150 kg/s into a 24,000 kg hold.
 
 Each player surveys a local asteroid cluster. Resurveying the same nearby cluster preserves depletion. The mineral manifest travels with the ship in multiplayer. The game has no ore unloading or trading yet.
 
 ## Vesper fighter
 
+Vesper keeps the central docking lift clear between two recessed capacitor banks. Kestrel routes its aisle around an offset service bench. Vigil uses the volume between its outboard drives for crew.
+
+**Vigil gunner** — From the stern ramp, walk forward along the right side of the aisle to the amber monitor. Press **E** to sit down. With the ship powered, aim with the mouse, pin with **T** and hold **J** or captured left click to fire. The optic covers both sides and the stern. Raise the sight when a wing masks your shot. Press **V** to look around the cabin or **E** to stand up.
+
 ![Vesper fighter in profile, overhead, studio and dual laser views](models/Vesper.png)
 
 Near a solid planet or moon, hold **Tab**, type **Vesper**, then press **Enter**. The Explorer remains the default **P** ship. The Vesper shares its walkable cabin, boarding ramp and pilot controls. Take flight control and press **U** if the ship is powered down.
 
-Hold **J** or the **left mouse button** with the cursor captured to fire paired pulses. The sight follows the ship's forward direction in cockpit and chase views. Cyan means clear, yellow means a ship is lined up and orange confirms a hit. In solo flight, choose **Practice ship** from the Tab catalog to place a stationary Explorer ahead. Select it again to reset the exercise.
+Search **escort** for **Vigil**. The pilot has the tapered nose and two forward guns. The pressure deck widens to 4.9 m between the drives. Four folding seats and a gunner station line the wing roots, leaving a passage down the middle. The two wing engines under the arches supplement the inboard pair. The four drives together deliver 7.2 MN of thrust for a 67.1 t dry ship. Check both tips before closing on a docking port.
+
+To fly the single-seat **Kestrel**, choose **Tab → Spacecraft** and search for **interceptor**. Follow the offset aisle between the service bench and the coolant cabinet to reach the helm. It carries the same paired pulse weapons as Vesper and can also [travel between systems](../README.md#assisted-interstellar-flight).
+
+In cockpit or chase view, the sight scans for the ship nearest the reticle within 6 km. Press **T** to pin the selected ship and **T** again to resume scanning. Pinning keeps the target selected as you turn. Steer the nose and hold **J** to fire paired pulses. With the cursor captured, you can also hold the **left mouse button**. An amber reticle shows a firing solution. A green cross confirms a hit.
+
+When both ships are airborne, aim at the lead circle. Pulses travel at 4,000 m/s relative to the firing ship and reach 2.5 km. A ship crossing your nose at 40 m/s moves about 10 m during a 1 km shot. The circle predicts that motion from the current relative velocity. It moves as the other pilot turns or accelerates.
+
+In solo play, hold **Tab** at the powered helm and choose **Practice ship**. On the ground you get a stationary Explorer. In flight a practice Vesper starts at your velocity, makes an attack pass, banks away and returns. Its pulses cause no damage. Choose **Practice ship** again to restart.
 
 Each paired pulse counts as one hit and removes 12.5 percentage points of hull health. A pristine ship loses power after six hits and is destroyed after eight. Multiplayer uses host-confirmed damage. Update the host and all clients together.
 
@@ -221,7 +305,7 @@ Each vehicle has two meshes. The close view shows individual tyre treads, fittin
 
 At the front of the aisle, press **E** beside the pilot chair or hold **F** and select **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. Press **E** to stand up before taking control. Once piloting, hold **Y** or hold **F** and click **Exit seat** to resume walking.
 
-The cabin has 2.65 m from deck to ceiling. The side seats leave a central aisle leading to the flight consoles. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the helm.
+An arched ceiling gives the Explorer more headroom along the central aisle. The wall handles sit flush with the lining, leaving room for a suited passenger to pass. At the helm, the windscreen wraps around the bow. Cool overhead strips, warm coves and illuminated floor guides light the path from the airlock to the controls.
 
 The Explorer has two main engines, four lift jets, two braking jets and eight manoeuvring jets. The flight controller drives each group from the applied thrust vector. The exhaust expands in thin air and forms a tighter column in dense air. The bright exhaust is a visual effect. The flight simulation computes acceleration separately.
 
@@ -256,7 +340,7 @@ The lamps move with the ship. Their light falls off with distance and responds t
 | Dolphin | 9,764 | 1,208 |
 | Turtle | 10,414 | 1,030 |
 
-The meshes change detail with viewing distance or projected size. The counts describe each base mesh. A shared set of flight controls adds 6,604 triangles within 12 m of the helm. The moving lift platform draws separately. Frame time also depends on lighting, screen coverage and the rest of the scene.
+The meshes change detail with viewing distance or projected size. These counts describe the base meshes from the studio views above. Current cockpit and hull geometry can differ. A shared set of flight controls adds 6,604 triangles within 12 m of the helm. The moving lift platform draws separately. Frame time also depends on lighting, screen coverage and the rest of the scene.
 
 ## Physically based materials
 

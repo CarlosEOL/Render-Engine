@@ -1,13 +1,17 @@
+#include <algorithm>
 #include <iostream>
 #include <chrono>
 #include <thread>
 #include <stdexcept>
 #include <glm/gtc/quaternion.hpp>
 #include "FleetCollision.h"
+#include "CrewStyles.h"
+#include "CrewRemains.h"
 #include "HullWalk.h"
 #include "ShipDocking.h"
 #include "StationDock.h"
 #include "StationShop.h"
+#include "HubLift.h"
 #include "ExplorerInteraction.h"
 #include "SurfaceFleet.h"
 #include "Astronomy.h"
@@ -213,16 +217,51 @@ void run(bool dedicated){
             }
             check(false,"host clock did not reach both the visible guest and hidden spectator");
         };
+        const double unscaled=host.StationSeconds();
         if(!dedicated)checkClock(WorldClock::soloLimit,WorldClock::liveLimit);
         checkClock(0,0);
         q=visible;settle();
+        check(host.StationSeconds()>unscaled && std::abs(a.StationSeconds()-host.StationSeconds())<.25 &&
+              std::abs(b.StationSeconds()-host.StationSeconds())<.25,"station clock disagrees across peers");
         std::cout<<"Host clock, guest override and hidden spectator checks passed"<<std::endl;
     }
-    const auto checkLook=[](Session& viewer,unsigned wearer,const Appearance::Look& expected){
+    const auto checkLook=[](Session& viewer,unsigned wearer,const Appearance::Look& expected,
+                            std::uint8_t vitality=CrewRemains::awake){
         const auto guests=viewer.Visitors();
         const auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==wearer;});
         check(guest!=guests.end() && guest->pose.look==expected,"appearance not replicated for wearer");
+        check(guest->pose.vitality==vitality,"crew vitality not replicated for wearer");
     };
+    {
+        // The centre aisle is within reach of both seat origins. Ibex has
+        // a survey archive in place of the starboard seat.
+        const auto outside=p;
+        auto lander=hull;
+        lander.owner=ShipId(a.Self(),6);lander.variant=IbexHull;
+        lander.position.z+=100.;
+        a.PublishShip(lander);settle();
+        for(auto* peer:{&host,&a,&b}){
+            const auto observed=peer->ShipById(lander.owner);
+            check(observed && observed->variant==IbexHull && observed->HasFtl(),"Ibex hull replication");
+        }
+        p.variant=IbexHull;p.walking=lander.owner+1;
+        p.crew=PassengerSeats::Stand(0)+glm::vec3(0,.88f,0);
+        p.position=(lander.position+V(p.crew))/Astronomy::metresPerAu;
+        settle();
+        a.RequestSeat(lander.owner,1);settle();
+        check(host.SeatOf(a.Self())<0,"Ibex granted the missing starboard seat");
+        a.RequestSeat(lander.owner,0);settle();
+        for(auto* peer:{&host,&a,&b})
+            check(peer->SeatedShip(a.Self())==lander.owner && peer->SeatOf(a.Self())==0,"Ibex survey seat claim");
+        const auto visitors=b.Visitors();
+        check(std::any_of(visitors.begin(),visitors.end(),[&](const auto& v){
+            return v.id==a.Self() && v.pose.walking==lander.owner+1 && v.pose.variant==IbexHull;
+        }),"Ibex crew pose lost the lander variant");
+        a.RequestSeat(MaxShips,0);settle();
+        check(host.SeatOf(a.Self())<0 && b.SeatOf(a.Self())<0,"Ibex survey seat release");
+        p=outside;a.DismissShip(lander.owner);settle();
+        std::cout<<"Ibex survey seat, archive exclusion and crew replication passed"<<std::endl;
+    }
     {
         // Two clients own the two simulators. The host must reject stale
         // pre-impact motion, and repeat the correction until both see it.
@@ -309,6 +348,13 @@ void run(bool dedicated){
         beside(p,panel);
         a.SetCargoGate(ship.owner,true);settle();
         check(host.ShipById(ship.owner)->cargoOpen,"owner could not open the co-moving gate");
+        const float opening=host.ShipById(ship.owner)->GateOpening();
+        check(opening>0 && opening<.5f,"host snapped the unattended gate to an endpoint");
+        for(auto* peer:{&a,&b}){
+            const auto replica=peer->ShipById(ship.owner);
+            check(replica && !replica->GateReady() && replica->GateOpening()>0 &&
+                  std::abs(replica->GateOpening()-opening)<.06f,"EVA gate animation out of sync");
+        }
         beside(q,{0,-1,CargoDeck::rear-2});
         settle();a.SetCargoGate(ship.owner,false);settle();
         check(host.ShipById(ship.owner)->cargoOpen,"gate closed on a detached orbital suit");
@@ -347,7 +393,13 @@ void run(bool dedicated){
                 auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==a.Self();});
                 check(guest!=guests.end() && guest->pose.style==p.style && guest->pose.haircut==expected &&
                       guest->pose.controls.keys==p.controls.keys && guest->pose.look==p.look &&
-                      !guest->pose.outfit,"appearance, verified outfit and vehicle controls");
+                      guest->pose.vitality==p.vitality &&
+                      !guest->pose.outfit && guest->pose.weather.wind==p.weather.wind &&
+                      glm::distance(guest->pose.weather.water,p.weather.water)<.005f &&
+                      glm::distance(guest->pose.weather.mud,p.weather.mud)<.005f &&
+                      glm::distance(guest->pose.weather.snow,p.weather.snow)<.005f &&
+                      glm::distance(guest->pose.weather.blood,p.weather.blood)<.005f,
+                      "appearance, vitality, weather, verified outfit and vehicle controls");
             }
         };
         p.controls.keys=63;
@@ -355,21 +407,36 @@ void run(bool dedicated){
         for(unsigned i=0;i<Appearance::Count;++i)
             p.look.values[i]=std::uint8_t(Appearance::options[i].Max());
         p.haircut=3;expectCut(3);
+        p.weather.wind={-9.f,14.5f};
+        p.weather.water={.12f,.5f,.7f,.9f};
+        p.weather.mud={.6f,.2f,.1f,0};
+        p.weather.blood={0,.3f,0,0};
+        p.weather.snow={0,.1f,.33f,.85f};
+        // Exercise all state boundaries and the high bit alongside nonzero
+        // weather and hair in the existing detailed pose packet.
+        p.vitality=CrewRemains::unconscious;
+        p.haircut=CrewStyles::Count-1;expectCut(p.haircut);
         p.look[Appearance::Mode]=0;
         p.look[Appearance::Face]=25;
+        p.vitality=CrewRemains::fresh;
         p.haircut=2;expectCut(2);
         p.style=unsigned(AstronautMesh::Style::Woman);
+        p.vitality=0xa7;
         p.haircut=1;expectCut(1);
+        p.vitality=255;
         p.haircut=255;expectCut(0);
+        p.vitality=CrewRemains::awake;
         p.look={};p.style=unsigned(AstronautMesh::Style::Girl);
         p.haircut=3;expectCut(0);
         p=prior;
-        std::cout<<"Adult hairstyle replication, fallback and vehicle controls passed"<<std::endl;
+        std::cout<<"Adult hairstyle, species, crew vitality, clothing weather, fallback and vehicle controls passed"<<std::endl;
     }
     {
         const unsigned owner=a.Self();
         p.look[Appearance::EyeColor]=3;p.look[Appearance::Mode]=1;p.look[Appearance::Bottom]=5;
         server.look[Appearance::Muscle]=79;
+        p.vitality=CrewRemains::unconscious;
+        if(!dedicated)server.vitality=0xce;
         std::vector<PropPose> props(27);
         for(unsigned i=0;i<props.size();++i){
             auto& item=props[i];
@@ -398,8 +465,9 @@ void run(bool dedicated){
                   "partial scenery published during join");
         }
         check(late.PlacedProps(owner).size()==27,"late scenery snapshot");
-        checkLook(late,owner,p.look);
-        if(!dedicated)checkLook(late,0,server.look);
+        checkLook(late,owner,p.look,p.vitality);
+        if(!dedicated)checkLook(late,0,server.look,server.vitality);
+        p.vitality=server.vitality=CrewRemains::awake;
         p.look={};server.look={};
         props.resize(13);
         a.PublishPlacedProps(props);settle();
@@ -659,13 +727,19 @@ void run(bool dedicated){
         moored(module,hub);
         {
             const Pose prior=q;
-            auto visit=[&](unsigned kiosk){
-                const double a=glm::two_pi<double>()*kiosk/12.;
+            auto stand=[&](V point,bool aboard=true){
                 q.walking=std::uint8_t(hub.owner+1);
-                q.crew={float(10.*std::sin(a)),.91f,float(10.*std::cos(a))};
+                q.crew=glm::vec3(point);
                 q.position=(hub.position+glm::dmat3(hub.axes)*V(q.crew))/Astronomy::metresPerAu;
                 q.outfit=255; // Remote poses must use verified equipment.
                 settle();
+                const auto guests=a.Visitors();
+                const auto guest=std::find_if(guests.begin(),guests.end(),[&](const auto& v){return v.id==b.Self();});
+                check(guest!=guests.end() && guest->pose.walking==(aboard?hub.owner+1:0) &&
+                      (!aboard || glm::distance(guest->pose.crew,q.crew)<.01f),"incorrect public hub floor or lift");
+            };
+            auto visit=[&](unsigned kiosk,double floor=HubLift::main){
+                stand(HubDeck::Lift(HubDeck::axes[kiosk]*10.,floor+.91));
             };
             const auto buy=[&](unsigned product,Economy::Result result){
                 const Economy::Order order{Economy::Action::Buy,product,7,b.ShipGeneration(hub.owner),hub.owner};
@@ -676,6 +750,19 @@ void run(bool dedicated){
                       !b.SalePending(),"station receipt");
                 return receipt;
             };
+            // Both cars keep their riders attached between landings.
+            // The upper tower does not extend to the docking pads.
+            stand({2.2,4.91,0});
+            visit(7,HubLift::promenade);
+            buy(14,Economy::Result::Missing);
+            stand({-2.2,12.91,0});
+            stand({3.6,HubLift::command+.91,-6.4});
+            stand(HubDeck::Lift(HubLift::centres[HubLift::express],48.91));
+            stand({19,HubLift::crown+.91,0});
+            stand({9,4.91,0},false);
+            stand({0,48.91,0},false);
+            stand({HubDeck::pads,HubLift::command+.91,0},false);
+            std::cout<<"Hub tower, express car and ground-only counter checks passed"<<std::endl;
             visit(7);
             buy(0,Economy::Result::Missing);
             buy(14,Economy::Result::Accepted);
@@ -707,6 +794,17 @@ void run(bool dedicated){
                 buy(9,Economy::Result::Accepted);
                 check(b.StationOutfit()==3 && b.Balance().credits==680 &&
                       StationShop::Owned(9,b.StationOwned()),"free re-equip");
+                q.look[Appearance::Mode]=0;
+                q.visorRaised=0;
+                visit(1);buy(3,Economy::Result::Invalid);
+                visit(2);buy(4,Economy::Result::Invalid);
+                check(b.Balance().credits==680,"sealed visor spent station credits");
+                q.visorRaised=1;
+                visit(2);buy(4,Economy::Result::Accepted);
+                q.visorRaised=0;
+                q.look[Appearance::Mode]=1;
+                visit(1);buy(3,Economy::Result::Accepted);
+                check(b.Balance().credits==668,"open visor or civilian counter charge");
                 b.DismissShip(ship.owner);
             }
             q=prior;settle();
@@ -959,8 +1057,11 @@ void run(bool dedicated){
     p.position=gatePoint(19.65);settle();
     a.SetCargoGate(yacht.owner,false);settle();
     check(!host.ShipById(yacht.owner)->cargoOpen,"clear loading gate blocked");
+    const auto closing=host.ShipById(yacht.owner)->GateOpening();
     a.PublishShip(yacht);settle();
     check(!host.ShipById(yacht.owner)->cargoOpen,"stale multi-ship motion opened blast door");
+    const auto progress=host.ShipById(yacht.owner)->GateOpening();
+    check(progress>0 && progress<closing && closing<1,"stale pilot animation reset a moving gate");
     a.SetCargoGate(yacht.owner,true);settle();
     for(auto* viewer:{&host,&a,&b}){
         const auto selected=viewer->ShipById(yacht.owner);
@@ -978,6 +1079,24 @@ void run(bool dedicated){
     std::cout<<"Appearance edits, late join, reset and seated crew passed"<<std::endl;
     a.RequestSeat(MaxShips,0);settle();
     check(b.SeatOf(a.Self())<0,"boardroom release");
+    a.RequestSeat(yacht.owner,HelmSeat);settle();
+    check(host.SeatOf(a.Self())<0,"reserved upper helm from boardroom");
+    p.crew={0,GrandDeck::floor+.88f,GrandDeck::helmStand};
+    p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;
+    settle();
+    a.RequestSeat(yacht.owner,HelmSeat);settle();
+    for(auto* view:{&host,&a,&b})
+        check(view->SeatOf(a.Self())==HelmSeat && view->ShipById(yacht.owner)->pilot==MaxPlayers,
+              "upper helm chair reservation");
+    p.crew=GrandDeck::helmOffset+PilotSeat::pelvis;
+    p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;
+    settle();
+    a.RequestPilot(yacht.owner);settle();
+    for(auto* view:{&host,&a,&b})
+        check(view->SeatOf(a.Self())<0 && view->ShipById(yacht.owner)->pilot==a.Self(),
+              "seated captain could not take upper helm");
+    a.RequestPilot(MaxShips);a.RequestSeat(MaxShips,0);settle();
+    check(host.ShipById(yacht.owner)->pilot==MaxPlayers,"upper helm release");
     const auto& table=GrandDeck::stations[1];
     p.crew={table.x,GrandDeck::floor+.88f,GrandDeck::origin+table.z-1.2f};
     p.position=(yacht.position+V(p.crew))/Astronomy::metresPerAu;

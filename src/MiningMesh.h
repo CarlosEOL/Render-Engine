@@ -18,6 +18,36 @@ inline const V basalt(.028f,.040f,.057f),steel(.175f,.236f,.285f),alloy(.55f,.61
     copper(.84f,.345f,.115f),petrol(.024f,.18f,.20f),mint(.13f,.91f,.74f),
     cyan(.105f,1.06f,1.63f),gold(1.55f,.69f,.12f);
 
+// Axial sections for the collector cowls and compressor covers. Blend
+// the normals through the shoulders, even where the enamel changes.
+struct Section {float z,x,y,width,height;V paint;};
+inline void Fairing(Fleet::Builder& b,float side,std::initializer_list<Section> profile){
+    const int count=b.detail?28:12;
+    const auto first=profile.begin(),last=profile.end()-1;
+    auto centre=[&](const Section* p){return V(side*p->x,p->y,p->z);};
+    // Roof housings have a shallower return beneath their equator so the
+    // underside stays in the roof panel, above the pressurised cabin.
+    auto depth=[](const Section* p,V r){
+        return r.y<0 && p->y>1.7f?glm::min(p->height,p->y-1.7f):p->height;
+    };
+    auto point=[&](const Section* p,V r){return centre(p)+r*V(p->width,depth(p,r),0);};
+    auto emit=[&](const Section* p,V r,V paint){
+        const V tangent(-r.y*p->width,r.x*depth(p,r),0);
+        const V slope=point(p==last?p:p+1,r)-point(p==first?p:p-1,r);
+        b.vertex(point(p,r),glm::normalize(glm::cross(tangent,slope)),paint,Enamel);
+    };
+    for(int j=0;j<count;++j){
+        const auto a=Fleet::Builder::circle(j,count),c=Fleet::Builder::circle((j+1)%count,count);
+        b.tri(centre(first),point(first,c),point(first,a),steel,Metal);
+        b.tri(centre(last),point(last,a),point(last,c),basalt,Thermal);
+        for(auto p=first;p<last;++p){
+            const auto tint=p->paint;
+            emit(p,a,tint);emit(p,c,tint);emit(p+1,c,tint);
+            emit(p+1,c,tint);emit(p+1,a,tint);emit(p,a,tint);
+        }
+    }
+}
+
 // A segmented parabolic reflector with three stays converging on the receiver.
 inline void SurveyArray(Fleet::Builder& b){
     const V x(1,0,0);
@@ -96,16 +126,23 @@ inline void CollectorHead(Fleet::Builder& b,float side,bool heavy){
 inline void SurveyBoom(Fleet::Builder& b,float s){
     auto at=[&](float x,float y,float z){return V(x*s,y,z);};
     // Suspended below the wing so the side thrusters have a clear path.
-    b.box(at(4.61f,-.69f,-1.79f),{.428f,.414f,2.36f},amber,Enamel,.14f);
-    b.box(at(4.61f,-.69f,-4.14f),{.38f,.31f,.10f},steel,Metal,.06f);
+    Fairing(b,s,{
+        {-4.24f,4.61f,-.69f,.30f,.21f,steel},{-4.09f,4.61f,-.69f,.39f,.32f,ochre},
+        {-3.66f,4.61f,-.69f,.46f,.419f,amber},{-2.84f,4.61f,-.686f,.49f,.45f,amber},
+        {-1.47f,4.61f,-.686f,.489f,.45f,amber},{-.86f,4.61f,-.678f,.45f,.429f,porcelain},
+        {-.58f,4.60f,-.672f,.428f,.402f,amber},{.17f,4.59f,-.67f,.36f,.332f,amber},
+        {.63f,4.57f,-.67f,.275f,.272f,steel}});
     b.box(at(4.61f,-.69f,-4.25f),{.244f,.069f,.014f},gold,Lamp);
     for(float z:{-3.5f,-1.06f}){
         b.box(at(4.61f,-.52f,z),{.476f,.49f,.142f},basalt,Thermal,.062f);
         b.beam(at(3.12f,-.39f,z),at(4.4f,-.8f,z),.17f,.15f,steel,Metal,.05f);
     }
     const V elbow=at(4.57f,-.67f,.61f),wrist=at(4.05f,-.66f,5.55f);
-    b.beam(elbow,wrist,.244f,.226f,basalt,Thermal,.07f);
-    b.beam(elbow+V(0,.193f,0),wrist+V(0,.193f,0),.224f,.094f,amber,Enamel,.044f);
+    Fairing(b,s,{
+        {.52f,4.57f,-.67f,.266f,.287f,basalt},{1.01f,4.53f,-.648f,.31f,.32f,amber},
+        {1.98f,4.43f,-.633f,.32f,.345f,amber},{3.34f,4.285f,-.64f,.29f,.32f,amber},
+        {4.31f,4.18f,-.659f,.258f,.30f,porcelain},{4.57f,4.15f,-.66f,.25f,.29f,basalt},
+        {5.46f,4.06f,-.66f,.235f,.275f,basalt}});
     b.tube(at(4.05f,-.66f,5.43f),at(4.05f,-.66f,6.83f),.344f,alloy,Metal);
     b.tube(at(4.05f,-.66f,5.85f),at(4.05f,-.66f,6.41f),.385f,amber,Enamel);
     for(auto p:{elbow,wrist}){
@@ -121,15 +158,16 @@ inline void SurveyBoom(Fleet::Builder& b,float s){
         }
         for(int i=1;i<=6;++i){
             auto a=glm::mix(elbow,wrist,i/7.f);
-            b.box(a+V(0,.29f,0),{.169f,.017f,.11f},basalt,Thermal);
-            b.box(a+V(0,.311f,0),{.114f,.005f,.026f},i<5?cyan:gold,Lamp);
+            const float rise=.401f-.015f*i;
+            b.box(a+V(0,rise-.04f,0),{.15f,.04f,.11f},basalt,Thermal);
+            b.box(a+V(0,rise+.004f,0),{.114f,.005f,.026f},i<5?cyan:gold,Lamp);
         }
         for(int i=0;i<9;++i){
             const float z=-3.075f+.208f*i;
-            b.beam(at(5.041f,-.858f,z),at(5.041f,-.522f,z+.137f),.052f,.015f,steel,Metal);
+            b.beam(at(5.084f,-.858f,z),at(5.084f,-.522f,z+.137f),.052f,.035f,steel,Metal);
         }
-        b.box(at(4.607f,-1.109f,-2.04f),{.186f,.014f,.906f},basalt,Thermal);
-        b.box(at(4.607f,-1.129f,-2.04f),{.062f,.01f,.811f},cyan,Lamp);
+        b.box(at(4.607f,-1.126f,-2.04f),{.186f,.025f,.906f},basalt,Thermal);
+        b.box(at(4.607f,-1.153f,-2.04f),{.062f,.01f,.811f},cyan,Lamp);
     }
     CollectorHead(b,s,false);
 }
@@ -143,7 +181,9 @@ inline void ProcessingRig(Fleet::Builder& b,float side){
     b.tube(tank(-5.26f),tank(.695f),1.215f,petrol,Enamel,n);
     for(float s:{-1.f,1.f}){
         const float z=s<0?-5.26f:.695f;
-        b.cone(tank(z),tank(z+.685f*s),1.215f,.904f,alloy,Metal,n);
+        b.cone(tank(z),tank(z+.291f*s),1.215f,1.168f,alloy,Metal,n);
+        b.cone(tank(z+.291f*s),tank(z+.504f*s),1.168f,1.061f,alloy,Metal,n);
+        b.cone(tank(z+.504f*s),tank(z+.685f*s),1.061f,.904f,alloy,Metal,n);
         b.cone(tank(z+.685f*s),tank(z+.93f*s),.904f,.548f,steel,Metal,n);
         b.tube(tank(z+.928f*s),tank(z+1.064f*s),.52f,copper,Enamel,n);
         b.tube(tank(z+1.06f*s),tank(z+1.105f*s),.367f,basalt,Thermal,n);
@@ -166,11 +206,18 @@ inline void ProcessingRig(Fleet::Builder& b,float side){
     for(int i=0;i<6;++i)
         b.box(at(7.46f,1.64f,-3.255f+.306f*i),{.017f,.168f,.097f},i<4?mint:steel,i<4?Lamp:Metal);
     // Transfer trunk and a sliding guide with trussed cheek plates.
-    b.box(at(5.656f,-1.084f,-1.14f),{.825f,.61f,3.942f},petrol,Enamel,.21f);
-    b.box(at(5.656f,-1.08f,-5.11f),{.676f,.495f,.13f},steel,Metal,.09f);
+    Fairing(b,side,{
+        {-5.24f,5.656f,-1.08f,.546f,.34f,steel},{-5.04f,5.656f,-1.08f,.716f,.49f,copper},
+        {-4.47f,5.656f,-1.084f,.85f,.575f,petrol},{-3.21f,5.656f,-1.072f,.927f,.62f,petrol},
+        {-.91f,5.656f,-1.063f,.945f,.646f,petrol},{.17f,5.621f,-1.02f,.881f,.654f,copper},
+        {.46f,5.59f,-.987f,.838f,.645f,petrol},{1.57f,5.436f,-.872f,.692f,.53f,petrol},
+        {2.84f,5.35f,-.694f,.531f,.416f,basalt}});
     b.box(at(5.656f,-1.08f,-5.244f),{.45f,.041f,.018f},mint,Lamp);
-    b.box(at(5.35f,-.65f,4.328f),{.59f,.49f,3.605f},basalt,Thermal,.16f);
-    b.box(at(5.35f,-.097f,4.321f),{.337f,.094f,3.04f},petrol,Enamel,.044f);
+    Fairing(b,side,{
+        {.63f,5.36f,-.65f,.52f,.517f,steel},{1.32f,5.35f,-.61f,.594f,.623f,petrol},
+        {2.12f,5.35f,-.59f,.619f,.659f,petrol},{3.64f,5.35f,-.57f,.603f,.636f,petrol},
+        {5.26f,5.35f,-.57f,.556f,.59f,steel},{6.47f,5.35f,-.57f,.54f,.58f,basalt},
+        {7.92f,5.35f,-.56f,.646f,.65f,steel}});
     for(float s:{-1.f,1.f}){
         const float x=5.35f+.68f*s;
         for(float h:{-.97f,-.23f})
@@ -205,16 +252,26 @@ inline void ProcessingRig(Fleet::Builder& b,float side){
         }
         for(int i=0;i<7;++i){
             float z=-3.17f+.22f*i;
-            b.beam(at(6.486f,-1.38f,z),at(6.486f,-.79f,z+.213f),.055f,.031f,basalt,Thermal);
+            b.beam(at(6.595f,-1.38f,z),at(6.595f,-.79f,z+.213f),.055f,.041f,basalt,Thermal);
         }
     }
     CollectorHead(b,side,true);
 }
 
 inline void Refinery(Fleet::Builder& b){
-    b.box({0,2.07f,-2.22f},{1.179f,.397f,2.282f},basalt,Thermal,.176f);
-    b.box({0,2.47f,-2.21f},{1.005f,.139f,1.994f},petrol,Enamel,.085f);
+    // Twin dorsal heat exchangers with a curved intake above the cabin.
+    Fairing(b,1,{
+        {-4.48f,0,2.04f,.89f,.29f,steel},{-4.12f,0,2.05f,1.13f,.439f,basalt},
+        {-3.54f,0,2.05f,1.27f,.512f,petrol},{-1.48f,0,2.05f,1.282f,.53f,petrol},
+        {-.78f,0,2.02f,1.17f,.519f,petrol},{-.35f,0,1.989f,1.01f,.468f,copper},
+        {-.18f,0,1.94f,.885f,.41f,steel},{.075f,0,1.877f,.61f,.273f,basalt},
+        {.241f,0,1.791f,.298f,.127f,basalt}});
     for(float s:{-1.f,1.f}){
+        Fairing(b,s,{
+            {-4.5f,.702f,2.16f,.367f,.216f,steel},{-4.24f,.614f,2.224f,.506f,.324f,copper},
+            {-3.94f,.573f,2.252f,.55f,.371f,petrol},{-3.46f,.56f,2.26f,.579f,.38f,petrol},
+            {-.64f,.56f,2.25f,.576f,.378f,petrol},{-.41f,.56f,2.17f,.531f,.358f,petrol},
+            {-.09f,.518f,1.991f,.431f,.291f,steel},{.11f,.461f,1.872f,.32f,.208f,basalt}});
         b.box({.553f*s,2.61f,-2.21f},{.332f,.045f,1.811f},steel,Metal,.036f);
         if(b.detail)for(int i=0;i<12;++i){
             float z=-3.829f+i*.292f;
@@ -222,6 +279,7 @@ inline void Refinery(Fleet::Builder& b){
         }
         b.box({.864f*s,2.16f,-4.506f},{.16f,.042f,.02f},mint,Lamp);
     }
+    b.box({0,2.548f,-2.21f},{.086f,.069f,1.684f},steel,Metal,.026f);
     b.box({0,2.62f,-2.21f},{.047f,.017f,1.684f},mint,Lamp);
 }
 

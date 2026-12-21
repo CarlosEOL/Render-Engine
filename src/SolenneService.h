@@ -250,8 +250,8 @@ inline void TeaTray(Fleet::Builder& b,bool night){
     using V=glm::vec3;
     const V gold(.94f,.55f,.143f),ivory(.95f,.875f,.72f),wood(.23f,.086f,.037f);
     const V velvet=night?V(.29f,.016f,.046f):V(.012f,.202f,.23f);
-    const V up(0,1,0),shelf(2.71f,.085f,confections.z);
-    b.box(shelf-.022f*up,{.51f,.022f,.168f},velvet,Fleet::Leather,.009f);
+    const V up(0,1,0),shelf(teaShelfX,.085f,confections.z);
+    b.box(shelf-.022f*up,{teaShelfHalfWidth,.022f,teaShelfHalfDepth},velvet,Fleet::Leather,.009f);
     b.box(shelf+.006f*up,{.485f,.006f,.145f},wood,Fleet::Wood,.003f);
     b.box(shelf+V(0,.022f,-.157f),{.51f,.022f,.009f},gold,Fleet::Polished,.004f);
     const V pot(decanter.x-.081f,.097f,decanter.z);

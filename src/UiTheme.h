@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "UiFont.h"
 #include <commctrl.h>
 #include <dwmapi.h>
 #pragma comment(lib,"msimg32.lib")
@@ -28,11 +29,11 @@ inline HFONT Font(HWND window,int pixels,int weight=FW_NORMAL){
         std::map<std::tuple<UINT,int,int>,HFONT> fonts;
         ~Cache(){for(auto& [key,font]:fonts)DeleteObject(font);}
     };
+    UiFont::Register();
     static Cache cache;
     const auto key=std::make_tuple(GetDpiForWindow(window),pixels,weight);
     auto& font=cache.fonts[key];
-    if(!font)font=CreateFontW(-Px(window,pixels),0,0,0,weight,FALSE,FALSE,FALSE,
-        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    if(!font)font=UiFont::Native(-Px(window,pixels),weight);
     return font;
 }
 inline void Fill(HDC dc,RECT rect,COLORREF color){auto brush=CreateSolidBrush(color);FillRect(dc,&rect,brush);DeleteObject(brush);}

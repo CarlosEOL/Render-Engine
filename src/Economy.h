@@ -1,4 +1,5 @@
 #pragma once
+#include "FleetVariants.h"
 #include "PickupItems.h"
 #include <array>
 #include <cstdint>
@@ -45,7 +46,7 @@ static_assert(sizeof(Order)==24 && sizeof(Receipt)==72);
 
 constexpr Money Price(int model){
     using namespace PickupMesh;
-    if(!IsItem(model))return 0;
+    if(!IsItem(model) || Provision(model) || Catalogue(model))return 0;
     const auto kind=Kind(model-first);
     if(kind==Kind::Quartz)return 35;
     if(kind==Kind::Copper)return 50;
@@ -61,7 +62,11 @@ constexpr Money OrePrice(const std::array<unsigned,3>& cargo,unsigned index=3){
 }
 template<class Ship> Money HullPrice(const Ship& ship){
     if(!(ship.health>0 && ship.health<=1))return 0;
-    constexpr Money hulls[]{12000,32000,36000,16000,25000,22000,85000,95000,110000};
+    constexpr Money hulls[]{12000,32000,36000,16000,25000,22000,85000,95000,110000,
+                            0,0,0,0, // Station modules are not flyable ships.
+                            6500,19500,46000,68000,145000,145000,28000,185000,
+                            198000,52000,26500,58500,49500,58000,31000,92000,55500,42000,9800,43000,38500};
+    static_assert(std::size(hulls)==Multiplayer::LastHull+1);
     const auto value=ship.carrier && !ship.variant?45000:ship.fighter?18000:
         ship.variant<std::size(hulls)?hulls[ship.variant]:0;
     return Money(value*double(ship.health)+.5);

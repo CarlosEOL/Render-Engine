@@ -246,6 +246,7 @@ vec2 SuitPhysics::Advance(float seconds,vec2 input,vec2 forward,bool run,float g
     footfall=-1;
     contact={};
     brakeOutput=0;
+    brakeDeltaV=0;
     if(style!=AstronautMesh::Style::Man && style!=AstronautMesh::Style::Woman)movement={};
     vec2 travel(0);
     const Floor local=[&](vec2 p){return floor(travel+p);};
@@ -476,7 +477,11 @@ void SuitPhysics::Gait(float dt,float gravity,float run,float speed,const Floor&
     }
     if(airborne){
         if(verticalSpeed<0){
-            if(packEnabled)verticalSpeed+=float(SuitPack::Brake(-verticalSpeed,gravity,airDensity,dt,brakeOutput));
+            if(packEnabled){
+                const double burn=SuitPack::Brake(-verticalSpeed,gravity,airDensity,dt,brakeOutput);
+                brakeDeltaV+=burn;
+                verticalSpeed+=float(burn);
+            }
             verticalSpeed/=1.f+float(SuitPack::drag(airDensity))*(-verticalSpeed)*dt;
         }
         pelvis+=dt*(verticalSpeed-.5f*gravity*dt);

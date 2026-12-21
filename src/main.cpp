@@ -25,6 +25,25 @@ int RunEngine(int argc,char** argv) {
     }
     if(option=="--audio-check")return PlanetAudio::RunChecks()?0:1;
     Multiplayer::Session::SetLocationLookup(Multiplayer::ConsoleLocation);
+    Multiplayer::Session::SetImmersionCheck([](const Multiplayer::ShipState& ship,double seconds){
+        const int id=ship.system,body=ship.body;
+        if(body<0 || body>=40)return false;
+        const double r=glm::length(ship.position);
+        // Miller's rendered body stores its radius in single-precision AU.
+        if(id==0)return body==0 && ExplorerFlight::Submerged(r,
+            double(float(Astronomy::millerRadiusAu))*Astronomy::metresPerAu,BlackHole::MillerOceanDepthMetres);
+        if(id!=-2 && !(id>=4 && id<=8) && !Universe::IsStar(id))return false;
+        const auto& system=Multiplayer::ConsoleSystem(id);
+        const auto& planets=system.Planets();
+        if(body>=int(planets.size()) || !planets[body].HasSurfaceLiquid())return false;
+        const double radius=planets[body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+        if(!(r>1.) || r>radius+ExplorerFlight::terrainBand)return false;
+        // Network positions already rotate with the planet. Only the
+        // surface sampler expects the radial direction in world space.
+        const auto local=ship.position/r;
+        const auto surface=system.FlightSurface(body,system.WeatherFrame(body,seconds)*local,seconds);
+        return ExplorerFlight::Submerged(r,surface,system.WaterDepth(body,glm::vec3(local),seconds));
+    });
     Multiplayer::Session::SetBodyCheck([](int id,int body,double distance,bool mining){
         const auto minimum=[&](double earthRadii,bool atmosphere){
             if(mining)return earthRadii*Astronomy::earthRadiusAu*Astronomy::metresPerAu+ExplorerFlight::terrainBand;
@@ -87,6 +106,7 @@ int RunEngine(int argc,char** argv) {
         {"--lensing-check",Check::Lensing},
         {"--wormhole-check",Check::Wormhole},
         {"--weather-check",Check::Weather},
+        {"--aurora-check",Check::Aurora},
         {"--raytracing-check",Check::RayTracing},
         {"--wonders-check",Check::Wonders},
         {"--circuit-check",Check::Circuits},
@@ -94,6 +114,7 @@ int RunEngine(int argc,char** argv) {
         {"--shoreline-check",Check::Shoreline},
         {"--city-check",Check::City},
         {"--explorer-check",Check::Explorer},
+        {"--catalogue-check",Check::Catalogue},
         {"--earth-atmosphere-check",Check::EarthAtmosphere},
         {"--exposure-check",Check::Exposure},
         {"--planet-check",Check::Planet},
@@ -118,7 +139,7 @@ int RunEngine(int argc,char** argv) {
     NativeDX12::ConfigureSceneBridge(renderChecks && check!=Check::LocationPerformance,hasOption("--warp"));
 #endif
     glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
-    window.MakeNewWindow(!renderChecks);
+    window.MakeNewWindow(!renderChecks,check==Check::Catalogue);
     cout << "Made a new window.\n" << endl;
     if(renderChecks) {
         bool success=check==Check::AstronautPerformance?window.RunAstronautPerformanceCheck():

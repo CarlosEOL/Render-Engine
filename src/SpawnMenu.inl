@@ -13,7 +13,7 @@ void WindowManager::OpenSpawnMenu(bool held){
     using S=SpawnCatalog;
     auto& menu=spawnMenu;
     auto& hud=spawnHud;
-    const bool training=pilot.Active() && fighterHull && !session.Active();
+    const bool training=pilot.Active() && HasPulseBank() && !flight.active && !session.Active();
     // Index the registered models and bake all thumbnails once, including
     // off-screen rows. Switching pilot or network state only changes visibility.
     if(menu.entries.empty()){
@@ -25,12 +25,17 @@ void WindowManager::OpenSpawnMenu(bool held){
             const bool gear=PickupMesh::IsItem(i);
             const auto kind=PickupMesh::Kind(i-PickupMesh::first);
             const bool pod=i==Fleet::changingPod,game=Fleet::Game(i);
-            const char* role=game?"Casino":Formula::Car(i)?"F1 race car":pod?"Changing station":!gear?(cargo?"Cargo prop":"Surface vehicle"):
+            const bool food=PickupMesh::Provision(i),medicine=PickupMesh::Medicine(i);
+            const char* role=medicine?"Medicine":food?(PickupMesh::Drink(i)?"Drink":"Food"):game?"Casino":Formula::Car(i)?"F1 race car":pod?"Changing station":!gear?(cargo?"Cargo prop":"Surface vehicle"):
                 kind<=PickupMesh::Kind::Command?"Keycard":kind<=PickupMesh::Kind::Amethyst?"Mineral":"Equipment";
             menu.Add(i,model.label,std::string(model.tags)+(cargo?" equipment prop":""),{},role,
                 game?"Place on dry ground or a clear deck. Hold F nearby to play with friends.":
                 Formula::Car(i)?"Single seat. Find Earth circuits by searching F1 in navigation.":
                 pod?"Step inside and press E to preview and change your astronaut.":
+                medicine?"Hold F to use or stow. An ineffective treatment stays in your inventory.":
+                PickupMesh::AlcoholUnits(i)>0?"Adult crew only. Hold F to drink or stow. Alcohol impairs movement.":
+                food?(PickupMesh::Drink(i)?"Hold F to drink or stow. Press I to open your backpack.":
+                                       "Hold F to eat or stow. Press I to open your backpack."):
                 i==GearMods::butterfly?"Left click to animate. Press N to select a skin.":
                 PickupMesh::Melee(i)?"Left click to animate while held.":
                 PickupMesh::Burst(i)?"Arcade effect. Left click while held.":
@@ -229,10 +234,14 @@ bool WindowManager::FitOrbitalShip(SpawnPlacement& p)const{
     proposed.fighter=p.id==SpawnCatalog::Fighter;
     const bool station=Multiplayer::Station(proposed.variant);
     const bool carrier=proposed.carrier || (pilot.Active() && carrierHull);
+    const bool capital=Multiplayer::GrandYacht(proposed.variant) ||
+                       (pilot.Active() && Multiplayer::GrandYacht(shipVariant));
+    const auto wide=[](unsigned v){return Multiplayer::LightFleet(v) && FleetShapes::Hull(v).radius>20.;};
+    const bool medium=wide(proposed.variant) || (pilot.Active() && wide(shipVariant));
     const bool ring=p.id==SpawnCatalog::Endurance || (pilot.Active() && shipVariant==Multiplayer::EnduranceHull);
     const auto ships=WorldShips();
     p.gaze=p.axes[2];
-    p.position=p.origin+p.gaze*(p.id==SpawnCatalog::StationHub?920.:station?130.:carrier?155.:ring?2.*ShipDeployment::ringEnvelope+16.:35.);
+    p.position=p.origin+p.gaze*(p.id==SpawnCatalog::StationHub?920.:capital?255.:station?130.:carrier?155.:ring?2.*ShipDeployment::ringEnvelope+16.:medium?70.:35.);
     p.stationAnchor=Multiplayer::MaxShips;
     p.stationPort=0;
     p.angularVelocity={};
@@ -260,7 +269,8 @@ bool WindowManager::FitOrbitalShip(SpawnPlacement& p)const{
             if(pose.system==p.system && pose.body==p.body && pose.mode==Multiplayer::Pose::Suit &&
                !pose.walking && hull.Contains(pose.position*Astronomy::metresPerAu,1.))return false;
         }
-    }else if(glm::length(p.position)-floor<(carrier?85.:ring?ShipDeployment::ringEnvelope+5.:14.))return false;
+    }else if(glm::length(p.position)-floor<(proposed.carrier || Multiplayer::LightFleet(proposed.variant)?
+                FleetShapes::Hull(proposed.variant).radius:ring?ShipDeployment::ringEnvelope+5.:14.))return false;
     if(pilot.Active() && ShipDeployment::Overlap(proposed,ShipSnapshot()))return false;
     for(const auto& other:ships){
         if(snapped && other.owner==p.stationAnchor)continue;
@@ -299,7 +309,8 @@ void WindowManager::UpdatePlacement(glm::dvec3 eye,glm::vec3 seatOffset){
     const double boom=astronaut.firstPerson?0.:std::max(0.,glm::dot(SuitInteractionPoint()-p.origin,ray));
     const bool largeShip=SpawnCatalog::IsCarrier(p.id) || p.id==SpawnCatalog::Endurance;
     const bool prop=p.id>=0 && Fleet::Get(p.id).kind==Fleet::Kind::Prop;
-    const double reach=boom+(largeShip?130.:p.id<0?65.:Fleet::Portable(p.id)?5.:32.);
+    const double reach=boom+(Multiplayer::GrandYacht(SpawnCatalog::Variant(p.id))?220.:
+                             largeShip?130.:p.id<0?65.:Fleet::Portable(p.id)?5.:32.);
     // Find the first crossing in the same rotating frame as the physics.
     // The quadratic spacing keeps close placements precise in chase view.
     auto above=[&](double distance){

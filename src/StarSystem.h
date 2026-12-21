@@ -11,6 +11,7 @@
 #include "SaturnRings.h"
 #include "KerrWormhole.h"
 #include "PlanetVegetation.h"
+#include "GrassPressure.h"
 #include "PlanetBirds.h"
 #include "PlanetMammals.h"
 #include "OceanFish.h"
@@ -105,11 +106,25 @@ class StarSystem
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
     void SetForecast(const Multiplayer::WeatherOverride& value){forecast=value;weatherSamples.clear();}
+    bool SetEarthWeather(const std::optional<EarthObservation>& value,const glm::vec3& center){
+        if(observation==value && (!value || observationCenter==center))return false;
+        observation=value;
+        observationCenter=center;
+        weatherSamples.clear();
+        return true;
+    }
     Precipitation::Shelters& WeatherShelters(){return atmosphere.WeatherShelters();}
     void SetShadowQuality(ShadowQuality quality){atmosphere.shadowQuality=quality;wormholeSkyCache.Invalidate();}
     void SetReducedFlightDetail(bool reduced){atmosphere.reducedFlightDetail=reduced;}
-    void SetAurorasEnabled(bool enabled){aurorasEnabled=enabled;}
+    void SetAuroraMode(AuroraMode mode,float liveKp=-1.f){
+        const AuroraSettings next{mode,liveKp};
+        if(auroras==next)return;
+        auroras=next;
+        weatherSamples.clear();
+        wormholeSkyCache.Invalidate();
+    }
     void SetVegetationEnabled(bool enabled){vegetationEnabled=enabled;}
+    GrassPressure& PlantContacts(){return grassPressure;}
     size_t VisibleTrees() const {return vegetation.LastTrees();}
     size_t VisibleGrassSprites() const {return vegetation.LastGrass();}
     std::size_t VisibleOceanPlants() const {return oceanPlants.Drawn();}
@@ -118,6 +133,8 @@ class StarSystem
     const MarsRocks& MartianSurface() const {return marsRocks;}
     const MarsRocks* PrepareWheelRocks(int body,MarsRocks::Patch& patch,glm::dvec3 start,glm::dvec3 motion)const;
     void PrepareFooting();
+    PlanetAudio::Footing SoundUnderfoot()const;
+    bool CanExcavate(int planet,glm::dvec3 direction) const;
     void GatherSuitContacts(int planet,SurfaceCollision& contacts,bool swimming,bool includeAnimals=true,
                             MarsRocks::Patch* wheelPatch=nullptr);
     std::string AnimalAction(int planet,glm::dvec3 origin,glm::dvec3 direction,float damage,float reach=3.f){
@@ -149,7 +166,8 @@ class StarSystem
     void SetWildlifeGore(int level){mammals.SetGore(level);}
     float ConsumeAnimalSplatter(){return mammals.ConsumeSplatter();}
     bool ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dmat3& axes,glm::dvec3 start) const;
-    float LandingFloor(glm::dvec3 direction) const;
+    float TerrainFloor(int planet,glm::dvec3 direction) const;
+    float LandingFloor(glm::dvec3 direction) const {return TerrainFloor(landedPlanet,direction);}
     double WaterDepth(int planet,const glm::vec3& localDirection,double seconds) const;
     std::size_t VisibleBirds() const {return birds.VisibleCount();}
     unsigned VisibleBirdSpecies() const {return birds.VisibleSpecies();}
@@ -169,7 +187,7 @@ class StarSystem
     unsigned WormholeSky(double seconds=0,const WormholeBackground& background={});
     void InvalidateWormholeSky(){wormholeSkyCache.Invalidate();}
     void SetWarmStellarColor(bool enabled) { stellarActivity.SetWarmColor(enabled); }
-    void TriggerStellarFlare(double seconds) { stellarActivity.Trigger(seconds); }
+    void TriggerStellarFlare(double seconds);
     void Release();
     void Update(double seconds, glm::vec3 &front, glm::vec3 &up);
     void Move(GLFWwindow *window, float realSeconds, glm::vec3 &front, glm::vec3 &up, int lift=0,
@@ -248,6 +266,7 @@ class StarSystem
     {
         return asteroids.size();
     }
+    int SystemId() const {return solarSystem?-2:star.id;}
     bool IsSolarSystem() const
     {
         return solarSystem;
@@ -323,11 +342,13 @@ class StarSystem
     glm::ivec2 earthDetailOrigin{0};
     bool weatherEnabled=true;
     Multiplayer::WeatherOverride forecast{};
+    std::optional<EarthObservation> observation;
+    glm::vec3 observationCenter{};
     bool oceanReflectionsEnabled=true;
     bool waterRefractionEnabled=true;
     bool earthShoreDetail=true;
     float weatherWindScale=1,weatherStormScale=1;
-    bool aurorasEnabled=true;
+    AuroraSettings auroras{};
     bool vegetationEnabled=true;
     int coreId=-1;
     double GravityFor(int planet) const;
@@ -345,10 +366,10 @@ class StarSystem
     struct WeatherSample {
         double time=std::numeric_limits<double>::quiet_NaN();
         float wind=0,storm=0;
-        bool auroras=false;
         PlanetWeather::State state{};
     };
     mutable std::vector<WeatherSample> weatherSamples;
+    std::vector<double> ejectionTimes;
     const PlanetWeather::State& SampleWeather(int planet,double seconds)const;
     static constexpr int orbitParentsPerDraw=32;
     struct OrbitPathVertex {glm::vec3 high, low;float parentSlot;};
@@ -393,7 +414,7 @@ class StarSystem
         int sceneDepth,inverseViewport,reticle,distortionModel,distortion,sensorScale,viewProjection;
         int albedo,orbitOriginHigh,orbitOriginLow,orbitPath;
     } guideUniform{};
-    PlanetTerrain::RenderMesh sphereMesh,patchMesh;
+    PlanetTerrain::RenderMesh sphereMesh,patchMesh,caveMesh;
     std::vector<glm::vec3> guideVertices;
     unsigned int lineVao = 0, lineBuffer = 0;
     unsigned int orbitPathVao = 0, orbitPathBuffer = 0;
@@ -410,6 +431,7 @@ class StarSystem
     KerrWormhole wormhole;
     WormholeSkyCache wormholeSkyCache;
     PlanetVegetation vegetation;
+    GrassPressure grassPressure;
     OceanFish fish;
     OceanPlants oceanPlants;
     MarsRocks marsRocks;

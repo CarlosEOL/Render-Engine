@@ -20,6 +20,7 @@ TOOLS = {"ride": "Render the Wayfarer lift route",
          "butterfly": "Bake and render the decorative butterfly inventory mesh",
          "animation": "Animate the paired hulls and airlock",
          "hulls": "Render exterior studies",
+         "hull-reflections": "Export the detailed Nocturne bow and Cirrus wing, check normals and render Cycles reflections",
          "catalog": "Render individual inventory items and ship turntables",
          "players": "Render the five player models",
          "crew": "Bake simplified, articulated player suits",
@@ -45,9 +46,15 @@ def respond(method, params):
     log = folder / (name + ".log")
     script = Path(__file__).with_name("FleetArt.py")
     with log.open("w") as f:
-        rc = subprocess.call([os.getenv("BLENDER", "blender"), "--background", "--factory-startup",
-                              "--python-exit-code", "1", "--python", str(script), "--", name],
-                             stdout=f, stderr=subprocess.STDOUT)
+        rc = 0
+        if name == "hull-reflections":
+            script = script.with_name("FleetReflections.py")
+            rc = subprocess.call(["cmd.exe", "/d", "/c", r"tools\ExportReflections.cmd"],
+                                 stdout=f, stderr=subprocess.STDOUT)
+        if not rc:
+            rc = subprocess.call([os.getenv("BLENDER", "blender"), "--background", "--factory-startup",
+                                  "--python-exit-code", "1", "--python", str(script), "--", name],
+                                 stdout=f, stderr=subprocess.STDOUT)
     return {"isError": bool(rc), "content": [{"type": "text", "text": log.read_text(errors="replace")[-850:]}]}
 
 

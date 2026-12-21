@@ -155,13 +155,13 @@ void main(){fragColor=texture(overlay,uv);})");
         using namespace Gdiplus;
         Bitmap sample(1,1);
         Graphics measure(&sample);
-        const auto span=[&](const std::wstring& text,const wchar_t* face,float size){
-            Font font(face,size,FontStyleRegular,UnitPixel);
+        const auto span=[&](const std::wstring& text,float size,bool bold){
+            auto font=UiFont::Face(size,bold);
             RectF rect;
             measure.MeasureString(text.c_str(),-1,&font,PointF(0,0),StringFormat::GenericTypographic(),&rect);
             return rect.Width;
         };
-        const float line=std::max(span(subject,L"Segoe UI Semibold",20),span(info,L"Segoe UI",14));
+        const float line=std::max(span(subject,20,true),span(info,14,false));
         const int w=std::min(available,int(std::ceil((line+48)*scale)));
         Upload(caption,w,int(70*scale),[&](Graphics& g){
             g.ScaleTransform(scale,scale);

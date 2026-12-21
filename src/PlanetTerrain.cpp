@@ -5,6 +5,9 @@
 #include <windows.h>
 #endif
 #include "PlanetTerrain.h"
+#include "EarthExcavation.h"
+#include "EarthLandforms.h"
+#include "EarthWonders.h"
 #include "RaceCircuits.h"
 #include "CoastalRelief.h"
 #include "Astronomy.h"
@@ -129,7 +132,51 @@ namespace {
         return city;
     }
 
+    // Cache one terrain classification per 0.2-degree district in the unused
+    // blue channel of the elevation texture. Zero preserves measured terrain.
+    constexpr int district=12,districts=elevationTileSize/district;
+    static_assert(districts*district==elevationTileSize);
+    bool ProtectedDistrict(int x,int y){
+        constexpr int columns=elevationWidth/district,rows=elevationHeight/district;
+        static const auto preserve=[]{
+            std::vector<bool> mask(columns*rows);
+            const auto protect=[&](double lat,double lon){
+                const int cx=int((lon+180)*5),cy=int((lat+90)*5);
+                for(int j=cy-1;j<=cy+1;++j)for(int i=cx-1;i<=cx+1;++i)
+                    if(j>=0 && j<rows)mask[j*columns+(i+columns)%columns]=true;
+            };
+            for(unsigned i=0;i<EarthWonders::destinationCount;++i){
+                const auto& s=EarthWonders::Destination(i);
+                protect(s.latitude,s.longitude);
+            }
+            protect(40.71,-74.01); protect(37.77,-122.42);
+            protect(27.9881,86.9253); protect(45.8326,6.8652); protect(39.74,-104.99);
+            protect(65,-18); protect(43.866,-103.532); protect(36.25,-116.825);
+            return mask;
+        }();
+        return preserve[y*columns+x] || (y>=610 && y<=704 && x>=1274 && x<=1556);
+    }
+    unsigned char DistrictCode(int x,int y,const stbi_us* centre){
+        const int lat=y-450,lon=x-900;
+        const int h=int(*centre)-12000;
+        if(h<120 || h>4550 || std::abs(lat)>335 || ProtectedDistrict(x,y))return 0;
+        const bool desert=(lon>=-570 && lon< -520 && lat>=170 && lat<200) ||
+            (lon>=-50 && lon<250 && lat>=80 && lat<151) ||
+            (lon>=600 && lon<695 && lat>=-145 && lat< -95);
+        if(desert)return 2;
+        const auto id=EarthLandforms::districtHash({x,y});
+        if(h<2950 && std::abs(lat)>160 && id<.12f){
+            int low=h,high=h;
+            for(int j=-2;j<=2;++j)for(int i=-2;i<=2;++i){
+                const int z=int(centre[j*elevationTileSize+i])-12000;
+                low=std::min(low,z);high=std::max(high,z);
+            }
+            if(low>220 && high-low<950 && h-low<210)return static_cast<unsigned char>((h+6)/12);
+        }
+        return 1;
+    }
     struct ElevationTile {
+        std::array<unsigned char,districts*districts> codes{};
         int key=-1;
         unsigned age=0;
         std::unique_ptr<stbi_us,decltype(&stbi_image_free)> pixels{nullptr,stbi_image_free};
@@ -157,6 +204,10 @@ namespace {
             stbi_set_flip_vertically_on_load(true);
             pixels.reset(stbi_load_16_from_memory(png.data(),static_cast<int>(png.size()),&width,&height,&channels,1));
             if(width!=elevationTileSize || height!=elevationTileSize || channels!=1)pixels.reset();
+            if(pixels)for(int y=0;y<districts;++y)for(int x=0;x<districts;++x){
+                const auto* centre=pixels.get()+(y*district+6)*elevationTileSize+x*district+6;
+                codes[y*districts+x]=DistrictCode(column*districts+x,band*districts+y,centre);
+            }
         }
     };
 
@@ -173,22 +224,33 @@ namespace {
         return *tile;
     }
 
-    std::optional<int> NativeElevation(int x,int y){
+    std::optional<int> NativeElevation(int x,int y,float& code){
         x=(x+elevationWidth)%elevationWidth;
         y=glm::clamp(y,0,elevationHeight-1);
         const auto& tile=NativeElevationTile(x/elevationTileSize,y/elevationTileSize);
         if(!tile.pixels)return std::nullopt;
+        code=tile.codes[(y%elevationTileSize)/district*districts+(x%elevationTileSize)/district];
         return static_cast<int>(tile.pixels.get()[(y%elevationTileSize)*elevationTileSize+x%elevationTileSize])-12000;
     }
 
-    std::optional<float> DetailedEarthElevation(const glm::vec3& direction){
+    void DetailedEarthElevation(const glm::vec3& direction,glm::vec3& geography,bool detailed){
+        // DistrictCode cannot add lakes above 67.2 degrees in either
+        // hemisphere. Water-only queries need no native tile there.
+        if(!detailed && (std::abs(direction.y)>.93f || geography.x<0 || std::max(geography.y,geography.z)>.24f))return;
         const auto position=EarthCoordinates(direction,elevationWidth,elevationHeight);
-        const glm::ivec2 cell(glm::floor(position));
+        glm::ivec2 cell(glm::floor(position));
         const glm::vec2 f(position-glm::dvec2(cell));
-        const auto a=NativeElevation(cell.x,cell.y),b=NativeElevation(cell.x+1,cell.y);
-        const auto c=NativeElevation(cell.x,cell.y+1),d=NativeElevation(cell.x+1,cell.y+1);
-        if(!a || !b || !c || !d)return std::nullopt;
-        return glm::mix(glm::mix(float(*a),float(*b),f.x),glm::mix(float(*c),float(*d),f.x),f.y);
+        glm::vec4 codes(0);
+        const auto a=NativeElevation(cell.x,cell.y,codes.x);
+        if(!a || (!detailed && codes.x<3.f))return;
+        const auto b=NativeElevation(cell.x+1,cell.y,codes.y);
+        const auto c=NativeElevation(cell.x,cell.y+1,codes.z),d=NativeElevation(cell.x+1,cell.y+1,codes.w);
+        if(!b || !c || !d)return;
+        const float height=glm::mix(glm::mix(float(*a),float(*b),f.x),glm::mix(float(*c),float(*d),f.x),f.y);
+        cell.x=(cell.x+elevationWidth)%elevationWidth;
+        const auto land=EarthLandforms::sculptEarth(cell,f,codes,height,std::max(geography.y,geography.z));
+        if(detailed || land.y>0)geography.x=glm::mix(land.x,geography.x,glm::smoothstep(.25f,.5f,geography.z));
+        geography.z=std::max(geography.z,land.y);
     }
     float Hash(glm::vec3 cell, unsigned int seed) {
         std::uint32_t hash = seed ^ static_cast<std::uint32_t>(static_cast<int>(cell.x)) * 374761393u
@@ -370,16 +432,16 @@ unsigned PlanetTerrain::LoadMarsReliefTexture(){return UploadRelief(MarsMap());}
 unsigned PlanetTerrain::LoadMoonReliefTexture(){return UploadRelief(MoonMap());}
 
 bool PlanetTerrain::HasEarthMap(){return bool(Geography().pixels);}
+float PlanetTerrain::EarthHeight(glm::vec3 geography){
+    return MappedLandElevation(geography)/earthReliefMetres;
+}
 
 glm::vec3 PlanetTerrain::EarthGeography(const glm::vec3& direction,bool detailed){
     const auto* pad=Racing::Nearby(direction);
     const double edge=pad?pad->Edge(direction):1000.;
     if(edge<=0)return {float(pad->elevation),0,0};
     auto geography=Geography().Sample(direction);
-    if(detailed && geography.z<.5f){
-        const float native=DetailedEarthElevation(direction).value_or(geography.x);
-        geography.x=glm::mix(native,geography.x,glm::smoothstep(.25f,.5f,geography.z));
-    }
+    if(geography.z<.5f)DetailedEarthElevation(direction,geography,detailed);
     // Most Earth terrain samples are far outside the city.
     const bool sf=direction.x>-.43f && direction.x<-.415f && direction.y>.609f && direction.y<.616f && direction.z>0;
     if(sf || (direction.y>.647f && direction.y<.658f && direction.x>.202f && direction.x<.219f && direction.z>0)){
@@ -457,6 +519,7 @@ void PlanetTerrain::BindEarthReliefDetail(const glm::vec3& direction,unsigned& t
                         const auto encoded=source[dx];
                         destination[0]=static_cast<unsigned char>(encoded>>8);
                         destination[1]=static_cast<unsigned char>(encoded&255);
+                        destination[2]=tile.codes[(rowInTile+dy)/district*districts+(columnInTile+dx)/district];
                         destination[3]=255;
                         destination+=4;
                     }
@@ -482,8 +545,12 @@ float PlanetTerrain::WaterCoverage(const glm::vec3& n,unsigned seed,float height
     const auto map=earth && HasEarthMap()?EarthGeography(n,false):glm::vec3(0);
     const float water=earth && HasEarthMap()?glm::smoothstep(.35f,.65f,std::max(map.y,map.z)):
         1-glm::smoothstep(seaLevel-.008f,seaLevel+.008f,height);
-    if(!earth || n.y<=.90f)return water;
-    const float edge=glm::mix(.977f,.944f,winter)+.026f*n.x-.016f*n.z+.007f*Noise(n*58.f,seed);
+    if(!earth || n.y<=.90f || water==0.f)return water;
+    // Noise displaces the edge by at most .007. Only sample the transition band.
+    const float boundary=glm::mix(.977f,.944f,winter)+.026f*n.x-.016f*n.z;
+    if(n.y>boundary+.0161f)return 0.f;
+    if(n.y<boundary-.0171f)return water;
+    const float edge=boundary+.007f*Noise(n*58.f,seed);
     return water*(1-glm::smoothstep(edge-.010f,edge+.009f,n.y));
 }
 
@@ -491,7 +558,7 @@ float PlanetTerrain::WaterDepthMetres(const glm::vec3& direction,unsigned seed,f
     bool earth,float winter,bool layeredTerrain) {
     if(earth && HasEarthMap()){
         const auto map=EarthGeography(direction);
-        if(WaterCoverage(direction,seed,0,seaLevel,true,winter)<=.5f)return 0;
+        if(std::max(map.y,map.z)<=.5f || (direction.y>.90f && WaterCoverage(direction,seed,0,seaLevel,true,winter)<=.5f))return 0;
         return MappedWaterDepth(map);
     }
     if(seaLevel<=-1)return 0;
@@ -514,20 +581,26 @@ std::vector<glm::vec3> PlanetTerrain::SpherePatch(const glm::vec3& direction,int
 
 float PlanetTerrain::SurfaceElevation(const glm::vec3& direction,unsigned int seed,float wavePhase,
     float seaLevel,float relief,float waves,bool oceanOnly,const PlanetWeather::State* weather,bool earth,float arcticWinter,bool layeredTerrain) {
-    const float wave = (std::sin(35.0f * direction.y + 4.0f * std::sin(10.0f * direction.x) + wavePhase)
-        + 0.35f * std::sin(80.0f * direction.y + 8.0f * direction.x - wavePhase)) / 1.35f;
-    const float waveElevation=weather && weather->parameters.w>0
-        ?static_cast<float>(PlanetWeather::WaveHeight(*weather,glm::dvec3(direction)*static_cast<double>(weather->parameters.w),direction)/weather->parameters.w):waves*wave;
-    if(oceanOnly)return waveElevation;
+    // Frozen seas and dry ground need no wind or wave spectrum evaluation.
+    const auto waveElevation=[&](){
+        if(weather && weather->parameters.w>0)
+            return static_cast<float>(PlanetWeather::WaveHeight(*weather,glm::dvec3(direction)*static_cast<double>(weather->parameters.w),direction)/weather->parameters.w);
+        const float wave=(std::sin(35.0f * direction.y + 4.0f * std::sin(10.0f * direction.x) + wavePhase)
+            + 0.35f * std::sin(80.0f * direction.y + 8.0f * direction.x - wavePhase)) / 1.35f;
+        return waves*wave;
+    };
+    if(oceanOnly)return waveElevation();
     if(earth && HasEarthMap()){
         const auto map=EarthGeography(direction);
-        const float height=MappedLandElevation(map)/earthReliefMetres;
-        const float water=WaterCoverage(direction,seed,height,seaLevel,true,arcticWinter);
-        return relief*height+water*glm::smoothstep(.5f,.96f,water)*waveElevation;
+        const float height=EarthHeight(map);
+        const float water=direction.y>.90f?WaterCoverage(direction,seed,height,seaLevel,true,arcticWinter):
+            glm::smoothstep(.35f,.65f,std::max(map.y,map.z));
+        if(water<=.5f)return relief*height;
+        return relief*height+water*glm::smoothstep(.5f,.96f,water)*waveElevation();
     }
     const float height=TerrainHeight(direction,seed,seaLevel,earth,layeredTerrain);
     const float water=WaterCoverage(direction,seed,height,seaLevel,earth,arcticWinter);
-    return relief * glm::max(height, seaLevel) + water * waveElevation;
+    return relief * glm::max(height, seaLevel) + (water>0.f?water*waveElevation():0.f);
 }
 
 float PlanetTerrain::SurfaceRadius(const glm::vec3& direction,unsigned int seed,float phase,
@@ -637,16 +710,20 @@ void PlanetTerrain::PatchUniforms::Resolve(unsigned program){
     cliffBasis=loc("cliffBasis");cliffShape=loc("cliffShape");
     reliefOrigin=loc("earthPatchReliefOrigin");detailOrigin=loc("earthPatchDetailOrigin");
     eastNorth=loc("earthPatchEastNorth");cityUv=loc("cityPatchUv");
+    cavityCount=loc("cavityCount");drawingInterior=loc("drawingInterior");cavities=loc("cavities");
+    cavityMin=loc("cavityMin");cavityMax=loc("cavityMax");
 }
 
-void PlanetTerrain::PatchUniforms::Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,
-    const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,bool mappedEarth)const{
+int PlanetTerrain::PatchUniforms::Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,
+    const glm::dvec3& centerRelativeAu,double radiusMetres,float elevation,const EarthExcavation::Field& field,
+    bool mappedEarth)const{
     const auto anchor=grid.anchor,right=grid.right,up=glm::cross(anchor,right);
     glUniform4f(gridOffset,float(grid.offset.x),float(grid.offset.y),
         float(grid.eye.x),float(grid.eye.y));
     const auto frame=glm::mat3(rotation*glm::dmat3(right,up,anchor));
     const auto origin=glm::vec3(centerRelativeAu+rotation*anchor*(radiusMetres*(1.0+elevation)/Astronomy::metresPerAu));
-    const auto textureOrigin=glm::vec3(glm::mod(anchor*(radiusMetres*(1.0+elevation)),glm::dvec3(4096)));
+    const auto localOrigin=anchor*(radiusMetres*(1.0+elevation));
+    const auto textureOrigin=glm::vec3(glm::mod(localOrigin,glm::dvec3(4096)));
     const auto v3=[](int location,const glm::vec3& value){glUniform3fv(location,1,glm::value_ptr(value));};
     v3(center,glm::vec3(anchor));v3(rightAxis,glm::vec3(right));v3(upAxis,glm::vec3(up));
     v3(relativeOrigin,origin);v3(textureAnchor,textureOrigin);
@@ -692,6 +769,37 @@ void PlanetTerrain::PatchUniforms::Upload(const SurfaceGrid& grid,const glm::dma
         const auto uv=(geoDegrees-glm::dvec2(b))/glm::dvec2(b.z-b.x,b.w-b.y);
         glUniform2f(cityUv,float(uv.x),float(uv.y));
     }
+    // Keep the subtraction in planet-fixed double precision until both the
+    // surface and the walls share the same metre-scale patch coordinates.
+    int count=0;
+    if(!field.Volumes().empty()){
+        const auto eye=glm::transpose(rotation)*(-centerRelativeAu*Astronomy::metresPerAu);
+        std::array<glm::vec4,EarthExcavation::maxCuts> cuts;
+        glm::vec3 low(1.e9f),high(-1.e9f);
+        for(const auto& cut:field.Volumes()){
+            if(count>=int(cuts.size()))break;
+            if(glm::distance(cut.centre,eye)>240.)continue;
+            const glm::vec3 p(cut.centre-localOrigin),size(float(cut.radius)+.1f);
+            low=glm::min(low,p-size);high=glm::max(high,p+size);
+            cuts[count++]=glm::vec4(p,float(cut.radius));
+        }
+        if(count){
+            glUniform4fv(cavities,count,glm::value_ptr(cuts[0]));
+            v3(cavityMin,low);v3(cavityMax,high);
+        }
+    }
+    glUniform1i(drawingInterior,false);
+    glUniform1i(cavityCount,count);
+    return count;
+}
+
+void PlanetTerrain::PatchUniforms::DrawInteriors(RenderMesh& mesh,int count)const{
+    if(!count)return;
+    if(mesh.Empty())mesh.UploadInteriorSphere();
+    glUniform1i(drawingInterior,true);
+    mesh.DrawInteriors(count);
+    glUniform1i(drawingInterior,false);
+    glUniform1i(cavityCount,0);
 }
 
 PlanetTerrain::IndexedMesh<glm::vec3> PlanetTerrain::SphereVertices(int latitudeSegments, int longitudeSegments) {
@@ -744,6 +852,29 @@ void PlanetTerrain::RenderMesh::Draw() const {
     glDrawElements(GL_TRIANGLES,count,GL_UNSIGNED_INT,nullptr);
 }
 
+// The DX12 bridge exposes instancing for array draws. Expand one reversed
+// sphere once, then issue one draw for all the exposed walls in the patch.
+void PlanetTerrain::RenderMesh::UploadInteriorSphere(){
+    const auto sphere=SphereVertices(20,40);
+    std::vector<glm::vec3> points;
+    points.reserve(sphere.indices.size());
+    for(auto i=sphere.indices.rbegin();i!=sphere.indices.rend();++i)
+        points.push_back(sphere.vertices[*i]);
+    if(!vao)glGenVertexArrays(1,&vao);
+    if(!positions)glGenBuffers(1,&positions);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER,positions);
+    glBufferData(GL_ARRAY_BUFFER,points.size()*sizeof(glm::vec3),points.data(),GL_STATIC_DRAW);
+    glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(glm::vec3),nullptr);
+    glEnableVertexAttribArray(0);
+    count=static_cast<int>(points.size());
+}
+
+void PlanetTerrain::RenderMesh::DrawInteriors(int instances)const{
+    glBindVertexArray(vao);
+    glDrawArraysInstanced(GL_TRIANGLES,0,count,instances);
+}
+
 void PlanetTerrain::RenderMesh::Release(){
     if(vao)glDeleteVertexArrays(1,&vao);
     if(positions)glDeleteBuffers(1,&positions);
@@ -777,7 +908,18 @@ uniform vec3 patchCenter,patchRight,patchUp,patchRelativeOrigin,patchTextureOrig
 uniform vec4 patchGrid;
 uniform mat3 patchWorldFrame;
 uniform float patchRadiusMetres,patchAnchorElevation;
+uniform int cavityCount;
+uniform bool drawingInterior;
+uniform vec4 cavities[96];
+uniform vec3 cavityMin,cavityMax;
 
+vec3 cavityVertex(int index,vec3 point,out vec2 tangent){
+    vec4 cut=cavities[index];
+    vec3 delta=cut.xyz+point*cut.w;
+    float scale=1.0+patchAnchorElevation+dot(delta,patchCenter)/patchRadiusMetres;
+    tangent=vec2(dot(delta,patchRight),dot(delta,patchUp))/scale;
+    return delta;
+}
 vec3 surfacePatchDirection(vec2 metres){
     return normalize(patchCenter+(patchRight*metres.x+patchUp*metres.y)/patchRadiusMetres);
 }
@@ -938,7 +1080,9 @@ float earthElevationMetres(vec4 geography){
     return dot(geography.rg,vec2(65280.0,255.0))-12000.0;
 }
 
-float earthElevationSample(vec2 p,vec4 geography){
+)"+std::string(EarthLandforms::shader)+R"(
+float earthElevationSample(vec2 p,inout vec4 geography,out float geology){
+    geology=0.0;
     float coarse=earthElevationMetres(geography);
     if(!earthDetailed || geography.a>=.5)return coarse;
     p.y=clamp(p.y,-earthDetailOrigin.y,10799.0-earthDetailOrigin.y);
@@ -959,17 +1103,27 @@ float earthElevationSample(vec2 p,vec4 geography){
     if((earthDetailOrigin.y==0.0 && p.y<24.0) ||
        (earthDetailOrigin.y+limit.y>=10799.0 && limit.y-p.y<24.0))edge.y=24.0;
     float detailWeight=smoothstep(0.0,24.0,min(edge.x,edge.y))*(1.0-smoothstep(.25,.5,geography.a));
-    return mix(coarse,detail,detailWeight);
+    ivec2 address=ivec2(earthDetailOrigin)+cell;
+    address.x=(address.x+21600)%21600;
+    vec4 codes=floor(vec4(a.b,b.b,c.b,d.b)*255.0+.5);
+    vec3 land=sculptEarth(address,f,codes,detail,max(geography.b,geography.a));
+    geology=land.z*detailWeight;
+    geography.a=max(geography.a,land.y*detailWeight);
+    return mix(coarse,land.x,detailWeight);
 }
 
+float earthTerrainSample(vec3 n,vec2 offset,bool onPatch,inout vec4 geography,out float geology){
+    vec2 p;
+    if(onPatch){
+        vec2 relative=earthPatchDetailOrigin.xy-earthDetailOrigin;
+        relative.x=mod(relative.x+10800.0,21600.0)-10800.0;
+        p=relative+earthPatchDetailOrigin.zw+offset*vec2(21600.0,10800.0);
+    }else p=earthMapUv(n)*vec2(21600.0,10800.0)-.5-earthDetailOrigin;
+    return earthElevationSample(p,geography,geology);
+}
 float earthMappedElevation(vec3 n,vec4 geography){
-    return earthElevationSample(earthMapUv(n)*vec2(21600.0,10800.0)-.5-earthDetailOrigin,geography);
-}
-
-float earthPatchElevation(vec2 uvOffset,vec4 geography){
-    vec2 relative=earthPatchDetailOrigin.xy-earthDetailOrigin;
-    relative.x=mod(relative.x+10800.0,21600.0)-10800.0;
-    return earthElevationSample(relative+earthPatchDetailOrigin.zw+uvOffset*vec2(21600.0,10800.0),geography);
+    float geology;
+    return earthTerrainSample(n,vec2(0),false,geography,geology);
 }
 
 float shoreDepthWeight(float waterMask){
@@ -998,7 +1152,8 @@ float liquidDepthMetres(vec3 direction,float height,float radiusMetres){
     if(earthMapped){
         vec4 geography=earthGeography(direction);
         vec4 city=cityRelief(direction,vec2(0),false);
-        float sampled=cityElevation(earthMappedElevation(direction,geography),city);
+        float geology;
+        float sampled=cityElevation(earthTerrainSample(direction,vec2(0),false,geography,geology),city);
         geography=cityWaterMask(geography,city);
         if(max(geography.b,geography.a)<=.5)return 0.0;
         // The atlas preserves lake surface heights. Taper reconstructed lake
@@ -1012,7 +1167,9 @@ float terrainHeight(vec3 direction) {
     if(earthMapped){
         vec4 earth=earthGeography(direction);
         vec4 city=cityRelief(direction,vec2(0),false);
-        return mappedLandHeight(cityWaterMask(earth,city),cityElevation(earthMappedElevation(direction,earth),city));
+        float geology;
+        float sampled=earthTerrainSample(direction,vec2(0),false,earth,geology);
+        return mappedLandHeight(cityWaterMask(earth,city),cityElevation(sampled,city));
     }
     float continents = terrainFbm(direction * 2.6);
     float ridges = 1.0 - abs(terrainNoise(direction * 11.0 + vec3(13.0)));
@@ -1048,15 +1205,21 @@ float terrainHeight(vec3 direction) {
 
 float surfaceWaterCoverage(vec3 n,float height){
     if(earthMapped){
-        vec2 water=cityWaterMask(earthGeography(n),cityRelief(n,vec2(0),false)).ba;
+        vec4 geography=earthGeography(n);
+        float geology;
+        if(earthDetailed && abs(n.y)<=.93)earthTerrainSample(n,vec2(0),false,geography,geology);
+        vec2 water=cityWaterMask(geography,cityRelief(n,vec2(0),false)).ba;
         return smoothstep(.35,.65,max(water.x,water.y));
     }
     return 1.0-smoothstep(seaLevel-.008,seaLevel+.008,height);
 }
 
 float temperateWater(vec3 n,float water){
-    if(!earthPoles || n.y<=.90)return water;
-    float edge=mix(.977,.944,arcticWinter)+.026*n.x-.016*n.z+.007*terrainNoise(n*58.0);
+    if(!earthPoles || n.y<=.90 || water==0.)return water;
+    float boundary=mix(.977,.944,arcticWinter)+.026*n.x-.016*n.z;
+    if(n.y>boundary+.0161)return 0.;
+    if(n.y<boundary-.0171)return water;
+    float edge=boundary+.007*terrainNoise(n*58.0);
     return water*(1.0-smoothstep(edge-.010,edge+.009,n.y));
 }
 
@@ -1073,10 +1236,13 @@ float oceanWave(vec3 direction, float phase) {
 float surfaceElevation(vec3 direction,float height,float phase,bool oceanOnly){
     float water=oceanOnly?1.0:liquidCoverage(direction,height);
     if(earthMapped && !oceanOnly)water*=smoothstep(.5,.96,water);
-    return (oceanOnly?0.0:terrainRelief*(earthMapped?height:max(height,seaLevel)))+water*waterWaveHeight*oceanWave(direction,phase);
+    float base=oceanOnly?0.0:terrainRelief*(earthMapped?height:max(height,seaLevel));
+    if(water==0.0)return base;
+    return base+water*waterWaveHeight*oceanWave(direction,phase);
 }
 
 float mappedSurfaceElevation(vec3 direction,float height,float phase,float water){
+    if(water<=.5)return terrainRelief*height;
     return terrainRelief*height+water*smoothstep(.5,.96,water)*waterWaveHeight*oceanWave(direction,phase);
 }
 
@@ -1165,6 +1331,35 @@ vec4 groundLayer(vec3 p,float frequency,float footprint,vec3 offset){
     if(weight<=0.0)return vec4(0);
     vec4 layer=groundField(p*frequency+offset);
     return vec4(layer.xyz*frequency,layer.w-.5)*weight;
+}
+// Clip both the original surface and overlapping interior faces. A small
+// overlap covers the chord error of the wall mesh.
+void clipCavities(vec3 delta,int index){
+    if(!patchDrawing || cavityCount==0 || any(lessThan(delta,cavityMin)) || any(greaterThan(delta,cavityMax)))return;
+    for(int i=0;i<cavityCount;++i){
+        if(i==index)continue;
+        vec4 cut=cavities[i];
+        vec3 d=delta-cut.xyz;
+        if(dot(d,d)<.985*cut.w*cut.w)discard;
+    }
+}
+vec4 cavityWall(int index,vec3 delta,vec3 relative,vec3 fieldPoint,vec3 radial,
+                mat3 frame,vec3 light,vec3 sunlight,vec3 mineral){
+    float burial=dot(fieldPoint-delta,radial);
+    vec3 inward=normalize(frame*(cavities[index].xyz-delta));
+    if(burial<-.045 || dot(inward,relative)>0.0)discard;
+    vec3 p=patchTextureOrigin+delta;
+    float pixel=max(length(dFdx(p)),length(dFdy(p)));
+    float seam=groundLayer(p,.5,pixel,vec3(7,11,2)).w;
+    vec4 grain=groundLayer(p,3.0,pixel,vec3(3,8,12));
+    float h=patchAnchorElevation*patchRadiusMetres+dot(patchCenter,delta);
+    float bed=.5+.5*sin(h*5.7+seam*4.3+sin(.93*h));
+    mineral*=max(.26,.74+.29*bed+.48*seam+.72*grain.w);
+    float sky=exp(-.46*max(0.0,burial))*max(0.0,dot(normalize(frame*radial),light));
+    float direct=max(0.0,dot(inward,light));
+    float cameraDistance=length(relative)*149597870700.0;
+    float lamp=.52/(1.0+.085*cameraDistance*cameraDistance);
+    return vec4(mineral*(vec3(.032+lamp)+sunlight*sky*(.28+.72*direct)),0);
 }
 vec2 groundMicrostructure(vec3 p,float footprint,float clearance,out vec3 slope){
     slope=vec3(0);

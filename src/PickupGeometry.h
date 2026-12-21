@@ -1,5 +1,6 @@
 #pragma once
 #include "PickupItems.h"
+#include "ShipCatalogue.h"
 #include "VehicleBuilder.h"
 
 namespace PickupMesh {
@@ -29,7 +30,7 @@ struct Mount {
         return onSide?glm::mat3(V(0,1,0),V(-1,0,0),V(0,0,1)):glm::mat3(1);
     }
 };
-inline constexpr Mount mount(Kind kind){
+inline Mount mount(Kind kind){
     switch(kind){
     case Kind::Quartz:   return {{.061f,.075f,.044f},{ .003f,.073f,.002f},false};
     case Kind::Copper:   return {{.070f,.052f,.050f},{-.004f,.050f,.003f},false};
@@ -63,6 +64,28 @@ inline constexpr Mount mount(Kind kind){
     case Kind::PrismCell: return {{.036f,.066f,.036f},{0,.066f,0},false};
     case Kind::NovaCell: return {{.044f,.073f,.044f},{0,.073f,0},false};
     case Kind::EchoCell: return {{.050f,.070f,.050f},{0,.070f,0},false};
+    case Kind::Flute: return {{.038f,.111f,.038f},{0,.069f,0},false};
+    case Kind::Strawberry: return {{.023f,.023f,.023f},{0,.022f,0},false};
+    case Kind::Macaron: case Kind::TrayMacaron: return {{.028f,.018f,.028f},{0,.018f,0},false};
+    case Kind::Chocolate: return {{.025f,.012f,.023f},{0,.009f,0},false};
+    case Kind::Orange: case Kind::Cola: case Kind::Lime: case Kind::Electrolyte:
+        return {{.036f,.069f,.036f},{0,.068f,0},false};
+    case Kind::DippedBerry: return {{.023f,.090f,.023f},{0,.060f,0},false};
+    case Kind::Tea: return {{.063f,.042f,.051f},{-.012f,.041f,0},false};
+    case Kind::Praline: return {{.031f,.025f,.031f},{0,.024f,0},false};
+    case Kind::Water: return {{.056f,.125f,.056f},{0,.126f,0},false};
+    case Kind::Ration: return {{.045f,.087f,.020f},{0,.069f,0},false};
+    case Kind::HotMeal: return {{.093f,.043f,.093f},{0,.043f,0},false};
+    case Kind::Beer: return {{.036f,.078f,.036f},{0,.078f,0},false};
+    case Kind::Wine: return {{.042f,.108f,.042f},{0,.085f,0},false};
+    case Kind::Whiskey: return {{.045f,.054f,.045f},{0,.054f,0},false};
+    case Kind::Morphine: case Kind::Stimulant: return {{.023f,.071f,.023f},{0,.071f,0},false};
+    case Kind::Coagulant: case Kind::Antidote: return {{.032f,.051f,.032f},{0,.051f,0},false};
+    case Kind::TraumaGel: return {{.040f,.038f,.040f},{0,.038f,0},false};
+    case Kind::Catalogue:{
+        const float h=.5f*ShipCatalogue::Thickness();
+        return {{.11f,h,.145f},{0,h,0},false};
+    }
     default:             return {{.054f,.003f,.034f},{0,.0026f,0},false};
     }
 }

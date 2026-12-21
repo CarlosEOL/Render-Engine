@@ -31,8 +31,13 @@ bool WindowManager::PortLiftAvailable()const{
     const auto own=ShipSnapshot();
     const auto delta=cabin.Pelvis()-ShipDocking::Lift::Pad(own);
     const bool bottom=ShipDocking::Bottom(own);
-    if(std::abs(delta.x)>(bottom?.52f:.61f) || std::abs(delta.z)>(bottom?.65f:1.1f) ||
-       std::abs(delta.y)>.65f)return false;
+    // The Endurance flight deck also has a ventral port. At a station it
+    // serves the pressure car. With a Ranger attached, call the aft lift
+    // from this pad and walk down the connected passage to meet it.
+    const bool flightPad=ShipDocking::Ring(own) && ShipDocking::FloorPad(cabin.feet) &&
+        std::abs(cabin.Pelvis().y-ExplorerCabin::deck-.88f)<.65f;
+    if(!flightPad && (std::abs(delta.x)>(bottom?.52f:.61f) || std::abs(delta.z)>(bottom?.65f:1.1f) ||
+       std::abs(delta.y)>.65f))return false;
     const auto ships=WorldShips();
     const auto* target=ShipDocking::Partner(own,ships);
     return target && (ShipDocking::Bottom(own) || ShipDocking::Bottom(*target)) &&
@@ -48,6 +53,15 @@ bool WindowManager::CallPortLift(){
     if(RescueBusy()){
         ShowStatusToast("Docking lift unavailable   Clear the platform");return true;
     }
+    if(ShipDocking::Ring(own) && ShipDocking::FloorPad(cabin.feet)){
+        cabin.approach=ExplorerCabin::Approach::AftLift;
+        cabin.approachTime=16.f;
+        cabin.approachTarget=target->owner;
+        cabin.approachGeneration=session.ShipGeneration(target->owner);
+        ShowStatusToast("Walking to the aft docking lift    WASD to take over");
+        return true;
+    }
+    cabin.approachTime=0;
     for(const auto& visitor:session.Visitors()){
         const auto& p=visitor.pose;
         if(p.walking!=own.owner+1 && p.walking!=target->owner+1)continue;

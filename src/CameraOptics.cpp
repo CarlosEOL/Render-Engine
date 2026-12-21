@@ -134,18 +134,24 @@ vec3 surfaceNormal(ivec2 pixel,ivec2 extent,vec3 position,vec3 ray){
     if(area<1e-20)return -ray;
     return normal*(dot(normal,ray)>0.0?-inversesqrt(area):inversesqrt(area));
 }
-// Sample nearby geometry in metres. Skip missing neighbours so empty sky
-// and a distant background cannot cast a halo onto a silhouette.
+// Estimate the visible hemisphere around the receiver. Keep the depth
+// reach proportional to the sampled footprint even in a zoomed view.
 float ambientVisibility(ivec2 pixel,ivec2 extent,vec3 p,vec3 n,float distanceToHit){
-    float radius=clamp(distanceToHit*.14,.20,1.65);
-    float projected=clamp(.5*float(extent.y)*abs(projection[1][1])*radius/max(.01,-p.z),2.,72.);
-    float bias=max(.002,distanceToHit*.00028);
+    float pixelSpan=max(.01,-p.z)/(.5*float(extent.y)*abs(projection[1][1]));
+    float radius=min(clamp(distanceToHit*.105,.064,1.72),125.*pixelSpan);
+    float projected=clamp(radius/pixelSpan,2.,70.);
+    float invRange2=1./(radius*radius);
+    float bias=max(.00018,.15*pixelSpan);
     float blocked=0.;
-    vec2 axis=vec2(.966,.259);
+    // Spread the same twelve taps over six opposed pairs. Quadratic
+    // spacing resolves small contacts first. A sub-stratum offset fixed
+    // to the screen softens ring boundaries without temporal noise.
+    vec2 jitter=fract(vec2(.75487767,.56984029)*float(pixel.x)+
+                      vec2(.56984029,-.75487767)*float(pixel.y))-.5;
+    vec2 axis=normalize(vec2(.884,.469)+vec2(-.469,.884)*(.18*jitter.y));
     for(int i=0;i<6;++i){
-        // Paired offsets on opposite sides of the receiver prevent a
-        // preferred lighting direction. Interleave short and long probes.
-        float ring=(i==0 || i==3)?.12:((i==1 || i==4)?.34:.70);
+        float t=(float(i)+.5+.68*jitter.x)/6.;
+        float ring=.05+.69*t*t;
         ivec2 offset=ivec2(round(axis*max(1.25,projected*ring)));
         for(int side=-1;side<=1;side+=2){
             ivec2 q=pixel+offset*side;
@@ -153,13 +159,16 @@ float ambientVisibility(ivec2 pixel,ivec2 extent,vec3 p,vec3 n,float distanceToH
             float z=texelFetch(sceneDepth,q,0).r;
             if(z>=.9999985)continue;
             vec3 delta=positionAt(q,extent,z)-p;
-            float d=length(delta);
-            float rise=max(0.,(dot(n,delta)-bias)/max(.0001,d)-.075);
-            blocked+=rise*(1.-smoothstep(.08*radius,radius,d));
+            float d2=dot(delta,delta);
+            float rise=max(0.,(dot(n,delta)-bias)*inversesqrt(max(1.e-10,d2))-.056);
+            float falloff=max(0.,1.-d2*invRange2);
+            blocked+=rise*falloff*falloff;
         }
-        axis=mat2(.8660254,.5,-.5,.8660254)*axis;
+        axis=mat2(.362375,.932032,-.932032,.362375)*axis;
     }
-    return 1.-min(.48,blocked*(.95/12.))*(1.-smoothstep(32.,72.,distanceToHit));
+    // Increase contrast at shallow contacts, roll off in deep crevices.
+    float obscurance=1.36*blocked/(12.+.8*blocked);
+    return 1.-min(.48,obscurance)*(1.-smoothstep(32.,72.,distanceToHit));
 }
 float flashlightVisibility(vec3 receiver,vec3 normal,vec3 lampPosition,float metres,ivec2 extent){
     // Project the segment to the lamp, clip it to the viewport, and compare
@@ -220,7 +229,8 @@ void main(){
         float visibility=ambientVisibility(pixel,extent,position,n,distanceToHit);
         // Limit the prelit diffuse contribution. Preserve HDR highlights,
         // material tags and light added by the beam below.
-        source.rgb-=min(source.rgb,vec3(.28))*(1.-visibility);
+        float peak=max(source.r,max(source.g,source.b));
+        source.rgb*=1.-(1.-visibility)*(.38/max(.38,peak));
         result=source;
     }
     if(lampCount==0)return;
@@ -372,12 +382,26 @@ float hdrUnmap(float peak){
     return min(peak,hdrKnee)+max(peak-hdrKnee,0.0)*(hdrWhite-hdrKnee)/max(hdrWhite-peak,.0001);
 }
 )";
-    const std::string fragment=std::string("#version 330 core\n")+sceneGrading+hdrCurve+R"(
+    const char* viewDepth=R"(
+// Perspective scales and the two coefficients of the depth projection.
+// Logarithmic world views store radial distance in AU, so recover metres
+// before comparing a tap to a cockpit, a suit, or a lighting volume.
+uniform vec4 depthParameters;
+vec3 cameraPoint(vec2 uv){
+    float d=textureLod(localDepth,uv,0.).r;
+    vec3 ray=vec3((uv*2.-1.)*depthParameters.xy,-1.);
+    if(d>=.9999985)return ray*1e7;
+    if(depthParameters.w==0.)
+        return normalize(ray)*((exp2(d*log2(1.+20000.*1e12))-1.)*.1495978707);
+    return ray*(depthParameters.w/min(-1e-8,d*2.-1.+depthParameters.z));
+}
+)";
+    const std::string fragment=std::string("#version 330 core\n")+sceneGrading+hdrCurve+viewDepth+R"(
 in vec2 screenPosition;
 out vec4 fragColor;
 uniform sampler2D bloom;
 uniform sampler2D flareSources;
-uniform bool systemScoped;
+uniform int systemSourceCount;
 uniform sampler2D exposureState;
 uniform bool automaticExposure;
 uniform float atmosphereMetering;
@@ -395,6 +419,37 @@ uniform bool fixedInstrument;
 uniform bool nativeEdges;
 uniform bool webbDiffraction;
 uniform bool geometricVignetting;
+uniform vec4 lensEffects; // bloom, focus, lateral colour, colour grade
+
+// Centre-weighted autofocus measured in dioptres. A wider clear zone
+// keeps the helm and nearby hands legible while looking out of a ship.
+float focusPower(vec2 at){
+    return 1./max(.42,-cameraPoint(at).z);
+}
+vec3 lensFocus(vec2 uv,vec3 centre){
+    float here=focusPower(uv);
+    float focus=focusPower(vec2(.5))*.5;
+    vec2 r=vec2(.009,0.);
+    focus+=.125*(focusPower(vec2(.5)+r)+focusPower(vec2(.5)-r)+
+                 focusPower(vec2(.5)+r.yx)+focusPower(vec2(.5)-r.yx));
+    float defocus=abs(focus-here);
+    float coc=min(4.2,max(0.,defocus-.22)*lensEffects.y);
+    if(coc<.35)return centre;
+    // Weight out foreground taps at silhouettes to avoid bleeding the
+    // edge of a cockpit pillar onto a background star or another ship.
+    vec3 sum=centre;
+    float total=1.;
+    vec2 p=vec2(.45,0.);
+    for(int i=0;i<8;++i){
+        p=mat2(-.73737,.67549,-.67549,-.73737)*p;
+        vec2 at=uv+p*texel*coc*(1.+float(i)*.17);
+        float nearEdge=focusPower(at)-here;
+        float w=1.-smoothstep(.07,.36,nearEdge);
+        sum+=w*gradedScene(at,0.);
+        total+=w;
+    }
+    return mix(centre,sum/total,smoothstep(.35,1.1,coc));
+}
 
 // Resolve high-contrast stair steps along a silhouette in linear light.
 // Keep point sources, thin lines, and the photometric pipeline untouched.
@@ -447,6 +502,7 @@ void main() {
     }
     vec3 color=gradedScene(uv,0.0);
     if(nativeEdges)color=resolveEdge(uv,color);
+    if(lensEffects.y>0.)color=lensFocus(uv,color);
     if(diffractionSigma>.18){
         // Unit-sum approximation to the instrument's diffraction core.
         vec2 stepSize=texel*diffractionSigma*1.82574;
@@ -460,6 +516,13 @@ void main() {
         float blueScale=undoDistortion(undoTca(radius,blueTca))/radius;
         color.r=gradedScene(.5+.5*screenPosition*redScale,0.0).r;
         color.b=gradedScene(.5+.5*screenPosition*blueScale,0.0).b;
+    }
+    if(lensEffects.z>0. && radiusSquared>.08){
+        // Residual lateral colour grows radially towards the image circle.
+        // Split a fraction of a pixel near the edge. Leave the centre neutral.
+        vec2 edge=screenPosition*texel*smoothstep(.08,1.8,radiusSquared)*lensEffects.z;
+        vec2 a=clamp(uv+edge,vec2(0),vec2(1)),b=clamp(uv-edge,vec2(0),vec2(1));
+        color.rb=mix(color.rb,vec2(gradedScene(a,0.).r,gradedScene(b,0.).b),.67);
     }
     if (profile == 1) {
         vec2 offset = texel * smoothstep(0.05, 1.0, radiusSquared) * 2.5;
@@ -478,43 +541,55 @@ void main() {
         float cosineSquared=1.0/(1.0+dot(slope,slope));
         color*=cosineSquared*cosineSquared;
     }
-    if(!fixedInstrument)color+=texture(bloom,uv).rgb;
+    if(lensEffects.x>0.)color+=texture(bloom,uv).rgb;
     vec3 opticalLight=vec3(0);
     // Analytic optical signatures, not measured coating/internal reflection data.
     if(profile>0 && flareStrength>0) {
-        float strongest=0.0;int primary=-1,host=-1;
-        for(int i=0;i<8;++i){
-            vec4 candidate=texelFetch(flareSources,ivec2(i*2,0),0);
-            // A resolved nearby photosphere wins ties over a distant point.
-            float rank=candidate.z*(1.0+min(candidate.w*40.0,2.0));
-            if(rank>strongest){strongest=rank;primary=i;}
-            if(candidate.z>0.0 && stellarHint.z>0.0
-                && length((candidate.xy-stellarHint.xy)*vec2(texel.y/texel.x,1))<max(texel.y*4.0,stellarHint.z*.15))host=i;
+        // Known emitters own distinct slots. Only an image search can find
+        // one light in several tiles or require a primary for ghost scaling.
+        bool imageSearch=systemSourceCount<0;
+        int count=imageSearch?8:systemSourceCount;
+        float strongest=0.0,primaryEnergy=0.0;
+        int primary=-1;
+        if(imageSearch && !webbDiffraction){
+            int host=-1;
+            for(int i=0;i<8;++i){
+                vec4 candidate=texelFetch(flareSources,ivec2(i*2,0),0);
+                float rank=candidate.z*(1.0+min(candidate.w*40.0,2.0));
+                if(rank>strongest){strongest=rank;primary=i;}
+                if(candidate.z>0.0 && stellarHint.z>0.0
+                    && length((candidate.xy-stellarHint.xy)*vec2(texel.y/texel.x,1))<max(texel.y*4.0,stellarHint.z*.15))host=i;
+            }
+            // Prefer a visible photosphere over a catalogue point's visibility grade.
+            if(host>=0){
+                primary=host;
+                vec4 source=texelFetch(flareSources,ivec2(host*2,0),0);
+                strongest=source.z*(1.0+min(source.w*40.0,2.0));
+            }
+            float primaryBrightness=primary>=0?texelFetch(flareSources,ivec2(primary*2,0),0).z:0.0;
+            primaryEnergy=min(2.5,log2(1.0+primaryBrightness))*.65*flareStrength;
         }
-        // Catalogue PSFs use a visibility grade, so their peak pixel values
-        // cannot outrank a genuinely visible nearby photosphere by themselves.
-        if(host>=0){primary=host;vec4 source=texelFetch(flareSources,ivec2(host*2,0),0);strongest=source.z*(1.0+min(source.w*40.0,2.0));}
-        float primaryBrightness=primary>=0?texelFetch(flareSources,ivec2(primary*2,0),0).z:0.0;
-        float primaryEnergy=min(2.5,log2(1.0+primaryBrightness))*.65*flareStrength;
-        for(int source=0;source<8;++source) {
+        for(int source=0;source<count;++source) {
             vec4 emitter=texelFetch(flareSources,ivec2(source*2,0),0);
             if(emitter.z<=0)continue;
-            bool duplicate=false;
-            for(int previous=0;previous<source;++previous) {
-                vec4 earlier=texelFetch(flareSources,ivec2(previous*2,0),0);
-                if(earlier.z>0 && length((earlier.xy-emitter.xy)*vec2(texel.y/texel.x,1))
-                    <max(.008,earlier.w+emitter.w))duplicate=true;
+            if(imageSearch){
+                bool duplicate=false;
+                for(int previous=0;previous<source;++previous) {
+                    vec4 earlier=texelFetch(flareSources,ivec2(previous*2,0),0);
+                    if(earlier.z>0 && length((earlier.xy-emitter.xy)*vec2(texel.y/texel.x,1))
+                        <max(.008,earlier.w+emitter.w)){duplicate=true;break;}
+                }
+                if(duplicate)continue;
             }
-            if(duplicate && !systemScoped)continue;
             vec3 tint=texelFetch(flareSources,ivec2(source*2+1,0),0).rgb;
             vec2 p=(uv-emitter.xy)*vec2(texel.y/texel.x,1);
             float r=length(p);
             float sourceAngle=r>1e-7?atan(p.y,p.x):0.0;
             float energy=min(2.5,log2(1+emitter.z))*.65*flareStrength;
-            float rank=emitter.z*(1.0+min(emitter.w*40.0,2.0));
-            // Independent optical centers: weaker sources never move the main
-            // star's flare, and their combined ghost energy stays subordinate.
-            if(source!=primary && !systemScoped && !webbDiffraction)energy=min(energy*.12*pow(clamp(rank/max(strongest,.0001),0.0,1.0),2.0),primaryEnergy*.08);
+            if(imageSearch && !webbDiffraction && source!=primary){
+                float rank=emitter.z*(1.0+min(emitter.w*40.0,2.0));
+                energy=min(energy*.12*pow(clamp(rank/max(strongest,.0001),0.0,1.0),2.0),primaryEnergy*.08);
+            }
             float sourceRadius=emitter.w;
             float coreRadius=.018+sourceRadius*.7;
             float halo=coreRadius*coreRadius/(r*r+coreRadius*coreRadius)*exp(-r/(coreRadius*4.0));
@@ -632,6 +707,19 @@ void main() {
     // without entering scene metering or rescaling its RGB highlight shoulder.
     vec3 glare=1.0-exp(-max(opticalLight*exposureGain*adaptedGain,vec3(0)));
     color+=(1.0-color)*glare;
+    if(lensEffects.w>0.){
+        // A display-referred soft S curve with neutral blacks and whites.
+        // Apply once, after exposure and before the sRGB transfer.
+        vec3 c=clamp(color,0.,1.);
+        float y=dot(c,vec3(.2126,.7152,.0722));
+        // Shape luminance as a unit so highlights stay neutral and dark
+        // materials retain their hue. Roll off the gain near gamut limits.
+        float gain=(1.-y)*(.54*y-.215);
+        float peak=max(c.r,max(c.g,c.b));
+        vec3 curve=c*(1.+min(gain,(1.-peak)/max(.001,peak)));
+        float luma=dot(curve,vec3(.2126,.7152,.0722));
+        color=clamp(mix(vec3(luma),curve,1.035),0.,1.);
+    }
     color = mix(12.92 * color, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), color));
     // Static sub-code-value dither for smooth skies. No frame noise or
     // raised black level, including cached views and long exposures.
@@ -855,15 +943,32 @@ void main(){
     glGetProgramiv(hdrDiskProgram,GL_LINK_STATUS,&linked);
     if(!linked){Release();return false;}
     glGenFramebuffers(1,&hdrDiskFramebuffer);glGenTextures(1,&hdrDiskTexture);
-    const std::string bloomShader=std::string("#version 330 core\n")+sceneGrading+R"(
+    const std::string bloomShader=std::string("#version 330 core\n")+sceneGrading+viewDepth+R"(
 in vec2 screenPosition;
 out vec4 result;
+uniform vec4 volume;
+vec3 localGlow(vec2 uv){
+    if(volume.w<=0.)return vec3(0.);
+    float distanceToSource=length(cameraPoint(uv)-volume.xyz);
+    if(distanceToSource>=volume.w)return vec3(0.);
+    float influence=1.-smoothstep(.63*volume.w,volume.w,distanceToSource);
+    vec3 source=gradedScene(uv,1.);
+    float peak=max(source.r,max(source.g,source.b));
+    return min(source,vec3(3.))*smoothstep(.66,1.5,peak)*influence;
+}
 const vec2 offsets[8]=vec2[8](vec2(1,0),vec2(.7071,.7071),vec2(0,1),vec2(-.7071,.7071),
     vec2(-1,0),vec2(-.7071,-.7071),vec2(0,-1),vec2(.7071,-.7071));
 void main(){
     vec2 uv=screenPosition*.5+.5;
     vec3 glow=max(gradedScene(uv,2.0)-1.0,vec3(0))*.04;
     for(int i=0;i<8;++i)glow+=max(gradedScene(uv+offsets[i]*texel*12.0,4.0)-.5,vec3(0))*.0035;
+    // Evaluate membership at the emitting surface, never at the receiving
+    // pixel. The feathered halo can spill over a silhouette without making
+    // distant stars or a planet seen through a window glow like cabin lights.
+    if(volume.w>0.){
+        glow+=localGlow(uv)*.047;
+        for(int i=0;i<8;++i)glow+=localGlow(uv+offsets[i]*texel*5.)*.011;
+    }
     result=vec4(glow,0);
 }
 )";
@@ -893,6 +998,7 @@ void main(){
         bloomUniform={
             .scene=loc("scene"), .localDepth=loc("localDepth"), .hdrMode=loc("hdrMode"),
             .stellarAir=loc("stellarAir"), .stellarHint=loc("stellarHint"), .texel=loc("texel"),
+            .volume=loc("volume"), .depthParameters=loc("depthParameters"),
         };
     }
     {
@@ -906,7 +1012,7 @@ void main(){
         const auto loc=[this](const char* name){return glGetUniformLocation(program,name);};
         opticsUniform={
             .stellarHint=loc("stellarHint"), .stellarAir=loc("stellarAir"), .scene=loc("scene"),
-            .flareSources=loc("flareSources"), .systemScoped=loc("systemScoped"),
+            .flareSources=loc("flareSources"), .systemSourceCount=loc("systemSourceCount"),
             .exposureState=loc("exposureState"), .automaticExposure=loc("automaticExposure"),
             .atmosphereMetering=loc("atmosphereMetering"), .marineMetering=loc("marineMetering"),
             .localDepth=loc("localDepth"), .bloom=loc("bloom"), .referenceGlare=loc("referenceGlare"),
@@ -917,9 +1023,20 @@ void main(){
             .fixedInstrument=loc("fixedInstrument"), .nativeEdges=loc("nativeEdges"),
             .webbDiffraction=loc("webbDiffraction"), .diffractionSigma=loc("diffractionSigma"),
             .exposureGain=loc("exposureGain"), .hdrMode=loc("hdrMode"), .texel=loc("texel"),
+            .lensEffects=loc("lensEffects"), .depthParameters=loc("depthParameters"),
         };
     }
     return true;
+}
+
+void CameraOptics::SetPostProcessing(PostProcessing settings,glm::vec4 volume,bool logarithmic,
+                                     const glm::mat4& projection){
+    const glm::vec4 depth(1.f/projection[0][0],1.f/projection[1][1],
+                          projection[2][2],logarithmic?0.f:projection[3][2]);
+    if(bloomVolume!=volume || depth!=depthParameters || post.Has(Bloom)!=settings.Has(Bloom))bloomInput=0;
+    post=settings;
+    bloomVolume=volume;
+    depthParameters=depth;
 }
 
 void CameraOptics::BeginFrame()
@@ -966,7 +1083,7 @@ void CameraOptics::BeginFrame()
 
 void CameraOptics::SetFlashlights(std::span<const Flashlight> lights,const glm::mat4& projection,
                                  bool logarithmic,float depthBelowWater,const glm::vec3& waterUp,bool screenAO) {
-    screenOcclusion=screenAO;
+    screenOcclusion=screenAO && post.Has(AmbientOcclusion);
     lampCount=static_cast<int>(std::min(lights.size(),lampMounts.size()));
     for(int i=0;i<lampCount;++i){
         lampMounts[i]={lights[i].mount,lights[i].candela};
@@ -1067,6 +1184,8 @@ void CameraOptics::PrepareBloom(unsigned source,bool hdrMode) const {
     glUniform1i(bloomUniform.scene,0);
     glUniform1i(bloomUniform.localDepth,3);
     glUniform1i(bloomUniform.hdrMode,hdrMode);
+    glUniform4fv(bloomUniform.volume,1,glm::value_ptr(bloomVolume));
+    glUniform4fv(bloomUniform.depthParameters,1,glm::value_ptr(depthParameters));
     glUniform1f(bloomUniform.stellarAir,stellarAir);
     bloomAir=stellarAir;
     glUniform3fv(bloomUniform.stellarHint,1,glm::value_ptr(stellarHint));
@@ -1088,7 +1207,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     const bool hubble=profile==LensCalibration::hubbleProfile;
     const bool webb=profile==LensCalibration::webbProfile;
     const bool adaptive=UsesAutoExposure(profile,hdrMode);
-    if(hubble)flareStrength=0;
+    if(hubble || systemSourceCount==0)flareStrength=0;
     const auto diskRadius=1.5f*blackHoleHint.z*glm::vec2(float(viewport[3])/viewport[2],1);
     const auto diskCenter=glm::vec2(blackHoleHint);
     const bool diskVisible=blackHoleVisibility && blackHoleHint.z>0 &&
@@ -1147,7 +1266,8 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
         exposureMeter.Update(resolvedScene,stellarHint,realSeconds,diskHint,reuseScene,adaptive,
             atmosphereMetering,marineMetering,galacticCore);
     else if(!gradeDisk)exposureMeter.Reset();
-    if(!instrument)PrepareBloom(source,hdrMode);
+    const bool useBloom=!instrument && post.Has(Bloom);
+    if(useBloom)PrepareBloom(source,hdrMode);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,source);
     if (profile > 0 && flareStrength > 0 && (flareInput!=source || flareStellarHint!=stellarHint))
     {
@@ -1177,7 +1297,7 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glBindTexture(GL_TEXTURE_2D, flareTexture);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(opticsUniform.flareSources, 1);
-    glUniform1i(opticsUniform.systemScoped,systemSourceCount>=0);
+    glUniform1i(opticsUniform.systemSourceCount,systemSourceCount);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D,exposureMeter.Texture());
     glUniform1i(opticsUniform.exposureState,2);
@@ -1188,8 +1308,15 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     glBindTexture(GL_TEXTURE_2D,depthTexture);
     glUniform1i(opticsUniform.localDepth,3);
     glActiveTexture(GL_TEXTURE4);
-    glBindTexture(GL_TEXTURE_2D,bloomTexture);
+    glBindTexture(GL_TEXTURE_2D,useBloom?bloomTexture:source);
     glUniform1i(opticsUniform.bloom,4);
+    const bool local=!instrument && bloomVolume.w>0;
+    const float pixels=glm::clamp(resolvedExtent.y/1080.f,.65f,1.65f);
+    glUniform4f(opticsUniform.lensEffects,useBloom?1.f:0.f,
+        local && post.Has(DepthOfField)?1.62f*pixels:0.f,
+        local && post.Has(ChromaticAberration)?.91f*pixels:0.f,
+        local && post.Has(ColorGrade)?1.f:0.f);
+    glUniform4fv(opticsUniform.depthParameters,1,glm::value_ptr(depthParameters));
     glUniform1i(opticsUniform.referenceGlare,referenceGlare);
     glActiveTexture(GL_TEXTURE0);
     glUniform1f(opticsUniform.flareStrength, flareStrength);
@@ -1197,8 +1324,10 @@ void CameraOptics::Render(int profile, float fieldOfView, float exposureEv, bool
     const auto &lens = profiles[profile];
     glUniform1i(opticsUniform.distortionModel, lens.distortionModel);
     glUniform3fv(opticsUniform.distortion, 1, glm::value_ptr(lens.distortion));
-    glUniform3fv(opticsUniform.redTca, 1, glm::value_ptr(lens.redTca));
-    glUniform3fv(opticsUniform.blueTca, 1, glm::value_ptr(lens.blueTca));
+    const glm::vec3 neutral(0,0,1);
+    const bool tca=instrument || post.Has(ChromaticAberration);
+    glUniform3fv(opticsUniform.redTca, 1, glm::value_ptr(tca?lens.redTca:neutral));
+    glUniform3fv(opticsUniform.blueTca, 1, glm::value_ptr(tca?lens.blueTca:neutral));
     glUniform3fv(opticsUniform.vignetting, 1, glm::value_ptr(lens.vignetting));
     const float aspect = static_cast<float>(width) / height;
     const float tangent=std::tan(glm::radians(fieldOfView*.5f));

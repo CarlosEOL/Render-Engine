@@ -3,11 +3,15 @@
 #include <cmath>
 
 namespace CrewStyles {
-inline constexpr unsigned Count=4;
+inline constexpr unsigned Count=11;
 constexpr unsigned Valid(unsigned value){return value<Count?value:0u;}
 inline constexpr const char* names[2][Count]={
-    {"Short crop","Side part","Textured curls","Swept back"},
-    {"Classic bun","Loose bob","High ponytail","Twin braids"}
+    {"Short crop","Side part","Textured curls","Swept back",
+     "Coil fade","Cornrows","Curtain waves","Textured crest",
+     "Side sweep","Nape braid","Feather crop"},
+    {"Classic bun","Loose bob","High ponytail","Twin braids",
+     "Coil halo","Braided crown","Long waves","Twin puffs",
+     "Cascade curls","High pony braid","Wave pixie"}
 };
 
 // Shared by the fitted scalp and the roots of the simulated locks. Input

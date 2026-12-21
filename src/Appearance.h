@@ -12,10 +12,12 @@ enum Field : unsigned {
     Face,Brows,EyeHeight,EyeSpacing,NoseShape,NoseHeight,MouthShape,MouthHeight,Lashes,
     EyeColor,Makeup,Skin,HairColor,Top,Bottom,Hat,Accessory,Suit,Armor,FabricColor,Mode,Personality,
     Hosiery,Footwear,Cheekbones,Bridge,EyeShape,Jaw,FacialHair,Blemishes,Scars,Height,
-    Bruises,TorsoBruises,ArmBruises,LegBruises,Count
+    Species,Undertone,Bruises,TorsoBruises,ArmBruises,LegBruises,Count
 };
+enum SpeciesKind : std::uint8_t { Human,Vampire,Fairy,Elf,Genie,Succubus,Orc,Merfolk,Sylvan };
 inline constexpr int Brassiere=8,BikiniTop=9,Leotard=10;
 inline constexpr int Briefs=10,BikiniBottom=11,GString=12;
+inline constexpr int PilotGoggles=5,CatBand=6,BandGoggles=7,BlackIvory=9;
 struct Option {
     const char* key;
     const char* label;
@@ -39,14 +41,14 @@ inline constexpr Option options[]={
     {"eyes","Eye color",{"Natural","Espresso","Amber","Hazel","Emerald","Ice blue","Slate","Violet"}},
     {"makeup","Makeup",{"Natural","Rose","Copper","Garnet","Plum","Noir","Teal"}},
     {"skin","Skin tone"},
-    {"hairColor","Hair color",{"Natural","Black","Chestnut","Auburn","Honey blonde","Platinum","Silver","Teal","Lilac","Black / pearl"}},
+    {"hairColor","Hair color",{"Natural","Black","Chestnut","Auburn","Honey blonde","Platinum","Silver","Teal","Lilac","Black / pearl","Ginger","Peach rose"}},
     {"top","Top / swimwear",{"Base layer","Crew tee","V-neck","Sailor blouse","Flight jacket","Officer uniform","Mandarin tunic","Ribbed sweater","Brassiere","Bikini top","Leotard"}},
     {"bottom","Bottom / dress",{"Base layer","Slim pants","Cargo pants","Officer slacks","A-line skirt","Pleated skirt","Wrap skirt","Tiered skirt","Flared dress","Wrap dress","Briefs","Bikini bottom","G-string"}},
-    {"hat","Headwear",{"None","Flight cap","Beret","Officer cap","Beanie"}},
+    {"hat","Headwear",{"None","Flight cap","Beret","Officer cap","Beanie","Pilot goggles","Cat ear band","Ears & goggles"}},
     {"accessory","Accessory",{"None","Gold chain","Onyx choker","Aviators","Comms headset","Pendant"}},
     {"suit","Space suit",{"Classic","Polar survey","Solar rescue","Deep orbit"}},
     {"armor","Armor",{"None","Recon","Vanguard","Bastion"}},
-    {"fabric","Palette",{"Signature","Midnight","Ivory","Vermilion","Ocean","Forest","Amethyst","Sand","Rose"}},
+    {"fabric","Palette",{"Signature","Midnight","Ivory","Vermilion","Ocean","Forest","Amethyst","Sand","Rose","Black / ivory"}},
     {"mode","Active outfit",{"Space suit","Clothes"}},
     {"personality","Personality",{"Balanced","Relaxed","Confident","Energetic","Reserved","Feminine"}},
     {"hosiery","Hosiery",{"None","Stockings"}},
@@ -55,10 +57,14 @@ inline constexpr Option options[]={
     {"facialHair","Facial hair",{"Clean-shaven","Stubble","Moustache","Goatee","Short beard","Full beard"}},
     {"blemishes","Skin details",{"None","Freckles","Beauty marks","Blemishes","Vitiligo"}},
     {"scars","Scars",{"None","Brow","Cheek","Chin","Multiple"}},
-    {"height","Height"},{"bruises","Bruises"},
+    {"height","Height"},
+    {"species","Species",{"Human","Vampire","Fairy","Elf","Genie","Succubus","Orc","Merfolk","Sylvan"}},
+    {"undertone","Undertone",{"Original","Rose","Golden","Olive","Cool","Copper","Neutral"}},
+    {"bruises","Bruises"},
     {"torsoBruises","Torso bruising",{},63},{"armBruises","Arm bruising",{},63},{"legBruises","Leg bruising",{},63}
 };
 static_assert(std::size(options)==Count);
+static_assert(options[Species].Max()==Sylvan);
 inline constexpr std::uint8_t feminine=5;
 static_assert(std::string_view(options[Personality].choices[feminine])=="Feminine");
 struct Look {
@@ -85,6 +91,7 @@ struct Look {
     }
 };
 static_assert(sizeof(Look)==Count);
+inline constexpr bool FullHat(const Look& look){return look[Hat]>0 && look[Hat]<PilotGoggles;}
 inline constexpr int HeightInches(const Look& look){return 59+(24*int(look[Height])+50)/100;}
 inline constexpr float HeightScale(const Look& look){return HeightInches(look)/71.f;}
 inline constexpr std::uint8_t HeightSetting(int inches){return std::uint8_t(((inches-59)*100+12)/24);}
@@ -110,6 +117,8 @@ inline constexpr Ensemble collection[]={
     {"Noir",Brassiere,GString,1,1,1},
     {"Bikini",BikiniTop,BikiniBottom,4,0,0},
     {"Leotard",Leotard,0,3,0,0},
-    {"G-string",BikiniTop,GString,6,0,0}
+    {"G-string",BikiniTop,GString,6,0,0},
+    {"Utility",4,2,0,0,0},
+    {"Pilot",4,2,BlackIvory,0,0}
 };
 }

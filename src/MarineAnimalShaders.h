@@ -11,6 +11,7 @@ layout(location=3) in vec4 centreScale;
 layout(location=4) in vec4 heading;
 layout(location=5) in vec4 motion;
 layout(location=6) in float part;
+layout(location=7) in vec4 inertia;
 uniform mat4 viewProjection;
 uniform vec3 localUp;
 uniform int animalKind;
@@ -136,6 +137,19 @@ void main(){
     if(abs(dot(forward,sideAxis))>.995)sideAxis=vec3(1,0,0);
     vec3 across=normalize(cross(forward,sideAxis));
     mat3 swimFrame=mat3(forward,cross(across,forward),across);
+    // Shells, eyes and fins remain attached to the swimming rig. The soft
+    // throat of a turtle has a much shorter span than a dolphin's abdomen.
+    bool turtle=animalKind==3;
+    if(inertia.w>0. && bodyPart==(turtle?4:0)){
+        float lengthScale=turtle?.068:.216, depth=turtle?.047:.064;
+        float u=(position.x-(turtle?.336:0.))/lengthScale;
+        float h=clamp(-position.y/depth,0.,1.);
+        float k=max(0.,1.-u*u), f=h*h*(3.-2.*h);
+        vec3 shift=transpose(swimFrame)*inertia.xyz;
+        vec3 gradient=vec3(-4.*u*k*f/lengthScale,-6.*h*(1.-h)*k*k/depth,0.);
+        point+=shift*(k*k*f);
+        n-=gradient*(dot(n,shift)/(1.+dot(gradient,shift)));
+    }
     relativeMetres=centreScale.xyz+swimFrame*(point*centreScale.w);
     surfaceNormal=swimFrame*n;
     modelNormal=normal;

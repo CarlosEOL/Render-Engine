@@ -115,7 +115,7 @@ inline void PaintModel(Graphics& g,const RectF& box,const SharedProp::Model& mod
     }
     Preview(g,model,{box.X+17,box.Y+39,box.Width-34,box.Height-78});
     // Truncate long UTF-8 names on a single line without shrinking the text.
-    Font font(L"Segoe UI Semibold",18,FontStyleRegular,UnitPixel);
+    auto font=UiFont::Face(18,true);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     format.SetTrimming(StringTrimmingEllipsisCharacter);

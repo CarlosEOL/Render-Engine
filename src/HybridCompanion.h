@@ -1,6 +1,7 @@
 #pragma once
 #include "MammalRig.h"
 #include "Wildlife.h"
+#include "WildlifeTissue.h"
 #include <cstdint>
 
 namespace Hybrid {
@@ -10,6 +11,42 @@ inline constexpr unsigned formCount=speciesCount*2;
 inline constexpr unsigned babyBoy=61,babyGirl=62,lastForm=babyGirl;
 static_assert(formCount+1==babyBoy);
 inline constexpr bool Human(unsigned form){return form==babyBoy || form==babyGirl;}
+
+// Local render history for a single animal. The feet or carrier provide
+// the orientation, never the camera-relative translation of the mount.
+struct Cushion {
+    WildlifeTissue::Motion motion{};
+    glm::vec3 anchor{};
+    float lastGait=0;
+    glm::vec4 Advance(unsigned sample,bool adult,const glm::mat3& mount,const glm::mat4& body,
+                      float gait,double time){
+        const bool land=sample<Mammal::Count;
+        const float centre=land?(adult?.143f:.095f):(adult?.136f:.092f);
+        const auto axes=mount/glm::length(mount[1]);
+        const auto point=axes*glm::vec3(body*glm::vec4(0,centre,0,1));
+        const float dt=float(time-motion.last);
+        const glm::mat3 orientation=axes*glm::mat3(body);
+        if(motion.sampled && dt>=0 && dt<.001f)
+            return {glm::transpose(orientation)*motion.spring.offset,centre};
+        const auto delta=point-anchor;
+        const bool reset=!motion.sampled || !(dt>0 && dt<=.16f) || glm::dot(delta,delta)>.01f;
+        if(reset)motion={};
+        // CompanionActions advances the gait by nine radians per metre.
+        // Resolve the wrap before filtering uneven network samples.
+        glm::vec3 speed{};
+        if(!reset){
+            const float stride=std::remainder(gait-lastGait,glm::two_pi<float>());
+            const float travel=gait>0 && lastGait>0?glm::clamp(stride/(9.f*dt),0.f,9.f):0.f;
+            speed=glm::mix(motion.previous,delta/dt+axes[2]*travel,1.f-std::exp(-32.f*dt));
+        }
+        anchor=point;
+        lastGait=gait;
+        const float softness=land?WildlifeTissue::Softness(Mammal::Species(sample)):
+            sample==unsigned(Mammal::Count)+unsigned(Wildlife::Dolphin)?.54f:.30f;
+        const auto offset=motion.Advance(time,speed,softness,(adult?.006f:.005f)*softness);
+        return {glm::transpose(orientation)*offset,centre};
+    }
+};
 inline constexpr double hatchSeconds=60.,adultSeconds=1800.;
 inline const char* Name(unsigned sample){
     static constexpr const char* wild[]={"Silver fish","Shark","Dolphin","Sea turtle","Blue tang",

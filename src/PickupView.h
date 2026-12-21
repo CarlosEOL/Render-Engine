@@ -13,7 +13,8 @@ struct PickupView {
             model==PickupMesh::Id(PickupMesh::Kind::Prism);
     }
     static constexpr bool Supported(int model){
-        return model==pulse || model==arc || PickupMesh::Blaster(model) ||
+        return model==pulse || model==arc || model==PickupMesh::Id(PickupMesh::Kind::Miner) ||
+            PickupMesh::Blaster(model) ||
             (model>=PickupMesh::first+int(PickupMesh::Kind::Heritage) && model<=PickupMesh::Id(PickupMesh::Kind::Vector));
     }
     // Palm centres in the prop's authored grip frame. The right hand

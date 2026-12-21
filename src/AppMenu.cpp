@@ -13,8 +13,7 @@ void AppMenu::Create(void *nativeParent, const std::vector<std::string> &names)
     const auto window = static_cast<HWND>(parent);
     UiTheme::DarkTitle(window);
     const UINT dpi = GetDpiForWindow(window);
-    font = CreateFontW(-MulDiv(12, dpi, 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    font = UiFont::Native(-MulDiv(12, dpi, 72));
     panelBrush=CreateSolidBrush(UiTheme::Panel);
     brush = CreateSolidBrush(UiTheme::Background);
     SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_CLIPCHILDREN);

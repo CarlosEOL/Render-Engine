@@ -6,6 +6,7 @@
 #pragma comment(lib,"winmm.lib")
 #endif
 #include "PlanetAudio.h"
+#include "Disco.h"
 #include "PlanetWeather.h"
 #include "PickupItems.h"
 
@@ -158,6 +159,7 @@ struct Breaker {
 struct Cue {
     Effect effect{};
     float gain=0,pan=0;
+    Footing footing=Footing::Padded;
     float Priority() const {
         if(effect==Effect::Walk || effect==Effect::Run)return .4f*gain;
         return gain*(effect==Effect::Explosion?3.f:1.f);
@@ -268,7 +270,36 @@ struct OneShot {
             const float phase=2*pi*((run?62.f:77.f)*t+.75f*(1.f-std::exp(-66.f*t)));
             const float pad=.145f*std::sin(phase)+.90f*(noise.low-noise.slow)+.28f*noise.mid;
             const float sole=.22f*(noise.high-noise.mid)+.24f*noise.mid;
-            value=(run?1.4f:.92f)*(thud*pad+(.38f*thud+roll)*sole);
+            const float scuff=(.38f*thud+roll)*sole;
+            const float strike=thud*pad;
+            switch(cue.footing){
+            case Footing::Metal:
+                value=strike+.55f*scuff+std::exp(-19.f*t)*(.10f*std::sin(2*pi*331*t)+.048f*std::sin(2*pi*789*t))+
+                    .32f*std::exp(-90.f*t)*noise.high;
+                break;
+            case Footing::Stone:
+                value=1.1f*strike+.4f*scuff+std::exp(-65.f*t)*(.37f*noise.high+.13f*std::sin(2*pi*211*t));
+                break;
+            case Footing::Gravel:
+                value=strike+scuff+(.25f*thud+.35f*roll)*noise.high*std::abs(std::sin(2*pi*87*t));
+                break;
+            case Footing::Sand:
+                value=.55f*strike+.32f*scuff+.39f*noise.mid*std::exp(-12.f*t);
+                break;
+            case Footing::Ice:
+                value=.8f*strike+.6f*scuff+thud*(.26f*noise.high+.12f*std::sin(2*pi*1710*t))+
+                    roll*.072f*std::sin(2*pi*(670*t+1490*t*t));
+                break;
+            case Footing::Grass:
+                value=.72f*strike+.37f*scuff+(.18f*roll+.08f*thud)*(noise.high-noise.low);
+                break;
+            case Footing::Water:
+                value=.55f*strike+.44f*noise.mid*std::exp(-14.f*t)+
+                    roll*(.27f*noise.high+.105f*std::sin(2*pi*(215*t+1900*t*t)));
+                break;
+            default:value=strike+scuff;break;
+            }
+            value*=run?1.4f:.92f;
         }else if(cue.effect==Effect::Explosion){
             // Initial rupture, descending bass and a second swell of debris.
             const float phase=2*pi*(43.f*t+5.4f*(1.f-std::exp(-21.f*t)));
@@ -285,8 +316,8 @@ struct OneShot {
 // across input changes so holding a direction never retriggers a short cue.
 struct Backpack {
     BandNoise motor{267049},left{927011},right{570239};
-    float level=0,phase=0;
-    glm::vec2 Next(float thrust){
+    float level=0,phase=0,seal=0,breath=0;
+    glm::vec2 Next(float thrust,bool helmet){
         level+=(thrust>level?.0013f:.00055f)*(thrust-level);
         motor.Advance();
         left.Advance();
@@ -296,7 +327,124 @@ struct Backpack {
         const float hum=.027f*std::sin(phase)+.016f*std::sin(3*phase)+.008f*std::sin(5*phase);
         const float body=hum+.46f*motor.low+.16f*motor.mid;
         const auto jet=[](const BandNoise& n){return .16f*n.mid+.083f*(n.high-n.mid);};
-        return level*glm::vec2(body+jet(left),body+jet(right));
+        // Quiet regulator and breathing conducted through the helmet. The
+        // seal fades independently, so coasting does not cut the suit mix.
+        seal+=.00045f*(float(helmet)-seal);
+        breath+=(.23f+.09f*level)*2*pi/sampleRate;
+        if(breath>=2*pi)breath-=2*pi;
+        const float inhale=std::sin(breath);
+        const float air=seal*(.003f*std::sin(3*phase)+.022f*motor.low+
+            (.009f+.048f*inhale*inhale)*(motor.mid-.7f*motor.low));
+        return glm::vec2(air)+level*glm::vec2(body+jet(left),body+jet(right));
+    }
+};
+
+// Sixteen bars per record. The masks count eighth notes from the
+// downbeat. Changing key, rhythm and envelope together gives each
+// selection its own bass line, drum pattern and lead instrument.
+struct Club {
+    struct Score {
+        float root;
+        unsigned kick,bass,lead;
+        int changes[8],notes[8];
+        float chime,decay;
+    };
+    static constexpr Score scores[]={
+        {55.f,0x55,0xaa,0xb6,{0,0,-4,-4,-2,-2,-5,-2},{12,7,3,7,10,7,15,10},.47f,8.f},
+        {49.f,0x29,0x65,0xd3,{0,3,5,0,0,3,7,5},{7,12,10,3,0,15,7,12},1.56f,13.f},
+        {65.406f,0x59,0x96,0xad,{0,-2,-5,-5,-4,-2,3,0},{0,7,10,15,7,3,12,7},.21f,4.5f},
+        {46.249f,0x65,0xdb,0x7a,{0,0,7,5,3,3,5,7},{15,12,10,0,7,3,10,7},2.2f,16.f}
+    };
+    BandNoise percussion{836787};
+    double seconds=0,beatLength=1,step=0;
+    float gain=0,target=0,report=-1;
+    int track=0,event=-1;
+    float bass=0,lead=0,third=0,fifth=0;
+    glm::vec2 last{},release{};
+
+    bool Begin(const Environment& env){
+        const int id=env.clubTrack;
+        const bool valid=id>=1 && id<=4 && std::isfinite(env.clubSeconds) && env.clubSeconds>=0;
+        target=valid && std::isfinite(env.clubGain)?glm::clamp(env.clubGain,0.f,1.f):0.f;
+        if(target==0 && gain==0 && release==glm::vec2(0)){
+            track=0;
+            return false;
+        }
+        step=1./sampleRate;
+        if(target==0)return true;
+        // The callback may render multiple buffers per frame. Never
+        // restart a note on a repeated position. Follow small timing
+        // errors gradually, reserving a short crossfade for a seek.
+        if(id!=track || report!=env.clubSeconds){
+            const double error=env.clubSeconds-seconds;
+            if(id!=track || std::abs(error)>.20){
+                release=last;
+                track=id;
+                gain=0;
+                event=-1;
+                seconds=env.clubSeconds;
+                beatLength=60./Disco::Bpm(id);
+            }else step*=1.+glm::clamp(.12*error,-.004,.004);
+            report=env.clubSeconds;
+        }
+        return true;
+    }
+
+    glm::vec2 Next(){
+        release*=.996f;
+        if(glm::dot(release,release)<1.e-10f)release={};
+        const double beats=seconds/beatLength;
+        seconds+=step;
+        if(beats>=64. || !track){gain=0;return last=release;}
+        gain+=.0015f*(target-gain);
+        if(gain<.00001f && target==0){gain=0;return last=release;}
+        const auto& song=scores[track-1];
+        const int tick=int(beats*2.),bar=tick/8,index=tick%8;
+        const unsigned pulse=1u<<index;
+        const float half=float(beatLength*.5),t=float((beats*2.-tick)*beatLength*.5);
+        const float barTime=half*index+t;
+        if(event!=tick){
+            event=tick;
+            const int shift=song.changes[bar%8];
+            const float root=song.root*std::exp2(shift/12.f);
+            bass=2*pi*root;
+            third=4.f*bass*std::exp2((shift==-4 || shift==-2 || shift==3?4.f:3.f)/12.f);
+            fifth=4.f*bass*std::exp2(7.f/12.f);
+            lead=4.f*bass*std::exp2(song.notes[(index+(bar>=8?3:0))%8]/12.f);
+        }
+        const float attack=glm::smoothstep(0.f,.003f,t);
+        const float hit=attack*glm::smoothstep(0.f,.033f,half-t);
+        const float pad=glm::smoothstep(0.f,.082f,barTime)*glm::smoothstep(0.f,.123f,8*half-barTime);
+        const float white=percussion.Advance();
+        const float hiss=white-percussion.high;
+        const bool fill=(bar%4==3 && index>=6);
+        const bool drop=(bar==7 || bar==15);
+        float centre=0;
+        if((song.kick & pulse) && (!drop || index<4)){
+            const float sweep=2*pi*(48.f*t+2.6f*(1-std::exp(-58.f*t)));
+            centre+=.257f*std::exp(-16.f*t)*std::sin(sweep)+.066f*hiss*std::exp(-112.f*t);
+        }
+        if(index==2 || index==6 || fill){
+            centre+=std::exp(-23.f*t)*(.30f*(percussion.high-percussion.low)+.072f*std::sin(2*pi*202*t));
+        }
+        const bool offbeat=index%2!=0;
+        centre+=hiss*(offbeat?.091f:.047f)*std::exp(-(offbeat?39.f:88.f)*t);
+        if(fill && t>half*.5f)centre+=.099f*hiss*std::exp(-68.f*(t-half*.5f));
+        if((song.bass & pulse) && !drop){
+            const float phase=bass*t*(fill?2.f:1.f);
+            centre+=.158f*std::exp(-5.f*t)*(std::sin(phase)+.38f*std::sin(2*phase)+.14f*std::sin(3*phase));
+        }
+        glm::vec2 bus(centre);
+        if((song.lead & pulse) && bar!=0){
+            const float tail=std::exp(-song.decay*t);
+            const float phase=lead*t*(drop?2.f:1.f);
+            const float note=.090f*tail*std::sin(phase+song.chime*tail*std::sin(2*phase));
+            bus+=note*(offbeat?glm::vec2(.61f,1):glm::vec2(1,.61f));
+        }
+        const float swell=(drop?.047f:.032f)*pad;
+        const float root=std::sin(4*bass*barTime);
+        const glm::vec2 chord(root+std::sin(third*barTime),root+std::sin(fifth*barTime));
+        return last=release+gain*(bus*hit+chord*swell);
     }
 };
 
@@ -311,6 +459,7 @@ struct Mixer {
     float thunderAge=8,thunderGain=0,thunderPan=0,thunderDistance=0,thunderEcho=.56f;
     std::array<OneShot,12> effects{};
     Backpack pack;
+    Club club;
     uint32_t effectSeed=912743;
 
     void Play(Cue cue){
@@ -341,8 +490,9 @@ struct Mixer {
         const bool fadeThunder=!target.stormsAudible || target.air<=0;
         const bool cues=std::any_of(effects.begin(),effects.end(),[](const auto& v){return v.Active();});
         const float thrust=target.packThrust>0?std::min(1.f,target.packThrust):0.f;
-        const bool propelling=thrust>0 || pack.level>.0001f;
-        if(!cues && !propelling && wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
+        const bool propelling=thrust>0 || pack.level>.0001f || target.helmet || pack.seal>.0001f;
+        const bool music=club.Begin(target);
+        if(!cues && !propelling && !music && wind+surf+rain+life+immersion<.0001f && windGain+surfGain+rainGain+lifeGain+submerged<.0001f && thunderAge>=6){
             current={};
             std::fill(samples.begin(),samples.end(),0);
             return;
@@ -429,9 +579,10 @@ struct Mixer {
                 }
             }
             glm::vec2 fx(0);
-            if(propelling)fx=pack.Next(thrust);
+            if(propelling)fx=pack.Next(thrust,target.helmet);
+            if(music)fx+=club.Next();
             if(cues)for(auto& voice:effects)if(voice.Active())fx+=voice.Next();
-            if(cues || propelling){
+            if(cues || propelling || music){
                 // Soft-limit overlapping cues before adding them to the ambience.
                 fx*=glm::inversesqrt(1.f+1.6f*fx*fx)*glm::mix(1.f,.35f*transmission,submerged);
             }
@@ -546,13 +697,13 @@ void Player::Set(const Environment& environment,bool strike){
     if(!output)return;
     const std::scoped_lock lock(output->mutex);
     output->target=environment;
-    if(output->muted)output->target.packThrust=0;
+    if(output->muted){output->target.packThrust=output->target.clubGain=0;output->target.helmet=false;}
     if(!environment.stormsAudible || environment.air<=0)output->thunder.reset();
     else if(strike)output->thunder=std::pair{environment.thunderRange,environment.thunderPan};
 }
-void Player::Play(Effect effect,float gain,float pan){
+void Player::Play(Effect effect,float gain,float pan,Footing footing){
     if(!output || !std::isfinite(gain) || gain<=0 || !std::isfinite(pan))return;
-    const Cue next{effect,std::min(gain,1.f),glm::clamp(pan,-1.f,1.f)};
+    const Cue next{effect,std::min(gain,1.f),glm::clamp(pan,-1.f,1.f),footing};
     const std::scoped_lock lock(output->mutex);
     if(output->muted)return;
     auto& queue=output->pending;
@@ -569,6 +720,8 @@ void Player::MuteEffects(bool muted){
     output->muted=muted;
     if(muted){
         output->target.packThrust=0;
+        output->target.clubGain=0;
+        output->target.helmet=false;
         output->pendingCount=0;
         output->clearEffects=true;
     }
@@ -615,6 +768,50 @@ static bool CheckPickupAudio(){
     }
     std::cout<<"Pickup cues="<<n<<" maximum waveform correlation="<<peakCorrelation<<'\n';
     return peakCorrelation<.95;
+}
+
+static bool CheckClubAudio(){
+    std::array<int16_t,framesPerBuffer*2> pcm{};
+    const auto silent=[&](){return std::all_of(pcm.begin(),pcm.end(),[](auto v){return v==0;});};
+    std::array<double,4> signatures{};
+    for(int id=1;id<=4;++id){
+        Mixer room;
+        Environment env;
+        env.clubTrack=id;
+        env.clubGain=1;
+        env.clubSeconds=8*60.f/Disco::Bpm(id);
+        double power=0,stereo=0;
+        int peak=0;
+        // Stalled visual updates must not loop a single audio buffer.
+        for(int block=0;block<40;++block){
+            room.Render(env,pcm);
+            for(size_t i=0;i<pcm.size();i+=2){
+                const double l=pcm[i],r=pcm[i+1];
+                power+=l*l+r*r;
+                stereo+=(l-r)*(l-r);
+                peak=std::max({peak,std::abs(int(pcm[i])),std::abs(int(pcm[i+1]))});
+            }
+        }
+        const double rms=std::sqrt(power/(40*pcm.size()));
+        std::cout<<Disco::names[id]<<" RMS="<<rms<<" peak="<<peak<<'\n';
+        if(rms<350 || stereo<.001*power || peak>=30000 || std::abs(room.club.seconds-env.clubSeconds-.8)>.001)
+            return false;
+        signatures[id-1]=power;
+        for(int j=0;j<id-1;++j)if(signatures[j]==power)return false;
+        env.clubTrack=0;
+        room.Render(env,pcm);
+        if(silent())return false;
+        for(int i=0;i<12;++i)room.Render(env,pcm);
+        if(!silent())return false;
+        env.clubTrack=id;
+        env.clubSeconds=Disco::Duration(id)-.035f;
+        room.Render(env,pcm);
+        if(silent())return false;
+        room.Render(env,pcm);
+        room.Render(env,pcm);
+        if(!silent())return false;
+    }
+    return true;
 }
 
 bool RunChecks(){
@@ -707,10 +904,24 @@ bool RunChecks(){
     std::cout<<"Game cues RMS pulse="<<pulse.x<<" impact="<<impact.y<<" explosion="<<blast.x
         <<" rumble="<<rumbling<<" silent after tail="<<finished<<'\n';
     const bool pickupsOk=CheckPickupAudio();
+    const bool musicOk=CheckClubAudio();
     // Suit sounds must work in a vacuum and return to silence after release.
     const auto walk=energy({Effect::Walk,1,-1});
     for(int i=0;i<14;++i)game.Render({},pcm);
     const auto run=energy({Effect::Run,1,1});
+    bool distinct=true;
+    for(auto material:{Footing::Metal,Footing::Stone,Footing::Gravel,Footing::Sand,
+                       Footing::Ice,Footing::Grass,Footing::Water}){
+        OneShot step,plain;
+        step.Start({Effect::Walk,1,0,material},301);
+        plain.Start({Effect::Walk,1,0},301);
+        double difference=0;
+        while(step.Active())difference+=std::abs(step.Next().x-plain.Next().x);
+        distinct=distinct && difference>5;
+    }
+    Environment helmet;
+    helmet.helmet=true;
+    const auto idle=measure(helmet);
     Environment jets;
     jets.packThrust=.35f;
     const auto gentle=measure(jets);
@@ -721,14 +932,16 @@ bool RunChecks(){
     const bool windingDown=std::any_of(pcm.begin(),pcm.end(),[](auto s){return std::abs(int(s))>150;});
     for(int i=0;i<25;++i)game.Render({},pcm);
     const bool stopped=std::all_of(pcm.begin(),pcm.end(),[](auto s){return s==0;});
-    const bool suitOk=walk.x>500 && walk.y==0 && run.y>500 && run.x==0 && gentle.first>100 &&
+    const bool suitOk=distinct && idle.first>20 && idle.first<gentle.first &&
+        walk.x>500 && walk.y==0 && run.y>500 && run.x==0 && gentle.first>100 &&
         full.first>gentle.first*1.8 && full.second<30000 && windingDown && stopped;
-    std::cout<<"Suit RMS walk="<<walk.x<<" run="<<run.y<<" pack partial="<<gentle.first
+    std::cout<<"Suit RMS helmet="<<idle.first<<" distinct surfaces="<<distinct
+        <<" walk="<<walk.x<<" run="<<run.y<<" pack partial="<<gentle.first
         <<" full="<<full.first<<" release="<<windingDown<<" silent after release="<<stopped<<'\n';
     Player device;
     const bool playback=device.CheckOutput();
     std::cout<<"Windows audio buffers completed="<<playback<<'\n';
-    return playback && effectsOk && pickupsOk && suitOk && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
+    return playback && effectsOk && pickupsOk && musicOk && suitOk && high.air==0 && silence.second==0 && calm.first>30 && wind.first>calm.first*1.5
         && storm.first>calm.first*1.35 && water.first<wind.first*.6
         && minPower>100 && maxPower>minPower*2 && faded && abyss.first>0 && abyss.first<water.first*.7
         && lightRain.first>10 && heavyRain.first>lightRain.first*2 && heavyRain.second<30000

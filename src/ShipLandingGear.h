@@ -12,6 +12,7 @@ enum Part { FrontShock, FrontFoot, RearShock, RearFoot, LeftSkids, RightSkids, C
 using Mesh=std::vector<AstronautMesh::Vertex>;
 using Parts=std::array<Mesh,Count>;
 constexpr float frontY=-1.22f,frontZ=1.64f,rearY=-.98f,rearZ=-3.42f;
+constexpr float frontTrack=1.99f,rearTrack=2.95f;
 inline float AxleHeight(bool detailed){return -ExplorerCabin::belly+(detailed?.28f:.15f);}
 
 // Static previews can keep the deployed parts in their original batch.
@@ -28,13 +29,44 @@ inline void Take(Parts* parts,Part part,Mesh& batch,size_t first){
 struct Sequence {float noseStart,noseEnd,aftStart,aftEnd,skidStart,skidEnd;};
 inline float Duration(unsigned variant,bool fighter,bool carrier){
     if(fighter)return .92f;
+    if(variant==Multiplayer::WrenHull)return 1.08f;
+    if(variant==Multiplayer::KiteHull)return 1.12f;
+    if(variant==Multiplayer::CirrusHull)return 1.25f;
+    if(variant==Multiplayer::IbexHull)return 1.44f;
+    if(variant==Multiplayer::PetrelHull)return 1.29f;
+    if(variant==Multiplayer::PeregrineHull)return 1.25f;
+    if(variant==Multiplayer::AlbatrossHull)return 1.78f;
+    if(variant==Multiplayer::HalcyonHull)return 3.65f;
+    if(variant==Multiplayer::KestrelHull)return 1.14f;
+    if(variant==Multiplayer::MantaHull)return 2.36f;
+    if(variant==Multiplayer::SundiverHull)return 1.92f;
+    if(variant==Multiplayer::VigilHull)return 1.46f;
+    if(variant==Multiplayer::NacreHull)return 1.85f;
+    if(variant==Multiplayer::KingfisherHull)return 1.68f;
+    if(variant==Multiplayer::ShrikeHull)return .97f;
+    if(variant==Multiplayer::BreakwaterHull)return 3.05f;
+    if(variant==Multiplayer::LongwaveHull)return 3.28f;
+    if(Multiplayer::ZenithVariant(variant))return 3.44f;
+    if(variant==Multiplayer::SolsticeHull)return 3.72f;
     if(carrier && !variant)return 2.7f;
     constexpr float seconds[]={1.34f,1.78f,1.59f,1.92f,2.22f,1.17f,2.35f,2.86f,3.12f};
     return seconds[variant<=Multiplayer::VesperaHull?variant:0];
 }
 inline Sequence Timing(unsigned variant,bool fighter,bool carrier){
     if(fighter)return {0,.63f,.26f,1,0,1};
-    if(carrier && !variant)return {.34f,1,0,1,0,.81f};
+    if(variant==Multiplayer::WrenHull)return {0,.77f,.18f,1,0,1};
+    if(variant==Multiplayer::KiteHull)return {0,.92f,.08f,1,0,1};
+    if(variant==Multiplayer::CirrusHull)return {.14f,1,0,.83f,0,1};
+    if(variant==Multiplayer::IbexHull)return {0,.87f,.12f,1,0,1};
+    if(Multiplayer::SurveyCabin(variant))return {.16f,1,0,.86f,0,1};
+    if(variant==Multiplayer::KestrelHull)return {.11f,1,0,.87f,0,1};
+    if(variant==Multiplayer::ShrikeHull)return {.07f,1,0,.80f,0,1};
+    if(variant==Multiplayer::LongwaveHull)return {.26f,1,0,.92f,0,.74f};
+    if(variant==Multiplayer::MantaHull)return {.28f,1,0,.88f,0,1};
+    if(Multiplayer::ZenithVariant(variant))return {.12f,.82f,0,1,.26f,1};
+    if(variant==Multiplayer::SolsticeHull)return {.18f,.9f,0,1,.32f,1};
+    if(variant==Multiplayer::HalcyonHull)return {.16f,.85f,0,1,.29f,1};
+    if(carrier && (!variant || variant==Multiplayer::BreakwaterHull))return {.34f,1,0,1,0,.81f};
     constexpr Sequence profiles[]={
         {0,.86f,.14f,1,0,1},      // Explorer
         {.24f,1,0,.84f,0,1},      // Aurelia

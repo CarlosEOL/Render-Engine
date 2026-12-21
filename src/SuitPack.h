@@ -6,6 +6,18 @@
 
 namespace SuitPack {
 inline constexpr double acceleration=2.5;
+// Estimate translational propellant from delivered impulse. Use the same
+// fixed suited mass as drag, with an effective cold-gas exhaust velocity.
+inline constexpr double suitedKg=125.,exhaustMps=625.;
+struct GasMeter {
+    double usedKg=0,kgPerSecond=0;
+    void Advance(bool inEva,double deltaV,double seconds){
+        if(!inEva){*this={};return;}
+        const double kg=seconds>0?suitedKg*std::max(0.,deltaV)/exhaustMps:0.;
+        usedKg+=kg;
+        kgPerSecond=seconds>0?kg/seconds:0.;
+    }
+};
 // Body-relative angular commands. A fast mouse flick queues a turn, and the
 // attitude jets bleed off the last few degrees without a polar singularity.
 struct Attitude {
@@ -28,7 +40,7 @@ struct Attitude {
     }
 };
 // Drag per metre for the existing 125 kg suit with 0.75 m² effective area.
-inline constexpr double drag(double density){return (.5*.75/125.)*density;}
+inline constexpr double drag(double density){return (.5*.75/suitedKg)*density;}
 
 // Return the upward delta-v for this step. Only radial descent qualifies.
 // Airless and very thin worlds use a speed threshold instead of waiting

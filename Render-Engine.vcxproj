@@ -96,11 +96,9 @@
     <LinkIncremental>false</LinkIncremental>
     <NvClothRoot>$(ProjectDir)..\External_Lib\src\NvCloth</NvClothRoot>
     <NvClothLibraries Condition="Exists('$(ProjectDir)..\External_Lib\lib\NvCloth_x64.lib') and Exists('$(NvClothRoot)\NvCloth\include\NvCloth\Factory.h') and Exists('$(NvClothRoot)\PxShared\include\foundation\PxVec3.h')">NvCloth_x64.lib;d3d11.lib;dxgi.lib</NvClothLibraries>
-    <!-- Ship both launchers together, but never share renderer-specific objects. -->
-    <ReleaseOutputDir Condition="'$(ReleaseOutputDir)'==''">$(MSBuildProjectDirectory)\build\current\bin\</ReleaseOutputDir>
-    <OutDir>$(ReleaseOutputDir)</OutDir>
-    <OutDir Condition="'$(IsDX12)'=='true' and '$(DX12OutputDir)'!=''">$(DX12OutputDir)</OutDir>
-    <IntDir Condition="'$(IsDX12)'!='true'">$(MSBuildProjectDirectory)\build\current\obj\</IntDir>
+    <!-- Only the signed release publisher may replace the live launcher pair. -->
+    <OutDir>$(MSBuildProjectDirectory)\build\staged\bin\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\build\staged\obj\$(MSBuildProjectName)\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -222,10 +220,20 @@
     <ClInclude Include="src\CrewPortrait.h" />
     <ClInclude Include="src\BodyPresets.h" />
     <ClInclude Include="src\CrewHealth.h" />
+    <ClInclude Include="src\CrewRemains.h" />
+    <ClInclude Include="src\CrewFate.inl" />
     <ClInclude Include="src\CrewHealthPanel.h" />
+    <ClInclude Include="src\CrewHealthEffects.h" />
     <ClInclude Include="src\CrewMetabolism.h" />
     <ClInclude Include="src\CrewCondition.inl" />
     <ClInclude Include="src\CrewWardrobe.inl" />
+    <ClInclude Include="src\CrewWeather.h" />
+    <ClInclude Include="src\SoftTissue.h" />
+    <ClInclude Include="src\WildlifeTissue.h" />
+    <ClInclude Include="src\CrewTissue.h" />
+    <ClInclude Include="src\CrewSpecies.inl" />
+    <ClInclude Include="src\CrewCuddle.h" />
+    <ClInclude Include="src\BedOccupancy.h" />
     <ClInclude Include="src\CrewHair.h" />
     <ClCompile Include="src\AstronautMesh.cpp" />
     <ClCompile Include="src\SuitPhysics.cpp" />
@@ -263,6 +271,61 @@
     <ClInclude Include="src\LuxuryAmenities.h" />
     <ClInclude Include="src\LuxuryAmenities.inl" />
     <ClInclude Include="src\SolenneService.h" />
+    <ClInclude Include="src\Provisions.h" />
+    <ClInclude Include="src\LightFleetParts.h" />
+    <ClInclude Include="src\LightFleetMesh.h" />
+    <ClInclude Include="src\PeregrineMesh.h" />
+    <ClInclude Include="src\SundiverMesh.h" />
+    <ClInclude Include="src\SundiverCabin.h" />
+    <ClInclude Include="src\VigilMesh.h" />
+    <ClInclude Include="src\VigilWing.h" />
+    <ClInclude Include="src\VigilCabin.h" />
+    <ClInclude Include="src\NacreMesh.h" />
+    <ClInclude Include="src\NacreWing.h" />
+    <ClInclude Include="src\NacreCabin.h" />
+    <ClInclude Include="src\ShrikeMesh.h" />
+    <ClInclude Include="src\ShrikeCabin.h" />
+    <ClInclude Include="src\ShrikeSlalom.h" />
+    <ClInclude Include="src\Longwave.h" />
+    <ClInclude Include="src\LongwaveMesh.h" />
+    <ClInclude Include="src\LongwaveCabin.h" />
+    <ClInclude Include="src\Kingfisher.h" />
+    <ClInclude Include="src\KingfisherMesh.h" />
+    <ClInclude Include="src\KingfisherCabin.h" />
+    <ClInclude Include="src\Lyra.h" />
+    <ClInclude Include="src\LyraMesh.h" />
+    <ClInclude Include="src\LyraCabin.h" />
+    <ClInclude Include="src\LyraRamp.h" />
+    <ClInclude Include="src\Kite.h" />
+    <ClInclude Include="src\Cirrus.h" />
+    <ClInclude Include="src\CirrusCabin.h" />
+    <ClInclude Include="src\CirrusMesh.h" />
+    <ClInclude Include="src\CirrusWeather.h" />
+    <ClInclude Include="src\Ibex.h" />
+    <ClInclude Include="src\IbexCabin.h" />
+    <ClInclude Include="src\IbexMesh.h" />
+    <ClInclude Include="src\IbexTerrain.h" />
+    <ClInclude Include="src\CarrierStern.h" />
+    <ClInclude Include="src\Disco.h" />
+    <ClInclude Include="src\PromenadeClub.h" />
+    <ClInclude Include="src\PromenadeClubLayout.h" />
+    <ClInclude Include="src\PromenadeEngineering.h" />
+    <ClInclude Include="src\PromenadeEngineeringLayout.h" />
+    <ClInclude Include="src\PromenadePool.h" />
+    <ClInclude Include="src\PromenadePoolLayout.h" />
+    <ClInclude Include="src\PromenadeSuiteLayout.h" />
+    <ClInclude Include="src\PromenadeSuites.h" />
+    <ClInclude Include="src\ShipProbe.h" />
+    <ClInclude Include="src\ShipGlazing.h" />
+    <ClInclude Include="src\SurveyGlazing.h" />
+    <ClInclude Include="src\KiteMesh.h" />
+    <ClInclude Include="src\KiteCabin.h" />
+    <ClInclude Include="src\KiteRecovery.h" />
+    <ClInclude Include="src\CatalogueStats.h" />
+    <ClInclude Include="src\CatalogueIndex.inl" />
+    <ClInclude Include="src\CombatDeck.h" />
+    <ClInclude Include="src\KestrelCabin.h" />
+    <ClInclude Include="src\VesperCabin.h" />
     <ClInclude Include="src\BodyPhysics.h" />
     <ClInclude Include="src\ModelPhysics.h" />
     <ClInclude Include="src\SurfaceCollision.h" />
@@ -288,6 +351,7 @@
     <ClInclude Include="src\WildlifeContacts.h" />
     <ClInclude Include="src\WildlifeServer.h" />
     <ClInclude Include="src\ExplorerFlight.h" />
+    <ClInclude Include="src\AtmosphericFlight.h" />
     <ClInclude Include="src\ExplorerCabin.h" />
     <ClInclude Include="src\ExplorerSharing.inl" />
     <ClInclude Include="src\FlightMarkers.inl" />
@@ -297,6 +361,11 @@
     <ClInclude Include="src\MagneticBoots.h" />
     <ClInclude Include="src\KeplerCoast.h" />
     <ClInclude Include="src\HelmAim.h" />
+    <ClInclude Include="src\HelmDisplay.h" />
+    <ClInclude Include="src\GrassPressure.h" />
+    <ClInclude Include="src\SkinScattering.h" />
+    <ClInclude Include="src\FlightEquipment.h" />
+    <ClInclude Include="src\HelmTelemetry.h" />
     <ClInclude Include="src\HelmOrbit.h" />
     <ClInclude Include="src\Keybinds.h" />
     <ClInclude Include="src\HelmMap.inl" />
@@ -325,6 +394,7 @@
     <ClInclude Include="src\ExplorerMesh.h" />
     <ClInclude Include="src\ExplorerNozzles.h" />
     <ClInclude Include="src\ExplorerExhaust.h" />
+    <ClInclude Include="src\FlightWake.h" />
     <ClInclude Include="src\SystemFlight.h" />
     <ClInclude Include="src\Astronaut.h" />
     <ClInclude Include="src\AstronautMesh.h" />
@@ -340,6 +410,7 @@
     <ClCompile Include="src\ObjectEditor.cpp" />
     <ClCompile Include="src\AppMenu.cpp" />
     <ClCompile Include="src\StartupScreen.cpp" />
+    <ClCompile Include="src\UiFont.cpp" />
     <ClCompile Include="src\QuantumStates.cpp" />
     <ClCompile Include="src\QuantumSimulation.cpp" />
     <ClCompile Include="src\QuantumParticleView.cpp" />
@@ -410,6 +481,7 @@
     <ClInclude Include="src\Astronomy.h" />
     <ClInclude Include="src\ScenePanel.h" />
     <ClInclude Include="src\UiTheme.h" />
+    <ClInclude Include="src\UiFont.h" />
     <ClInclude Include="src\ObjectEditor.h" />
     <ClInclude Include="src\AppMenu.h" />
     <ClInclude Include="src\StartupScreen.h" />
@@ -422,11 +494,19 @@
     <ClInclude Include="src\ReleaseVersion.h" />
     <ClInclude Include="src\PlanetAudio.h" />
   </ItemGroup>
+  <!-- A relink of either launcher invalidates the detached signature for the pair. -->
+  <Target Name="InvalidateReleaseSignature" AfterTargets="Link"
+          Condition="'$(Configuration)|$(Platform)'=='Release|x64' and '$(RenderSandbox)'!='true' and Exists('$(OutDir)Render-Engine.release.sig')"
+          Inputs="$(TargetPath)" Outputs="$(OutDir)Render-Engine.release.sig">
+    <Delete Files="$(OutDir)Render-Engine.release.sig" />
+  </Target>
   <Target Name="DeployRuntimeFiles" AfterTargets="Build">
     <ItemGroup>
       <RuntimeAsset Include="assets\fleet\finish.bin;assets\fleet\crew.bin" />
+      <RuntimeAsset Include="assets\fleet\catalogue\pages.tsv;assets\fleet\catalogue\*.jpg" />
       <RuntimeAsset Include="assets\galaxy*.png;assets\galaxy-hoag-hubble.jpg;assets\stellar\corona.png" />
       <RuntimeAsset Include="assets\ui\laboratories.png;assets\ui\corona-sun.png" />
+      <RuntimeAsset Include="assets\ui\saira\Saira-Regular.ttf;assets\ui\saira\Saira-Bold.ttf;assets\ui\saira\OFL.txt" />
       <RuntimeAsset Include="assets\galactic\milky-way-nasa.jpg;assets\galactic\CREDITS.md" />
       <RuntimeAsset Include="assets\earth\earth-relief.png;assets\earth\earth-color.jpg;assets\earth\elevation-*.bin;assets\earth\CREDITS.md" />
       <RuntimeAsset Include="assets\saturn\cassini-clouds.png;assets\saturn\ring-opacity.png;assets\saturn\CREDITS.md" />

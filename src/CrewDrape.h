@@ -29,8 +29,8 @@ struct Pelvis {
     }
 };
 
-// Use the same leg positions in the wardrobe, the local rig and remote
-// poses. No separate simulation state or animation clock is needed.
+// The wardrobe uses still air. In flight and on foot the local rig and
+// replicated poses use the same filtered, wearer-relative weather sample.
 struct Drape {
     using Vertex=AstronautMesh::Vertex;
     static bool Skirt(const Vertex& v){
@@ -45,8 +45,20 @@ struct Drape {
     std::array<std::array<glm::mat4,steps+1>,2> seat;
     glm::vec3 travel[2];
     float stride;
-    explicit Drape(const SuitPhysics::Pose& bones):pelvis(bones,true),body(pelvis.Apply(bones[AstronautMesh::Body])){
+    glm::vec2 flow{};
+    float pressure=0,phase=0;
+    explicit Drape(const SuitPhysics::Pose& bones,glm::vec2 localWind={},float seconds=0.f,float wetness=0.f):
+        pelvis(bones,true),body(pelvis.Apply(bones[AstronautMesh::Body])){
         const auto inverse=glm::transpose(glm::mat3(body));
+        const auto air=inverse*glm::vec3(localWind.x,0,localWind.y);
+        const float speed2=air.x*air.x+air.z*air.z;
+        if(speed2>.0001f){
+            flow=glm::vec2(air.x,air.z)/std::sqrt(speed2);
+            // A waterlogged hem has more inertia. Cap the deflection even
+            // in a blizzard, so the cloth cannot turn inside out.
+            pressure=speed2/(speed2+64.f)*(1.f-.44f*glm::clamp(wetness,0.f,1.f));
+            phase=seconds*8.4f;
+        }
         const auto root=glm::normalize(glm::quat_cast(body));
         for(int i=0;i<2;++i){
             const auto& thigh=bones[AstronautMesh::ThighX+2*i];
@@ -112,6 +124,20 @@ struct Drape {
         const float fall=glm::smoothstep(.14f,.45f,hem);
         d.y=(d.y*hem*.835f*carried+lift*.64f)*(1.f-.12f*fall);
         d.z=d.z*hem*carried*(1.f-.21f*fall);
+        if(pressure>0 && hem>.075f){
+            // The belt and sewn yoke stay attached. The windward panel
+            // presses against the leg while the lee side billows freely.
+            const glm::vec2 radial(p.x,z);
+            const float along=glm::dot(radial,flow);
+            const float crosswind=radial.x*flow.y-radial.y*flow.x;
+            const float lee=glm::smoothstep(-.19f,.21f,along);
+            const float loose=glm::smoothstep(.075f,.42f,hem);
+            const float ripple=std::sin(phase-16.f*hem+11.f*crosswind-4.f*along);
+            const float sway=pressure*loose*(.014f+.113f*lee)*(.9f+.17f*ripple);
+            d.x+=flow.x*sway;
+            d.z+=flow.y*sway;
+            d.y+=sway*(.23f+.12f*ripple);
+        }
         return p+d;
     }
 };

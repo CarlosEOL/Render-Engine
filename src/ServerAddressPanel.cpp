@@ -68,6 +68,7 @@ void WindowManager::ShowAddressDialog(bool joining){
     SetMouseCaptured(false);
     const auto owner=glfwGetWin32Window(window);
     // Modeless so the host can continue serving simulation and chat packets.
+    UiFont::Register();
     addressDialog=CreateDialogParamW(GetModuleHandleW(nullptr),
         MAKEINTRESOURCEW(joining?IDD_JOIN_SERVER:IDD_SERVER_ADDRESSES),owner,
         AddressProcedure,reinterpret_cast<LPARAM>(this));

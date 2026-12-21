@@ -253,7 +253,7 @@ void ReleaseDock(DockStatus link,bool withdraw=false){
             // An unattended mate has no pilot to retract its side. Close
             // only the coupling in use and fence off pre-release motion.
             ShipDocking::SetPort(record.current.ship,false);
-            if(record.current.ship.carrier)record.current.ship.cargoOpen=0;
+            if(record.current.ship.carrier)record.current.ship.TargetGate(false);
             ++record.current.authority;
             record.previous=record.current.ship;
         }
@@ -288,14 +288,20 @@ bool PortsMeet(const ShipState& a,const ShipState& b,double now){
     return false;
 }
 void ApproveDock(DockStatus link,double now){
-    link.phase=DockPhase::Approved;
     auto& source=ships[link.source];
     auto& target=ships[link.target];
+    // The receiver deploys its ramp here, independent of a hatch switch.
+    // Either end can have submerged since the initial request.
+    if(PressureLocked(source.current.ship) || PressureLocked(target.current.ship)){
+        ReleaseDock(link);
+        return;
+    }
+    link.phase=DockPhase::Approved;
     target.dock=source.dock=link;
     source.dockUntil=now+(automaticDock[link.source]?35.:240.);
     auto& port=target.current.ship;
     ShipDocking::SetPort(port,true);
-    port.cargoOpen=port.carrier;
+    port.TargetGate(port.carrier!=0);
 }
 void ApplyDock(unsigned slot,const DockCommand& cmd,double now){
     if(!cmd.serial || cmd.serial<=lastDock[slot])return;
@@ -311,7 +317,7 @@ void ApplyDock(unsigned slot,const DockCommand& cmd,double now){
     if(cmd.verb==DockVerb::Request){
         if(cmd.token>1 || (cmd.token && !ShipDocking::AutoEquipped(a.carrier,a.variant)))return;
         if(from.dock.token || to.dock.token || a.pilot!=slot || !from.Allows(slot) ||
-           !a.powered || a.open || a.rampEnabled || a.cargoOpen || !ShipDocking::InRange(a,b))return;
+           !a.powered || a.open || a.rampEnabled || !a.GateSealed() || !ShipDocking::InRange(a,b))return;
         // A single outstanding prompt per recipient makes /dock accept unambiguous.
         if(DockPromptBusy(receiver))return;
         for(unsigned id:ActiveShipIds()){

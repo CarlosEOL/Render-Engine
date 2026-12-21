@@ -36,6 +36,18 @@ struct Fixture {
     bool Reclined()const{return action==Action::Bed || action==Action::Medical;}
 };
 inline constexpr double medX=1.58,bedZ=1.30,sofaZ=2.18,barX=2.48;
+inline constexpr double pillowSide=.452;
+// Wire slots 1 and 2 sit under the two real suite pillows. A legacy
+// centre sleeper occupies both lanes until they stand up.
+inline V BedPoint(const Fixture& bed,int slot,double clearance){
+    const auto side=rooms[bed.room].right*(slot==1?-pillowSide:pillowSide);
+    return bed.point+V(side.x,clearance,side.y);
+}
+inline int BedLane(const Fixture& bed,V pelvis,double clearance){
+    if(bed.action!=Action::Bed)return -1;
+    for(int slot:{1,2})if(glm::distance(pelvis,BedPoint(bed,slot,clearance))<.10)return slot;
+    return glm::distance(pelvis,bed.point+V(0,clearance,0))<.10?0:-1;
+}
 inline constexpr double seatX(int n){return -1.96+1.08*n;}
 inline const auto fixtures=[](){
     std::array<Fixture,count/3*7> result{};

@@ -1,10 +1,36 @@
 #include "ExplorerDrop.h"
 #include "ExplorerInteraction.h"
 #include "ShipDocking.h"
+#include "Provisions.h"
 #include <stdexcept>
 
 void CheckExplorerDrop(){
     const auto check=[](bool ok,const char* message){if(!ok)throw std::runtime_error(message);};
+    {
+        using namespace PickupMesh;
+        CrewHealth::State crew;
+        double previous=0;
+        for(Kind kind:{Kind::Beer,Kind::Flute,Kind::Wine,Kind::Whiskey}){
+            const int id=Id(kind);
+            const double units=AlcoholUnits(id);
+            check(Drink(id) && Provision(id) && units>previous && Calories(kind)>0 &&
+                  crew.Drink(units) && crew.Alcohol()>0,"Missing alcoholic drink or invalid strength");
+            check(ApplyMedicine(crew,Kind::Antidote) && !crew.Alcohol(),"Antidote pickup did not take effect");
+            previous=units;
+        }
+        check(!AlcoholUnits(Id(Kind::Water)) && !ApplyMedicine(crew,Kind::Water) &&
+              !ApplyMedicine(crew,Kind::Coagulant) && !ApplyMedicine(crew,Kind::TraumaGel) &&
+              !ApplyMedicine(crew,Kind::Antidote) && !ApplyMedicine(crew,Kind::Stimulant),
+              "Ineffective treatment should remain available");
+        check(ApplyMedicine(crew,Kind::Morphine) && crew.Morphine()>0 &&
+              ApplyMedicine(crew,Kind::Antidote) && !crew.Morphine(),"Wrong morphine or antidote pickup");
+        check(crew.Hit(CrewHealth::LeftArm,CrewHealth::Injury::Puncture,.25) && crew.InternalBleeding()>0 &&
+              ApplyMedicine(crew,Kind::Coagulant) && !crew.InternalBleeding(),"Coagulant left active bleeding");
+        const double injured=crew.Health();
+        check(ApplyMedicine(crew,Kind::TraumaGel) && crew.Health()>injured,"Trauma gel did not repair damage");
+        crew.Advance(1,false,false,1);
+        check(crew.Fatigue()>0 && ApplyMedicine(crew,Kind::Stimulant) && !crew.Fatigue(),"Stimulant pickup failed");
+    }
     constexpr double earth=6371000;
     const auto sea=[](glm::dvec3){return earth;};
     {
@@ -372,7 +398,7 @@ void CheckExplorerDrop(){
         check(menu.count==1 && menu.targets[0].action==ExplorerInteraction::Action::Sit,"Vertical EVA lost helm interaction");
         check(crew.SitAtHelm({0,1,0}) && !crew.FreeToFly() && crew.Velocity()==glm::vec3(0) &&
               !crew.TakeControl(),"EVA did not stop during helm transfer");
-        crew.Animate(2);
+        crew.Animate(crew.TransferDuration());
         check(crew.TakeControl() && !crew.gravity,"Zero-g helm handoff failed");
         crew.ReleaseControl();
         crew.feet={0,-.24f};
@@ -422,17 +448,36 @@ void CheckExplorerDrop(){
     ExplorerDrop drop;
     const glm::dmat3 heading({0,0,-1},{0,1,0},{1,0,0});
     check(!drop.Begin(ship,cabin,heading),"No release while inside cabin");
-    for(float x:{-2.86f,0.f,2.86f}){
+    {
         ExplorerCabin bridge;
-        bridge.walking=bridge.grand=bridge.carrier=bridge.upper=bridge.sky=true;
-        bridge.feet={x,GrandDeck::origin+5.57f};
-        bridge.StandOn(GrandDeck::floor);
+        bridge.StartAtBridge();
+        check(bridge.GrandSalon() && !bridge.walking && bridge.SeatedPilot() && bridge.AtControls() &&
+              bridge.CanStand(bridge.feet) && glm::distance(bridge.PilotEye(),GrandDeck::helmOffset+PilotSeat::eye)<.01f,
+              "Piloted yacht did not start at the upper flight displays");
+        bridge.ReleaseControl();
+        check(bridge.CanSitAtHelm() && !bridge.CanTakeControl() && bridge.SitAtHelm({0,0,1}),
+              "Upper seat inaccessible after releasing controls");
+        bridge.AnimateCrewTime(bridge.TransferDuration());
+        check(bridge.CanTakeControl() && bridge.TakeControl() && bridge.GrandSalon(),
+              "Yacht lost the primary bridge when resuming control");
+        ExplorerDrop released;
+        check(released.Begin(ship,bridge,heading,true) &&
+              glm::distance(released.position,ship.position+heading*glm::dvec3(bridge.HelmPelvis()))<1.e-6,
+              "Lost yacht moved seated captain to lower docking helm");
+    }
+    for(float x:{-GrandDeck::helmX,GrandDeck::helmX}){
+        ExplorerCabin bridge;
+        bridge.StartAtBridge();
+        bridge.ReleaseControl();
+        bridge.feet={x,GrandDeck::origin+GrandDeck::captainZ};
         const auto eye=bridge.Eye(),pelvis=bridge.Pelvis();
         using Action=ExplorerInteraction::Action;
         controls.Layout(bridge,false,true,false,false,{0,0,1},68,screen);
         check(controls.count>=1 && controls.targets[0].action==Action::FlightControl &&
               controls.Quick(screen)==Action::None,"Use hold F at the upper bridge");
         auto pending=bridge;
+        pending.feet={0,GrandDeck::origin+5.57f};
+        check(!pending.AtControls() && !pending.TakeControl(),"Casino offered flight controls");
         pending.feet={0,GrandDeck::origin};
         check(!pending.TakeControl() && pending.walking,"Late grant moved a pilot away from the elevator");
         ExplorerDrop released;

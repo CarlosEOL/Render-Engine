@@ -94,7 +94,37 @@ inline Geometry Build(bool detailed,bool crewCabin=false){
     for(float side:{-1.f,1.f}){
         for(int i=0;i<7;++i){
             const auto a=section(side,loft[i]),b=section(side,loft[i+1]);
+            // Sweep the wing skirt around the pressure cell, leaving the
+            // window seams and keel fixed. The leading corners and the
+            // trailing edge share the same section with the rescue stripe.
+            auto skin=[&](int edge,float v){
+                constexpr float fullness[]={.29f,.048f,.024f,.012f,.039f,.042f,.146f};
+                V p=glm::mix(a[edge],b[edge],v);
+                if(edge==3 || edge==4)
+                    p.x+=side*(crewCabin?1.f:.57f)*fullness[i]*4.f*v*(1.f-v);
+                return p;
+            };
+            const int cuts=detailed?6:2;
+            const auto wing=[&](float u,float v,float rise){
+                const float bow=(crewCabin?.17f:.095f)*glm::min(1.f,(skin(3,v).x-skin(2,v).x)*side*.4f);
+                return glm::mix(skin(2,v),skin(3,v),u)+V(0,rise+4.f*u*(1-u)*bow,0);
+            };
             for(int k=0;k<6;++k){
+                if(k>=2 && k<=4){
+                    const int bands=k==2?(detailed?6:2):1;
+                    for(int j=0;j<cuts;++j){
+                        const float l=float(j)/cuts,r=float(j+1)/cuts;
+                        auto point=[&](int band,float v){
+                            const float u=float(band)/bands;
+                            return k==2?wing(u,v,0):glm::mix(skin(k,v),skin(k+1,v),u);
+                        };
+                        for(int band=0;band<bands;++band){
+                            const auto& paint=k>=3 || i==6?heat:band==bands-1?pearl:enamel;
+                            quad(point(band,l),point(band+1,l),point(band+1,r),point(band,r),paint);
+                        }
+                    }
+                    continue;
+                }
                 const V p=a[k],q=a[k+1],r=b[k+1],s=b[k];
                 const bool windscreen=k==0 && i==4;
                 const bool sideWindow=k==1 && i>=2 && i<=4;
@@ -112,7 +142,7 @@ inline Geometry Build(bool detailed,bool crewCabin=false){
                         for(float v:{.14f,.53f})
                             quad(lamp(.126f,v),lamp(.18f,v),lamp(.18f,v+.33f),lamp(.126f,v+.33f),cabin);
                     }
-                }else if(!detailed || k==3 || i==6){
+                }else if(!detailed || i==6){
                     quad(p,q,r,s,k>=3 || i==6?heat:enamel);
                 }else{
                     V n=glm::normalize(glm::cross(s-p,q-p))*side;
@@ -138,21 +168,21 @@ inline Geometry Build(bool detailed,bool crewCabin=false){
             if(i==0 || i==1){
                 const auto& nav=side>0?port:starboard;
                 const auto lens=[&](float v,int edge){
-                    const V tip=glm::mix(a[3],b[3],v);
-                    if(edge==0)return glm::mix(tip,glm::mix(a[2],b[2],v),.053f)+V(0,.032f,0);
+                    const V tip=skin(3,v);
+                    if(edge==0)return wing(.947f,v,.032f);
                     if(edge==1)return tip+V(side*.025f,.021f,0);
-                    return glm::mix(tip,glm::mix(a[4],b[4],v),.49f)+V(side*.022f,0,0);
+                    return glm::mix(tip,skin(4,v),.49f)+V(side*.022f,0,0);
                 };
                 const float start=i==0?.86f:0.f,end=i==0?1.f:.43f;
                 for(int edge=0;edge<2;++edge)
                     quad(lens(start,edge),lens(end,edge),lens(end,edge+1),lens(start,edge+1),nav);
             }
             // Recessed louvres and the rescue stripe follow the swept wing.
-            const auto wing=[&](float u,float v,float rise){
-                return glm::mix(glm::mix(a[2],a[3],u),glm::mix(b[2],b[3],u),v)+V(0,rise,0);
-            };
             const auto stripe=[&](float u,float v,float w,float h,float rise,const Finish& f){
-                quad(wing(u,v,rise),wing(w,v,rise),wing(w,h,rise),wing(u,h,rise),f);
+                for(int j=0;j<cuts;++j){
+                    const float l=glm::mix(v,h,float(j)/cuts),r=glm::mix(v,h,float(j+1)/cuts);
+                    quad(wing(u,l,rise),wing(w,l,rise),wing(w,r,rise),wing(u,r,rise),f);
+                }
             };
             if(i==5){
                 // A slanted white lens faces forward over a dark recess.

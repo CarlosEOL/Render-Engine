@@ -60,13 +60,20 @@ vec3 missionLighting(bool ranger,vec3 p,vec3 n,vec3 v,vec3 base,vec3 f){
 inline constexpr char fleet[] = R"glsl(
 uniform mat4 fixtureFrame;
 uniform int fixtureType;
-uniform vec2 fixtureThrust;
+uniform vec3 fixtureThrust; // Main power, lift power, lateral engine spacing from centre.
 uniform float fixtureGain;
+bool hubInterior(vec3 p){
+    if(p.y<-.25 || p.y>88.2)return false;
+    if(p.y<7.9)return dot(p.xz,p.xz)<1600.;
+    if(p.y<23.5 || p.y>80.45)return dot(p.xz,p.xz)<420.;
+    vec2 shaft=p.xz-vec2(11.,0.);
+    return dot(shaft,shaft)<7.6;
+}
 bool inConcourse(vec3 position,out vec3 p){
     p=vec3(0.);
     if(fixtureType!=6)return false;
     p=transpose(mat3(fixtureFrame))*(position-fixtureFrame[3].xyz);
-    return p.y>=-.25 && p.y<11.5 && dot(p.xz,p.xz)<1600.;
+    return hubInterior(p);
 }
 // The twelve stalls share the same floor plan. Resolve one angular sector
 // and the closest point on each diffuser rather than lighting every booth.
@@ -77,7 +84,20 @@ vec3 concourseLighting(vec3 p,vec3 n,vec3 v,vec3 base,vec3 f){
     float sector=floor(a*1.909859317+.5);
     vec3 axis=vec3(sin(sector*.523598776),0.,cos(sector*.523598776));
     vec3 warm=vec3(1.,.79,.54),cool=vec3(.57,.83,1.);
-    vec3 dome=vec3(radial.x*min(5.6,r),10.6,radial.y*min(5.6,r));
+    if(p.y>=7.9){
+        if(p.y>=23.5 && p.y<=80.45){
+            vec3 lift=vec3(11.,p.y+1.65,0.);
+            return shipLamp(lift-p,cool*5.,1.6,5.,base,f,n,v)*fixtureGain;
+        }
+        float deck=p.y>80.45?81.:p.y>=15.9?16.:8.;
+        vec3 rim=vec3(radial.x,0.,radial.y);
+        vec3 key=deck<9.?vec3(.56,1.,.80):deck<17.?cool:warm;
+        vec3 light=shipLamp(11.*rim+vec3(0,deck+6.,0)-p,key*57.,2.6,15.,base,f,n,v);
+        light+=shipLamp(5.2*rim+vec3(0,deck+6.1,0)-p,warm*43.,2.9,12.,base,f,n,v);
+        light+=shipLamp(19.*rim+vec3(0,deck+3.9,0)-p,key*14.,1.2,7.,base,f,n,v);
+        return light*fixtureGain;
+    }
+    vec3 dome=vec3(radial.x*5.38,7.25,radial.y*5.38);
     vec3 rail=vec3(radial.x*12.,7.55,radial.y*12.);
     vec3 gate=axis*38.4+vec3(0,5.1,0);
     vec3 booth=axis*10.8+vec3(0,2.1,0);
@@ -98,23 +118,57 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
     vec3 p=invHull*(position-fixtureFrame[3].xyz);
     vec3 n=invHull*normal,v=invHull*viewDir;
     if(fixtureType==6){
-        if(p.y<-.25 || p.y>=11.5 || dot(p.xz,p.xz)>=1600.)return vec3(0.);
+        if(!hubInterior(p))return vec3(0.);
         return concourseLighting(p,n,v,base,f);
     }
     float side=p.x<0.?-1.:1.;
     float x=abs(p.x);
     bool yacht=fixtureType==3 || fixtureType==4;
+    bool liner=fixtureType==7;
+    bool carrier=fixtureType==2 || liner;
     vec3 ice=vec3(.70,.89,1.),guide=vec3(.10,.57,1.);
     vec3 warm=fixtureType==4?vec3(1.,.51,.23):vec3(1.,.74,.47);
     vec3 sum=vec3(0.);
-    if(fixtureType==2 && p.y>8.16 && p.y<11.72 && x<8.04 && p.z>=-18. && p.z<=6.){
+    // Match the lounge beam and +/-15 degree arch in WayfarerLayout.h.
+    const float gateZ=10.31378;
+    if(carrier && p.y>12.55 && p.y<15.92 && x<11.6 && p.z>2.52 && p.z<15.8){
+        // In the upper flight deck, light the curved fascia and chairs
+        // from the actual two ceiling coves and the recessed chart table.
+        float rail=x<5.35?2.58:8.12;
+        vec3 source=vec3(side*rail,15.78,clamp(p.z,3.,13.4));
+        sum+=shipLamp(source-p,ice*3.4,1.18,6.6,base,f,n,v);
+        sum+=shipLamp(vec3(0.,13.66,12.15)-p,guide*1.45,.93,4.8,base,f,n,v);
+        vec3 console=vec3(x>2.25?side*4.5:0.,13.62,8.6);
+        sum+=shipLamp(console-p,ice*vec3(.10,.37,.67),.55,2.4,base,f,n,v);
+    }else if(carrier && p.y>8.16 && p.y<11.72 && x<11.54 && p.z>gateZ && p.z<=106.){
+        // Sample the closest point of each long diffuser, independent of
+        // the number of bays and shell segments in the promenade.
+        vec3 strip=vec3(side*1.02,11.48,min(p.z,98.));
+        sum+=shipLamp(strip-p,warm*3.8,1.25,7.,base,f,n,v);
+        vec3 cove=vec3(side*8.02,11.48,clamp(p.z,22.,94.));
+        sum+=shipLamp(cove-p,warm*4.1,1.6,7.3,base,f,n,v);
+        if(liner && p.z>22. && p.z<94.){
+            vec3 pendant=vec3(side*7.54,10.86,28.+12.*floor((p.z-22.)/12.));
+            sum+=shipLamp(pendant-p,vec3(1.,.63,.28)*2.4,.84,4.6,base,f,n,v);
+        }
+        if(p.z>94.){
+            vec2 uv=vec2(p.x/11.5,(p.z-94.)/12.);
+            vec2 rim=vec2(11.,11.45)*uv/max(.001,length(uv));
+            sum+=shipLamp(vec3(rim.x,11.48,94.+rim.y)-p,warm*3.2,1.2,7.,base,f,n,v);
+        }
+    }else if(carrier && p.y>8.16 && p.y<11.72 && x<11.54 && p.z>=-18. && p.z<=gateZ){
         vec3 bulb=p.z< -10.?vec3(4.86,10.98,-17.57):p.z< -5.7?
                     vec3(4.55,10.45,-7.18):vec3(3.97,11.10,-1.48);
         bulb.x*=side;
         sum+=shipLamp(bulb-p,warm*3.1,.97,6.,base,f,n,v);
         vec3 rail=vec3(side*1.29,11.44,clamp(p.z,-17.68,1.56));
         sum+=shipLamp(rail-p,warm*1.9,1.,5.,base,f,n,v);
-    }else if(fixtureType==2 && p.z< -11. && p.z> -61. && x<20.3 && p.y<7.4 && p.y> -1.72){
+        if(p.z>2.2){
+            vec2 arm=p.xz-vec2(0.,7.04);
+            vec2 rim=vec2(0.,7.04)+arm*(1.938/max(length(arm),.001));
+            sum+=shipLamp(vec3(rim.x,11.4,rim.y)-p,warm*2.5,.97,6.,base,f,n,v);
+        }
+    }else if(carrier && p.z< -11. && p.z> -61. && x<20.3 && p.y<7.4 && p.y> -1.72){
         // Nearest lit lane and transverse guide in the six cargo bays.
         float lane=x<6.63?3.12:x<12.33?10.14:14.526;
         float z=-11.11-7.736*clamp(floor((-p.z-11.11)/7.736),0.,5.);
@@ -123,7 +177,7 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
         sum+=shipLamp(strip-p,warm*29.,3.35,15.,base,f,n,v);
         sum+=shipLamp(beam-p,ice*14.,2.84,12.,base,f,n,v);
         sum+=shipLamp(vec3(side*17.68,6.99,p.z)-p,guide*6.,1.9,7.,base,f,n,v);
-    }else if(fixtureType==2 && p.z<= -5. && p.z>= -11. && x<2.1 && p.y<3.6 && p.y> -2.3){
+    }else if(carrier && p.z<= -5. && p.z>= -11. && x<2.1 && p.y<3.6 && p.y> -2.3){
         sum+=shipLamp(vec3(side*1.98,1.86,p.z)-p,ice*2.6,1.1,5.,base,f,n,v);
     }else if(x<(yacht?3.76:1.63) && p.y>= -1.10 && p.y<=1.63 && p.z>= -5. && p.z<3.05){
         float z=clamp(p.z,-4.42,2.15);
@@ -144,12 +198,15 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
     }else{
         if(p.z>3. && !yacht && fixtureType!=5)
             sum+=shipLamp(vec3(side*1.31,-.185,4.33)-p,ice*.24,.28,1.9,base,f,n,v);
-        if(x>5. && !yacht && fixtureType!=2){
-            vec3 tip=fixtureType==5?vec3(side*8.2,.12,-5.59):vec3(side*6.61,.38,-4.83);
+        if(x>5. && !yacht && !carrier){
+            vec3 tip=fixtureType==8?vec3(side*14.34,.47,-8.71):
+                     fixtureType==5?vec3(side*8.2,.12,-5.59):vec3(side*6.61,.38,-4.83);
             vec3 nav=side>0.?vec3(1.,.05,.02):vec3(.01,.90,.43);
             sum+=shipLamp(tip-p,nav*.21,.28,1.7,base,f,n,v);
         }
-        if(fixtureType==2){
+        if(carrier){
+            if(liner && fixtureThrust.x>0. && p.z< -56.)
+                sum+=shipLamp(vec3(side*33.,9.5,-57.17)-p,guide*fixtureThrust.x*10.,2.4,8.,base,f,n,v);
             // The carrier's main and lift outlets are on the outboard spars.
             if(fixtureThrust.x>0. && p.z< -59.){
                 sum+=shipLamp(vec3(side*24.8,1.2,-63.32)-p,guide*fixtureThrust.x*9.,2.1,7.,base,f,n,v);
@@ -160,9 +217,13 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
                 sum+=shipLamp(vec3(side*24.8,-2.26,z)-p,ice*fixtureThrust.y*4.,1.4,4.6,base,f,n,v);
             }
         }else{
-            float engineX=side*(yacht?4.72:2.52);
+            float engineX=side*fixtureThrust.z;
             if(fixtureThrust.x>0. && p.z< -4.8)
                 sum+=shipLamp(vec3(engineX,.03,-5.88)-p,guide*fixtureThrust.x*3.,.8,3.8,base,f,n,v);
+            if(fixtureType==8 && fixtureThrust.x>0. && p.z<vigilDrive.z+.8){
+                vec3 exitPoint=vec3(side*vigilDrive.x,vigilDrive.y,vigilDrive.z-.32);
+                sum+=shipLamp(exitPoint-p,guide*fixtureThrust.x*6.,vigilDrive.w,5.5,base,f,n,v);
+            }
             if(fixtureThrust.y>0. && p.y< -1.1)
                 sum+=shipLamp(vec3(engineX,-1.49,p.z< -.89?-2.11:.33)-p,ice*fixtureThrust.y,.5,2.1,base,f,n,v);
         }

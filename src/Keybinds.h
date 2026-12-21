@@ -34,6 +34,7 @@ public:
         {Movement,L"Brake",{GLFW_KEY_BACKSPACE}},
         {Movement,L"Boost",{GLFW_KEY_B}},
         {Movement,L"Sneak (hold)",{GLFW_KEY_GRAVE_ACCENT}},
+        {Suit,L"Toggle astronaut mode",{GLFW_KEY_V,GLFW_MOD_CONTROL|GLFW_MOD_ALT}},
         {Suit,L"Switch camera",{GLFW_KEY_V}},
         {Suit,L"Release flight controls",{GLFW_KEY_V,GLFW_MOD_SHIFT}},
         {Suit,L"Change suit",{GLFW_KEY_V,GLFW_MOD_CONTROL}},

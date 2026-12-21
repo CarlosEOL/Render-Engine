@@ -1,5 +1,7 @@
 #pragma once
 #include "Astronomy.h"
+#include "AuroraMode.h"
+#include "EarthObservation.h"
 #include "PlanetTerrain.h"
 #include "WeatherOverride.h"
 #include "glad/glad.h"
@@ -8,6 +10,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <array>
 #include <deque>
+#include <optional>
 #include <cmath>
 #include <cstdint>
 
@@ -33,17 +36,36 @@ struct State {
     glm::vec4 phases{};
     glm::vec4 ripplePhases{};
     float foamPhase=0,rainPhase=0;
-    glm::vec4 auroraAxis{},auroraMotion{};
+    glm::vec4 auroraAxis{};   // Body-fixed dipole, w = precipitation activity (zero disables).
+    glm::vec4 auroraMotion{}; // Wrapped convection, fold and ray phases, then fixed longitude seed.
+    glm::vec2 auroraScale{1,0}; // Relative brightness/sample budget and additional oval expansion.
     bool thinPolarClouds=false;
     Profile climate{};
     float stormActivity=0;
     float dustWind=0;
     Multiplayer::WeatherOverride forecast{};
+    std::optional<EarthObservation> observation;
+    glm::vec3 observationCenter{};
+
+    Multiplayer::WeatherOverride::Mode ForecastAt(const glm::vec3& n)const{
+        using Forecast=Multiplayer::WeatherOverride;
+        if(forecast.mode==Forecast::Auto)return Forecast::Auto;
+        const double radius=glm::length(forecast.center);
+        return radius>0 && glm::distance(glm::dvec3(n)*radius,forecast.center)<=Forecast::radius?
+            forecast.mode:Forecast::Auto;
+    }
+    const EarthObservation* ObservationAt(const glm::vec3& n)const{
+        if(!observation || !climate.mappedEarth || ForecastAt(n)!=Multiplayer::WeatherOverride::Auto)return nullptr;
+        return glm::distance(n,observationCenter)*climate.radiusMetres<=20000.f?&*observation:nullptr;
+    }
 };
 inline float Season(double seconds){
     return float(std::cos(std::remainder(seconds/(365.25*86400.),1.0)*glm::two_pi<double>()));
 }
 inline float Unit(unsigned value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;return (value&0xffffffu)/16777215.f;}
+inline glm::vec3 Dipole(float tilt,float eastLongitude){
+    return {std::sin(tilt)*std::cos(eastLongitude),std::cos(tilt),-std::sin(tilt)*std::sin(eastLongitude)};
+}
 inline constexpr glm::vec4 rippleFrequencies{8,21,55,144};
 inline bool Ocean(const Profile& p,const glm::vec3& n){
     if(p.mappedEarth && PlanetTerrain::HasEarthMap())return PlanetTerrain::EarthGeography(n,false).y>.95f;
@@ -77,18 +99,37 @@ inline void SetWave(State& s,int i,glm::vec3 k,float height,double seconds){
     s.ripplePhases[i]=wrap(phase*std::sqrt(static_cast<double>(rippleFrequencies[i])));
     if(i==0)s.foamPhase=wrap(phase*.3);
 }
-inline State Make(const Profile& p,double seconds,float windScale=1,float stormScale=1){
+inline State Make(const Profile& p,double seconds,float windScale=1,float stormScale=1,AuroraSettings aurora={}){
     State s;
     s.climate=p;
     s.thinPolarClouds=p.thinPolarClouds;
     if(!std::isfinite(seconds))seconds=0;
     // Keep sub-frame timing even when the simulation epoch is years away.
     s.rainPhase=float(glm::mod(seconds*1.25,256.));
-    if(p.metalCore && p.magneticField && p.atmosphere){
-        const float tilt=.12f+.12f*Unit(p.seed+907),longitude=Unit(p.seed+1009)*glm::two_pi<float>();
-        s.auroraAxis={std::sin(tilt)*std::cos(longitude),std::cos(tilt),std::sin(tilt)*std::sin(longitude),1};
-        s.auroraMotion={static_cast<float>(std::remainder(seconds/240.,glm::two_pi<double>())),
-            static_cast<float>(std::remainder(seconds/1100.,glm::two_pi<double>())),Unit(p.seed+797)*37,p.radiusMetres};
+    if(aurora.mode!=AuroraMode::Off && p.metalCore && p.magneticField && p.atmosphere){
+        // WMM2025 geocentric pole for Earth. Other worlds keep their seeded dipoles.
+        const auto axis=p.mappedEarth?Dipole(glm::radians(9.21f),glm::radians(-72.76f)):
+            Dipole(.12f+.12f*Unit(p.seed+907),-Unit(p.seed+1009)*glm::two_pi<float>());
+        const float seed=Unit(p.seed+797)*glm::two_pi<float>();
+        float activity=1.f;
+        if(aurora.Simulated(p.mappedEarth)){
+            // Seeded storm windows. Below threshold there is no aurora pass,
+            // but the dipole remains available for arriving stellar ejecta.
+            const double driver=.50*std::cos(seconds/3960.+seed)+.32*std::sin(seconds/890.+3*seed)
+                +.18*std::cos(seconds/227.+7*seed);
+            activity=glm::smoothstep(0.f,.67f,float(driver));
+        }else if(aurora.mode==AuroraMode::Live){
+            // Kp describes Earth only. Keep synthetic eruptions separate from
+            // the observation. A missing or invalid report fails dark.
+            const float kp=aurora.liveKp>=0 && aurora.liveKp<=9?aurora.liveKp:0.f;
+            activity=glm::smoothstep(0.f,6.f,kp);
+            s.auroraScale.y=.16f*glm::smoothstep(3.f,9.f,kp);
+        }else if(aurora.mode==AuroraMode::Half){
+            s.auroraScale.x=.5f;
+        }
+        s.auroraAxis={axis,activity};
+        const auto phase=[seconds](double scale){return float(std::remainder(seconds/scale,glm::two_pi<double>()));};
+        s.auroraMotion={phase(137.),phase(23.),phase(4.7),seed};
     }
     windScale=std::isfinite(windScale)?glm::clamp(windScale,0.f,4.f):1.f;
     // Dry worlds can lift dust even when the water cycle is disabled.
@@ -149,6 +190,12 @@ inline float WindSpeed(const State& s,const glm::vec3& direction){
 // Planet-fixed wind in m/s, tangent to the surface. The prevailing flow
 // follows the primary swell, with circulation from each local storm.
 inline glm::vec3 SurfaceWind(const State& s,const glm::vec3& n){
+    if(const auto* live=s.ObservationAt(n)){
+        // A meteorological bearing gives the direction the wind comes from.
+        const auto east=std::abs(n.y)<.999999f?glm::normalize(glm::cross(glm::vec3(0,1,0),n)):glm::vec3(0,0,-1);
+        const float bearing=glm::radians(live->windFrom);
+        return -live->windSpeed*(std::cos(bearing)*glm::cross(n,east)+std::sin(bearing)*east);
+    }
     if(s.parameters.w<=0 || s.parameters.x<=0)return glm::vec3(0);
     const auto prevailing=glm::vec3(s.spectrum[0]);
     const auto tangent=prevailing-n*glm::dot(n,prevailing);
@@ -180,7 +227,8 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     LocalConditions result;
     const auto& climate=s.climate;
     using Forecast=Multiplayer::WeatherOverride;
-    if(!climate.atmosphere || !climate.waterCycle || (s.stormActivity<=0 && s.forecast.mode==Forecast::Auto) ||
+    const auto* live=s.ObservationAt(n);
+    if(!climate.atmosphere || !climate.waterCycle || (!live && s.stormActivity<=0 && s.forecast.mode==Forecast::Auto) ||
         altitude>13500 || !std::isfinite(seconds))return result;
     const float ground=climate.oceanOnly?0.f:climate.mappedEarth?
         std::max(0.f,PlanetTerrain::EarthGeography(n).x):
@@ -225,16 +273,23 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     float amount=glm::clamp(wetness*s.stormActivity,0.f,1.f)*opportunity
         *boundaryLayer;
     float liquid=glm::smoothstep(272.f,275.f,temperature);
-    // Compare directions in the rotating planet frame. Chord distance avoids
-    // loss of precision near the poles and ignores differences in elevation.
-    auto mode=s.forecast.mode;
-    if(mode!=Forecast::Auto){
-        const double radius=glm::length(s.forecast.center);
-        if(!(radius>0) || glm::distance(glm::dvec3(n)*radius,s.forecast.center)>Forecast::radius)
-            mode=Forecast::Auto;
-    }
+    // Host overrides take priority inside their own fixed area. A live
+    // report replaces local precipitation, never the whole planet's climate.
+    auto mode=s.ForecastAt(n);
     if(mode==Forecast::Clear){result.humidity=.25f;result.dust=0;return result;}
-    if(mode!=Forecast::Auto){
+    if(live){
+        const int code=live->code;
+        const bool snow=(code>=71 && code<=77) || code==85 || code==86;
+        const bool thunder=code>=95;
+        const bool precipitation=snow || thunder || (code>=51 && code<=67) || (code>=80 && code<=82);
+        result.humidity=live->humidity*boundaryLayer;
+        result.dust=0;
+        liquid=snow?0.f:precipitation?1.f:glm::smoothstep(-1.f,2.f,live->temperatureC);
+        // WMO can report drizzle even if the accumulated amount rounded to 0.
+        const float minimum=thunder?.65f:precipitation?.16f:0.f;
+        amount=std::max(minimum,1.f-std::exp(-.48f*live->precipitation))*boundaryLayer;
+        mode=thunder?Forecast::Thunderstorm:snow?Forecast::Snow:Forecast::Rain;
+    }else if(mode!=Forecast::Auto){
         result.humidity=boundaryLayer;result.dust=0;
         liquid=(mode==Forecast::Snow || mode==Forecast::Blizzard)?0.f:1.f;
         amount=boundaryLayer*(mode==Forecast::Rain || mode==Forecast::Snow?.78f:1.f);
@@ -244,7 +299,7 @@ inline LocalConditions Conditions(const State& s,const glm::vec3& n,float altitu
     if(amount<.012f)return result;
     result.cloudBaseMetres=cloudBase;
     result.wind=SurfaceWind(s,n);
-    if(mode==Forecast::Blizzard || mode==Forecast::Thunderstorm){
+    if(!live && (mode==Forecast::Blizzard || mode==Forecast::Thunderstorm)){
         const auto east=glm::normalize(glm::cross(glm::vec3(0,std::abs(n.y)<.99f?1.f:0.f,std::abs(n.y)<.99f?0.f:1.f),n));
         const float speed=glm::length(result.wind);
         result.wind=(speed>.1f?result.wind/speed:east)*std::max(speed,mode==Forecast::Blizzard?25.f:16.f);
@@ -303,7 +358,7 @@ inline double WaveHeight(const State& s,const glm::dvec3& metres,const glm::vec3
 struct Uniforms {
     int weatherParameters,weatherAdvection,weatherStorms,weatherShapes,weatherSpectrum;
     int weatherPhases,weatherRipplePhases,weatherRippleFrequencies,weatherFoamPhase,weatherRainPhase;
-    int auroraAxis,auroraMotion,thinPolarClouds;
+    int auroraAxis,auroraMotion,auroraScale,thinPolarClouds;
     void Resolve(unsigned program){
         weatherParameters=glGetUniformLocation(program,"weatherParameters");
         weatherAdvection=glGetUniformLocation(program,"weatherAdvection");
@@ -317,6 +372,7 @@ struct Uniforms {
         weatherRainPhase=glGetUniformLocation(program,"weatherRainPhase");
         auroraAxis=glGetUniformLocation(program,"auroraAxis");
         auroraMotion=glGetUniformLocation(program,"auroraMotion");
+        auroraScale=glGetUniformLocation(program,"auroraScale");
         thinPolarClouds=glGetUniformLocation(program,"thinPolarClouds");
     }
     void Upload(const State& s)const{
@@ -332,6 +388,7 @@ struct Uniforms {
         glUniform1f(weatherRainPhase,s.rainPhase);
         glUniform4fv(auroraAxis,1,glm::value_ptr(s.auroraAxis));
         glUniform4fv(auroraMotion,1,glm::value_ptr(s.auroraMotion));
+        glUniform2f(auroraScale,s.auroraScale.x,s.auroraScale.y);
         glUniform1i(thinPolarClouds,s.thinPolarClouds);
     }
 };
@@ -343,6 +400,7 @@ inline void Upload(unsigned program,const State& s){
 inline const char* ShaderFunctions(){return R"(
 uniform vec4 weatherParameters,weatherPhases;
 uniform vec4 auroraAxis,auroraMotion;
+uniform vec2 auroraScale;
 uniform vec3 weatherAdvection;
 uniform vec4 weatherStorms[3],weatherShapes[3],weatherSpectrum[4];
 float weatherWind(vec3 n){

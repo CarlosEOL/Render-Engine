@@ -2,6 +2,7 @@
 #include "AppearanceEditor.h"
 #include "CrewOutfit.h"
 #include "CrewHair.h"
+#include "SkinScattering.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -52,32 +53,39 @@ inline AstronautMesh::Mesh Build(Profile model,bool portrait,unsigned outfit,boo
     return mesh;
 }
 
-inline V Shade(V base,V normal,int material,float occlusion,float y){
-    const V n=normal*glm::inversesqrt(std::max(1.e-8f,glm::dot(normal,normal)));
-    const float key=glm::dot(n,V(-.55f,.52f,.65f));
-    const float side=std::max(0.f,glm::dot(n,V(.84f,.37f,-.39f)));
+inline V Shade(V base,V n,int material,float occlusion,float shadow,float y,float skinMm){
+    // Warm softbox above camera left, cool strip behind the right shoulder.
+    // A blocker in front of the key leaves the sky and strip light intact.
+    const V light=glm::normalize(V(-.55f,.52f,.65f));
+    const float keyVisibility=1.f-.56f*shadow;
+    const V radiance=V(1.43f,1.20f,.99f)*keyVisibility;
+    const float key=glm::dot(n,light);
+    const V rimLight=glm::normalize(V(.84f,.37f,-.39f)),fill(.44f,.63f,.91f);
+    const float side=std::max(0.f,glm::dot(n,rimLight));
     const float rim=1.f-std::clamp(n.z,0.f,1.f);
-    const float h=std::max(0.f,glm::dot(n,V(-.267f,.295f,.917f)));
+    const float h=std::max(0.f,glm::dot(n,glm::normalize(light+V(0,0,1))));
     const bool skin=material==27,eye=material==28,hair=material==8;
-    const float k=std::max(0.f,(skin?.25f:.09f)+key*(skin?.75f:.91f));
-    V c=base*(V(.215f,.24f,.30f)+V(1.24f,1.13f,1.025f)*k+V(.58f,.73f,.91f)*side);
+    const float k=std::max(0.f,skin?key:.055f+key*.945f);
+    const V bounce=glm::mix(V(.135f,.111f,.105f),V(.191f,.259f,.36f),.5f+.5f*n.y);
+    V c=base*(bounce+radiance*k+fill*side);
     if(skin){
-        // Warm transmitted light around the shadow terminator and a wide
-        // softbox highlight. Keep brows and liner matte on every complexion.
+        if(skinMm>0)c+=radiance*SkinScattering::Response(skinMm,base,n,V(0,0,1),light)
+                      +fill*SkinScattering::Response(skinMm,base,n,V(0,0,1),rimLight);
+        // Keep the softbox highlights independent of transmission.
         const float sheen=glm::smoothstep(.032f,.165f,base.r);
-        c+=base*V(.31f,.063f,.049f)*(1-k);
-        c+=V(.105f,.077f,.058f)*std::pow(h,44.f)*sheen;
+        c+=base*V(.14f,.15f,.17f)*std::max(0.f,glm::dot(n,V(.54f,-.47f,.69f)))*(1-k);
+        c+=V(.105f,.077f,.058f)*std::pow(h,44.f)*sheen*keyVisibility;
         c+=V(.21f,.125f,.091f)*std::max(0.f,glm::dot(n,V(-.90f,.21f,-.38f)))*rim*sheen;
     }
-    if(hair)c+=V(.105f,.10f,.13f)*std::pow(h,22.f)+V(.22f,.33f,.42f)*rim*side;
-    if(eye)c+=V(.73f,.81f,.92f)*std::pow(h,730.f)+V(.024f,.035f,.055f)*rim;
+    if(hair)c+=V(.135f,.112f,.095f)*std::pow(h,22.f)*keyVisibility+V(.22f,.33f,.42f)*rim*side;
+    if(eye)c+=V(.92f,.86f,.79f)*std::pow(h,730.f)*keyVisibility+V(.024f,.035f,.055f)*rim;
     if(material==AstronautMesh::Metal || material==AstronautMesh::Visor){
-        c+=V(.58f,.74f,.87f)*std::pow(h,56.f)+V(.18f,.26f,.32f)*rim*rim;
+        c+=V(.87f,.78f,.67f)*std::pow(h,56.f)*keyVisibility+V(.18f,.26f,.32f)*rim*rim;
         if(material==AstronautMesh::Visor)c+=V(.042f,.11f,.16f)*glm::smoothstep(-.08f,.48f,n.y);
     }
-    if(material==AstronautMesh::Lamp || material==AstronautMesh::Headlamp)c+=base*1.65f;
-    c*=1.f-std::min(.85f,.58f*occlusion);
     c+=V(.16f,.26f,.36f)*side*rim*glm::smoothstep(.02f,.3f,y);
+    c*=1.f-std::min(.46f,.68f*occlusion);
+    if(material==AstronautMesh::Lamp || material==AstronautMesh::Headlamp)c+=base*1.65f;
     return c;
 }
 
@@ -109,11 +117,15 @@ inline void Raster(Editor::Preview& p){
     // Frame every height against the same floor and camera. The face tab
     // stays a close-up regardless of the subject's stature.
     const float stature=p.face || p.form>=2?1.f:HeightScale(p.profile.look);
-    const float centre=p.face?1.70f:jumping?1.34f:1.06f;
-    const float scale=H/(p.face?.413f:jumping?3.32f:2.61f);
-    struct Sample {float depth=-1.e5f;V tint{},n{};int finish=0;};
+    const auto kind=p.profile.look[Species];
+    const bool crest=kind==Sylvan || kind==Succubus || p.profile.look[Hat]>=CatBand ||
+                     (p.profile.body==1 && p.profile.hair==9);
+    const float centre=p.face?(crest?1.74f:1.70f):jumping?1.34f:1.06f;
+    const float scale=H/(p.face?(crest?.51f:.413f):jumping?3.32f:2.61f);
+    struct Sample {float depth=-1.e5f;V tint{},n{};int finish=0;float skinMm=0;};
     std::vector<Sample> samples(W*H);
     auto vertices=p.mesh.vertices;
+    std::vector<float> thickness(p.skinScattering?vertices.size():0);
     std::optional<Appearance::NeckRig> neck;
     std::optional<Appearance::HairAnchor> anchor;
     if(p.posed && p.profile.look[Mode])neck.emplace(p.bones);
@@ -121,7 +133,10 @@ inline void Raster(Editor::Preview& p){
     if(p.posed && !neck)pelvis.emplace(p.bones,false);
     if(neck && p.form==1 && p.profile.hair)anchor.emplace(p.bones);
     const auto eyes=p.posed?Blink::Motion(p.lastFrame,p.form):V(0);
-    for(auto& v:vertices){
+    for(size_t i=0;i<vertices.size();++i){
+        auto& v=vertices[i];
+        // Bind-space thickness follows the mesh through posing and rotation.
+        if(p.skinScattering && int(v.material)==27)thickness[i]=SkinScattering::Thickness(v.position);
         if(p.posed){
             if(int(v.joint)==Head)AnimateEyes(v,eyes);
             if(anchor && int(v.joint)==Head)anchor->Apply(v);
@@ -152,9 +167,17 @@ inline void Raster(Editor::Preview& p){
             const float z=o.z+s*u.z+t*v.z;
             if(z<=hit.depth)continue;
             hit={z,q*a.color+s*b.color+t*c.color,q*a.normal+s*b.normal+t*c.normal,int(a.material)};
+            if(p.skinScattering && hit.finish==27)
+                hit.skinMm=q*thickness[idx[i]]+s*thickness[idx[i+1]]+t*thickness[idx[i+2]];
         }
     }
     p.pixels.resize(width*height);
+    // The orthographic projection gives depth and XY the same pixel scale.
+    // Sample three rings, with two taps on the ray towards the softbox.
+    static constexpr glm::ivec2 taps[]={{-2,-2},{2,-2},{2,2},{-2,2},
+        {-6,0},{0,-6},{6,0},{0,6},{-11,-11},{11,-11},{11,11},{-11,11}};
+    const float reach=scale*(p.face?.026f:.135f);
+    const float invReach2=1.f/(reach*reach);
     for(int y=0;y<height;++y)for(int x=0;x<width;++x){
         V color(0);
         for(int k=0;k<ss*ss;++k){
@@ -167,14 +190,27 @@ inline void Raster(Editor::Preview& p){
                 color+=(V(.004f,.010f,.022f)+V(.041f,.107f,.137f)*glow*glow)*(1-.84f*shadow);
                 continue;
             }
-            float ao=0;
-            for(int r:{2*ss,6*ss,16*ss})for(auto d:{-W*r,W*r,-r,r}){
-                const int index=j*W+i+d;
-                if(index<0 || index>=W*H || (std::abs(d)==r && index/W!=j))continue;
-                const float dz=(samples[index].depth-s.depth)/r;
-                ao+=std::clamp((dz-.18f)*.81f,0.f,1.f)/(1.f+.014f*dz*dz);
+            const V n=s.n*glm::inversesqrt(std::max(1.e-8f,glm::dot(s.n,s.n)));
+            float ao=0,shadow=0;
+            for(const auto tap:taps){
+                const int dx=tap.x*ss,dy=tap.y*ss;
+                if(i+dx<0 || i+dx>=W || j+dy<0 || j+dy>=H)continue;
+                const float dz=samples[(j+dy)*W+i+dx].depth-s.depth;
+                const V delta{float(dx),float(-dy),dz};
+                const float d2=glm::dot(delta,delta);
+                if(d2>=reach*reach)continue;
+                // Only nearby points above the tangent plane occlude a
+                // receiver. This keeps a sloping cheek as clean as the brow.
+                const float rise=std::max(0.f,glm::dot(n,delta)-.22f*ss);
+                const float fade=1.f-d2*invReach2;
+                ao+=rise*rise/d2*fade*fade;
+                if(dx<0 && dy<0 && rise>0){
+                    // The key climbs 0.65 / 0.55 depth units per pixel left.
+                    const float blocker=glm::smoothstep(.91f,1.65f,dz/float(-dx));
+                    shadow+=.5f*blocker*fade;
+                }
             }
-            color+=Shade(s.tint,s.n,s.finish,ao/6.f,1.f-float(j)/H);
+            color+=Shade(s.tint,n,s.finish,ao/6.f,shadow,1.f-float(j)/H,s.skinMm);
         }
         color=glm::max(color/float(ss*ss),V(0));
         color=color*(V(1)+.20f*color)/(V(1)+.60f*color);
@@ -182,7 +218,7 @@ inline void Raster(Editor::Preview& p){
         p.pixels[y*width+x]=0xff000000u|(rgb.r<<16)|(rgb.g<<8)|rgb.b;
     }
 }
-inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0){
+inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0,bool skinScattering=true){
     auto& p=e.preview;
     const bool inventory=e.page==Inventory;
     auto model=inventory?e.saved:e.draft;
@@ -217,8 +253,8 @@ inline void Refresh(Editor& e,unsigned outfit,bool raised,double clock=0){
         for(auto& bone:p.bones)bone[3].y+=gait.Height();
     }
     const bool fast=e.drag>=0 || (p.posed && e.playing);
-    if(!p.ready || p.angle!=e.angle || p.dragging!=fast || animate){
-        p.angle=e.angle;p.dragging=fast;
+    if(!p.ready || p.angle!=e.angle || p.dragging!=fast || p.skinScattering!=skinScattering || animate){
+        p.angle=e.angle;p.dragging=fast;p.skinScattering=skinScattering;
         Raster(p);p.ready=true;
     }
 }

@@ -212,7 +212,7 @@ void WindowManager::ReleaseDock(){
         if(ShipDocking::Automatic(unattended[slot],LocalShipId(slot)) && dock.partner==LocalShipId(slot) &&
            session.ShipGeneration(dock.partner)==dock.generation){
             ShipDocking::SetPort(unattended[slot],false);
-            unattended[slot].cargoOpen=0;
+            unattended[slot].TargetGate(false);
             unattended[slot].rampFoot=-ExplorerCabin::belly;
             if(session.Active())session.SetDockPort(dock.partner,false);
         }
@@ -336,6 +336,13 @@ void WindowManager::ToggleDock(bool automatic){
 bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
     using namespace Multiplayer;
     pilot.load={};
+    if(shipVariant==SundiverHull || shipVariant==VigilHull || shipVariant==NacreHull ||
+       shipVariant==ShrikeHull || shipVariant==KingfisherHull || shipVariant==LyraHull ||
+       shipVariant==KiteHull || shipVariant==CirrusHull || shipVariant==IbexHull){
+        const auto own=ShipSnapshot();
+        pilot.load.fixedKg=ShipDocking::DryAndCargo(own);
+        pilot.load.driveN=ShipDocking::Drive(own).newtons;
+    }
     if(dock.stationBerth>=0 || (pilot.stationParent<MaxShips && !replica)){
         auto own=ShipSnapshot();
         if(dock.stationBerth>=0){
@@ -481,7 +488,7 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
         if(!locked && dock.Locked()){
             if(dock.automaticPort){
                 ShipDocking::SetPort(unattended[slot],true);
-                unattended[slot].cargoOpen=s.carrier;
+                unattended[slot].TargetGate(s.carrier!=0);
                 unattended[slot].rampFoot=dock.bridge;
                 if(session.Active())session.SetDockPort(s.owner,true);
             }

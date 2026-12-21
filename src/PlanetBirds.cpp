@@ -66,6 +66,7 @@ layout(location=3) in vec2 wingFinish;
 layout(location=4) in vec4 positionScale;
 layout(location=5) in vec4 headingBank;
 layout(location=6) in vec4 wingPose;
+layout(location=7) in vec4 inertia;
 uniform mat4 viewProjection;
 uniform vec3 localUp;
 out vec3 normal, material, relativeMetres;
@@ -105,6 +106,16 @@ void main(){
     vec3 up=cross(across,forward);
     float c=cos(headingBank.w),s=sin(headingBank.w);
     mat3 frame=mat3(forward,up*c+across*s,across*c-up*s);
+    // Only the underside of the breast moves. Leave the wing hinges, keel
+    // crest, tail and face on the flight rig.
+    if(inertia.w>0. && abs(wing)<.001){
+        float u=(point.x+.012)/.105, h=clamp(-point.y/.052,0.,1.);
+        float k=max(0.,1.-u*u), f=h*h*(3.-2.*h);
+        vec3 shift=transpose(frame)*inertia.xyz;
+        vec3 gradient=vec3(-4.*u*k*f/.105,-6.*h*(1.-h)*k*k/.052,0.);
+        p+=shift*(k*k*f);
+        n-=gradient*(dot(n,shift)/(1.+dot(gradient,shift)));
+    }
     relativeMetres=positionScale.xyz+frame*p*positionScale.w;
     normal=frame*n;material=plumage*wingPose.z;
     roughness=mix(wingFinish.y,.62,min(1.,abs(wing)));
@@ -158,7 +169,7 @@ void main(){
         glEnableVertexAttribArray(i);
     }
     glBindBuffer(GL_ARRAY_BUFFER, instances);
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < 4; ++i) {
         glVertexAttribPointer(4 + i, 4, GL_FLOAT, GL_FALSE, sizeof(Instance),
             reinterpret_cast<void*>(i * sizeof(glm::vec4)));
         glEnableVertexAttribArray(4 + i);
@@ -580,8 +591,14 @@ void PlanetBirds::Render(const Habitat& h, const glm::dmat3& rotation,
             if(culled)continue;
             const float nearRange=focal*span/.055f;
             const bool close=glm::dot(relative,relative)<nearRange*nearRange;
+            glm::vec4 inertia{};
+            if(close){
+                const auto delay=flock.tissue[bird.id].Fly(seconds,bird.velocity,index+1,span);
+                const auto fade=1.f-glm::smoothstep(.54f*nearRange,nearRange,glm::length(relative));
+                inertia=glm::vec4(glm::mat3(orientation)*delay*(fade/span),fade);
+            }
             visible[index+(close?0:speciesCount)].push_back({glm::vec4(relative,span),
-                glm::vec4(glm::vec3(orientation*heading),bird.bank),pose});
+                glm::vec4(glm::vec3(orientation*heading),bird.bank),pose,inertia});
         }
     }
     if(std::all_of(visible.begin(),visible.end(),[](const auto& batch){return batch.empty();}))return;

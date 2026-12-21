@@ -62,6 +62,7 @@ public:
     bool RunningStep() const {return runningStep;}
     void SetDescent(float density,bool enabled){airDensity=density;packEnabled=enabled;}
     float BrakeOutput() const {return brakeOutput;}
+    double BrakeDeltaV() const {return brakeDeltaV;}
     bool Airborne() const {return airborne;}
     // A moving support translates both stance contacts and the swing origin.
     // Takeoff offsets are already relative to the pelvis.
@@ -168,6 +169,7 @@ private:
     int footfall=-1;
     bool runningStep=false,packEnabled=false;
     float airDensity=0,brakeOutput=0;
+    double brakeDeltaV=0;
     int swing=-1,next=0,lead=0;
     float stride=0,duration=0,clearance=0,flightTime=0;
     // Fraction of a step spent on the supporting foot, then heel recovery.

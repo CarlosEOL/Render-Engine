@@ -26,11 +26,11 @@ UniformColors Uniform(const Appearance::Look& look,bool pressure){
     static constexpr V dyes[]={
         {.14f,.32f,.39f},{.028f,.043f,.075f},{.79f,.755f,.64f},
         {.59f,.05f,.027f},{.028f,.233f,.417f},{.034f,.24f,.159f},
-        {.268f,.106f,.408f},{.518f,.305f,.134f},{.669f,.18f,.267f}
+        {.268f,.106f,.408f},{.518f,.305f,.134f},{.669f,.18f,.267f},{.028f,.029f,.041f}
     };
     static constexpr V cloth[]={
         {.061f,.153f,.201f},{.066f,.318f,.356f},{.44f,.059f,.084f},{.79f,.79f,.731f},
-        {.132f,.159f,.104f},{.038f,.066f,.122f},{.40f,.052f,.035f},{.262f,.14f,.288f},
+        {.247f,.101f,.052f},{.038f,.066f,.122f},{.40f,.052f,.035f},{.262f,.14f,.288f},
         {.227f,.039f,.099f},{.025f,.314f,.371f},{.061f,.088f,.205f}
     };
     static constexpr V coatings[]={{.818f,.843f,.856f},{.462f,.661f,.846f},{.88f,.185f,.024f},{.065f,.084f,.131f}};
@@ -45,6 +45,7 @@ UniformColors Uniform(const Appearance::Look& look,bool pressure){
     const auto base=chosen?dyes[chosen]:(pressure?coatings[suit]:casual);
     const auto trim=pressure?(suit==2?V(.982f,.889f,.545f):suit==1?blue:V(.079f,.672f,.862f)):
         (bottom>=flaredDress || Bodice(look)>=4?V(.878f,.535f,.157f):ivory);
+    if(chosen==Appearance::BlackIvory)return {base,{.009f,.010f,.018f},{.87f,.835f,.716f}};
     return {base,glm::mix(seal,base,.34f),trim};
 }
 
@@ -82,7 +83,9 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
     const V skin=CrewSkin(style==Style::Woman,look);
     const V pants=bottom==1?V(.044f,.086f,.151f):bottom==2?V(.13f,.158f,.108f):
         bottom==3?colors.shade:V(.029f,.032f,.052f);
-    const auto trouser=dyed?glm::mix(colors.shade,colors.cloth,.28f):pants;
+    const bool twoTone=look[Appearance::FabricColor]==Appearance::BlackIvory;
+    const auto trouser=twoTone && bottom==2?colors.trim:dyed?glm::mix(colors.shade,colors.cloth,.28f):
+                       top==4 && bottom==2?V(.052f,.047f,.046f):pants;
     for(auto& v:mesh.vertices){
         auto& p=v.position;
         const float x=std::abs(p.x),y=p.y;
@@ -93,7 +96,7 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
             if(!top && !dyed)continue;
             if(v.material!=float(Fabric)){
                 // Keep the waist buckle. Sink the old zip inside shirts.
-                if(v.material==float(Metal) && y>1.5f && top && top!=4)p.z*=.64f;
+                if(v.material==float(Metal) && y>1.5f && top)p.z*=.64f;
                 continue;
             }
             const float ease=top==4?.009f:top==7?.007f:.003f;
@@ -114,12 +117,20 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
             if((bottom<flaredDress && y<1.091f) || (x>.137f && y<1.406f && top==4))v.color=colors.shade;
             if(top==3 && y>1.538f)v.color=blue;
             if(top==7)v.color*=.93f+.07f*std::cos(324.f*p.x);
+            if(top==4 && p.z>0 && x<.117f)v.color=V(.022f,.018f,.025f);
             if(top>=4 && y>1.536f){
                 p.x*=.91f;p.z*=.91f;
             }
         }else if(j>=ArmX && j<=ForearmNegX){
             if(!top && !dyed)continue;
             const bool shortSleeve=ShortSleeves(look);
+            if(top==4 && y<.943f && (twoTone || y>=.795f)){
+                // Fit the gloves to the existing palm and curling fingers.
+                // The canvas jacket leaves the fingertips free.
+                v.color=y>=.910f?colors.shade:V(.024f,.019f,.026f);
+                v.material=Matte;
+                continue;
+            }
             if(top>=Appearance::Brassiere || y<.917f || (shortSleeve && y<=1.355f)){
                 v.color=skin;v.material=27;continue;
             }
@@ -135,13 +146,30 @@ void TailorUnderlayer(Mesh& mesh,Style style,const Appearance::Look& look){
             }
             if((top==3 || top==5) && y>=.941f && y<.958f)v.color=top==3?blue:colors.trim;
             if(bottom==wrapDress && y>=.941f && y<.958f)v.color=colors.trim;
-            if(top==4 && y>1.421f)v.color=colors.shade;
+            if(top==4){
+                if(y<.960f || (y>=1.358f && y<=1.381f))v.color=colors.trim;
+                else if(y<1.156f){
+                    // Turn the lining out at the cuff and gather it on
+                    // the forearm, clear of the elbow flexion seam.
+                    const float gather=std::sin(94.f*y+13.f*p.z+6.f*x)*
+                        glm::smoothstep(.965f,1.02f,y)*(1.f-glm::smoothstep(1.105f,1.151f,y));
+                    v.color=(twoTone?colors.cloth:glm::mix(colors.cloth,ivory,.56f))*(1.f+.145f*gather);
+                    p+=v.normal*(.0036f*gather);
+                }
+                else if(y<1.205f || y>1.421f)v.color=colors.shade;
+                else if(twoTone)v.color=colors.trim;
+            }
             p+=v.normal*(fill*(1.f+.21f*ripple)*glm::smoothstep(cuff-.018f,cuff+.055f,y));
         }else if(j==Body || (j>=ThighX && j<=ShinNegX)){
             if(bottom>=Appearance::Briefs || (top==Appearance::Leotard && !bottom))continue;
             if(!bottom && !dyed)continue;
             const bool skirt=bottom>=4;
             v.color=skirt?V(.032f,.023f,.04f):trouser;
+            if(bottom==2 && twoTone){
+                const float knee=glm::smoothstep(.39f,.44f,y)*(1.f-glm::smoothstep(.56f,.60f,y));
+                const float seam=glm::smoothstep(.133f,.168f,x)*glm::smoothstep(.55f,.73f,y);
+                v.color=glm::mix(trouser,colors.cloth,std::max(knee*glm::smoothstep(-.01f,.03f,p.z),seam));
+            }
             if(bottom==2 || bottom==3){
                 const float fold=.8f+.2f*std::sin(y*81.f+p.z*39.f);
                 p+=v.normal*((bottom==2?.009f:.005f)*fold*(1.f-glm::smoothstep(.76f,1.f,y)));
@@ -292,32 +320,79 @@ void Shirt(Suit& g,bool woman,const Appearance::Look& look,UniformColors c){
                 return V(std::cos(a)*(f*width+rib),y+rise*(i/5.f),(band?-.01f:.006f)+std::sin(a)*(f*d+rib));
             },false);
         }
+    }else if(top==4){
+        const bool twoTone=look[Appearance::FabricColor]==Appearance::BlackIvory;
+        const V lining=twoTone?c.trim:glm::mix(c.cloth,ivory,.39f);
+        const V facing=twoTone?V(.076f,.074f,.091f):c.cloth;
+        for(float side:{-1.f,1.f}){
+            // Both sides of the open jacket follow the same quarter-zip
+            // pattern. Reverse the warp on the left to keep normals outward.
+            auto across=[&](float u){return side>0?u:1.f-u;};
+            auto edge=[](float y){
+                return .029f+.016f*glm::smoothstep(1.12f,1.30f,y)+.030f*glm::smoothstep(1.34f,1.52f,y);
+            };
+            auto opening=[&](float t){return 1.101f+.432f*t;};
+            sewn(8,n,facing,Fabric,[&](float u,float t){
+                const float y=opening(t),w=across(u);
+                const float outer=.129f+.018f*glm::smoothstep(1.18f,1.32f,y)-.039f*glm::smoothstep(1.48f,1.533f,y);
+                return front(side*glm::mix(edge(y),outer,w),y,.005f+.003f*std::sin(w*pi));
+            });
+            sewn(2,n,c.shade,Fabric,[&](float u,float t){
+                const float y=opening(t);
+                return front(side*(edge(y)+.012f*across(u)),y,.009f);
+            });
+            sewn(1,n,c.trim,Metal,[&](float u,float t){
+                const float y=opening(t);
+                return front(side*(edge(y)+.002f+.003f*across(u)),y,.0105f);
+            });
+            // Folded lapels with a turn-back and a single pinned corner.
+            sewn(5,n/2,lining,Fabric,[&](float u,float t){
+                const float y=1.348f+.184f*t;
+                const float width=.005f+.038f*std::sin(t*2.45f);
+                return front(side*(edge(y)+.005f+width*across(u)),y,.015f+.005f*std::sin(pi*u));
+            });
+            auto stud=front(side*.089f,1.451f,.020f);
+            g.cylinder(stud-.006f*Z,stud+.002f*Z,.0055f,rim,10);
+            // Bellows pocket and angled flap below the arm swing.
+            auto pocket=[&](float u,float t,float lift){
+                const float w=across(u);
+                return front(side*(.057f+.069f*w),1.157f+.094f*t+.023f*w,lift);
+            };
+            sewn(6,5,c.shade,Fabric,[&](float u,float t){
+                return pocket(u,t,.016f-.004f*std::cos(2*pi*u));
+            });
+            sewn(6,2,facing,Fabric,[&](float u,float t){
+                return pocket(u,.77f+.28f*t,.023f);
+            });
+            if(!g.distantLOD){
+                const auto snap=pocket(.5f,.869f,.024f);
+                g.cylinder(snap-.004f*Z,snap+.002f*Z,.005f,c.trim,10);
+                sewn(5,1,c.trim,Fabric,[&](float u,float t){
+                    return front(side*(.070f+.055f*across(u)),1.315f+.009f*t,.011f);
+                });
+            }
+        }
+        g.box(front(.042f,1.224f,.014f),{.012f,.032f,.010f},.006f,rim,Metal);
+        g.loft(5,n,c.shade,Fabric,[&](int i,int,float a){
+            constexpr float r[]={1.f,.97f,.88f,.79f,.62f};
+            const float z=std::sin(a);
+            return V(.108f*r[i]*std::cos(a),1.533f+(.058f-.035f*std::max(0.f,z))*i/4.f,-.011f+.094f*r[i]*z);
+        },false);
     }else{
-        const bool flight=top==4,officer=top==5;
-        // The asymmetric tunic has an old-gold cord closure while the
-        // bomber carries a straight zipper and contrast storm flap.
+        const bool officer=top==5;
+        // The asymmetric tunic has an old-gold cord closure.
         auto placket=[&](float y){
-            return flight?0.f:officer?.052f:.079f*(1.f-glm::smoothstep(1.417f,1.55f,y));
+            return officer?.052f:.079f*(1.f-glm::smoothstep(1.417f,1.55f,y));
         };
         sewn(3,n,c.shade,Fabric,[&](float u,float t){
             const float y=1.093f+.449f*t;
-            return front(placket(y)+(2*u-1)*(flight?.012f:.006f),y);
+            return front(placket(y)+(2*u-1)*.006f,y);
         });
-        sewn(1,n,flight?rim:c.trim,Metal,[&](float u,float t){
+        sewn(1,n,c.trim,Metal,[&](float u,float t){
             const float y=1.095f+.447f*t;
             return front(placket(y)+(2*u-1)*.0026f,y,.0015f);
         });
-        if(flight){
-            g.box(front(0,1.472f),{.014f,.044f,.02f},.006f,rim,Metal);
-            for(float side:{-1.f,1.f}){
-                sewn(3,n/2,c.shade,Fabric,[&](float u,float t){
-                    return front((.074f+.024f*t)*side+.049f*(2*u-1),1.295f+.112f*t);
-                });
-                sewn(4,3,c.trim,Fabric,[&](float u,float t){
-                    return front(side*.096f+.046f*(2*u-1),1.389f+.009f*t,.003f);
-                });
-            }
-        }else for(int i=0;i<6;++i){
+        for(int i=0;i<6;++i){
             const float y=1.143f+i*.067f;
             for(float side:{-1.f,1.f}){
                 if(!officer && side<0)continue;
@@ -457,8 +532,80 @@ void LowerCut(Suit& g,bool woman,int bottom,UniformColors c){
     },false);
 }
 
+// Open headgear shares the hair volume. The padded arc crosses the crown
+// from temple to temple, leaving an opening for a braid or a high bun.
+void FlightBand(Suit& g,int hat,UniformColors c){
+    const V leather(.018f,.014f,.021f),enamel(.036f,.038f,.061f);
+    const int n=g.distantLOD?16:40;
+    if(hat!=Appearance::PilotGoggles){
+        g.loft(n+1,8,leather,Matte,[&](int row,int,float a){
+            const float t=1.63f*(2.f*row/n-1.f),pad=.004f*std::cos(a);
+            return V((.097f+pad)*std::sin(t),1.768f+(.114f+pad)*std::cos(t),
+                     -.012f-.009f*std::sin(a));
+        });
+        for(float s:{-1.f,1.f}){
+            // A rounded triangular profile with a shallow recessed inset.
+            const unsigned first=unsigned(g.mesh.vertices.size());
+            const int rows=g.distantLOD?8:19;
+            g.loft(rows,n,enamel,Matte,[&](int row,int,float a){
+                const float t=float(row)/(rows-1),u=std::cos(a),v=std::sin(a);
+                const float r=.047f+.953f*(1-t)*(.83f+.32f*glm::smoothstep(0.f,.16f,t));
+                const float bowl=glm::smoothstep(.52f,.98f,v)*std::sin(pi*t);
+                return V(s*(.063f+.034f*t)+.038f*r*u,1.836f+.091f*t,
+                         -.004f-.011f*t+r*(.027f*v-.014f*bowl-.009f*s*u));
+            });
+            for(int i=0;i<rows;++i)for(int j=0;j<n;++j){
+                auto& v=g.mesh.vertices[first+i*n+j];
+                const float t=float(i)/(rows-1);
+                const float well=glm::smoothstep(.63f,.87f,std::sin(2*pi*j/n))*
+                    glm::smoothstep(.13f,.28f,t)*(1.f-glm::smoothstep(.78f,.93f,t));
+                v.color=glm::mix(enamel,V(.48f,.155f,.171f),well);
+                if(i==1)v.color=c.trim;
+            }
+            const V stud(.097f*s,1.776f,-.012f);
+            g.cylinder(stud-.008f*s*X,stud+.004f*s*X,.011f,leather,12,Matte);
+            g.cylinder(stud+.003f*s*X,stud+.006f*s*X,.006f,c.trim,12);
+        }
+    }
+    if(hat==Appearance::CatBand)return;
+    g.loft(4,n,leather,Fabric,[&](int i,int,float a){
+        const float pad=i==0 || i==3?.97f:1.f;
+        return V(.100f*pad*std::cos(a),1.792f+.008f*i+.014f*std::sin(a),
+                 .114f*pad*std::sin(a));
+    },false);
+    g.box({0,1.811f,.118f},{.046f,.014f,.016f},.006f,leather);
+    g.box({0,1.814f,.126f},{.018f,.008f,.004f},0,rim,Metal);
+    for(float s:{-1.f,1.f}){
+        const V centre(.043f*s,1.817f,.099f);
+        const V forward=glm::normalize(V(.45f*s,.31f,1));
+        const V right=glm::normalize(glm::cross(Y,forward)),up=glm::cross(forward,right);
+        // Recess the curved, smoked glass inside a rolled alloy bezel.
+        auto lens=[&](float a,float r,float z){
+            return centre+right*(.040f*r*std::cos(a))-up*(.031f*r*std::sin(a))+forward*z;
+        };
+        g.loft(6,n,leather,Matte,[&](int i,int,float a){
+            constexpr float r[]={.85f,.99f,1.f,.94f,.83f,.79f};
+            constexpr float z[]={-.020f,-.011f,.008f,.014f,.015f,.010f};
+            return lens(a,r[i],z[i]);
+        },false);
+        g.loft(4,n,rim,Metal,[&](int i,int,float a){
+            constexpr float r[]={.946f,.92f,.86f,.837f};
+            constexpr float z[]={.0136f,.016f,.016f,.0145f};
+            return lens(a,r[i],z[i]);
+        },false);
+        g.loft(7,n,{.043f,.095f,.132f},Visor,[&](int i,int,float a){
+            const float r=.824f-.129f*i;
+            return lens(a,r,.020f-.011f*r*r);
+        });
+        const V hinge=centre+.039f*s*right;
+        g.cylinder(hinge-.005f*forward,hinge+.011f*forward,.008f,c.trim,12);
+        g.cylinder(hinge-.007f*forward,{.095f*s,1.808f,.033f},.009f,leather,10,Matte);
+    }
+}
+
 void Headwear(Suit& g,int hat,UniformColors c){
     g.joint=Head;
+    if(hat>=Appearance::PilotGoggles)return FlightBand(g,hat,c);
     const int n=g.distantLOD?16:48;
     const bool beret=hat==2,officer=hat==3,knit=hat==4;
     const V crown=officer?c.shade:c.cloth;
@@ -701,6 +848,49 @@ void PressureGear(Suit& g,bool woman,int suit,int armor,UniformColors c){
 }
 }
 
+// Two overlapping pairs fold up behind the shoulders. The anchor stays
+// on the torso as the head turns, and the folded span fits the suit aisle.
+static void FairyWings(Suit& g){
+    g.joint=Body;
+    const V root(.042f,1.468f,-.092f),vein(.026f,.205f,.29f),pearl(.71f,.94f,.90f);
+    const int rows=g.distantLOD?9:22,sides=g.distantLOD?8:20;
+    for(float side:{-1.f,1.f})for(bool high:{false,true}){
+        const V base=root*V(side,1,1);
+        const V along(high?.212f:.268f,high?.364f:.155f,0);
+        const V across=glm::normalize(V(-along.y,along.x,0));
+        auto point=[&](float t,float u,float depth){
+            const float wave=std::sin(pi*t);
+            const float width=(high?.065f:.055f)*(.028f+std::sqrt(std::max(0.f,wave))*(.54f+.91f*t));
+            V p=along*t+across*((high?.033f:-.027f)*wave+width*u);
+            p.z=(high?-.086f:-.057f)*t+wave*(.012f*u+.0035f*depth)+.00065f*depth;
+            p.x*=side;
+            return base+p;
+        };
+        const auto first=g.mesh.vertices.size();
+        g.loft(rows,sides,vein,Metal,[&](int i,int,float a){
+            return point(float(i)/(rows-1),std::cos(a),-side*std::sin(a));
+        });
+        for(int i=0;i<rows;++i)for(int j=0;j<sides;++j){
+            const float t=float(i)/(rows-1),u=std::cos(j*2*pi/sides);
+            const float rim=glm::smoothstep(.73f,.985f,std::abs(u));
+            const V tint=glm::mix(high?V(.102f,.77f,.67f):V(.117f,.36f,.73f),V(.54f,.22f,.75f),t);
+            auto& v=g.mesh.vertices[first+i*sides+j];
+            v.color=glm::mix(tint,vein,rim);
+            if(t>.62f && t<.85f && std::abs(u)<.34f)v.color=pearl;
+        }
+        if(g.distantLOD)continue;
+        for(float branch:{-1.f,0.f,1.f}){
+            V prev=base;
+            for(int j=1;j<=10;++j){
+                const float t=j*.097f;
+                const V next=point(t,branch*.92f*t,1.f);
+                g.cylinder(prev,next,.00144f,branch==0?pearl:vein,6,Metal);
+                prev=next;
+            }
+        }
+    }
+}
+
 Mesh Wardrobe(bool detailed,Style style,const Appearance::Look& look){
     if((style!=Style::Man && style!=Style::Woman) || !look.Valid())return {};
     Suit g(style);
@@ -714,6 +904,7 @@ Mesh Wardrobe(bool detailed,Style style,const Appearance::Look& look){
             LowerCut(g,woman,look[Appearance::Bottom],c);
         if(look[Appearance::Hat])Headwear(g,look[Appearance::Hat],c);
         if(look[Appearance::Accessory])Jewelry(g,style==Style::Woman,look);
+        if(look[Appearance::Species]==Appearance::Fairy)FairyWings(g);
     }else PressureGear(g,style==Style::Woman,look[Appearance::Suit],look[Appearance::Armor],c);
     return std::move(g.mesh);
 }

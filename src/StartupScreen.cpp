@@ -12,6 +12,7 @@
 using std::min;
 using std::max;
 #include <gdiplus.h>
+#include "UiFont.h"
 #pragma comment(lib,"gdiplus.lib")
 
 namespace {
@@ -45,8 +46,8 @@ static_assert(std::size(stages)==int(Stage::Ready)+1);
 
 // All layout coordinates use a 1280 x 720 design space.
 void Label(Graphics& g,const wchar_t* message,float x,float y,float size,Color color,
-           const wchar_t* face=L"Segoe UI",bool right=false){
-    Font font(face,size,FontStyleRegular,UnitPixel);
+           bool bold=false,bool right=false){
+    auto font=UiFont::Face(size,bold);
     SolidBrush brush(color);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetAlignment(right?StringAlignmentFar:StringAlignmentNear);
@@ -123,17 +124,19 @@ void DrawTitle(Graphics& g){
 #else
     constexpr auto backend=L"OPENGL";
 #endif
-    Label(g,backend,145,70,15,muted,L"Segoe UI Semibold");
+    Label(g,backend,145,70,15,muted,true);
     const std::string version=RENDER_ENGINE_VERSION;
-    Label(g,std::wstring(version.begin(),version.end()).c_str(),1202,70,16,muted,L"Consolas",true);
-    Label(g,L"Render",74,225,86,white,L"Segoe UI Light");
-    Label(g,L"Engine",74,309,86,white,L"Segoe UI Semibold");
+    Label(g,std::wstring(version.begin(),version.end()).c_str(),1202,70,16,muted,false,true);
+    Label(g,L"Render",74,215,86,white);
+    Label(g,L"Engine",74,299,86,white,true);
 }
 
 struct Canvas {
     int width,height;
     Bitmap art,frame;
     Stage last=Stage::Ready;
+    ULONGLONG stageStart=0;
+    bool animating=false;
     float progress=0;
     Canvas(int w,int h):width(w),height(h),art(w,h,PixelFormat32bppRGB),frame(w,h,PixelFormat32bppRGB){
         Sky(art,w,h);
@@ -143,9 +146,14 @@ struct Canvas {
     }
     void Paint(HDC dc,Stage stage,ULONGLONG time,const RECT* dirty=nullptr){
         const bool changed=last!=stage || !progress;
+        if(changed)stageStart=time;
+        const bool redrawLabel=changed || animating;
+        const float t=std::min(1.f,float(time-stageStart)/185.f);
+        const float ease=t*t*(3.f-2.f*t);
+        animating=t<1;
         const float target=(int(stage)+1.f)/std::size(stages);
         progress=progress==0 || stage==Stage::Ready?target:progress+(target-progress)*.19f;
-        const int top=changed?0:height*635/720;
+        const int top=changed?0:height*(redrawLabel?585:635)/720;
         const int bottom=changed?height:height*660/720;
         const Rect region(0,top,width,bottom-top);
         {
@@ -153,10 +161,11 @@ struct Canvas {
             g.DrawImage(&art,region,0,top,width,bottom-top,UnitPixel);
             g.ScaleTransform(width/1280.f,height/720.f);
             g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-            if(changed){
-                Label(g,stages[int(stage)].caption,78,595,21,white);
+            if(redrawLabel){
+                Label(g,stages[int(stage)].caption,78,595+std::round(6*(1-ease)),21,
+                      Color(BYTE(155+100*ease),white.GetR(),white.GetG(),white.GetB()));
                 const auto count=std::to_wstring(int(stage)+1)+L" / "+std::to_wstring(std::size(stages));
-                Label(g,count.c_str(),1202,598,18,ice,L"Consolas",true);
+                Label(g,count.c_str(),1202,598,18,ice,false,true);
             }
             g.SetSmoothingMode(SmoothingModeAntiAlias);
             SolidBrush track(Color(56,76,96));
@@ -196,7 +205,7 @@ LRESULT CALLBACK Procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
         return 0;
     case WM_TIMER:
         if(canvas){
-            RECT area{0,canvas->height*635/720,canvas->width,canvas->height*660/720};
+            RECT area{0,canvas->height*(canvas->animating?585:635)/720,canvas->width,canvas->height*660/720};
             InvalidateRect(hwnd,canvas->last==current.load()?&area:nullptr,FALSE);
         }
         return 0;
@@ -248,13 +257,7 @@ void Display(const std::atomic<bool>& finished){
 StartupScreen::StartupScreen(bool visible){
     current=Stage::Window;
     cancelled=false;
-    if(visible)worker=std::thread([this]{
-        Gdiplus::GdiplusStartupInput input;
-        ULONG_PTR token{};
-        if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return;
-        Display(finished);
-        Gdiplus::GdiplusShutdown(token);
-    });
+    if(visible && UiFont::DrawingReady())worker=std::thread([this]{Display(finished);});
 }
 StartupScreen::~StartupScreen(){
     finished=true;

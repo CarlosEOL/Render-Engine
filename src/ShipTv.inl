@@ -56,9 +56,9 @@ unsigned Session::State::TvShip(unsigned slot,double now)const{
     const auto c=p.crew;
     const auto x=std::abs(c.x);
     const bool inside=c.y>=GrandDeck::floor ?
-        c.y<=GrandDeck::ceiling && x<=GrandDeck::width && std::abs(c.z-GrandDeck::origin)<=GrandDeck::length :
+        c.y<=GrandDeck::ceiling && GrandDeck::Inside({c.x,c.z}) :
         c.y>=ExplorerCabin::upperDeck ?
-        c.y<=ExplorerCabin::upperCeiling && x<=8 && c.z>=-18 && c.z<=6 :
+        c.y<=ExplorerCabin::upperCeiling && Wayfarer::InsideResidence({c.x,c.z},true) :
         (c.y>=ExplorerCabin::deck && x<=1.8f && c.z>ExplorerCabin::sill && c.z<=3 &&
             (c.y<=2 || (x<=1 && std::abs(c.z+2.5f)<=1))) ||
         (c.y>=CargoDeck::floor && c.y<=5.5f && (CargoDeck::Inside(glm::dvec3(c)) ||

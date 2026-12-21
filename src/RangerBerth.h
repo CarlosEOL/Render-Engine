@@ -20,7 +20,7 @@ struct RangerBerth {
         return true;
     }
 
-    void Advance(glm::dvec3 input,double seconds){
+    void Advance(glm::dvec3 input,double seconds,double manualPower=1.){
         const double dt=glm::clamp(seconds,0.,.1);
         if(phase==Latched || dt<=0)return;
         const auto old=offset;
@@ -34,9 +34,15 @@ struct RangerBerth {
             offset.z*=1.-glm::smoothstep(3.8,9.,time);
             if(time>=9.){phase=Latched;speed={};offset={};return;}
         }else{
-            const auto goal=input*(5./glm::max(1.,glm::length(input)));
+            const double power=glm::clamp(manualPower,0.,1.);
+            const double demand=glm::length(input);
+            // Power limits the manual jets. Releasing the stick or cutting
+            // power still engages the port-relative braking controller.
+            const bool driving=power>0 && demand>0;
+            const auto goal=driving?input*(5./glm::max(1.,demand)):glm::dvec3(0);
             const auto change=goal-speed;
-            speed+=change*glm::min(1.,3.5*dt/glm::max(.0001,glm::length(change)));
+            const double limit=3.5*dt*(driving?power:1.);
+            speed+=change*glm::min(1.,limit/glm::max(.0001,glm::length(change)));
             offset+=speed*dt;
             // The launch rail keeps the wings clear. Do not allow either
             // Ranger to enter the other shuttle's half of the flight corridor.

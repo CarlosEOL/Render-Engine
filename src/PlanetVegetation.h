@@ -3,6 +3,8 @@
 #include "Astronomy.h"
 #include "Atmosphere.h"
 #include "PlanetTerrain.h"
+#include "EarthExcavation.h"
+#include "GrassPressure.h"
 #include "PlanetWeather.h"
 #include "SurfaceMaterial.h"
 #include "TreeGeometry.h"
@@ -27,7 +29,7 @@ unsigned int compileShaderProgram(const char*,const char*);
 class PlanetVegetation {
 public:
     struct Profile {unsigned seed;double radiusMetres,temperature;float seaLevel;bool life;bool earthPoles=false;};
-    struct Habitat {float elevation=0,grass=0,forest=0;int species=0;bool suitable=false;float moisture=0;};
+    struct Habitat {float elevation=0,grass=0,forest=0;int species=0;bool suitable=false;float moisture=0,water=0,treeLine=1;};
     static float Unit(unsigned value){value^=value>>16;value*=0x7feb352du;value^=value>>15;value*=0x846ca68bu;value^=value>>16;return (value&0xffffffu)/16777215.f;}
     static const char* ShaderFunctions(){return R"(
 float vegetationMoisture(vec3 n,float seed){
@@ -42,8 +44,12 @@ vec3 grasslandAlbedo(float wet){
         Habitat h;if(!p.life || p.radiusMetres<1000)return h;
         if(p.earthPoles)if(const auto* pad=Racing::Nearby(direction);pad && pad->Edge(direction)<0)return h;
         const auto n=glm::normalize(glm::vec3(direction));
-        // Relief one gives the same clamped terrain height used by the material.
-        const float height=PlanetTerrain::SurfaceElevation(n,p.seed,0,p.seaLevel,1,0,false,nullptr,p.earthPoles,0,!p.earthPoles);
+        // One detailed sample supplies both planting height and shoreline.
+        const bool mapped=p.earthPoles && PlanetTerrain::HasEarthMap();
+        const auto geography=mapped?PlanetTerrain::EarthGeography(n,true):glm::vec3(0);
+        const float height=mapped?PlanetTerrain::EarthHeight(geography):
+            PlanetTerrain::SurfaceElevation(n,p.seed,0,p.seaLevel,1,0,false,nullptr,p.earthPoles,0,!p.earthPoles);
+        h.water=std::max(geography.y,geography.z);
         h.elevation=height*.003f;
         if(p.earthPoles && (n.y>.90f || n.y<-.84f))return h;
         const double altitude=(height-p.seaLevel)*.003*p.radiusMetres;
@@ -51,13 +57,12 @@ vec3 grasslandAlbedo(float wet){
         const float moisture=.53f+.22f*std::sin(n.x*13+p.seed*.001f)*std::cos(n.z*17-p.seed*.0007f)
             +.12f*std::sin(n.y*31+n.z*8)-.16f*std::exp(-std::pow((std::abs(n.y)-.43f)/.12f,2));
         h.moisture=moisture;
-        const bool mapped=p.earthPoles && PlanetTerrain::HasEarthMap();
-        const auto geography=mapped?PlanetTerrain::EarthGeography(n,false):glm::vec3(0);
-        const bool dryLand=mapped?std::max(geography.y,geography.z)<.15f:height>p.seaLevel+.006f;
+        const bool dryLand=mapped?h.water<.15f:height>p.seaLevel+.006f;
         h.suitable=dryLand && height<std::max(.18f,p.seaLevel+.11f)
             && altitude<2200 && temperature>265 && temperature<312 && moisture>.30f;
         if(!h.suitable)return h;
-        h.species=temperature<281?1:temperature>294 && std::abs(n.y)<.45f?2:0;
+        if(mapped)h.treeLine=1.f-glm::smoothstep(1600.f,2200.f,float(altitude));
+        h.species=(temperature<281 || (mapped && altitude>1250.))?1:temperature>294 && std::abs(n.y)<.45f?2:0;
         h.forest=glm::smoothstep(.42f,.68f,moisture)*.75f;
         h.grass=(1-glm::smoothstep(.65f,.82f,moisture))*glm::smoothstep(.30f,.42f,moisture);
         return h;
@@ -68,7 +73,7 @@ layout(location=0) in vec3 position;layout(location=1) in vec3 color;
 layout(location=2) in vec4 centreScale;layout(location=3) in vec4 variation;
 layout(location=4) in vec2 uv;layout(location=5) in float card;
 layout(location=6) in vec3 vertexNormal;
-layout(location=7) in vec2 windBend;
+layout(location=7) in vec4 deformation; // tangent wind xy, contact zw
 uniform mat4 viewProjection;uniform mat3 localFrame;uniform int species;
 uniform vec4 plantWeather;
 out vec3 material,relativeMetres,worldNormal;out vec2 spriteUv;out float mode,fade;
@@ -79,6 +84,8 @@ void main(){
  float c=cos(variation.x),s=sin(variation.x);
  mat2 turn=mat2(c,-s,s,c);p.xz=turn*p.xz;n.xz=turn*n.xz;
  bool grass=card>.5 && card<1.5;
+ float pressure=grass?min(1.,length(deformation.zw)):0.;
+ vec2 windBend=deformation.xy*(1.-pressure);
  float height=grass?1.15:(species==1?15.6:13.3);
  float flex=max(position.y,0.0)/height;
  plantHeight=clamp(flex,0.0,1.0);
@@ -109,10 +116,26 @@ void main(){
   // and its slope zero at the soil, including the crosswind flutter.
   float wave=sin(plantWeather.w+variation.y+2.6*uv.x);
   vec2 flutter=vec2(-windBend.y,windBend.x)*(.17*wave);
-  float droop=.36*dot(windBend,windBend)+.035*plantWeather.x+.074*plantWeather.y;
+  float droop=.36*dot(windBend,windBend)+(.035*plantWeather.x+.074*plantWeather.y)*(1.-pressure);
   p.xz+=flutter*(flex*flex*flex*centreScale.w);
   p.y*=1.-droop*flex*flex;
   n.y=(n.y-3.*flex*flex*dot(flutter,n.xz)/height)/max(.28,1.-3.*droop*flex*flex);
+  if(pressure>.0001){
+   // Pivot above the buried 6 cm base. Keep a short stubble so the
+   // flattened stem lies along the soil instead of vanishing beneath it.
+   float stem=max(0.,p.y-(.06+.03*centreScale.w));
+   float angle=1.53*pressure;
+   vec2 lean=(deformation.zw/pressure)*sin(angle);
+   float rise=cos(angle);
+   p.xz+=lean*stem;
+   p.y-=(1.-rise)*stem;
+   if(stem>0.){
+    n.y=(n.y-dot(lean,n.xz))/rise;
+    // Both faces of a pressed blade receive sky light.
+    n.y=mix(n.y,abs(n.y),smoothstep(.30,.85,pressure));
+    n=normalize(n);
+   }
+  }
  }
  vec3 relative=centreScale.xyz+localFrame*p/149597870700.0;
  gl_Position=viewProjection*vec4(relative,1);relativeMetres=relative*149597870700.0;
@@ -310,15 +333,28 @@ void main(){
     }
     void Render(const Profile& p,const glm::dmat3& rotation,const glm::dvec3& centreRelativeAu,
         const glm::mat4& vp,const glm::vec3& worldFront,double seconds,const PlanetWeather::State& weather,
-        const glm::vec4& surfaceFlash,float airDensity){
+        const glm::vec4& surfaceFlash,float airDensity,const EarthExcavation::Field& field,
+        const GrassPressure& pressure){
         ClearCounts();if(!program || !p.life)return;
         const auto cameraLocal=glm::transpose(rotation)*(-centreRelativeAu)*Astronomy::metresPerAu;
         const auto normal=glm::normalize(cameraLocal);
+        // Sample rejects all Earth sites beyond these latitudes. Leave
+        // more than twice the 900 m draw radius for roots near the edge.
+        // Skip the entire planting grid, including detailed elevation tiles.
+        if(p.earthPoles && p.radiusMetres>0){
+            const double margin=2000./p.radiusMetres;
+            if(normal.y>.90+margin || normal.y<-.84-margin){
+                if(!trees.empty() || !grass.empty()){
+                    trees.clear();grass.clear();cachedRadius=0;
+                }
+                return;
+            }
+        }
         const auto here=Sample(p,normal);
         const double altitude=glm::length(cameraLocal)-p.radiusMetres*(1+here.elevation);
         if(altitude>1800 || altitude<-20)return;
         const glm::i64vec3 key(glm::floor(cameraLocal/64.));
-        if(cachedSeed!=p.seed || cachedRadius!=p.radiusMetres || key!=cachedKey){Generate(p,normal);cachedKey=key;cachedSeed=p.seed;cachedRadius=p.radiusMetres;}
+        if(cachedSeed!=p.seed || cachedRadius!=p.radiusMetres || key!=cachedKey || cachedEarth!=p.earthPoles){cachedEarth=p.earthPoles;Generate(p,normal);cachedKey=key;cachedSeed=p.seed;cachedRadius=p.radiusMetres;}
         const auto ref=std::abs(normal.y)<.999999?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
         const auto east=glm::normalize(glm::cross(ref,normal)),north=glm::cross(normal,east);
         treeFrame=glm::dmat3(east,normal,north);
@@ -333,10 +369,13 @@ void main(){
         const double tau=glm::two_pi<double>();
         const double gustPhase=std::remainder(seconds*.58,tau);
         const double flutterPhase=std::remainder(seconds*2.23,tau);
-        std::array<std::vector<Instance>,10> batches;
+        for(auto& batch:batches)batch.clear();
         const auto submit=[&](const Plant& plant,bool grass){
-            const auto relative=rotation*(plant.root-cameraLocal);const double distance=glm::length(relative);
-            const double renderDistance=grass?85.:900.;if(distance>renderDistance)return;
+            const auto delta=plant.root-cameraLocal;
+            const double limit=grass?85.:900.,d2=glm::dot(delta,delta);
+            if(d2>limit*limit)return;
+            const auto relative=rotation*delta;
+            const double distance=std::sqrt(d2);
             // Keep the suit's neighbourhood independent of view direction. A
             // 20 m tree can touch the player even with a 9 m camera boom.
             const bool nearby=!grass && distance<36.;
@@ -345,7 +384,8 @@ void main(){
                 const auto clip=vp*glm::vec4(glm::vec3(relative/Astronomy::metresPerAu),1);
                 if(clip.w>0 && (std::abs(clip.x)>clip.w*1.18 || std::abs(clip.y)>clip.w*1.35))return;
             }
-            if(!grass && lastTrees>=2000)return;
+            if(grass?lastGrass>=6000:lastTrees>=2000)return;
+            if(Unsupported(plant,field))return;
             glm::vec2 bend(0);
             if(load>0){
                 const double space=glm::dot(plant.root,prevailing);
@@ -354,11 +394,13 @@ void main(){
                 const float flex=grass?.74f:plant.species==1?1.10f:plant.species==2?2.45f:1.65f;
                 bend=(downwind*(.65f+.29f*gust+.10f*flutter)+crosswind*(.14f*flutter))*(load*flex);
             }
+            const glm::vec2 contact=grass?pressure.Sample(plant.root,treeFrame,
+                grassHeight*plant.scale,grassRadius*plant.scale):glm::vec2(0);
             const auto emit=[&](int batch,float fade){
                 auto& visible=batches[batch];
                 if(visible.size()>=static_cast<size_t>(grass?6000:1200))return false;
                 visible.push_back({glm::vec4(glm::vec3(relative/Astronomy::metresPerAu),plant.scale),
-                    {plant.angle,plant.phase,plant.tint,fade},bend});
+                    {plant.angle,plant.phase,plant.tint,fade},glm::vec4(bend,contact)});
                 return true;
             };
             const float metres=static_cast<float>(distance);
@@ -409,13 +451,13 @@ void main(){
         glBindVertexArray(0);
         if(culling)glEnable(GL_CULL_FACE);
     }
-    void TrunkContacts(SurfaceCollision& contacts,unsigned seed,double radius)const{
+    void TrunkContacts(SurfaceCollision& contacts,unsigned seed,double radius,const EarthExcavation::Field& field)const{
         if(cachedSeed!=seed || cachedRadius!=radius)return;
         if(contacts.IsSuit()){
             for(const auto& [tree,bend]:nearTrees){
                 const auto root=tree.root-contacts.centre;
                 const double reach=contacts.reach+16.*tree.scale+1.;
-                if(glm::dot(root,root)>reach*reach)continue;
+                if(glm::dot(root,root)>reach*reach || Unsupported(tree,field))continue;
                 // Match the vertex shader's yaw and quadratic wind displacement.
                 const float c=std::cos(tree.angle),s=std::sin(tree.angle);
                 const auto point=[&](glm::vec3 p){
@@ -432,7 +474,7 @@ void main(){
         // Large vehicle hulls keep their trunk-only broad collision shape.
         for(const auto& tree:trees){
             const auto root=tree.root-contacts.centre;
-            if(glm::dot(root,root)>625.)continue;
+            if(glm::dot(root,root)>625. || Unsupported(tree,field))continue;
             const double height=-glm::dot(root,contacts.up);
             if(height<-.9 || height>(tree.species==1?14.9:10.8)*tree.scale+.5)continue;
             const double trunkRadius=tree.species==1?.38:tree.species==2?.35:.52;
@@ -442,12 +484,31 @@ void main(){
     void SetSunlight(const glm::vec3& value){lightDirection=value;}
     size_t LastTrees()const{return lastTrees;}size_t LastGrass()const{return lastGrass;}
     void ClearCounts(){lastTrees=lastGrass=0;nearTrees.clear();}
-    void Release(){for(auto& mesh:meshes){if(mesh.vao)glDeleteVertexArrays(1,&mesh.vao);if(mesh.vertices)glDeleteBuffers(1,&mesh.vertices);if(mesh.instances)glDeleteBuffers(1,&mesh.instances);mesh={};}if(program)glDeleteProgram(program);program=0;trees.clear();grass.clear();cachedSeed=~0u;}
+    void Release(){for(auto& mesh:meshes){if(mesh.vao)glDeleteVertexArrays(1,&mesh.vao);if(mesh.vertices)glDeleteBuffers(1,&mesh.vertices);if(mesh.instances)glDeleteBuffers(1,&mesh.instances);mesh={};}if(program)glDeleteProgram(program);program=0;trees.clear();grass.clear();batches={};cachedSeed=~0u;}
 private:
     using Vertex=TreeGeometry::Vertex;
-    struct Instance{glm::vec4 centreScale,variation;glm::vec2 bend;};
+    static constexpr float grassHeight=1.15f,grassRadius=.98f;
+    struct Instance{glm::vec4 centreScale,variation,deformation;};
     struct Mesh{unsigned vao=0,vertices=0,instances=0;int count=0;};
-    struct Plant{glm::dvec3 root;float scale,angle,phase,tint;int species;};
+    std::array<std::vector<Instance>,10> batches;
+    bool cachedEarth=false;
+    struct Plant{
+        glm::dvec3 root;
+        float scale,angle,phase,tint;
+        int species;
+        float inset=.25f;
+        mutable unsigned revision=0;
+        mutable bool checked=false,removed=false;
+    };
+    // Refresh visible roots lazily. A mining hit never regenerates a whole forest.
+    bool Unsupported(const Plant& plant,const EarthExcavation::Field& field)const{
+        if(field.Volumes().empty())return false;
+        if(!plant.checked || plant.revision!=field.Version()){
+            plant.removed=field.Contains(plant.root+glm::normalize(plant.root)*double(plant.inset));
+            plant.revision=field.Version();plant.checked=true;
+        }
+        return plant.removed;
+    }
     struct NearbyTree{Plant tree;glm::vec2 bend;};
     std::array<std::vector<TreeGeometry::WoodSegment>,3> wood;
     std::vector<NearbyTree> nearTrees;
@@ -472,13 +533,13 @@ private:
                     if(std::abs(u)>1 || std::abs(v)>1)continue;
                     const auto n=Face(face,u,v);if(glm::length(n)<.5 || std::abs(n[axis])+1e-12<std::max({std::abs(n.x),std::abs(n.y),std::abs(n.z)}))continue;
                     const auto h=Sample(p,n);if(!h.suitable)continue;
+                    if(grassPatch?h.grass<=.05f:Unit(hash+23)>h.treeLine*std::min(1.f,(h.forest+.12f)/float(std::abs(n[axis]))))continue;
                     const auto reference=std::abs(n.y)<.999999?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
                     const auto east=glm::normalize(glm::cross(reference,n)),north=glm::cross(n,east);
                     const auto e=Sample(p,glm::normalize(n+east*(8/p.radiusMetres))),t=Sample(p,glm::normalize(n+north*(8/p.radiusMetres)));
                     const double slopeE=(e.elevation-h.elevation)*p.radiusMetres/8,slopeN=(t.elevation-h.elevation)*p.radiusMetres/8;
                     if(std::hypot(slopeE,slopeN)>.55)continue;
                     if(!grassPatch){
-                        if(Unit(hash+23)>std::min(1.f,(h.forest+.12f)/static_cast<float>(std::abs(n[axis]))))continue;
                         trees.push_back({n*(p.radiusMetres*(1+h.elevation)-.25),.7f+.65f*Unit(hash+29),Unit(hash+31)*glm::two_pi<float>(),Unit(hash+37)*6.28f,.8f+.35f*Unit(hash+41),h.species});
                         // Smaller trees cluster near a mature tree in wetter stands.
                         if(Unit(hash+47)<h.forest){
@@ -488,9 +549,12 @@ private:
                             const auto sapling=Sample(p,q);
                             if(sapling.suitable && std::abs(sapling.elevation-h.elevation)*p.radiusMetres<3.)
                                 trees.push_back({q*(p.radiusMetres*(1+sapling.elevation)-.15),.41f+.35f*Unit(hash+53),
-                                    Unit(hash+57)*6.28f,Unit(hash+61)*6.28f,.83f+.24f*Unit(hash+65),sapling.species});
+                                    Unit(hash+57)*6.28f,Unit(hash+61)*6.28f,.83f+.24f*Unit(hash+65),sapling.species,.15f});
                         }
-                    }else if(h.grass>.05f){
+                    }else{
+                        // Probe four sides of a grass cell once, not per blade.
+                        const auto west=p.earthPoles?Sample(p,glm::normalize(n-east*(8/p.radiusMetres))):h;
+                        const auto south=p.earthPoles?Sample(p,glm::normalize(n-north*(8/p.radiusMetres))):h;
                         // A shifted low-discrepancy sequence fills each patch
                         // evenly without rows lining up across patch boundaries.
                         const double shiftX=Unit(hash+11),shiftZ=Unit(hash+15);
@@ -502,8 +566,15 @@ private:
                             const auto q=Face(face,u+x/p.radiusMetres,v+z/p.radiusMetres);
                             if(glm::length(q)<.5 || std::abs(q[axis])+1e-12<std::max({std::abs(q.x),std::abs(q.y),std::abs(q.z)}))continue;
                             const auto delta=(q-n)*p.radiusMetres;
-                            const double elevation=h.elevation+(slopeE*glm::dot(delta,east)+slopeN*glm::dot(delta,north))/p.radiusMetres;
-                            grass.push_back({q*(p.radiusMetres*(1+elevation)-.06),.46f+.56f*Unit(seed+59),Unit(seed+13)*6.28f,Unit(seed+61)*6.28f,.86f+.28f*Unit(seed+67),0});
+                            const double dxMetres=glm::dot(delta,east),dzMetres=glm::dot(delta,north);
+                            const auto& ew=dxMetres<0?west:e;
+                            const auto& ns=dzMetres<0?south:t;
+                            if(h.water+std::abs(dxMetres)/8*std::max(0.f,ew.water-h.water)
+                                  +std::abs(dzMetres)/8*std::max(0.f,ns.water-h.water)>=.15)continue;
+                            const double elevation=p.earthPoles?h.elevation+((ew.elevation-h.elevation)*std::abs(dxMetres)
+                                +(ns.elevation-h.elevation)*std::abs(dzMetres))/8:
+                                h.elevation+(slopeE*dxMetres+slopeN*dzMetres)/p.radiusMetres;
+                            grass.push_back({q*(p.radiusMetres*(1+elevation)-.06),.46f+.56f*Unit(seed+59),Unit(seed+13)*6.28f,Unit(seed+61)*6.28f,.86f+.28f*Unit(seed+67),0,.06f});
                         }
                     }
                 }
@@ -512,8 +583,8 @@ private:
         }
     }
     static std::vector<Vertex> Cards(bool grass,int species){
-        const float width=grass?1.96f:species==1?9.f:12.f;
-        const float height=grass?1.15f:species==1?15.6f:13.3f;
+        const float width=grass?2*grassRadius:species==1?9.f:12.f;
+        const float height=grass?grassHeight:species==1?15.6f:13.3f;
         const float mode=grass?1.f:2.f;
         std::vector<Vertex> result;
         for(int plane=0;plane<2;++plane){const float angle=plane*glm::half_pi<float>();const glm::vec3 right(std::cos(angle),0,std::sin(angle));
@@ -539,7 +610,7 @@ private:
         glVertexAttribPointer(5,1,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,card)));glEnableVertexAttribArray(5);
         glVertexAttribPointer(6,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,normal)));glEnableVertexAttribArray(6);
         glBindBuffer(GL_ARRAY_BUFFER,mesh.instances);for(unsigned i=0;i<2;++i){glVertexAttribPointer(2+i,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(i*sizeof(glm::vec4)));glEnableVertexAttribArray(2+i);glVertexAttribDivisor(2+i,1);}
-        glVertexAttribPointer(7,2,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,bend)));
+        glVertexAttribPointer(7,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,deformation)));
         glEnableVertexAttribArray(7);glVertexAttribDivisor(7,1);glBindVertexArray(0);
     }
     unsigned program=0;std::array<Mesh,10> meshes{};std::vector<Plant> trees,grass;

@@ -1,4 +1,5 @@
 #include "SpawnCatalog.h"
+#include "Economy.h"
 #include "PickupView.h"
 #include "HeldMotion.h"
 #include "MeleeMotion.h"
@@ -464,7 +465,39 @@ void CheckHandling(){
     }
 }
 
+void CheckBackpack(){
+    using namespace PickupMesh;
+    constexpr int a=SuitBackpack::first,b=a+1;
+    constexpr const char* label="Backpack";
+    SuitBackpack bag;
+    SuitInventory suit;
+    SuitBackpack::Mods mods{};
+    SuitBackpack::Entry hand{Id(Kind::Miner),5};
+    Check(bag.Available(suit,hand.model)==0 && bag.Exchange(suit,mods,0,hand) &&
+          hand.model<0 && mods[0]==5,label,"Equipping dropped attachments");
+    hand={Id(Kind::Arc),3};
+    Check(bag.Exchange(suit,mods,1,hand) && bag.Available(suit,Id(Kind::Pulse))==a,
+          label,"Full pair did not fall back to backpack");
+    Check(bag.Move(suit,mods,0,a) && !mods[0] && bag.Move(suit,mods,1,a) && mods[1]==5 &&
+          suit.Item(1)==Id(Kind::Miner) && bag.Item(suit,a)==Id(Kind::Arc),label,"Mount swap lost attachments");
+    hand={Id(Kind::Tea)};
+    Check(bag.Exchange(suit,mods,b,hand) && !bag.Move(suit,mods,b,1) && bag.Item(suit,b)==Id(Kind::Tea) &&
+          bag.Move(suit,mods,b,a) && bag.Exchange(suit,mods,b,hand) && hand.model==Id(Kind::Arc) &&
+          hand.mods==3,label,"Pocket swap lost item or changed incompatible mount");
+    for(int i=b;i<SuitBackpack::end;++i){
+        hand={Id(Kind::Chocolate)};
+        Check(bag.Available(suit,hand.model)==i && bag.Exchange(suit,mods,i,hand),label,"Unexpected pocket order");
+    }
+    hand={Id(Kind::Ration)};
+    Check(bag.Available(suit,hand.model)==-1 && !bag.Exchange(suit,mods,SuitBackpack::end,hand) &&
+          !bag.Exchange(suit,mods,SuitBackpack::hand,hand) && hand.model==Id(Kind::Ration),
+          label,"Full pack or invalid slot took an item");
+    hand={SharedProp::first};
+    Check(!bag.Exchange(suit,mods,a,hand) && bag.Item(suit,a)==Id(Kind::Tea),label,"Stowed imported prop");
+}
+
 void CheckPickups(){
+    CheckBackpack();
     CheckFinishes();
     CheckHandling();
     CheckGearMods();
@@ -487,7 +520,8 @@ void CheckPickups(){
                   "Suit","Shared glove contact lost at high camera pitch");
         }
     }
-    for(int model:{PickupView::pulse,PickupView::arc,PickupMesh::Id(PickupMesh::Kind::Heritage),
+    constexpr int miner=PickupMesh::Id(PickupMesh::Kind::Miner);
+    for(int model:{PickupView::pulse,PickupView::arc,miner,PickupMesh::Id(PickupMesh::Kind::Heritage),
                    PickupMesh::Id(PickupMesh::Kind::Night)}){
         PickupView view;
         view.pressed=model;
@@ -505,8 +539,13 @@ void CheckPickups(){
         Check(!view.Raised(),"Suit","Menu kept held focus");
         view.pressed=model;
         view.Advance(model,true,.2f);
-        view.Advance(PickupMesh::first+int(PickupMesh::Kind::Miner),true,.01f);
-        Check(!view.Raised() && view.item<0,"Suit","Focus carried into a different tool");
+        const int next=model==miner?PickupView::pulse:miner;
+        view.Advance(next,true,.01f);
+        Check(!view.Raised() && view.item==next,"Suit","Switching tools failed to reset focus or select the new tool");
+        view.pressed=next;
+        view.Advance(next,true,.2f);
+        view.Advance(PickupMesh::Id(PickupMesh::Kind::Sheath),true,.01f);
+        Check(!view.Raised() && view.item<0,"Suit","Unsupported tool kept focus state");
     }
     static_assert(PickupMesh::first==8 && Formula::end==Fleet::firstGame &&
                   Fleet::firstGame+Fleet::gameCount==Fleet::models.size());
@@ -520,18 +559,34 @@ void CheckPickups(){
         "stun rod","rapier","longsword","spear","iron axe","wooden stick",
         "pink novelty","boxing gloves","boxing wraps","butterfly knife","stun gun","foam baton",
         "prism pistol","nova carbine","echo cannon","shock charge","cling bomb","flashbang",
-        "prism magazine","nova magazine","echo magazine"
+        "prism magazine","nova magazine","echo magazine",
+        "champagne","fresh strawberry","pistachio macaron","chocolate square","orange soda","cola drink","lime soda",
+        "dipped strawberry","cup tea","praline","pink macaron","water flask","ration pack","hot meal","electrolyte","ship catalogue",
+        "beer","red wine","whiskey","morphine","coagulant","trauma gel","antidote","stimulant"
     };
     static_assert(std::size(queries)==int(PickupMesh::Kind::Count));
     SpawnCatalog catalog;
     catalog.AddShips(true);
     for(int id=0;id<int(Fleet::models.size());++id){
         const auto& model=Fleet::models[id];
-        catalog.Add(id,model.label,model.tags);
+        const auto group=PickupMesh::IsItem(id)?SpawnCatalog::Gear:
+            model.kind==Fleet::Kind::Prop || id==Fleet::changingPod || Fleet::Game(id)?SpawnCatalog::Props:SpawnCatalog::Vehicles;
+        catalog.Add(id,model.label,model.tags,{},{},{},group);
     }
     CheckCasinoPlay();
     auto games=catalog;
     for(unsigned char ch:std::string_view("casino"))games.Type(ch);
+    games.Choose(SpawnCatalog::Ships);
+    constexpr int passengerFleet[]={SpawnCatalog::Meridian,SpawnCatalog::Vespera,SpawnCatalog::Zenith,
+                                    SpawnCatalog::ZenithOnyx,SpawnCatalog::Solstice,SpawnCatalog::Halcyon};
+    Check(games.hits.size()==std::size(passengerFleet) && games.Selected()==passengerFleet[0],
+          "casino","Missing or extra casino ships");
+    for(size_t i=0;i<std::size(passengerFleet);++i)
+        Check(games.entries[games.hits[i]].id==passengerFleet[i],"casino","Unexpected ship in casino search");
+    auto club=games;
+    for(unsigned char ch:std::string_view(" disco DJ bar"))club.Type(ch);
+    Check(club.hits==games.hits,"disco","Missing DJ booth or bar in passenger ship search");
+    games.Choose(SpawnCatalog::Props);
     Check(games.hits.size()==3,"casino","Missing or extra game stations");
     for(int hit:games.hits){
         const int id=games.entries[hit].id;
@@ -572,9 +627,36 @@ void CheckPickups(){
     Check(catalog.hits.size()==std::size(queries),"#pickup","Missing or extra entries");
     for(int id=PickupMesh::first;id<PickupMesh::end;++id){
         const auto& item=Fleet::models[id];
+        Check(Fleet::Portable(id) && item.kind==Fleet::Kind::Prop,item.label,"Invalid pickup ID or category");
+        catalog.query="#pickup ";
+        for(unsigned char ch:queries[id-PickupMesh::first])catalog.Type(ch);
+        Check(catalog.hits.size()==1 && catalog.Selected()==id,item.label,"Search returned incorrect ID");
+        CheckMesh(item);
+        CheckDrop(id,item);
         static_assert(sizeof(SuitInventory)==4);
         SuitInventory suit;
         const auto kind=PickupMesh::Kind(id-PickupMesh::first);
+        SuitBackpack bag;
+        SuitBackpack::Mods mods{};
+        SuitBackpack::Entry held{id};
+        constexpr int pocket=SuitBackpack::first;
+        Check(bag.Exchange(suit,mods,pocket,held) && held.model<0 && bag.Item(suit,pocket)==id &&
+              bag.Exchange(suit,mods,pocket,held) && held.model==id && bag.Item(suit,pocket)<0,
+              item.label,"Backpack round trip failed");
+        if(PickupMesh::Provision(id)){
+            Check(!Economy::Price(id),item.label,"Serving sells as equipment");
+            Check(suit.Available(id)<0 && !suit.Exchange(0,held.model) && bag.Available(suit,id)==pocket &&
+                  (PickupMesh::Medicine(id)?PickupMesh::Calories(kind)==0 && !PickupMesh::Drink(id):
+                   PickupMesh::Calories(kind)>0 || kind==PickupMesh::Kind::Water),
+                  item.label,"Invalid provision storage or nutrition");
+            continue;
+        }
+        if(PickupMesh::Catalogue(id)){
+            Check(!Economy::Price(id) && suit.Available(id)<0 && bag.Available(suit,id)==pocket &&
+                  !suit.Exchange(0,held.model) && std::abs(2*item.halfSize.y-ShipCatalogue::Thickness())<1e-6f,
+                  item.label,"Bad catalogue binding or mount");
+            continue;
+        }
         const int slot=kind==PickupMesh::Kind::Sheath || kind<=PickupMesh::Kind::Command || PickupMesh::Burst(id)?4:
                        kind<=PickupMesh::Kind::Amethyst || PickupMesh::Magazine(id)?2:0;
         int hand=id;
@@ -597,12 +679,6 @@ void CheckPickups(){
               suit.Move(slot+1,slot) && suit.Item(slot)==replacement && suit.Item(slot+1)==-1 &&
               suit.Exchange(slot+1,hand) && suit.Move(slot,slot+1) &&
               suit.Item(slot)==id && suit.Item(slot+1)==replacement,item.label,"Paired mount drag failed");
-        Check(PickupMesh::IsItem(id) && item.kind==Fleet::Kind::Prop,item.label,"Invalid pickup ID or category");
-        catalog.query="#pickup ";
-        for(unsigned char ch:queries[id-PickupMesh::first])catalog.Type(ch);
-        Check(catalog.hits.size()==1 && catalog.Selected()==id,item.label,"Search returned incorrect ID");
-        CheckMesh(item);
-        CheckDrop(id,item);
     }
     std::cout<<std::size(queries)<<" pickups passed inventory, search, mesh and drop checks\n";
 }

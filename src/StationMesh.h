@@ -4,6 +4,8 @@
 #include "ExplorerMesh.h"
 #include "StationInterior.h"
 #include "HubRoomMesh.h"
+#include "HubCommand.h"
+#include "HubLift.h"
 #include <initializer_list>
 
 // Metres in the station frame. Each piece has a static exterior, shared by
@@ -218,12 +220,21 @@ inline void Tower(Builder& b){
         {17,-72,seal},{22,-70,slate,Metal},{22,-59,orange},{23,-56,pearl},
         {23,-38,slate},{42,-20,pearl},{46,-11,seal},{46,12,slate,Metal},
         {40,24,pearl},{23,42,iron,Metal},{23,60,copper,Metal},
-        {40,69,slate},{43,72,pearl},{43,77,seal},{42,78,seal},
+        {40,69,slate},{43,72,pearl},{43,77,seal},
+        {42,78,seal,b.detail?int(ExplorerMesh::Windscreen):int(Enamel)},
         {42,85,pearl},{44,86,bone},{37,92,slate},{24,92,iron,Metal},
         {24,97,ice,Light},{24,98,pearl},{11,107,slate},{8,107,pearl},
         {8,120,iron,Metal},{3,126,pearl},{1.6f,155,beacon,Light},{1.6f,158,beacon,Light},{0,158}});
-    Windows(b,{},up,n,42.12f,81.5f,1.63f,b.detail?3:1);
+    if(!b.detail)Windows(b,{},up,n,42.12f,81.5f,1.63f,1);
     if(b.detail){
+        // Leave the observation band clear to the stars. The outside
+        // glazing faces outwards, like the forward glass of a ship.
+        for(int i=0;i<n;i+=2){
+            const auto q=Builder::circle(i,n);
+            const V rib=42.f*V(-q.x,0,q.y);
+            b.beam(rib+78.f*up,rib+85.f*up,.19f,.24f,iron,Metal);
+            b.beam(1.006f*rib+78.4f*up,1.006f*rib+84.6f*up,.055f,.051f,ice,Light);
+        }
         for(float y:{-8.f,-3.f,3.f,8.f})Windows(b,{},up,n,46.09f,y,1.1f,3);
         for(float y:{-68.f,-65.f,-62.f})Windows(b,{},up,n,22.12f,y,.6f,2);
     }
@@ -249,20 +260,63 @@ inline void Tower(Builder& b){
     }
 }
 
+#include "StationAtrium.inl"
+
+inline void CommandCenter(Builder& b){
+    using StationInterior::Label;
+    const V across(1,0,0);
+    for(int i=0;i<int(HubCommand::desks.size());++i){
+        const auto desk=HubCommand::desks[i];
+        const V base(float(desk.x),float(HubLift::command),float(desk.y)),tint=i?warm:ice;
+        b.box(base+V(0,.11f,0),{.98f,.11f,.54f},iron,Metal,.085f);
+        b.box(base+V(0,.52f,0),{.8f,.38f,.39f},pearl,Enamel,.09f);
+        b.box(base+V(0,.87f,0),{1.09f,.085f,.58f},copper,Metal,.05f);
+        b.box(base+V(0,.97f,0),{1.16f,.082f,.61f},seal,Metal,.053f);
+        b.box(base+V(0,1.44f,0),{1.1f,.41f,.073f},slate,Metal,.043f);
+        for(float side:{-1.f,1.f}){
+            const V x=across*side,z=forward*side;
+            const auto face=base+up*1.44f+z*.075f;
+            b.box(face,{1.055f,.36f,.012f},seal,Metal);
+            Label(b,face+up*.146f+z*.016f,"COMMAND",.202f,white,x);
+            Label(b,face-up*.161f+z*.016f,i?"DEFENSE":"TRAFFIC",.148f,tint,x);
+            b.box(base+up*.98f+z*.612f,{1.01f,.017f,.008f},tint,Light);
+            for(int key=0;key<11;++key){
+                const auto at=base+x*(.18f*(key-5))+up*1.06f;
+                b.box(at+z*.24f,{.071f,.012f,.066f},key%4==1?tint:slate,key%4==1?Light:Metal);
+                b.box(at+z*.43f,{.071f,.012f,.042f},key>7?tint:pearl,key>7?Light:Enamel);
+            }
+        }
+    }
+    Label(b,{0,float(HubLift::command)+.012f,-8.3f},"COMMAND",.49f,ice,across,-forward);
+}
+
+// One steerable pulse cannon shared by all twelve cradles.
+inline void Cannon(Builder& b){
+    b.box({0,0,-.4f},{3.8f,2.45f,2.8f},slate,Metal,.78f);
+    b.box({0,0,1.96f},{2.89f,1.78f,.72f},pearl,Enamel,.26f);
+    for(float s:{-1.f,1.f}){
+        b.tube({s*2.4f,0,1.3f},{s*2.4f,0,5.6f},.92f,copper,Metal,8);
+        b.box({s*3.68f,0,0},{.31f,1.27f,1.65f},orange,Enamel,.24f);
+    }
+    b.tube({0,0,2.4f},{0,0,float(HubCommand::barrel)},1.28f,iron,Metal,10);
+    b.tube({0,0,8.8f},{0,0,9.6f},1.44f,ice,Light,10);
+}
+
 inline void Hub(Builder& b){
     Tower(b);
     if(b.detail){
-        // Follow the interior surface from the skylight, down the wall
-        // and back to centre. The common profile prevents radial cracks.
+        Atrium::Decks(b);
+        CommandCenter(b);
+        // The promenade slab is the ceiling of the original shopping hall.
+        const float hole=float(HubLift::radii[HubLift::central]);
         using ExplorerMesh::Cabin;
         Turn(b,{},up,72,{
-            {0,10.9f,warm*1.45f,Light},{3.82f,10.9f,copper,Metal},{4.25f,10.57f,seal,Metal},
-            {4.72f,10.57f,warm,Light},{4.82f,10.57f,iron,Metal},{5.54f,10.17f,slate,Cabin},
-            {6.02f,10.17f,StationInterior::brass,Fleet::Polished},{6.24f,10.18f,seal,Metal},
-            {6.48f,10.56f,slate,Cabin},{9.18f,9.03f,pearl,Cabin},{10.64f,7.49f,seal,Metal},
+            {hole,7.47f,seal,Metal},{5.34f,7.47f,StationInterior::mint,Light},
+            {5.46f,7.47f,pearl,Cabin},{6.48f,7.32f,slate,Cabin},
+            {9.18f,7.32f,pearl,Cabin},{10.64f,7.49f,seal,Metal},
             {11.31f,7.49f,white*1.82f,Light},{12.40f,7.49f,seal,Metal},
-            {12.82f,7.49f,copper,Metal},{12.92f,7.49f,slate,Cabin},{14.36f,8.34f,iron,Metal},
-            {18.12f,8.34f,ice*.53f,Light},{18.23f,8.34f,slate,Cabin},{24,8.34f,iron,Metal},
+            {12.82f,7.49f,copper,Metal},{12.92f,7.49f,slate,Cabin},{14.36f,7.72f,iron,Metal},
+            {18.12f,7.72f,ice*.53f,Light},{18.23f,7.72f,slate,Cabin},{20,7.72f,slate,Cabin},{24,8.34f,iron,Metal},
             {25,8.1f,warm*.76f,Light},{25.35f,8.1f,slate,Cabin},{34,8.1f,iron,Metal},
             {37,7.56f,white*.69f,Light},{37.38f,7.49f,seal,Metal},
             {39.5f,6.6f,iron,Cabin},{39.5f,5.9f,ice*.45f,Light},{39.5f,5.8f,slate,Cabin},
@@ -270,8 +324,7 @@ inline void Hub(Builder& b){
             {29.87f,0,slate,Cabin},{18,0,seal,Cabin},{17.4f,0,StationInterior::brass,Metal},
             {17.32f,0,iron,Cabin},{14.1f,0,slate,Cabin},{10.1f,0,iron,Cabin},
             {8,0,StationInterior::brass,Fleet::Polished},{7.85f,0,seal,Cabin},
-            {7.38f,0,white*.54f,Light},{7.29f,0,slate,Cabin},{4,0,copper,Metal},
-            {3.9f,0,seal,Cabin},{3.48f,0,iron,Cabin},{0,0}});
+            {7.38f,0,white*.54f,Light},{7.29f,0,slate,Cabin},{hole,0}});
     }
     // The service ring and the wider port concourse have different
     // elevations. Their interior rims also have windows toward the tower.
@@ -314,6 +367,10 @@ inline void Hub(Builder& b){
         b.box({0,0,230},{9,18.5f,24},slate,Metal,2);
         b.box({0,0,235},{7,19,10},pearl,Enamel,1);
         if(i%2==0){
+            for(float side:{-1.f,1.f}){
+                b.cone({0,18*side,230},{0,23*side,230},6.f,4.1f,iron,Metal,10);
+                b.tube({0,22.7f*side,230},{0,23.4f*side,230},4.4f,warm,Light,10);
+            }
             b.beam({0,0,245},{0,0,313},2,2,iron);
             b.beam({-35,0,283},{35,0,283},1.5f,1.6f,copper);
             for(float s:{-1.f,1.f})Array(b,{20*s,0,283},16,30,.47f,2.32f);

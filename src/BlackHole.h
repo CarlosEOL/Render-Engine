@@ -56,9 +56,19 @@ public:
     void SetAccretionPlaneEnabled(bool value) { accretionPlaneEnabled=value; }
     void SetAtmospheresEnabled(bool enabled) { atmospheresEnabled=enabled; }
     void SetWeatherCloudsEnabled(bool enabled) { weatherCloudsEnabled=enabled; }
+    unsigned CloudHistoryHits() const {return atmosphere.CloudHistoryHits();}
     void SetOceanReflectionsEnabled(bool enabled) { oceanReflectionsEnabled=enabled; }
     void SetWeather(float windScale,float stormScale){weatherWindScale=windScale;weatherStormScale=stormScale;}
+    const PlanetWeather::State& MillerWeather(double seconds) const;
     void SetWeatherEnabled(bool enabled){weatherEnabled=enabled;}
+    void SetAuroraMode(AuroraMode mode){
+        // Terrestrial observations have no bearing on this system.
+        if(mode==AuroraMode::Live)mode=AuroraMode::Randomized;
+        if(auroraMode==mode)return;
+        auroraMode=mode;
+        miller={};
+        wormholeSkyCache.Invalidate();
+    }
     void SetForecast(const Multiplayer::WeatherOverride& value){forecast=value;miller={};}
     Precipitation::Shelters& WeatherShelters(){return atmosphere.WeatherShelters();}
     void SetShadowQuality(ShadowQuality quality){atmosphere.shadowQuality=quality;wormholeSkyCache.Invalidate();}
@@ -127,7 +137,7 @@ public:
     static constexpr double MillerOceanDepthMetres=700.0;
     static double GravityParameter() { return Astronomy::gargantuaGravityAu; }
     static float HorizonRadius() { return static_cast<float>(Astronomy::gargantuaHorizonAu); }
-    void Update(double seconds,glm::dvec3 thrustAxis={});
+    void Update(double seconds,glm::dvec3 thrustAxis={},double manualPower=1.);
     void BoostSpacecraft();
     bool ToggleSpacecraftBurn(){
         if(boosterFiring){boosterFiring=false;manualBoost=true;}
@@ -204,6 +214,7 @@ private:
     bool atmospheresEnabled=true;
     bool weatherCloudsEnabled=true;
     bool weatherEnabled=true;
+    AuroraMode auroraMode=AuroraMode::Randomized;
     Multiplayer::WeatherOverride forecast{};
     struct WeatherSample {
         double time=std::numeric_limits<double>::quiet_NaN();
@@ -211,7 +222,6 @@ private:
         PlanetWeather::State state{};
     };
     mutable WeatherSample miller{};
-    const PlanetWeather::State& MillerWeather(double seconds) const;
     std::array<glm::vec2,6> diskAppearance{};
     bool oceanReflectionsEnabled=true;
     float weatherWindScale=1,weatherStormScale=1;
@@ -233,10 +243,11 @@ private:
         glm::dvec3 center;
         double radius,reachScale;
         int first,count;
-        bool InRange(double distanceSquared,double solarReach,double bandScale)const{
+        bool InRange(double distanceSquared,double solarReach,double bandScale,double padding=0)const{
             // The nearest possible star is max(3 AU, distance - radius).
             const double reach=solarReach*std::max(1e-6,reachScale*bandScale);
-            return reach>3 && distanceSquared<(radius+reach)*(radius+reach);
+            const double farthest=radius+reach+padding;
+            return reach>3 && distanceSquared<farthest*farthest;
         }
     };
     std::vector<StarBatch> starBatches;
@@ -245,8 +256,8 @@ private:
     mutable glm::dvec3 starDrawCamera{};
     mutable glm::mat4 starDrawProjection{1};
     mutable float starDrawMagnitude=0;
-    mutable bool starDrawInfrared=false,starDrawPhotons=false,starDrawValid=false;
-    void UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons) const;
+    mutable bool starDrawInfrared=false,starDrawPhotons=false,starDrawGuarded=false,starDrawValid=false;
+    void UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons,bool guarded) const;
     void BuildSkyCube(const glm::dvec3& origin=glm::dvec3(0),float diffuseSkyScale=1.f) const;
     void RenderLensing(const glm::mat4& viewProjection,const glm::dvec3& camera,double seconds,const glm::vec3& beta,
                        const glm::vec3& physicalBeta,bool physicalObserver,int coreId=-1,bool reflectionCapture=false) const;
@@ -263,7 +274,7 @@ private:
     Mesh photonPackets;
     Mesh guides;
     void DrawSelection(const glm::mat4& vp,glm::vec3 target)const;
-    mutable PlanetTerrain::RenderMesh waterPatch;
+    mutable PlanetTerrain::RenderMesh waterPatch,caveMesh;
     mutable PlanetTerrain::SurfaceGrid waterGrid;
     mutable double waterPatchRadiusMetres=0;
     mutable std::vector<std::vector<glm::dvec3>> orbitGuides;
@@ -281,6 +292,7 @@ private:
     double trailSampleTime = 0.0;
     bool boosterFiring = false;
     glm::dvec3 lastThrustAxis{};
+    double lastThrustPower=1.;
     bool manualBoost = false;
     bool spacecraftCaptured = false;
     double spacecraftProperTime=0;

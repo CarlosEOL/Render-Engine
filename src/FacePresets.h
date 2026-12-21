@@ -18,7 +18,13 @@ inline constexpr Shape shapes[]={
     {"High cheeks",{54,89,28,47,82,57,44}},
     {"Strong jaw", {74,61,35,77,32,53,86}},
     {"Soft oval",  {29,39,46,52,79,45,21}},
-    {"Angular",    {70,80,76,42,21,46,68}}
+    {"Angular",    {70,80,76,42,21,46,68}},
+    {"Heart",      {23,78,46,35,65,64,27}},
+    {"Round",      {69,38,31,65,83,56,22}},
+    {"Diamond",    {44,93,57,60,29,61,52}},
+    {"Broad",      {84,58,40,87,51,72,59}},
+    {"Long oval",  {21,48,67,58,46,36,75}},
+    {"Sculpted",   {36,68,53,31,88,49,46}}
 };
 inline constexpr int count=int(std::size(shapes));
 inline void Apply(Appearance::Look& look,int index){

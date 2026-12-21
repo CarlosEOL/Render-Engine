@@ -476,6 +476,19 @@ void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool 
     }
     const auto& basis=world.basis;
     const auto& offsets=world.offset;
+    const V displacement=frame*a.tissue.spring.offset*glm::smoothstep(0.f,.30f,coverage);
+    const bool flexing=detailed && glm::dot(displacement,displacement)>1.e-10f;
+    const V dx=basis[Chest][0]/(30.f*size.body*size.body*b.length);
+    const V dy=basis[Chest][1]/(30.f*size.body*size.body*b.width);
+    const auto flex=[&](const Flex& mask,unsigned joint,V& p,V& normal){
+        if(!flexing || !mask.weight)return;
+        if(joint>=Leg0 && joint<Withers && (a.body.detached&(1u<<((joint-Leg0)/4))))return;
+        p+=displacement*(mask.weight/255.f);
+        // Inverse transpose of the weighted translation, including the
+        // change in slope as the flank blends back into the spine.
+        const auto gradient=dx*float(mask.dx)+dy*float(mask.dy);
+        normal-=gradient*(glm::dot(displacement,normal)/(1.f+glm::dot(gradient,displacement)));
+    };
     // Use the same head transform for ear skin and guard hairs, including
     // juvenile head scaling. The collision skeleton stays unchanged.
     struct Ear {glm::mat3 axes;V origin;};
@@ -516,8 +529,10 @@ void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool 
            glm::distance(p,rest[Leg((j-Leg0)/4)])<.21f*b.width)
             paint=V(.57f,.041f,.039f);
         const Ear* ear=v.ear?&ears[v.ear-1]:nullptr;
-        const V point=ear?ear->origin+ear->axes*p:world.Point(p,j,v.Weight());
-        const V normal=ear?ear->axes*v.normal:contactNormal(j,point,world.Normal(v.normal,j,v.Weight()));
+        V point=ear?ear->origin+ear->axes*p:world.Point(p,j,v.Weight());
+        V normal=ear?ear->axes*v.normal:world.Normal(v.normal,j,v.Weight());
+        flex(v.flex,j,point,normal);
+        normal=contactNormal(j,point,normal);
         batch.push_back({point,normal,paint,ao,bind});
     }
     if(!detailed || !tuftBudget || coverage<=0)return;
@@ -541,16 +556,18 @@ void PlanetMammals::Draw(const Animal& a,V relative,const glm::mat3& frame,bool 
             root+=(offsets[h.second]-origin)*h.weight+(basis[h.second]-m)*h.moment;
             m+=(basis[h.second]-m)*h.weight;
         }
+        V normal=m*h.normal;
+        flex(h.flex,j,root,normal);
         const float fade=glm::smoothstep(0.f,.15f,1.f-float(i)/count);
         const V reach=h.axis*(h.length*fade);
         const V tip=root+m*(reach+response.Bend(h.normal)*(h.length*fade));
         const V side=m*h.side;
-        const V n=contactNormal(j,root,m*h.normal);
+        const V n=contactNormal(j,root,normal);
         const V tint=h.color*variation;
         const float ao=2.71f+.29f*glm::smoothstep(0.f,.65f*b.height,h.root.y)+(Wool(a.species,j)?4.f:0.f);
         batch.push_back({root-side,n,tint*.971f,ao,h.root-h.side});
         batch.push_back({root+side,n,tint*.971f,ao,h.root+h.side});
-        batch.push_back({tip,contactNormal(j,tip,m*h.tipNormal),tint*1.057f,ao,h.root+reach});
+        batch.push_back({tip,contactNormal(j,tip,normal+m*(h.tipNormal-h.normal)),tint*1.057f,ao,h.root+reach});
     }
 }
 
@@ -592,6 +609,8 @@ void PlanetMammals::Render(unsigned seed,double radius,double temperature,float 
         const V centre=relative+frame*pose[Chest];
         const float d=glm::length(centre);
         const Growth size(a.species,a.maturity);
+        if(d<48.f)a.tissue.Advance(dt,pose,a.species,size.body);
+        else a.tissue={};
         if(d<20 && !a.held){
             for(unsigned j=1;j<JointCount;++j){
                 if(j>=Leg0 && j<Withers && (j-Leg0)%4==0)continue;

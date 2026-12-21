@@ -32,7 +32,7 @@ struct Boarding {
         const auto p=inverse*offset;
         const auto speed=inverse*(suit.velocity-Velocity(hull,false,offset));
         const auto cargo=[&](V at){
-            return hull.carrier && hull.cargoOpen && std::abs(at.x)<CargoDeck::rampWidth*.5-.44;
+            return hull.carrier && hull.GateReady() && std::abs(at.x)<CargoDeck::rampWidth*.5-.44;
         };
         bool inside=FleetCollision::ThroughHatch(hull,p) || (cargo(p) &&
             std::abs(p.z-CargoDeck::rear)<.8 && p.y>=CargoDeck::Level(p)+.84 && p.y<=5.44);
@@ -75,6 +75,13 @@ inline V MatchVelocity(const ExplorerDrop& drop,const std::vector<Ship>& ships,
             const auto local=glm::transpose(Frame(ship.axes))*delta;
             const double dr=std::max(0.,std::hypot(local.x,local.z)-Multiplayer::HubRadius);
             distance2=dr*dr+local.y*local.y;
+        }else if(Multiplayer::GrandYacht(ship.variant)){
+            // A suit at the Zenith's bow is already more than 150 m from
+            // its flight origin. Measure range to the hull, as for the hub.
+            const ShipDeployment::Envelope bounds(ship);
+            const auto local=glm::transpose(bounds.axes)*(drop.position-bounds.centre);
+            const auto gap=local-glm::clamp(local,-bounds.half,bounds.half);
+            distance2=glm::dot(gap,gap);
         }
         if(distance2<best){best=distance2;target=&ship;}
     }

@@ -1,5 +1,7 @@
 #pragma once
 #include "GrandSalon.h"
+#include "GrandForebodyMesh.h"
+#include "WayfarerLayout.h"
 
 namespace GrandDeck {
 inline void HangarLiner(Fleet::Builder& b,bool night){
@@ -7,11 +9,13 @@ inline void HangarLiner(Fleet::Builder& b,bool night){
     const V trim=night?V(.93f,.23f,.072f):V(.96f,.627f,.204f);
     // Return the armoured liner to the closed loading gate and bridge.
     // The gate swings aft, clear of both cheeks and the overhead header.
-    b.box({0,7.54f,-58.14f},{20.12f,.28f,.85f},dark,2);
+    b.box({0,7.54f,-58.12f},{20.12f,.28f,.817f},dark,2,.062f);
+    b.box({0,7.49f,-58.949f},{19.044f,.155f,.021f},V(.018f,.032f,.042f),2,.012f);
     b.box({0,-1.678f,-4.79f},{2.06f,.613f,.043f},dark,2);
     b.box({0,3.057f,-7.88f},{2.15f,.108f,3.16f},dark,2);
     for(float s:{-1.f,1.f}){
-        b.box({s*19.57f,2.93f,-58.32f},{.574f,4.61f,.78f},dark,2);
+        b.box({s*19.57f,2.93f,-58.32f},{.542f,4.61f,.78f},dark,2,.083f);
+        b.box({s*19.116f,3.036f,-59.092f},{.071f,4.19f,.028f},trim,2,.016f);
         b.box({s*19.53f,.09f,-57.50f},{.39f,.056f,.04f},ice,3);
         b.box({s*20.08f,2.79f,-34.87f},{.105f,4.49f,24.06f},dark,2);
         b.box({s*11.f,-.98f,-10.95f},{9.05f,.83f,.088f},dark,2);
@@ -29,6 +33,7 @@ inline void HangarLiner(Fleet::Builder& b,bool night){
 }
 
 inline void Shell(Fleet::Builder& b,bool night){
+    Forebody::TwinHull{b,night}.build();
     const V paint=night?V(.285f,.028f,.054f):V(.92f,.87f,.74f);
     const V dark=night?V(.042f,.052f,.082f):V(.067f,.117f,.162f);
     const V trim=night?V(.93f,.23f,.072f):V(.96f,.627f,.204f);
@@ -56,15 +61,21 @@ inline void Shell(Fleet::Builder& b,bool night){
             const float shoulder=std::sin(t*glm::pi<float>());
             const float out=night?9.38f+13.92f*bow+9.2f*std::pow(t,2.f):9.38f+14.32f*bow+2.7f*shoulder;
             const float in=night?8.64f+4.6f*bow+16.f*std::pow(t,5.f):8.64f+3.90f*bow;
-            return std::array<float,5>{in,out,7.1f+(night?2.8f:1.55f)*shoulder,1.18f+1.38f*shoulder,3.1f-59.f*t};
+            // Keep the wing root outboard of the widened picture windows.
+            const float shift=(Wayfarer::Beam(true)-8.f)*(1.f-glm::smoothstep(.16f,.39f,t));
+            return std::array<float,5>{in+shift,out+shift,7.1f+(night?2.8f:1.55f)*shoulder,1.18f+1.38f*shoulder,3.1f-59.f*t};
         };
         foil(sweep,b.detail?48:14,paint);
-        // Sculpt the deckhouse into the long rear spine without crossing
-        // either level of panoramic windows.
+        // The first 3.52 m of the spine are directly over deck two. Keep
+        // its underside inside the roof liner until both LODs have passed
+        // the aft bulkhead, retaining the original dorsal silhouette.
         foil([&](float t){
             const float v=glm::smoothstep(0.f,1.f,t);
+            const float depth=.26f+2.64f*(1-v);
+            const float roof=9.08f+2.58f*(1-v)+depth;
+            const float h=glm::mix((roof-11.96f)/1.83f,depth,glm::smoothstep(.12f,.31f,t));
             return std::array<float,5>{.015f,7.6f+std::sin(t*3.14159f)*(night?7.f:4.7f),
-                9.08f+2.58f*(1-v),.26f+2.64f*(1-v),-14.48f-t*38.f};
+                roof-h,h,-14.48f-t*38.f};
         },b.detail?36:10,paint);
         for(int i=0;i<12;++i){
             float z=-24.f-i*1.6f;
@@ -96,11 +107,23 @@ inline void Shell(Fleet::Builder& b,bool night){
             b.beam({x,14.41f,-17.2f},{x,14.02f,-22.5f},.29f,.07f,dark,2,.036f);
             b.beam({x,14.49f,-17.2f},{x,14.1f,-22.5f},.047f,.022f,trim,2);
         }
-        // Canopy visor, running lights and a low dorsal navigation ridge.
-        b.beam({s*.05f,16.33f,3.36f},{s*7.65f,16.27f,1.8f},.38f,.16f,paint,9,.11f);
-        b.beam({s*7.65f,16.27f,1.8f},{s*7.46f,16.16f,-13.34f},.23f,.14f,paint,9,.095f);
-        b.beam({s*.05f,16.15f,3.36f},{s*7.63f,16.09f,1.8f},.054f,.038f,ice,3);
-        b.beam({s*.14f,16.33f,3.09f},{s*5.52f,16.54f,-12.18f},.25f,.19f,paint,9,.071f);
+        // Carry the dorsal ridge out onto the wraparound canopy. Paired
+        // running lights follow the same elliptical arc as the visor.
+        const int spans=b.detail?24:12;
+        auto visor=[&](int i){
+            const float a=glm::half_pi<float>()*i/spans;
+            return V(s*(bridgeWidth-1.47f)*std::sin(a),16.38f,
+                     origin+sideEnd+(bowDepth-1.47f)*std::cos(a));
+        };
+        auto ridge=[&](V a,V c){
+            b.beam(a,c,.18f,.087f,paint,9,.024f);
+            b.beam(a+up*.089f,c+up*.089f,.046f,.012f,ice,3);
+        };
+        for(int i=0;i<spans;++i)ridge(visor(i),visor(i+1));
+        const V elbow(s*7.52f,16.38f,2.74f);
+        ridge(visor(spans),elbow);
+        ridge(elbow,{s*7.23f,16.19f,-13.34f});
+        b.beam({s*.14f,16.36f,13.71f},{s*5.52f,16.54f,-12.18f},.25f,.19f,paint,9,.071f);
     }
 }
 }

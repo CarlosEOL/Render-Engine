@@ -26,7 +26,7 @@ double SpecificEnergy(const OrbitalMechanics::ParticleState &state);
 double AdvanceMission(OrbitalMechanics::ParticleState &state,
                       double &fuelSeconds, bool &firing, bool manualBoost,
                       double remainingSeconds, double *properElapsed = nullptr,
-                      glm::dvec3 thrustAxis = {});
+                      glm::dvec3 thrustAxis = {}, double manualPower = 1.);
 std::array<OrbitalMechanics::ParticleState, 2>
 SeparateRangers(const OrbitalMechanics::ParticleState &endurance);
 inline constexpr double MissionPeriapsisHorizons = 8;

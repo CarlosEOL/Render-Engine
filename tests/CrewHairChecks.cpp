@@ -84,6 +84,33 @@ void CheckWeave(){
     }
 }
 
+void CheckDetail(){
+    for(unsigned cut=0;cut<CrewStyles::Count;++cut)for(bool woman:{false,true})for(bool helmet:{false,true}){
+        Input actor{12,woman,helmet};
+        actor.haircut=cut;
+        const auto& guides=Guides(actor);
+        std::vector<glm::vec3> points;
+        for(const auto& g:guides)points.insert(points.end(),g.rest.begin(),g.rest.end());
+        std::vector<AstronautMesh::Vertex> close,far;
+        CrewGroom::Tessellate(guides,points,close);
+        CrewGroom::Tessellate(guides,points,far,true);
+        Check(!far.empty() && far.size()*2<close.size(),"distant hair did not simplify");
+        for(const auto* mesh:{&close,&far})for(const auto& vertex:*mesh){
+            const auto p=vertex.position;
+            Check(std::abs(glm::length(vertex.normal)-1.f)<.001f,"invalid strand normal");
+            Check(glm::length(p-glm::vec3(0,1.75f,0))<(helmet?.16f:.40f),"hair outside head or collar");
+        }
+        if(cut==6 && !helmet){
+            CrewGroom::Tessellate(guides,points,far,false,1.f);
+            Check(close.size()==far.size(),"wet hair changed topology");
+            float change=0;
+            for(size_t i=0;i<far.size();++i)
+                change=std::max(change,glm::distance(close[i].position,far[i].position));
+            Check(change>.001f,"wet tips failed to bunch");
+        }
+    }
+}
+
 void CheckPreview(){
     // Wait for a real worker result on each cut, then switch while the
     // previous mesh is still visible. The new cut must appear immediately.
@@ -188,6 +215,24 @@ void Run(bool hardware,bool requireGpu){
         leak=std::max(leak,Difference(Find(frame,8),Find(frame,10)));
         std::swap(group[0],group[2]);
     }
+    // Opposing gusts move bare locks independently. A sealed helmet must
+    // shield the same cut against both air drag and precipitation.
+    for(bool helmet:{false,true}){
+        std::array gust={Input{41,true,helmet},Input{42,true,helmet},Input{43,true,helmet}};
+        for(auto& actor:gust)actor.haircut=6;
+        gust[0].wind=gust[2].wind={18,0,0};
+        gust[1].wind={-18,0,0};
+        gust[2].snow=.25f;
+        gust[2].wetness=.8f;
+        float shear=0,loaded=0;
+        for(int i=0;i<40;++i){
+            const auto frame=advance(gust);
+            shear=std::max(shear,Difference(Find(frame,41),Find(frame,42)));
+            loaded=std::max(loaded,Difference(Find(frame,41),Find(frame,43)));
+        }
+        if(helmet)Check(shear<.0002f && loaded<.0002f,"weather leaked through a helmet");
+        else Check(shear>.001f && loaded>.0002f,"exposed hair ignored wind or moisture");
+    }
     // A long visibility gap and an empty scene must each drop old inertia.
     // Keep the final profile so that a change of hairstyle cannot mask a missed reset.
     for(auto& actor:actors){
@@ -277,6 +322,7 @@ int main(int argc,char** argv){
         std::cout<<Mammal::Count<<" species with bounded fur geometry\n";
         Run(false,false);
         Run(true,requireGpu);
+        CheckDetail();
         CheckWeave();
         CheckPreview();
     }catch(const std::exception& error){

@@ -1,9 +1,10 @@
 #pragma once
 #include "VehicleBuilder.h"
 #include "ExplorerMesh.h"
+#include "WayfarerLoft.h"
 
 namespace Wayfarer {
-inline void Hangar(Fleet::Builder& b)
+inline void Hangar(Fleet::Builder& b,bool wayfarer=false)
 {
     using V=Fleet::V;
     using AstronautMesh::Metal;
@@ -19,7 +20,7 @@ inline void Hangar(Fleet::Builder& b)
     // Half-sections run from the bow to the aftermost hangar frame. The
     // shoulder sweeps inboard of the lift jets and tapers into the drives.
     struct Frame { float z,width,crown,base,keel; };
-    constexpr Frame frames[]={
+    constexpr Frame stations[]={
         {5.96f,4.08f,7.89f,6.48f,6.28f}, {3.91f,5.91f,7.89f,4.58f,4.23f},
         {1,8.21f,7.89f,2.24f,2.76f}, {-2,11.96f,7.89f,.65f,2.36f},
         {-5,17.09f,7.89f,-.27f,2.31f}, {-8.6f,21.12f,7.89f,-.29f,2.91f},
@@ -28,8 +29,17 @@ inline void Hangar(Fleet::Builder& b)
         {-40,22.48f,8.42f,.08f,0}, {-47,22.96f,8.24f,.08f,0},
         {-54,22.51f,7.99f,.08f,0}, {-57.68f,21.93f,7.63f,.08f,0}
     };
-    constexpr int count=int(sizeof(frames)/sizeof(Frame));
-    constexpr int throat=6;
+    constexpr int spans=int(std::size(stations))-1;
+    const int slices=b.detail?5:2,count=spans*slices+1;
+    const int throat=6*slices;
+    Frame frames[spans*5+1];
+    for(int k=0;k<spans;++k)for(int j=0;j<slices;++j){
+        const float t=float(j)/slices;
+        auto value=[&](auto field){return Loft(stations,k,t,field);};
+        frames[k*slices+j]={glm::mix(stations[k].z,stations[k+1].z,t),value(&Frame::width),
+                            value(&Frame::crown),value(&Frame::base),value(&Frame::keel)};
+    }
+    frames[count-1]=stations[spans];
     constexpr float roofY=7.31f;
     for(float s:{-1.f,1.f}){
         auto face=[&](V a,V c,V d,V e,V tint,int mat){
@@ -42,6 +52,106 @@ inline void Hangar(Fleet::Builder& b)
             const auto& f=frames[i];
             return V(s*f.width*u,glm::mix(f.base,f.crown,v),f.z);
         };
+        const int aftWall=7*slices;
+        if(wayfarer){
+            // The pressure wall is the first station, so the fairing never
+            // intrudes into either berth. Coolant trunks spread out over the
+            // garage, then turn down towards the port and starboard drives.
+            constexpr auto n=std::size(CarrierSkin::crownRadii);
+            auto section=[&](int i){
+                const int j=aftWall+i;
+                const auto& f=frames[j];
+                const float run=-f.z;
+                const float drop=glm::smoothstep(18.f,34.f,run);
+                const float spread=glm::smoothstep(18.f,49.f,run);
+                const float tail=glm::smoothstep(49.f,57.68f,run);
+                const float width=glm::mix(CarrierSkin::halfRoof,.672f*f.width,spread);
+                std::array<V,n+12> row{};
+                auto rim=[&](float x){
+                    const float u=x/f.width;
+                    const float v=u<.583f?1-.007f*u/.583f:glm::mix(.993f,.974f,(u-.583f)/.202f);
+                    return V(s*x,glm::mix(f.base,f.crown,v),f.z);
+                };
+                for(size_t k=0;k<n;++k){
+                    const float u=CarrierSkin::crownRadii[k];
+                    const float x=width*(u+.72f*spread*u*(1-u));
+                    const float rail=glm::smoothstep(.72f,.79f,u)*(1-glm::smoothstep(.79f,1.f,u));
+                    const float deck=f.crown+.58f*(1-u*u)+.26f*rail;
+                    row[k]=glm::mix(V(s*x,glm::mix(CarrierSkin::Crown(u),deck,drop),f.z),rim(x),tail);
+                }
+                // Roll the coaming into the original window header. The last
+                // row lands on the aft sandwich section over the moving gate.
+                auto join=[&](int k,float x,float h,float u){
+                    const auto panel=rim(glm::mix(width,.785f*f.width,u));
+                    row[n+k]=glm::mix(V(s*x,h,f.z),panel,drop);
+                };
+                join(0,9.12f,11.56f,.05f);
+                join(1,9.115f,9.72f,.17f);
+                join(2,9.112f,8.28f,.37f);
+                auto flange=[&](int k,float u,float v,float t){
+                    const V p=point(aftWall,u,v);
+                    join(k,s*p.x,p.y,t);
+                };
+                flange(3,.41f,1,.58f);
+                flange(4,.583f,.993f,.76f);
+                flange(5,.604f,.985f,.82f);
+                flange(6,.618f,.985f,.87f);
+                row[n+7]=point(j,.785f,.974f);
+                row[n+8]=point(j,.854f,.947f);
+                row[n+9]=point(j,.913f,.891f);
+                row[n+10]=point(j,.952f,.812f);
+                row[n+11]=point(j,.957f,.777f);
+                return row;
+            };
+            const int panels=count-1-aftWall;
+            CarrierSkin::Plating<n+12>(b,s,panels,section,[&](int i,int k)->std::pair<V,int>{
+                if(i<panels-slices){
+                    if(k==2 || k==8)return {navy,Enamel};
+                    if(k==5)return {alloy,Metal};
+                    if(k>2 && k<8)return {ink,Thermal};
+                    if(k==9)return {red,Enamel};
+                }
+                if(k==n+10)return {ink,Thermal};
+                if(k==n+9)return {alloy,Metal};
+                if(k==n+6 || k==n+8 || k==n+1)return {pearl,Enamel};
+                return {porcelain,Enamel};
+            });
+            // Louvres follow both the curvature across the radiator bed and
+            // the changing sweep of the coolant channels along its length.
+            for(int i=0;i<panels-slices;++i){
+                const auto front=section(i),rear=section(i+1);
+                for(int k:{3,4,6,7}){
+                    const float lift=b.detail?.16f:.25f;
+                    const V a=glm::mix(front[k],rear[k],.22f),c=glm::mix(front[k+1],rear[k+1],.22f);
+                    const V d=glm::mix(front[k+1],rear[k+1],.64f)+Y*lift,e=glm::mix(front[k],rear[k],.64f)+Y*lift;
+                    face(a,c,d,e,i%slices==0?pearl:alloy,Metal);
+                    face(e,d,d-Y*lift,e-Y*lift,navy,Thermal);
+                    if(k==3 || k==6)face(a,e,e-Y*lift,a,ink,Thermal);
+                    if(k==4 || k==7)face(c,d-Y*lift,d,c,ink,Thermal);
+                }
+            }
+            // Fair the lower chine into the lift pods. Stay inboard of their
+            // vertical throats and below the optical belt on the hangar wall.
+            auto saddle=[&](int i){
+                const int j=throat+i;
+                const float z=-frames[j].z;
+                const float drive=glm::smoothstep(40.f,49.f,z);
+                const float t=glm::smoothstep(10.95f,15.f,z)*(1-glm::smoothstep(55.f,57.68f,z));
+                auto p=[&](float u,float v,float x,float y){
+                    return glm::mix(point(j,u,v),V(s*x,y,-z),t);
+                };
+                return std::array<V,7>{point(j,.991f,.54f),p(.998f,.48f,22.8f,3.76f+.31f*drive),
+                    p(1,.416f,22.94f,3.26f+.61f*drive),p(.997f,.34f,23.02f,2.85f+.81f*drive),
+                    p(.989f,.236f,23.21f,2.24f+1.08f*drive),p(.956f,.076f,23.28f,1.21f+1.11f*drive),
+                    point(j,.92f,0)};
+            };
+            CarrierSkin::Plating<7>(b,s,count-1-throat,saddle,[&](int i,int k)->std::pair<V,int>{
+                if(k<2)return {navy,Enamel};
+                if(k==2)return {alloy,Metal};
+                if(k==5)return {ink,Thermal};
+                return {i%slices==0?shale:pearl,Metal};
+            });
+        }
         for(int i=0;i<count-1;++i){
             int j=i+1;
             auto strip=[&](float u,float v,float a,float h,V tint,int mat=Enamel){
@@ -49,28 +159,49 @@ inline void Hangar(Fleet::Builder& b)
             };
             // The central cutout is entirely under the salon's lift well.
             auto axis=[&](int k){
-                return V(k>4?0:s*1.56f,frames[k].crown,frames[k].z);
+                return V(k>4*slices?0:s*1.56f,frames[k].crown,frames[k].z);
             };
-            face(axis(i),point(i,.41f,1),point(j,.41f,1),axis(j),porcelain,Enamel);
-            strip(.41f,1,.583f,.993f,i==7?red:porcelain);
-            strip(.583f,.993f,.604f,.985f,navy);
-            strip(.604f,.985f,.618f,.985f,red);
-            strip(.618f,.985f,.785f,.974f,i==11?red:pearl);
-            strip(.785f,.974f,.854f,.947f,porcelain);
-            strip(.854f,.947f,.913f,.891f,pearl);
-            strip(.913f,.891f,.952f,.812f,alloy,Metal);
-            strip(.952f,.812f,.957f,.777f,ink,Thermal);
+            if(!wayfarer || i<aftWall){
+                face(axis(i),point(i,.41f,1),point(j,.41f,1),axis(j),porcelain,Enamel);
+                strip(.41f,1,.583f,.993f,i/slices==7?red:porcelain);
+                strip(.583f,.993f,.604f,.985f,navy);
+                strip(.604f,.985f,.618f,.985f,red);
+                strip(.618f,.985f,.785f,.974f,i/slices==11?red:pearl);
+                strip(.785f,.974f,.854f,.947f,porcelain);
+                strip(.854f,.947f,.913f,.891f,pearl);
+                strip(.913f,.891f,.952f,.812f,alloy,Metal);
+                strip(.952f,.812f,.957f,.777f,ink,Thermal);
+            }
             strip(.957f,.777f,.951f,.609f,glass,Windscreen);
             strip(.951f,.609f,.974f,.573f,ink,Thermal);
-            strip(.974f,.573f,.991f,.54f,i==1 || i==10?ice:red,i==1 || i==10?Lamp:Enamel);
-            strip(.991f,.54f,1,.416f,navy);
-            strip(1,.416f,.989f,.236f,shale,Metal);
-            strip(.989f,.236f,.956f,.076f,alloy,Metal);
-            strip(.956f,.076f,.92f,0,ink,Thermal);
+            const bool running=i/slices==1 || i/slices==10;
+            strip(.974f,.573f,.991f,.54f,running?ice:red,running?Lamp:Enamel);
+            if(!wayfarer || i<throat){
+                strip(.991f,.54f,1,.416f,navy);
+                strip(1,.416f,.989f,.236f,shale,Metal);
+                strip(.989f,.236f,.956f,.076f,alloy,Metal);
+                strip(.956f,.076f,.92f,0,ink,Thermal);
+            }
             if(i<throat){
-                auto lip=[&](int k){return V(s*(k>=4?2.f:1.58f),frames[k].keel,frames[k].z);};
+                auto lip=[&](int k){
+                    const float half=glm::mix(1.58f,2.f,glm::smoothstep(2.f,5.f,-frames[k].z));
+                    return V(s*half,frames[k].keel,frames[k].z);
+                };
                 face(point(i,.92f,0),lip(i),lip(j),point(j,.92f,0),shale,Thermal);
-                if(i>=4){
+                // Close each keel segment once, clipping its edges at the
+                // lift shaft instead of leaving gaps under the curved hull.
+                if(s>0){
+                    const V a=lip(i),c=lip(j),mirror(-1,1,1);
+                    auto closeSpan=[&](float low,float high){
+                        if(low>=high)return;
+                        auto at=[&](float z){return glm::mix(a,c,(z-a.z)/(c.z-a.z));};
+                        const V front=at(high),back=at(low);
+                        b.quad(front*mirror,back*mirror,back,front,shale,Metal);
+                    };
+                    closeSpan(glm::max(-.94f,c.z),a.z);
+                    closeSpan(c.z,glm::min(-4.06f,a.z));
+                }
+                if(i>=4*slices){
                     V a=lip(i),c=lip(j);
                     face(a,V(a.x,-.42f,a.z),V(c.x,-.42f,c.z),c,alloy,Metal);
                 }
@@ -89,14 +220,9 @@ inline void Hangar(Fleet::Builder& b)
             }
             if(!b.detail)continue;
             // Narrow joints in the outer armour and glazed mullions.
-            for(int k=0;k<3;++k){
-                float t=k/3.f;
-                V a=glm::mix(point(i,.961f,.786f),point(j,.961f,.786f),t);
-                V c=glm::mix(point(i,.959f,.596f),point(j,.959f,.596f),t);
-                b.beam(a,c,.112f,.112f,ink,Metal);
-            }
-            V a=point(i,.627f,.990f),c=point(i,.847f,.956f);
-            b.beam(a,c,.037f,.038f,shale,Metal);
+            if(i%2==0)b.beam(point(i,.961f,.786f),point(i,.959f,.596f),.112f,.112f,ink,Metal);
+            if(wayfarer && i>=throat)continue;
+            if(i%slices==0)b.beam(point(i,.627f,.990f),point(i,.847f,.956f),.037f,.038f,shale,Metal);
             V shield=point(i,1.002f,.396f),rear=point(j,1.002f,.396f);
             b.beam(shield,rear,.052f,.061f,alloy,Metal);
         }
@@ -128,23 +254,25 @@ inline void Hangar(Fleet::Builder& b)
         rim(1,.416f,.989f,.236f);rim(.989f,.236f,.92f,0);
         // The roof stays clear of the salon. A swept red Keelworks K on
         // twin dark cooling spines can be read in chase view and from orbit.
-        V rail(6.32f*s,8.112f,-36.62f);
-        b.box(rail,{2.376f,.657f,15.94f},navy,Enamel,.628f);
-        b.box(rail+.617f*Y,{1.852f,.132f,13.533f},ink,Thermal,.099f);
-        b.box(rail+V(0,.76f,5.3f),{1.827f,.027f,3.21f},porcelain,Enamel);
-        b.box(rail+V(-.972f,.818f,5.3f),{.261f,.045f,2.495f},red,Enamel);
-        for(float t:{-1.f,1.f})
-            b.beam(rail+V(-.92f,.814f,5.31f),rail+V(1.254f,.814f,5.31f+t*2.46f),.298f,.043f,red,Enamel);
-        if(b.detail){
-            for(int k=0;k<25;++k){
-                const float z=-12.508f+1.024f*k;
-                if(z>1.5f && z<9.1f)continue;
-                b.beam(rail+V(0,.727f,z-.24f),rail+V(0,1.024f,z+.185f),
-                       1.576f,.072f,alloy,Metal);
-            }
-            for(float edge:{-1.f,1.f}){
-                b.box(rail+V(2.006f*edge,.568f,0),{.041f,.037f,14.62f},amber,Lamp);
-            }
+        if(!wayfarer){
+            V rail(6.32f*s,8.112f,-36.62f);
+            b.box(rail,{2.376f,.657f,15.94f},navy,Enamel,.628f);
+            b.box(rail+.617f*Y,{1.852f,.132f,13.533f},ink,Thermal,.099f);
+            b.box(rail+V(0,.76f,5.3f),{1.827f,.027f,3.21f},porcelain,Enamel);
+            b.box(rail+V(-.972f,.818f,5.3f),{.261f,.045f,2.495f},red,Enamel);
+            for(float t:{-1.f,1.f})
+                b.beam(rail+V(-.92f,.814f,5.31f),rail+V(1.254f,.814f,5.31f+t*2.46f),.298f,.043f,red,Enamel);
+            if(b.detail){
+                for(int k=0;k<25;++k){
+                    const float z=-12.508f+1.024f*k;
+                    if(z>1.5f && z<9.1f)continue;
+                    b.beam(rail+V(0,.727f,z-.24f),rail+V(0,1.024f,z+.185f),
+                           1.576f,.072f,alloy,Metal);
+                }
+                for(float edge:{-1.f,1.f}){
+                    b.box(rail+V(2.006f*edge,.568f,0),{.041f,.037f,14.62f},amber,Lamp);
+                }
+        }
         }
         // Compression frames sit just outside the loading envelope. Broad
         // light panels alternate with recessed service ducts above the lanes.
@@ -185,16 +313,5 @@ inline void Hangar(Fleet::Builder& b)
                 b.box({s*6.524f,7.132f,center+j*.97f},{.767f,.173f,.056f},ink,Metal);
         }
     }
-    // Fair the belly over the pilot without crossing the reserved lift
-    // footprint (x +/-1.5 and z -4 .. -1). The upper seam lies in the salon floor.
-    auto bridge=[&](float a,float h,float half,float z,float k,float width){
-        b.quad({-half,h,a},{-width,k,z},{width,k,z},{half,h,a},shale,Metal);
-    };
-    bridge(5.96f,6.28f,1.58f,3.91f,4.23f,1.58f);
-    bridge(3.91f,4.23f,1.58f,1,2.76f,1.58f);
-    bridge(1,2.76f,1.58f,-.94f,2.5013f,1.58f);
-    bridge(-4.06f,2.326f,1.869f,-5,2.31f,2);
-    bridge(-5,2.31f,2,-8.6f,2.91f,2);
-    bridge(-8.6f,2.91f,2,-10.95f,3.15f,2);
 }
 } // namespace Wayfarer

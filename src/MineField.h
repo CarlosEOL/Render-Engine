@@ -1,4 +1,5 @@
 #pragma once
+#include "FleetVariants.h"
 #include "AstronautMesh.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -10,7 +11,7 @@ namespace MineField {
 inline constexpr const char* names[]={"Iron","Nickel","Water ice"};
 inline constexpr double range=160.;
 inline constexpr unsigned Capacity(unsigned variant){
-    return variant==3?2000u:variant==4?12000u:0u;
+    return Multiplayer::MineralCapacity(variant);
 }
 
 struct Rock {
@@ -244,7 +245,8 @@ struct Field {
         const auto used=std::uint64_t(minerals[0])+minerals[1]+minerals[2];
         if(!rock.remaining || used>=Capacity(variant) || rock.material<0 || rock.material>=3)return false;
         const auto limit=std::min(rock.remaining,unsigned(Capacity(variant)-used));
-        const double amount=std::min(double(limit),rock.partial+double(dt)*(variant==4?100.:50.));
+        const double rate=variant==Multiplayer::MantaHull?150.:variant==Multiplayer::SundiverHull?85.:variant==4?100.:50.;
+        const double amount=std::min(double(limit),rock.partial+double(dt)*rate);
         const unsigned kg=unsigned(amount+1.e-7);
         rock.partial=std::max(0.,amount-kg);
         rock.remaining-=kg;

@@ -4,6 +4,8 @@
 
 OpenGL and DirectX 12 players can join the same session. Use the **same build** on the host, dedicated server and all clients. Update everyone together. Direct IP sessions have no account authentication or encryption. Use a trusted network.
 
+RPLL shares directional scorch marks on each ship. Earlier builds use a different packet layout. The host separates pilot fire from the dorsal gunner’s shots. The host checks the seat claim, ship access, power, firing interval and wing clearance for each gunner shot. Update existing servers and clients together before testing new ships or supplies. Health records stay local. Players who witness a death retain a visual copy of the body for the session.
+
 | Choose this mode | Who can play | Who controls time |
 | --- | --- | --- |
 | [Host and play](../README.md#host-or-join-from-the-menu) | The host and up to seven guests | The host uses **< / >** to select 1×, 60× or 1,000× while guests are connected. |
@@ -51,7 +53,7 @@ The console updates your position in place after startup. The rows below it show
 
 ## Start a dedicated server
 
-Open PowerShell in the repository root and run **one** command for your [build](../README.md#native-dx12-and-opengl-builds).
+Open PowerShell in the repository root and run **one** command for your [build](../README.md#native-dx12-and-opengl-builds). The commands below use the signed release. For local testing, use `build\staged\bin` and run the same build on every client.
 
 **OpenGL**
 
@@ -95,7 +97,7 @@ A new command replaces the previous area. Use `/weather auto` or `/weather reset
 
 ## Market and moderators
 
-Open **Multiplayer > Market** in solo play or on a server to see your credits, tokens, sale prices and ship numbers. Sales pay credits.
+On foot, press **I** to see your credits and tokens in **Inventory**. Both balances update while the panel is open, including grants from the host or a moderator. Open **Multiplayer > Market** to see sale prices and ship numbers. Sales pay credits.
 
 **Protected market (default).** The host verifies mined ore before crediting a sale. A cargo total reported by a client alone cannot establish ownership. Choose one of your ships and sell all its ore or select a single resource. Iron pays 4 credits per kg, nickel pays 9 and ice pays 2.
 
@@ -153,9 +155,21 @@ Drivers, pilots and passengers can look around without steering in any surface v
 
 Use matching builds for multiplayer damage. The host resolves hits on players, surface vehicles and ships. A suit at zero health falls down and recovers when its player gets up with **X**. Wildlife still uses the planet simulation. Each player's environmental audio setting controls the new sound effects.
 
+### Vesper, Kestrel and Vigil targeting
+
+Vigil carries a pilot, a gunner and four passengers. Give your gunner seat access. They can press **E** at the amber monitor between the starboard seats to use the roof camera while the pilot flies and fires the forward pair. **V** switches to the cabin without releasing the claim. **E** releases it. The host tracks a separate firing interval for each weapon station.
+
+Every powered ship projects flight instruments for the pilot. In Vesper, Kestrel and Vigil, the sight automatically selects the ship closest to the reticle. Press **T** to pin it, or **T** again to scan for another ship. Aim at the lead circle and hold **J** to fire. With the cursor captured, you can also hold the **left mouse button**.
+
+When both ships are airborne, the host accounts for relative velocity and pulse travel time before deciding which hull the shot intersects first. A green cross confirms a hit. Pinning a ship only changes your sight. Another ship can cross the firing line. The [practice opponent](MODELS.md#vesper-fighter) is available in solo play only.
+
 ### Board and fly a shared ship
 
-Use matching builds on the host and clients. Anyone can walk through open doors on any of the 11 flyable ships. Visitors can press **E** at the inside hatch to open the way out and hold **F** to extend the ramp. Seats, amenities, ship controls and prop placement require clearance.
+Use matching builds on the host and clients. Anyone can walk through open ship doors. Visitors can press **E** at the inside hatch to open the way out and hold **F** to extend the ramp. Seats, amenities, ship controls and prop placement require clearance.
+
+To compare ships before boarding, spawn the **Ship catalogue** under **Tab → Equipment** and choose **Read catalogue** with **F** held. The [fleet guide](MODELS.md#fleet-catalog) includes cabin photos of Wren, Ibex, Petrel, Kestrel, Vigil, Nacre, Kingfisher, Shrike, Longwave, Manta, Breakwater, Solstice and both Zenith finishes. Choose **Zenith Onyx** in the Spawn Menu for satin black armour and cyan running lights. Boarding and crew permissions work the same on either finish. Fleet boarding alerts and player locations use the ship’s custom name if the owner has given it one. Otherwise they show the model name, including **Zenith Onyx** for the black finish.
+
+**Shrike** supports multiplayer flight and manual docking. Its timed orbital slalom is available in solo play only.
 
 - **Visitor** — Hold or wear a Crew, Science or Command card and press **Shift+E** at the [small reader](models/HatchControl.png). From outside a closed hatch, **E** also scans the card. At an open hatch, **E** lets you board. The owner has 30 seconds to respond.
 - **Owner** — Press **Page Up** to approve or **Page Down** to decline. Press **Shift+E** at your reader to clear guest access for that ship. Approval expires when the ship is replaced or the guest disconnects.
@@ -165,11 +179,15 @@ Use matching builds on the host and clients. Anyone can walk through open doors 
 
 See the [docking guide](MODELS.md#docking) for approach distances, port controls and passage locations. Both players must be off their ships to use `/tp` or **Ctrl+J**. **Ctrl+J** requires free camera. On foot, use `/tp` to meet someone on the same planet.
 
-On Wayfarer, Meridian and Vespera, press **I** at the helm while parked to lower the aft blast door as a loading ramp. You can also hold **F** at that ship’s blast door from inside, outside or in EVA. Stand beside a hinge or beyond the end of the ramp and keep the sweep clear. Park vehicles fully inside the marked bays before sealing the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
+On Wayfarer, Breakwater, Longwave, Meridian, Vespera, Zenith, Solstice and Halcyon, press **I** at the helm while parked to operate the stern ramp. From inside, outside or in EVA, stand beside a hinge or beyond the ramp’s reach. Hold **F** and select **Lower stern ramp** or **Raise stern ramp**. The ramp spans 38 m and reaches 12 m aft. Keep everyone clear for the full 5.5 seconds of travel. Park vehicles fully inside the marked bays before sealing the hangar. At the forward end of the parking bay, step onto the cyan pad and press **E** to ride to the flight deck. From there, use **E** for the elevator to the lounge and crew quarters, or **Shift+E** for the return trip to parking. The corridor also works on foot with the hatch open.
 
-Meridian and Vespera each have three decks. On the middle deck, walk aft to the gold pad and press **E** to ride the elevator to the upper salon. The ride takes about four seconds. Press **E** at the upper landing to descend.
+Wayfarer, Breakwater and Longwave have a curved observation lounge above the hangar, with four passenger seats and an aisle on either side of the galley.
 
-Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the bar for a serving. On either yacht's upper bridge, stand at a forward console, hold **F** and click **Flight control**. Hold **Y** to release control. You stay at the same console.
+Meridian, Vespera, both Zenith finishes, Solstice and Halcyon each have three decks. On deck two, the glazed promenade extends forward from the lounge. On Solstice, press **E** beside one of the 24 promenade seats to take it, or press **E** again to stand. The 23.2 m wide bridge sits on deck three. From the lounge, walk aft to the gold pad and press **E** to ride the elevator to the upper salon. The ride takes about four seconds. Press **E** at the upper landing to descend.
+
+For the disco, walk forward from reception on deck two to the bow. Anyone with ship access can stand behind the DJ booth to control the music. Each ship has a shared queue of up to eight selections including the current track. Press **1–4** to play or enqueue a track, **5** to skip or **6** to stop and clear the queue. The host keeps playback in real time even if everyone leaves the room.
+
+Press **E** beside a boardroom chair to sit or stand. Use **A** and **D** to swivel. Press **E** at the counter to sample refreshments. Behind the bar, **E** opens or closes the nearest fridge for everyone on board. Hold **F** to choose a chilled serving to carry. On the upper bridge, stand at a side console or press **E** behind the captain’s chair to sit. Then hold **F** and click **Flight control**. Hold **Y** to release control.
 
 When a Ranger docks with Endurance, walk aft onto the centre of the Ranger’s floor port to ride the docking lift. You can also press **F** at the pad. On Endurance, press **E** on the amber pad. The elevator ascends the central shaft, turns in the hub and rides along the spoke to the ring. Allow about 20 seconds. Press **E** at the marked bay to return. The elevator works with the ring spinning or stopped. The centrifuge starts stopped. Authorized crew can press **Alt+C** in the ring or aboard the docked Ranger to start or stop it. The ring takes about eight seconds to reach full gravity. When stopped, use **C** for the flight pack.
 
@@ -194,9 +212,9 @@ Press **C** to fly in zero gravity. Use **WASD** for thrust, **Space** to rise a
 
 In the separate [Endurance mission](ENDURANCE_MODEL.md), hold **F** at the forward console to switch gravity or select **Flight control** while standing. The gravity setting is local to that mission.
 
-### Load a Wayfarer
+### Load a carrier
 
-Search for `Wayfarer` or `#cargo` in **Tab**. With the carrier landed, the owner can press **I** at the helm to lower or raise the loading ramp. Drive a rover fully past the hinge, stop, and press **E** to get out. Raise the ramp before takeoff.
+Search for `Wayfarer`, `Breakwater`, `Longwave` or `#cargo` in **Tab**. With the carrier landed, the owner can press **I** at the helm to lower or raise the loading ramp. Drive a rover fully past the hinge, stop, and press **E** to get out. Raise the ramp before takeoff.
 
 On foot inside a ship, hold **Tab** and select a prop. Left-click to place it nearby or right-click to aim a preview at the deck. The host checks [ship clearance](#board-and-fly-a-shared-ship) for each new placement. Placing more objects leaves earlier props in the cabin. Loose props follow cabin gravity. Endurance's ring secures placed objects to the curved deck, including during spin-up and shutdown. Keep elevator pads and the transfer bay clear. **Shift+M** packs one prop aboard that ship.
 

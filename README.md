@@ -34,7 +34,7 @@ Choose **Player > Astronaut Mode** in space to start a spacewalk. Press **M** to
 
 Tour the [new Solenne yacht interiors](#inside-the-solenne-yachts). Meridian and Vespera each have a redesigned bridge, a private bedroom and a walk-in spa. In Astronaut mode, hold **Tab** and search **Solenne** to find them. Press **V** at the helm to switch between the cockpit and chase camera.
 
-Search **NYC** or **SF** with **F3** to fly over either city. The renderer skips more offscreen buildings, and multiplayer sessions reuse shared crew updates. Choose a graphics preset, adjust render resolution or show live frame statistics under **Settings > Performance**.
+Search **NYC** or **SF** with **F3** to fly over either city. The renderer skips more offscreen buildings, and multiplayer sessions reuse shared crew updates. Under **Settings > Performance**, choose a graphics preset, adjust render resolution, show live frame statistics or toggle **Skin subsurface scattering** for light passing through thin skin on ears and fingers.
 
 Try a lap at one of nine race circuits on Earth. Search for **Silverstone** or **Monza** with **F3**. In Astronaut mode, hold **Tab** to browse vehicles. Left-click to spawn immediately or right-click to position a holographic preview.
 
@@ -80,17 +80,23 @@ The four DX12 cabins use onboard lights and ray-traced indirect lighting with di
 
 ### Inside the Solenne yachts
 
-On the upper bridge of Meridian or Vespera, stand at a forward console, hold **F** and click **Flight control**. Hold **Y** to release control and walk away. The flight panel groups the attitude indicator, navigation display and sticks together. The propulsion panel pairs engine gauges with twin throttle levers.
+Meridian and Vespera measure 197 m from the stern hinge to the twin bows and 86 m across. They share a three-deck layout with Zenith, Zenith Onyx, Solstice and Halcyon.
+
+**Deck two.** Walk forward from the lounge into the glazed promenade. The FTL engine room faces the crew workshop. Check the panel for drive status, hatch warnings and fuel remaining. Beyond reception, the centre aisle passes four guest rooms and the dining tables. The captain’s quarters and VIP suite face the pool. Follow the handrails over the steps into the water.
+
+**Bow disco.** Stand behind the DJ booth to start a track or add it to the queue. Press **1** for Solar Tide, **2** for Red Shift, **3** for Night Ferry or **4** for Blue Orbit. The queue holds eight tracks including the one playing. Press **5** to skip or **6** to stop and clear the queue. Press **E** at the bar opposite the booth to sample a drink.
+
+When you start in flight on Meridian or Vespera, you command the yacht from the panoramic bridge on deck three. The bridge spans 23.2 m, with tall windows that curve past both side consoles. The chart projector sits ahead of the pilot displays, below the horizon. Hold **Y** to leave the helm and walk around either console to reach the forward windows. Press **E** behind the captain’s chair to sit down, then hold **F** and click **Flight control**. You can also take control while standing at either side console. The lighted arch behind you leads to the casino. The compact lower helm remains available for docking.
 
 Each yacht has a separate bedroom off the upper passage. Hold **F** at the bed and choose **Sleep** to take one of three places. Press **E** or **Space** to wake.
 
-Wayfarer, Meridian and Vespera also have a double bed in each of the two residence cabins. Face the mattress and press **E** to take a free place. On Endurance, stand beside a bunk and press **E** for the lower berth or **Shift+E** for the upper one.
+Wayfarer, Breakwater and Longwave have an 18 m wide observation lounge with a rounded glass bow. All carriers have a double bed in each of the two residence cabins. Face the mattress and press **E** to take a free place. On Endurance, stand beside a bunk and press **E** for the lower berth or **Shift+E** for the upper one.
 
-To park inside Meridian or Vespera, open the cargo doors and fly in through the stern. Align with the deck, slow to **4 m/s or less relative to the yacht** and descend gently. Press **Space** to lift off.
+On any carrier, press **I** at the helm or hold **F** beside a hinge and choose **Lower stern ramp**. Stay clear for **5.5 seconds** while it unfolds. The ramp is **38 m wide** and extends **12 m** behind the hinge. Drive a rover aboard or taxi a ship along the centre line. To fly into the hangar, align with the deck, slow to **4 m/s or less relative to the carrier** and descend gently. Press **Space** to lift off.
 
 Your first ship starts a [fleet party](docs/SERVER_SETUP.md#fleet-parties) for the session unless you're already in one. Press **Shift+Enter** to talk to your fleet. Members hear when someone joins, leaves or boards a fleet ship as an outsider. Boarding alerts include the ship's name. **F12** toggles your own boarding announcements and leaves party chat on.
 
-These are Blender studio renders of the yacht meshes. Lighting and reflections differ in the running engine. Select a view to open it at full resolution.
+These Blender studio renders show the earlier bridge layout. The current yachts have a wider bridge and a central chart projector. Select a view to open it at full resolution.
 
 | Meridian | Vespera |
 | --- | --- |
@@ -99,11 +105,17 @@ These are Blender studio renders of the yacht meshes. Lighting and reflections d
 | [![Meridian suite with layered teal pillows, gold lilies and wave artwork](docs/models/meridian-suite.png)](docs/models/meridian-suite.png) | [![Vespera suite with crimson velvet, ribboned cushions, scarlet flowers and a copper sunburst](docs/models/vespera-suite.png)](docs/models/vespera-suite.png) |
 | **Meridian suite** · Teal, ivory and gold | **Vespera suite** · Crimson velvet and copper |
 
+**The boardroom** has an aisle behind all four chairs and space to walk around either end of the table. Press **E** to sit and **A** or **D** to swivel. Look toward a clear spot and press **E** to stand in that direction. If the table or another player blocks the way, the chair turns toward the nearest clear exit. If every exit is blocked, you stay seated.
+
 **The spa** combines a whirlpool and a standing shower. Follow the curved handrails over the timber steps into the basin. Hold **F** over the valve or the square rainfall head to switch the shower on or off. Everyone aboard sees the same setting.
 
 | Meridian spa | Vespera cinema |
 | --- | --- |
 | [![Walk-in spa with timber treads, curved brass handrails and a square rainfall fixture](docs/models/meridian-spa.png)](docs/models/meridian-spa.png) | [![The wall-mounted screen seen from Vespera's submerged bench](docs/models/vespera-cinema.png)](docs/models/vespera-cinema.png) |
+
+**Cold cabinets**
+
+On Meridian and Vespera, step behind the bar on the upper deck. Press **E** or hold **F** to open or close the drinks or dessert fridge. Once the panels slide up, hold **F** to take a serving. Press **I** and click a backpack pocket to stow it, or choose **Eat** or **Drink**.
 
 **Watch together on board**
 
@@ -128,7 +140,7 @@ Each viewer streams directly from the site using [Microsoft Edge WebView2](https
 
 ![Aurelia's ivory and teal lounge alongside Nocturne's wood and plum interior](docs/models/Solenne.png)
 
-Search **Solenne** in the **Tab** catalogue to tour the four passenger ships. Inside [Aurelia or Nocturne](docs/models/SolenneDetails.png), hold **F** near the tables or galley to choose champagne, snacks, soda or a treat from the chocolate fountain. Up to three players can share the bed. Hold **F** near the pillows and choose **Sleep** to take the nearest free spot. **E** or **Space** wakes you without changing the world clock.
+Search **Solenne** in the **Tab** catalogue to tour the four passenger ships. On [Aurelia and Nocturne](docs/models/SolenneDetails.png), the panoramic canopy curves over the bow and back toward the skylight. Hold **F** near the tables or galley to choose champagne, snacks, soda or a treat from the chocolate fountain. Up to three players can share the bed. Hold **F** near the pillows and choose **Sleep** to take the nearest free spot. **E** or **Space** wakes you without changing the world clock.
 
 On the forward window tray, **Nocturne** serves tea and pralines and **Aurelia** serves tea and macarons. Aim at a cup or sweet and press **E**, or hold **F** to choose. On utility ships, look for the water flask and ration packs beside the rear hatch.
 
@@ -176,7 +188,9 @@ From the repository root, run `powershell -NoProfile -File tools/GetWebView2.ps1
 
 To enable simulated astronaut hair and mammal fur, run `powershell -NoProfile -File tools/BuildNvCloth.ps1` once before building. The script fetches [NVIDIA NvCloth 1.1.6](https://github.com/NVIDIAGameWorks/NvCloth/tree/6e86b1838ae185c527744d475d34777ff69c1b8a) and builds it with the Windows SDK shader compiler. Both x64 Release launchers link the solver statically. They use DirectCompute on a compatible NVIDIA GPU and the NvCloth CPU solver otherwise. Builds without the library keep the hair and fur in their resting shapes. Run `tests\RunCrewHairChecks.cmd --require-gpu` to verify both backends on an NVIDIA machine.
 
-Run `Build-Release.cmd` to fetch the pinned DX12 dependencies, build the shader tools and compile both Windows x64 renderers. Open `build/current/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
+Run `Build-Release.cmd` to fetch the pinned DX12 dependencies, build the shader tools and compile both Windows x64 renderers. Open `build/staged/bin/` and choose a launcher. Both share one set of assets and the same Planetorium and Quantum simulations.
+
+Staged builds are test copies. Both `Build-Release.cmd` and `Build-Release.cmd staged` leave the signed release in `build/current/bin/` untouched. The latter also prints both executable hashes. Each renderer keeps its own cache under `build/staged/obj/`.
 
 | Renderer | Launcher |
 | --- | --- |
@@ -191,7 +205,9 @@ Keep generated builds and signing credentials local. [`.gitignore`](.gitignore) 
 
 ### Signed releases
 
-An ordinary `Build-Release.cmd` works without a signing key. To produce a signed release, the maintainer runs `Build-Release.cmd signed` and includes `Render-Engine.release.sig` beside both launchers. The signing key stays in `%LOCALAPPDATA%\Render-Engine\Signing\release-key.dpapi`, protected by the maintainer's Windows account. A pull preserves it. Keep a secure backup of the Windows profile and key. Losing access requires a new trusted public key.
+Run `Build-Release.cmd signed` to build, sign and verify both launchers before publishing them to `build/current/bin/`. The publisher checks both launchers with `--version` and restores the previous release if verification or startup fails. Distribute `Render-Engine.release.sig` beside both launchers.
+
+An ordinary build works without a signing key. The signing key stays in `%LOCALAPPDATA%\Render-Engine\Signing\release-key.dpapi`, protected by the maintainer's Windows account. A pull preserves it. Keep a secure backup of the Windows profile and key. Losing access requires a new trusted public key.
 
 To check a downloaded pair, run this from a trusted checkout with [the public key](tools/ReleasePublicKey.xml). Replace the final path with the directory containing both executables and the signature.
 
@@ -237,7 +253,7 @@ Distant Gargantua now uses consistent HDR disk/glow grading and native disk mete
 
 ## Planet surfaces and wildlife
 
-Explore Earth's mapped mountains and ocean trenches, sandy and rocky shores, wind-driven surf, and landmarks lit at night. Generated worlds have layered mountains, ridges, and foothills. Living worlds feature wind-driven vegetation. [Earth map credits](assets/earth/CREDITS.md)
+Explore Earth's mapped mountains and ocean trenches, sandy and rocky shores, wind-driven surf, and landmarks lit at night. Generated worlds have layered mountains, ridges, and foothills. Grass, seagrass and kelp bend under passing hulls, wildlife, players and loose objects. They stay bent for just over half a second after contact and recover over the next 1.45 seconds. [Earth map credits](assets/earth/CREDITS.md)
 
 Look for family groups of land mammals on dry ground outside cities. Young animals grow as the simulation clock advances. [Compare five species at three growth stages](docs/models/MammalGrowth.png) or [browse all 20 species](docs/MODELS.md#ground-wildlife).
 
@@ -267,7 +283,13 @@ On dry ground or the same ship deck, face a standing player within **2.5 metres*
 
 ## Playable astronaut
 
-Choose **Player > Astronaut Mode** to enter your suit. Press **V** to switch cameras. To leave the suit, use **Player > Leave astronaut or flight controls**. If the menu is hidden, press **Esc** to release the mouse and move the pointer to the top edge.
+Press **Ctrl+Alt+V** or choose **Player > Astronaut Mode** to enter or leave your suit. You can start an EVA in deep space without selecting a planet or star. **V** switches cameras. **Player > Leave astronaut or flight controls** also returns you to free camera. If the menu is hidden, press **Esc** and move the pointer to the top edge.
+
+On Earth, look for snow above the tree line, terraced sandstone, glacial lakes and sloping cave mouths.
+
+In solo play you can dig on dry ground on any landable planet or moon. Search **Tab** for **Mining laser gun**, equip it, aim at rock or soil and hold **left mouse**. Each shot cuts a rounded opening within 12 m. Aim slightly downward to dig a ramp, then aim ahead to tunnel under a roof. Trees and grass disappear where their roots lose support.
+
+Excavations stay on their own world until you close the game. Each site supports up to 64 nearby cuts, with 4,096 total across all worlds. You can't dig aboard ships or in station hubs. Water, city areas and race circuits are protected. Multiplayer uses the natural terrain and caves without solo edits.
 
 While you're in the suit, free-camera shortcuts such as **G**, **L** and **Shift+R** won't move you away from your character. Ship controls still work at the helm.
 
@@ -278,7 +300,7 @@ Open **Player > Appearance** or press **I** in Astronaut mode and select **Appea
 | Tab | What you can change |
 | --- | --- |
 | **Body** | Set adult height from **4′11″ to 6′11″** in one-inch steps. Start with Neutral, Ectomorph, Mesomorph, Endomorph, Defined, Athletic, Broad or Fuller. Adjust muscle density, body fat, chest and breast size, shoulder and hip width, thigh and calf shape, and waist profile. Switching presets leaves height, skin tone, face and outfits intact. |
-| **Face** | Choose Balanced, High bridge, High cheeks, Strong jaw, Soft oval or Angular, then adjust cheekbones, nose bridge, eye roundness and jaw projection independently. You can also edit the brows, nose, lips, eye height, spacing and lashes. |
+| **Face** | Choose from 12 starting shapes, including Heart, Round, Diamond, Broad, Long oval and Sculpted. Adjust cheekbones, nose bridge, eye roundness and jaw projection independently. You can also edit the brows, nose, lips, eye height, spacing and lashes. |
 | **Hair & makeup** | Set skin tone, [hairstyle](#visiting-the-concourse), hair and eye colour, and makeup. Choose stubble, a moustache, a goatee or a short or full beard. Combine freckles, beauty marks, blemishes or vitiligo with brow, cheek or chin scars. |
 | **Motion** | Choose Balanced, Relaxed, Confident, Energetic, Reserved or Feminine. Preview your walk, run, jump, crouch or sneak. Use **Pause** to inspect a pose from different angles. |
 
@@ -286,11 +308,25 @@ Open **Player > Appearance** or press **I** in Astronaut mode and select **Appea
 | :---: | :---: |
 | [![Full-body preview with the Athletic preset and nine body sliders](docs/models/appearance-body.png)](docs/models/appearance-body.png) | [![The same character mid-stride with Confident and Run selected](docs/models/appearance-motion.png)](docs/models/appearance-motion.png) |
 
+**Species** is available under **Body** and **Hair & makeup**. Choose Human, Vampire, Fairy, Elf, Genie, Succubus, Orc, Merfolk or Sylvan. Try **Full body** in clothes to see wings, horns or antlers. Projections tuck away under pressure gear. You can choose skin tone, undertone, facial features and hairstyle independently.
+
 #### Clothes and space suits
+
+Try **Flight jacket** with **Cargo pants** and the **Black / ivory** palette. Add pilot goggles or a cat ear band under headwear. For a brighter look, pair **Cascade curls** with **Peach rose**, or try **Ginger** with a high pony braid.
+
+On foot, wind moves loose hair and skirt hems. Rain darkens fabric and rinses away dirt. Footsteps on wet grass, gravel and sand splash mud onto the lower legs. Snow builds up on helmets, shoulders and exposed hair, then melts into damp fabric. Water affects only the submerged part of the outfit. Turn down gore to hide blood while keeping weather effects.
+
+Movement and landings produce soft tissue motion under civilian clothes. Body fat and muscle settings affect the amount of movement. The fitted pressure suit keeps its rigid shell.
+
+Nearby mammals, birds, marine animals and companion creatures have motion that follows their gait and acceleration. Fur roots follow the surface, while rigid equipment stays attached.
 
 Bruises appear on exposed skin after an injury and fade with healing. Appearance presets save permanent details such as scars. The health system tracks bruises separately.
 
 Each look keeps two outfits that share one **Palette**. Picking a garment or accessory switches the preview to **Clothes**. Picking a suit or armor switches it to **Space suit**. Use **Active outfit** to choose which set to wear before pressing **Apply**.
+
+To eat or drink in a space suit, raise your visor with **Alt+V** in a pressurized area. Lowering it interrupts a serving. You can still pick up and stow provisions with the visor closed. If you close it while a paid station order is on the way, return to the counter with the visor raised to collect it.
+
+To sleep, switch **Active outfit** to **Clothes** and press **Apply**. Raising the visor alone still leaves the suit on. When exactly two players sleep on the same shared bed, they turn toward each other and settle into a cuddle. The remaining sleeper relaxes back when the other gets up.
 
 - **Clothes & Accessories** pairs shirts, jackets and uniforms with pants or skirts. A flared or wrap dress replaces the shirt. Finish the look with headwear and an accessory such as aviators, a pendant or a comms headset.
 - **Rose**, **Noir**, **Bikini**, **Leotard** and **G-string** apply matching sets to either adult civilian model. Mix a brassiere or bikini top with briefs, bikini bottoms or a G-string. The leotard includes a matching lower half. Choose stockings and heels separately under **Hosiery** and **Footwear**. Automatic footwear gives swim outfits bare feet when stockings are off. In the Render Engine sandbox, press **X** to cycle through the sets.
@@ -326,6 +362,10 @@ The game restores your last applied look from `Active.xml` at startup. Saved des
 
 Press **H** in Astronaut mode. Switch between front and back views and select a region to check for blunt trauma, punctures, internal bleeding, fractures or missing limbs. The panel also tracks blood volume, bone density, fatigue, alcohol effects and mobility. A medical bed in the Hub treats injuries.
 
+Hold **Tab** and search by name for a consumable. Pick it up, then use the primary action or hold **F** for actions. Adult crew can use coagulant for bleeding, trauma gel for tissue damage, a stimulant for shock or fatigue, and an antidote to clear drug and alcohol effects. Morphine temporarily reduces pain. Repeated use can lead to a blackout or a fatal overdose. Beer, wine, champagne and whiskey have different strengths. The suit shows impairment, pain, toxicity and oxygen loss. All effects and recovery times are fictional game mechanics.
+
+An impact can stun you or knock you unconscious. During a blackout the camera stays with your character and **H** remains available. After death, **X** cannot revive you. Use **.** and **,** to change the world speed and watch the remains age. Temperature, moisture and pressure affect the rate. Only the host can change shared time. Use **Ctrl+Alt+V** when you want to leave the body and return to free camera. The body stays in the current session. Toggling astronaut mode back on starts a new life.
+
 Adult characters gain energy from food and drinks. Large meals temporarily change waist size, and a sustained surplus gradually changes body fat. Running, swimming and completing squats use energy and build conditioning. Cold exposure depends on shelter, clothing, wind, wetness, exertion and body fat. These are game mechanics. Your health records stay local.
 
 ### Exploring on foot
@@ -343,6 +383,7 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Walk, run or jump | Move with **WASD**, hold **Shift** to run and press **Space** or **J** to jump. |
 | Crouch or sneak | On foot, hold **Ctrl** to crouch or the **grave accent** key to sneak. Change these controls under **Settings > Keybinds**. |
 | Flight pack | Wear a space suit and press **C** on foot. In free fall and zero gravity, thrust with **WASD**, **Space** and **Ctrl**. Turn with the mouse and roll with **Q/R** inside or **Q/E** outside. The pack brakes fast descents automatically. Removing the suit disables the pack and preserves your momentum. |
+| EVA gas | The lower-right gauge estimates gas flow in kg/s and total kilograms used this EVA from translational thrust and braking. Coasting uses no gas. The reading does not limit flight time. |
 | Magnetic boots | In low gravity, approach the hull slowly. Hold **Backspace** to match its speed, then press **C** to switch off the pack. The boots turn toward the hull and lock within reach. Use **WASD** to walk and **Shift** to run. Press **Space** or **J** to push off, or **C** to fly again. |
 | Match hull motion | With the pack on, hold **Backspace** within 150 m of a ship’s centre. The pack brakes relative to the nearest hull, including its rotation. Hold **Shift** for more thrust. |
 | Switch views | Press **V** to switch between the helmet view and a cinematic camera that pulls back as you run. The view also switches while swimming. |
@@ -351,16 +392,16 @@ Open **Settings > Keybinds**, select an action and press the new key or shortcut
 | Flashlight | Press **K** to toggle the free-camera flashlight or your helmet lights. Use the View menu to adjust brightness, reach and beam behaviour. Other players can see the beam and the lit helmet lenses. |
 | Ragdoll | On dry ground or on foot aboard a ship, including Endurance, press **X** to go limp. Hitting a surface at **20 km/h or faster** also triggers a ragdoll. Only the relative speed into the surface counts. Press **X** to recover. You fall when the deck supports your weight and drift during weightlessness. During a carry, **X** sets the player down. |
 | Damage | Hits can reduce the health of suits, wildlife, surface vehicles and ship hulls. When your suit reaches zero HP, press **X** to get back up. Destroyed ships explode and scatter fading debris. Removing a ship with **Z** stays quiet. |
-| Decompression | If a ship explodes while you’re inside without a spacesuit, you die and return to free camera. Choose **Player → Astronaut Mode** to start again. A spacesuit protects you from decompression, though the impact can still injure the pilot. |
+| Decompression | An unsealed visor or civilian clothing exposes you to pressure loss outside in vacuum. **Alt+V** operates the visor. Check the pressure warning and get a seal or return to shelter before losing consciousness. An impact can also injure a suited pilot. |
 | Swim and dive | Walk into deeper water to start swimming. Use **WASD** to swim, **Ctrl** to dive, **Space** or **R** to rise and **Shift** to swim faster. Look around freely while swimming. At the surface, your head and shoulders rise above the water. |
 | Find interactions | Hold **F** for a helmet view with a cursor, even in EVA. Aim at a nearby player, prop, vehicle or door. Scroll and left-click an action. Release **F** to restore your camera. |
 | Interact with gear | Aim at your equipment within reach and hold **F** to open its interaction menu. Scroll to **Pick up** and left-click, or release **F** to cancel. Tap **F** to pick up or stow gear. On a planet, **E** picks up or drops it. |
 | Equipped gear | Hold **right mouse** for the close-up view on supported props. Release to return to your previous camera and zoom. Running lowers the prop. **Esc** releases the mouse. |
 | Customize gear | Search **Tab** for `#attachment` and choose an item to add it to your pouch. With compatible gear in hand, press **N**. Click a row or scroll and press **Enter** to install or remove a part. Click **On/Off** or press **Space** on a selected effect to change its power without removing it. **N** or **Esc** closes the panel. |
-| Suit inventory | Press **I** to open the suit panel. Click a mount or drag an item between your hand and the highlighted mounts. Drag outside to drop. Right-click to cancel a drag or close the panel. |
+| Suit inventory | Press **I** to open the suit panel. The **Inventory** tab shows your live credit and token balances at the bottom right. Click a mount or backpack pocket to swap with your hand. Drag between slots to move an item, or drag outside to drop it. Right-click to cancel a drag or close the panel. |
 | [Appearance and outfits](#appearance-and-outfits) | Press **I** and select **Appearance**, **Clothes & Accessories** or **Armor**. Press **Enter** to wear the preview. |
 | Cycle player models | On foot, press **Ctrl+V** to cycle through Man, Woman, Baby boy, Baby girl and Aurora. This shortcut leaves your saved looks unchanged. |
-| Gear shortcuts | Use **1–6** to store, retrieve or swap gear. **Q** stows the held item in the first free mount that fits. |
+| Gear shortcuts | Use **1–6** to store, retrieve or swap mounted gear. **Q** tries a compatible mount first and then a free backpack pocket. |
 | Leave astronaut mode | Choose **Player > Leave astronaut or flight controls**. |
 
 Under **Tab > Equipment**, search `#blaster` for Prism, Nova and Echo. Each has a distinct sound, as do Pulse, Arc, Heritage, Nightfall, Ridge and Vector. Search `#magazine` for the three matching energy magazines. They are collectible accessories. Search `#burst` for the Shock, Cling and Flashbang props. Flashbang produces a brief screen effect and leaves health unchanged.
@@ -369,7 +410,15 @@ Large equipment rides on the chest and backpack (**1–2**). Mineral samples and
 
 You can pick up your gear on land, in water, on station concourses, aboard ships where you have clearance and during free-flight EVA. To try it on land, hold **Tab**, type `#pickup` and press **Enter**.
 
-Hold **F** with gear in hand to **Stow** it on a free mount, **Drop** it or open your **Suit inventory**. At a hatch or console, choose **Held equipment** from the interaction menu. **Place** sets it down ahead of you on level terrain. On a deck or in EVA, aim the preview and click to confirm placement. Portable imports can only be carried by hand. Tap **F** again to drop one.
+The backpack has eight private pockets for the current session. Each holds one pickup, including its installed attachments. Retrieve a packed keycard before using a reader. Portable imports can only be carried by hand.
+
+Search **Tab > Equipment** for `#food` or `#drink` to spawn a serving. Hold **F** near it and choose **Eat**, **Drink** or **Stow**. With a serving in hand you can also press **I** and click **Eat** or **Drink**. The station kiosks still offer their timed movement bonuses.
+
+Under **Tab > Equipment**, search for **Ship catalogue** or **book**. Spawn it on a clear surface and hold **F** to select **Read catalogue**. If it’s in your hand, left-click or choose **Read** in the inventory. The book has 32 spreads covering 31 ships, including both Zenith finishes. Each spread pairs exterior and interior photos with operating notes. Press **1** for the exterior, **2** to cycle through the interior photos and **B** for a blueprint with a cutaway, plan and side view. Click the right or left page, scroll or press the arrow keys to turn a page. Press **Esc** or right-click to close the book and return to your previous view. Press **Q** to put it in your backpack.
+
+While reading, press **Tab** to open the fleet index. Search by name or role, filter by manufacturer or size, and sort by name or value. Credits show what an undamaged hull sells for. Click a card or press **Enter** to open its spread.
+
+Hold **F** with gear in hand to **Stow** it, **Drop** it or open your **Suit inventory**. At a hatch or console, choose **Held equipment** from the interaction menu. **Place** sets it down ahead of you on level terrain. On a deck or in EVA, aim the preview and click to confirm placement. Tap **F** to drop a portable import.
 
 Try jumping on Earth and the Moon to compare airtime. Local gravity also affects traction and stride. Each boot plants independently on slopes and rocks. The astronaut swings both arms in step and bends at the knees on landing. As the water deepens, wading gives way to alternating arm strokes and kicks.
 
@@ -385,13 +434,43 @@ On a direct server, confirming shares the processed prop with everyone in the se
 
 Hold **Tab** to browse the [spawn menu](docs/MODELS.md#fleet-catalog) and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close it. Left-click a thumbnail to spawn immediately. Click its star to add or remove a favourite.
 
+For a solo trip from a hangar, try the **Wren** snub tender. The **Petrel** scout can take four passengers on an FTL flight. The **Manta** miner carries up to 24,000 kg of ore. The **Sundiver** carries 8,000 kg and four passengers between star systems. Search for **prospecting** to find it. For a larger crew, the **Breakwater** has a drive-on vehicle deck and the **Zenith** has a command bridge above its promenade. Search **Onyx** for the Zenith in satin black with graphite contours and cyan running lights.
+
+For interstellar travel, open **Tab > Spacecraft** and search for **Kestrel** to fly a single-seat interceptor or **Solstice** to pilot a 240 m passenger liner. Solstice has 24 seats along the deck-two promenade. Search **escort** for **Vigil**, a six-person ship with a separate gunner station and four jump seats. Try **Peregrine** for rescue flights, **Albatross** for surveys or **Halcyon** for a capital ship with twin arched foils. [Compare sizes and cabin photos](docs/MODELS.md#fleet-catalog).
+
+Search **botanical** for **Nacre**. The glazed roof lights two plant bays between the four passenger seats. At the helm, **FIELD** shows local gravity in Earth g. Watch **DENSITY** fall as you climb until the panel reads **VACUUM**.
+
+Search **Cirrus** for a single-seat weather research ship. Walk past the wind tunnel and the probe rack to reach the helm. With weather on, fly below 16 km to read headwind or tailwind and the side the crosswind comes from. The arrow shows the direction of drift.
+
+Search **Ibex** for a two-seat terrain survey lander. Descend below **2 km** and keep the hull within **15°** of level. The four dots on the lidar display mark the landing feet, with the nose at the top. **GAP** is the smallest clearance under a foot. **ROUGH** warns of at least 35 cm of height variation. Check for rocks and obstacles yourself, even when the terrain reads **LEVEL**.
+
+On the powered flight deck, the left screen shows main and lift output. The centre screen shows the horizon, speed and altitude relative to the planet’s mean radius. The right screen shows heading and climb rate. Look around the cockpit as you turn to see the instruments stay aligned with the ship.
+
+Search **Kite** for a two-seat rescue snub. In multiplayer flight, its **EVA** display points to the nearest astronaut floating outside within 2 km. The distances are measured from the rear hatch. Match velocity before opening the hatch, then have the passenger board and press **E** at the jump seat.
+
+Search **Lyra** for a single-seat Solenne tourer. Open the stern hatch from beside the ship. The door folds down and extends into a ramp. Follow the aisle to the helm for manual docking or interstellar travel.
+
+In chase view (**V**), watch the wingtips as you bank through cloud. Condensation follows your path and dissipates behind you. During high-speed atmospheric entry, surfaces facing the airflow glow and leave a hot wake. Both effects work while coasting with the engines off. The visuals use local air density, speed relative to the air and an estimate of cloud moisture. As you slow down, the glow fades. Prolonged heating burns the outer coating. The scorch marks stay with that ship when you land or hand the controls to another pilot. Coating loss does not reduce structural health.
+
+Search **ocean** for **Kingfisher**. At 20 km above the surface or lower, the helm charts water depth directly below the ship and every 250 m along the nose bearing out to 2 km. The left dot is your position. Amber dots mark depths under 10 m, including dry ground. Point straight up or down for a single reading. This chart samples the mapped seabed and ignores passing waves.
+
+**Kingfisher** and **Nacre** can dive. Close the ramp and hatch, undock and descend gently onto water. Hold **Ctrl** to dive and **Space** to rise. Release the controls to hover. You can pitch down to look through the curved windows while cruising level. **DEPTH** measures how far the hull centre is below the surface. **BED GAP** shows the distance left under the landing gear. Press **L** to settle on the seabed, then **Space** to lift off. Surface before opening the hatch.
+
+Search **radio** for the **Longwave** observatory. Board through the aft ramp and ride the lift to the observation lounge. The two dishes face upward. At the powered helm, roll and pitch the ship to centre the dot on the circular display. Its top tick points toward the bow. The display turns green within three degrees of alignment.
+
+**LIGHT S** gives the geometric light travel time to the system centre in seconds. **PORT LEAD** or **STBD LEAD** shows which dish receives the wavefront first and the difference in nanoseconds. **OCCULTED** means the body you are orbiting blocks the signal.
+
+Search **racer** for **Shrike**. In solo flight, seal the cabin, power up and undock. Climb above 248 km on Earth or 38 km over an airless body. Point into open space and press **I** at the helm to place five gates. The course coasts with your initial orbit. Cross the first green ring to start the clock. The dashed cyan ring previews the next turn. Press **I** to cancel or, after a miss or finish, to set a fresh course.
+
+For the first run, press **C** to select inertial flight and use the mouse wheel to reduce power. Accelerate briefly with **W**. Use **A/D** and **Space/Ctrl** to line up with each opening. Start countering sideways drift before you reach the centre of a ring.
+
 Each player can spawn up to **10 ships on the ground** and **3 in space**. These limits apply when deploying ships. Ships already flying can still land. In orbit, right-click a ship to preview its position, then left-click to place it or right-click to cancel. Ships you deploy during EVA inherit your velocity.
 
-Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack Table**, or **Poker Table**. Each one works on dry ground or a clear ship deck. Meridian and Vespera also have games in their sky lounges. Walk up and hold **F** to play. At a card table, have everyone join before clicking **Deal**.
+Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack Table**, or **Poker Table**. Each one works on dry ground or a clear ship deck. Meridian, Vespera, Zenith, Solstice and Halcyon also have games in their sky lounges. Walk up and hold **F** to play. At a card table, have everyone join before clicking **Deal**.
 
 Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
 
-Search **#dock** under **Spacecraft** to find all 11 flyable ships. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
+Search **#dock** under **Spacecraft** to find all 31 ship designs and the Zenith Onyx finish. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis, Manta, Sundiver, Nacre, Kingfisher and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
 
 Once docked, hold **Y** to leave the helm. Walk through the rear passage into the next cabin. For a vertical connection, walk aft onto the centre of the floor hatch or out to the end of the adjoining ramp. The lift picks you up automatically. Use **Undock** or **Alt+D** at either helm once the passage is clear.
 
@@ -403,11 +482,11 @@ While standing on dry ground, right-click a thumbnail to preview a hologram. Loo
 
 You can place **props** on clear deck space inside a ship where you have [clearance](docs/SERVER_SETUP.md#board-and-fly-a-shared-ship). Hold **Tab** and left-click for a nearby spot or right-click to aim at the deck. You can place multiple props without using ship slots. Cabin gravity affects loose props. Objects placed in Endurance's ring fasten to the rotating floor and stay attached when the centrifuge stops. **Shift+M** packs one of your props when you're aboard that ship.
 
-Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin seats four passengers. **Z** undoes your most recent remaining spawn across vehicles, loose props and deck items. Press it again to work backwards. Occupied ships and items already packed into inventory are protected.
+Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Explorer. Its cabin has four passenger seats, an arched ceiling and flush wall handles. The pilot looks out through a wraparound windscreen. **Z** undoes your most recent remaining spawn across vehicles, loose props and deck items. Press it again to work backwards. Occupied ships and items already packed into inventory are protected.
 
 1. On level ground, press **P** to spawn the ship ahead of you. Your astronaut keeps the current first-person or third-person view. If the ground is too steep, face a flatter patch and try again. During EVA, a new ship appears ahead of you with your current velocity. Fly to the hatch to board. Spawning another ship from the helm leaves you at your current controls.
 2. Approach the rear hatch and press **E** to open the doors and extend the ramp. For separate controls, face the keypad, hold **F** and click **Open doors** or **Enable ramp**. Wait for the ramp to extend before walking up the centre with **WASD**.
-3. Walk or float up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
+3. Walk or float up to the pilot chair at the front of the lower flight deck. Press **E** or hold **F** and choose **Sit at helm**. Your astronaut takes the handles, turns the chair into the aisle, sits and swivels back to the controls. Once seated, hold **F** and click **Flight control** on the centre display. You can press **E** to stand up before taking control.
 4. Hold **F** and click **Flight ready** on the left display, or press **Alt+R** or **U**. Wait for the doors to seal and the ramp to retract, then hold **Space** to lift off. Release it to hover in assisted flight.
 5. Right-click to toggle mouse steering. **V** switches between cockpit and chase views. Hold **F** to use the cockpit displays from either view. Use the left display to change flight mode. On the centre display, click **Retract gear** or **Extend gear** to operate the landing gear. **Shift+G** does the same while piloting. Gear retracts at liftoff. Landing assist extends it below 30 m unless you override it.
 
@@ -415,11 +494,11 @@ Type **FTL** to find ships equipped for interstellar travel. **P** deploys an Ex
 7. To land manually, press **N** for approach mode. The ship slows to a maximum of 30 m/s, disables boost and softens the descent near the ground. Hold **Ctrl** to descend. For automatic landing, press **L**.
 8. Once grounded, press **U** to power down. Hold **Y** for just over half a second or hold **F** and click **Exit seat** to stand up. At the rear hatch, hold **F** and choose **Open doors**, then repeat with **Enable ramp**. Walk clear of the ramp and press **P** to continue on foot. The ship stays parked.
 
-Press **E** on a marked elevator pad to change decks. Use **WASD** to move on the platform. Walk off or press **Space** while moving to hop off beside an open landing. On Meridian and Vespera, ride the crew lift, then walk aft to the gold pad for the [standing controls on the upper bridge](#inside-the-solenne-yachts). On Endurance, the amber pad leads through the hub to the [rotating crew quarters](docs/MODELS.md#endurance-crew-quarters). Return at the amber bay.
+Press **E** on a marked elevator pad to change decks. Use **WASD** to move on the platform. Walk off or press **Space** while moving to hop off beside an open landing. On Meridian, Vespera, Zenith, Solstice and Halcyon, ride the crew lift, then walk aft to the gold pad for the [captain’s chair and side consoles on the upper bridge](#inside-the-solenne-yachts). On Endurance, the amber pad leads through the hub to the [rotating crew quarters](docs/MODELS.md#endurance-crew-quarters). Return at the amber bay.
 
 Magnetic boots work at **0.5 g or less** and in orbital free fall. They can grip a ship parked on Mars or the Moon. Earth's surface gravity keeps them off. Crossing the edge of an atmosphere alone has no effect.
 
-**Boarding from EVA.** Keep the pack on and face the closed hatch. Press **E** to open it, or hold **F** to operate the doors and crew ramp separately. Away from a closed door, **Q** and **E** roll your suit. On Wayfarer, Meridian and Vespera the aft cargo gate has its own **Open blast door** action. Stand beside a hinge or beyond the ramp’s reach.
+**Boarding from EVA.** Keep the pack on and face the closed hatch. Press **E** to open it, or hold **F** to operate the doors and crew ramp separately. Away from a closed door, **Q** and **E** roll your suit. On carriers, hold **F** at the stern and select **Lower stern ramp** or **Raise stern ramp**. Stand beside a hinge or beyond the ramp’s reach.
 
 **Ship collisions.** Match velocities before approaching another ship. Both hulls take damage when the speed into the contact exceeds 4 m/s. The lighter hull takes a larger share.
 
@@ -448,7 +527,7 @@ Each player can deploy up to **13 station parts**. They share the **20 vehicle s
 
 #### Visiting the concourse
 
-Approach the tower or a docking arm in EVA. Hold **Backspace** to match velocity and press **Alt+E** to enter at 12 m/s or less relative to the station. From a docked ship, hold **Y** to leave the helm and walk through the rear crew airlock. Step into the lift and let the doors cycle, then walk out onto the concourse. Return through your numbered port. The lift also works through connected station modules. For a quick transfer, press **F**, **E** or **Y** at the airlock or on the docking pad.
+Approach the tower or a docking arm in EVA. Hold **Backspace** to match velocity and press **Alt+E** to enter at 12 m/s or less relative to the station. From a docked ship, hold **Y** to leave the helm and walk through the rear crew airlock. Step into the lift and let the doors cycle, then walk out onto the concourse. Return through your numbered port. The lift also works through connected station modules. Press **F**, **E** or **Y** at the airlock or on the docking pad to walk to the lift and ride it automatically. Use **WASD** to take over at any point.
 
 The Hub starts with gravity enabled. Press **Space** to jump or hold **Tab** to place props on clear deck space. Between the shops and the ports you'll find four bedrooms, four medical wards and four crew lounges. Use **E** or hold **F** at a bed, medical cot, seat or water dispenser. Stay on a cot for three seconds to clean your suit, or rest in a bed for three seconds to get a 90-second stride boost. Move or press **E** to stand up.
 
@@ -475,16 +554,26 @@ At the Hub changing pod, highlight **Male** or **Female** and press **H** to pre
 
 | Model | Hairstyles |
 | --- | --- |
-| Male | Short crop, side part, textured curls, swept back |
-| Female | Classic bun, loose bob, high ponytail, twin braids |
+| Male | Short crop, side part, textured curls, swept back, coil fade, cornrows, curtain waves, textured crest, side sweep, nape braid, feather crop |
+| Female | Classic bun, loose bob, high ponytail, twin braids, coil halo, braided crown, long waves, twin puffs, cascade curls, high pony braid, wave pixie |
 
 In a portable changing pod, press **E** to preview, **Left/Right** to switch models, **Up/Down** to change hair and **E** to equip. Helmets tuck longer hair inside. Multiplayer peers share the selected cut and simulate the strands locally.
 
 Follow the gold lights to your numbered berth. Walk into the doors or press **F**, **E** or **Y** on the pad to board a docked ship you have permission to enter. **E** at a berth without a connected ship leads outside. **Alt+E** on a pad always requests EVA. Multiplayer visitors can use the concourse without receiving control of the station. Everyone in a session needs the updated network build.
 
+#### Station command
+
+Walk through an open gate onto the circular flower lift in the middle of the concourse. It stops at **01 Concourse**, **02 Garden promenade** and **03 Command** before returning via the garden. Stay aboard for Command or walk off while the gates are open. On 03, the smaller elevator on the east side takes you to the **Crown** observation deck and back.
+
+On 03, use **F** or **E** at either **Traffic** or **Defense**. Both desks show ships in the same orbital frame, including visitors and docked ships. Incoming ships appear first. The radar faces Port 01 and shows ships beyond pulse range along the rim. **W/S** or **Up/Down** selects a ship. **Esc** leaves the desk.
+
+The hub owner can select a free-flying ship within 10 km, press **Enter** to flag it as hostile and press **Y** within five seconds to confirm. This replaces the previous target. The nearest gun tracks the ship and fires automatically from 400 m to 2.5 km when the firing line is clear. Fire continues after you leave the desk. Press **Backspace** at either desk to cancel the order.
+
+Multiplayer protects your own ships, fleet allies and docked ships. In solo play you can practice on your own unoccupied ships. **A destroyed ship is removed from your fleet.**
+
 ### Flight controls
 
-While piloting, press **V** for cockpit view. Hold **F** to use the three cockpit displays.
+While piloting, press **V** for cockpit view. Every powered ship projects flight instruments in front of the pilot. Hold **F** to use the three cockpit displays.
 
 | Display | Controls |
 | --- | --- |
@@ -496,7 +585,9 @@ Hold **F** and use the left display to switch between analogue and holographic g
 
 To name your ship, hold **F** at the helm and click **Rename ship**. Type up to 32 UTF-8 bytes, then press **Enter** to save or **Esc** to cancel. Press **Delete** followed by **Enter** to restore the model name. Each ship keeps its name when you park it or let someone else pilot it. Only the owner can rename it.
 
-Press **C** while piloting to switch between assisted and inertial flight. Assisted flight brakes toward a hover when you release thrust. Use the mouse wheel in the assisted cockpit to adjust the speed limit. In inertial flight you can turn independently while coasting under gravity and drag.
+While piloting, scroll **up** for more manual thrust or **down** for less. Each notch changes the setting by five percentage points, from 0% to 100%. The lower-right gauge shows the setting in cockpit and chase views. Boost uses the same percentage of boosted power. At 0%, you can still brake and use automatic flight. **Alt+wheel** adjusts chase distance or the assisted cockpit speed limit.
+
+Press **C** to switch between assisted and inertial flight. Assist reserves thrust for gravity support and braking. In inertial flight you can turn independently while coasting under gravity and drag. Astronaut mode locks free-camera speed. On foot, the wheel still adjusts third-person camera distance.
 
 | Keys | Assisted flight | Inertial flight |
 | --- | --- | --- |
@@ -507,9 +598,26 @@ Press **C** while piloting to switch between assisted and inertial flight. Assis
 | **Q / E** | Roll left / right | Roll left / right |
 | **Backspace** | Brake | Brake while held |
 
+### Targeting and practice in Vesper, Kestrel and Vigil
+
+On **Vigil**, leave the pilot at the helm and take the seat with the amber monitor between the two starboard jump seats. Stand close and press **E**. With ship power on, aim the roof camera with the mouse and fire with **J** or captured left click. The gun cuts out if either wing blocks the shot. Raise your aim to clear it. **V** switches between the sight and cabin. **E** returns you to the aisle.
+
+The flight display identifies the hull, range, closing speed and remaining hull strength. Positive closing speed means the gap is shrinking. A green **ON TARGET** indication means the firing solution intersects the selected ship.
+
+The [Vesper fighter](docs/MODELS.md#vesper-fighter), **Kestrel** interceptor and **Vigil** escort track the ship closest to your reticle. Press **T** to pin that ship as you turn. Press **T** again to resume scanning. When both ships are flying, aim at the lead circle to account for the target’s motion. Hold **J** to fire paired pulses, or hold the **left mouse button** with the cursor captured.
+
+In solo play, hold **Tab** at the powered helm and choose **Practice ship**. On the ground this places a stationary Explorer ahead. In flight a practice Vesper makes attack passes and breaks away. Its return fire is harmless. Select **Practice ship** again to restart.
+
 ### Assisted interstellar flight
 
-The **Explorer**, **Wayfarer**, **Aurelia**, **Nocturne**, **Ranger** and **Endurance** have a fictional faster-than-light drive. The ship accelerates, cruises and brakes along a continuous route while the destination loads in the background. Travel time depends on distance, drive thrust and loaded mass.
+The following ships have a fictional faster-than-light drive.
+
+- **Explorer**, **Petrel**, **Peregrine**, **Albatross**, **Cirrus**, **Ibex**, **Nacre**, **Kingfisher** and **Sundiver**
+- **Lyra**, **Kestrel**, **Vigil**, **Ranger** and **Endurance**
+- **Wayfarer**, **Breakwater**, **Longwave**, **Aurelia** and **Nocturne**
+- **Meridian**, **Vespera**, **Zenith** (both finishes), **Solstice** and **Halcyon**
+
+The ship accelerates, cruises and brakes along a continuous route while the destination loads in the background. Travel time depends on distance, drive thrust and loaded mass.
 
 1. Power up your own ship, seal the doors and lift off. On worlds with an atmosphere, climb to **240 km** or higher. Use **C** to return to assisted flight if you are drifting. Clear the cargo deck and have each guest take a passenger seat before ignition.
 2. While piloting, hold **F** and click **FTL** on the centre display. Keep **F** held while you use the arrows to browse planets, moons and the Saturn wormhole. Click a destination to preview fuel remaining. Release **F** to cancel or click **Burn** to launch.
@@ -523,7 +631,7 @@ For the wormhole route, select **Saturn** or **Saturn Kerr Wormhole** in **F3**,
 
 When you select a star, the ship approaches the first solid world available. Selecting the Sun takes you to Earth and selecting Gargantua takes you to Miller's Planet. The drive disengages above the destination with zero relative velocity. Use **O** for orbit or **L** for landing. In multiplayer, the host verifies the ship and destination before accepting the transfer.
 
-From either mode, **L** starts a landing, **O** targets a circular orbit and **X** starts a powered escape. Repeat the key or apply manual thrust to cancel. In single player or as host, hold **Shift** during an automated manoeuvre to run flight physics at 20×. Only the host can fast-forward a multiplayer session. Flight continues while the world clock is paused.
+From either mode, **L** starts a landing, **O** climbs to a safe orbit or circularizes at your current altitude, and **X** starts a powered escape. Repeat the key or apply manual thrust to cancel. Switching back to assist with **C** at altitude preserves a safe orbit and starts insertion if the orbit would intersect the atmosphere or terrain. **Shift** boosts thrust while you steer. Flight continues at normal speed while the world clock is paused.
 
 The flight overlay shows speed, altitude, local escape speed and remaining fuel. The cockpit displays have interactive controls with static gauge artwork. Hovering, braking and changing course all use propellant. The drive has fictional thrust and exhaust speed. The two-body flight model includes atmospheric drag and the parent body's gravity. It ignores planetary spin forces and the gravity of other bodies. **Unbound** means you are moving outward at or above local escape speed.
 
@@ -544,7 +652,7 @@ By default, the host verifies mined ore for [market sales](docs/SERVER_SETUP.md#
 
 ### Start a server from PowerShell
 
-Run the command for your role from the repository root. These examples use OpenGL. For DX12, substitute `.\build\current\bin\Render-Engine-DX12.exe`. Player hosts and joining clients start in the Solar System.
+Run the command for your role from the repository root. These examples use the signed OpenGL release. For DX12, substitute `.\build\current\bin\Render-Engine-DX12.exe`. For an unsigned local build, use `build\staged\bin` on every machine. Player hosts and joining clients start in the Solar System.
 
 **Host and play** on one computer.
 
@@ -585,6 +693,8 @@ In LAN and direct IP games, press **Enter** to open chat, then **Enter** to send
 | `/fleet leave` | Leave with your ships. Owners return to individual fleets. Players without ships become unaffiliated. |
 | `/p Hold position` or `/party Hold position` | Send only to members of your current fleet. **Shift+Enter** opens the same channel directly. |
 | `/weather rain` | The in-game host can set local weather within 20 km. Use `clear`, `rain`, `snow`, `thunderstorm` or `blizzard`. Use `/weather auto` to restore the forecast. |
+| `/weather Randomized` or `/weather Live` | Choose simulated weather or current Open-Meteo conditions near Earth. In solo play, press **/** to start a command. |
+| `/weather aurora Randomized` | Also accepts `Off`, `Half`, `Full` and `Live`. Both Live modes require **Allow internet for weather and auroras this session** under **Settings → Performance → Weather** or **Aurora**. [Data sources and controls](docs/PLANET_WEATHER_AND_ACCRETION.md#weather-and-aurora-controls) |
 | `/balance` | Check your credits and tokens for this session. |
 | `/market` | Show sale commands and ore prices. Open [Multiplayer > Market](docs/SERVER_SETUP.md#market-and-moderators) to see your ships and available sales. |
 | `/addcurrency credits Red Dune 500` | Give Red Dune 500 credits. Only the host and moderators can grant credits or tokens. The host assigns roles under **Multiplayer > Server Management > Add Moderators**. |
@@ -728,7 +838,7 @@ Solar/generated-system camera clocks include the star's potential and the smooth
 
 The top bar groups commands under **Scene**, **Time**, **Navigation**, **Player**, **View**, **Multiplayer** and **Settings**. Lens, exposure, stellar and weather controls are under **View**. The browser occupies at most 30% of the window. **Shift+F2** toggles information, **F4** or **Ctrl+F4** toggles the star-system browser, and **Shift+F4** toggles the current-system browser. **F3**, **Shift+F3** and **F1** open the dedicated navigation windows. The minimum window size is 900×640.
 
-Run either launcher in `build/current/bin/` with `--render-check <output-directory>` for scene and UI checks. Run `tests/RunSimulationChecks.cmd` for CPU checks. Git ignores generated outputs. See the [validation record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration notes](docs/DX12_MIGRATION.md).
+Run either launcher in `build/staged/bin/` for local changes or `build/current/bin/` for the signed release with `--render-check <output-directory>` for scene and UI checks. Run `tests/RunSimulationChecks.cmd` for CPU checks. Git ignores generated outputs. See the [validation record](docs/ZOOM_AND_MILLION_SYSTEMS_2026-11-12.md) and [DX12 migration notes](docs/DX12_MIGRATION.md).
 
 Active play starts at **120 FPS**. **Settings > Performance** also offers **30 FPS**, **60 FPS** and **Unlimited**. Unlimited disables the frame cap and VSync during active rendering. Selecting a fixed rate restores VSync. The launcher, unfocused windows and cached idle views stay capped at 30 FPS.
 
@@ -745,6 +855,18 @@ Active play starts at **120 FPS**. **Settings > Performance** also offers **30 F
 
 **Performance graph** shows the last ten seconds of FPS and frame time in milliseconds. When you join a server it also shows your round-trip network latency as **Ping**.
 
+**Settings > Performance > Post-processing** saves five independent effects. Switch off **Enable post-processing** to bypass the group while keeping your individual choices. Menus and flight instruments are drawn after these effects.
+
+| Effect | What to look for |
+| --- | --- |
+| Bloom in lighting volumes | Bright lights gain a soft halo within the ship or the local area around the player. The ship's volume follows the hull in chase view. This switch also controls scene bloom. |
+| Depth of field | The lens focuses near the centre of the view. Nearby foreground detail softens when you look into the distance. |
+| Chromatic aberration | A slight color separation appears towards the frame edges. |
+| Screen-space ambient occlusion | Contact shading adds depth around seats and wall fittings. When DX12 ray tracing already shades those contacts, the renderer skips the screen-space pass. |
+| Full-screen color correction | A gentle contrast curve and saturation adjustment apply to the whole local scene. |
+
+Calibrated instrument views keep their lens model. **F7** remains the separate switch between HDR tone mapping and pure exposure.
+
 Run either executable with `--location-performance-check --flight` for uncapped skyline, cockpit, chase and black-hole timings. Add `--sweep` to compare all four presets or `--loopback` to host a local camera client during the run. The log shows the median and range of nine 20-frame batches. Actual frame rates depend on hardware, display resolution, weather and streaming.
 
 **Settings > Performance > Shadow** saves your choice across sessions. **Low** uses boot contact shadows and fewer cloud samples. **Medium** (default) adds a simplified astronaut silhouette. **High** follows the astronaut’s pose and uses more cloud samples.
@@ -752,6 +874,8 @@ Run either executable with `--location-performance-check --flight` for uncapped 
 On DX12, **Hardware ray tracing** forces **High** shadows, 100% black-hole resolution and a 256-step ray budget. It also keeps sky detail at full quality. Turning it off restores your previous shadow and shader settings. DLSS and the frame cap remain separate controls.
 
 Run either executable with `--location-performance-check` for uncapped timings in New York City, San Francisco, TON 618, Gargantua and Miller's Planet. Each result is the median frame time across nine warmed batches of 20 frames. Compare runs at the same resolution, scene scale and city tile count. Add `--isolate` to measure the cost of cloud, disk and ocean effects separately.
+
+Near the surface, a steady view can reuse sunlight through the clouds and the light gathered along unobstructed sky rays. The renderer refreshes portions of the cloud layer at full scene resolution and checks foreground depth every frame. Fast camera turns and time jumps switch back to tracing the current view. Use `--weather-check` to compare a fresh sunset on Miller’s Planet with the same view after the cloud layer has refreshed.
 
 Black-hole resolution can be set to 50%, 75% or 100%. Paused stationary views reuse the last rendered scene. Inactive systems stay dormant. The engine caches catalogue stars and orbits, updates belt markers on demand, and culls subpixel bodies and atmospheres. OpenGL uses spatial resolution scaling. DX12 also offers experimental DLSS Super Resolution.
 
@@ -815,13 +939,13 @@ The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.
 - Customize faces, hair, body proportions, clothing and suits. Save up to 24 looks as XML files and share your equipped appearance in multiplayer.
 - Inspect injuries on the body diagram, track fatigue and nutrition, and visit a medical bed at the Hub.
 - Walk around a sealed ship during FTL flight. Magnetic boots favor interior floors when boarding, and the helm now animates wrists and individual fingers on the controls.
-- Undo the most recent eligible spawn with **Z**. The host controls fast-forward in multiplayer.
+- Undo the most recent eligible spawn with **Z**.
 - Watch wind move animal fur and see updated joint motion on land and in the water.
 
 ### 1.31.42 · Modular stations and crew customization
 
 - Deploy a 720 m station hub, dock ships and attach habitat, solar and research modules. The hub has a walkable concourse with shops, a shipyard and directions to your berth.
-- Preview two updated adult crew models, eight hairstyles and wearable gear. Other players see your chosen hairstyle, with movement simulated on each computer.
+- Preview two adult crew models, 22 hairstyles and wearable gear. Other players see your chosen hairstyle, with movement simulated on each computer.
 - When two ships fly together, off-centre thrust can turn the pair. The other ship can use its own fuel to counter that rotation.
 - If Windows assigns a port that works for TCP chat but blocks UDP gameplay, the server retries automatic port selection through UDP.
 

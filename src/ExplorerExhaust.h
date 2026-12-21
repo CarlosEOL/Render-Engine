@@ -1,6 +1,6 @@
 #pragma once
 #include "ExplorerNozzles.h"
-#include "LuxuryLayout.h"
+#include "FlightWake.h"
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -14,6 +14,7 @@ unsigned int compileShaderProgram(const char*,const char*);
 // with separate phases per engine and no per-frame particle buffer uploads.
 class ExplorerExhaust {
     unsigned program=0,vao=0,buffer=0;
+    mutable FlightWake wake;
     static constexpr int slices=40,eddies=48;
 public:
     // Both contributions must use the same near plane, parcel ages and LOD.
@@ -25,6 +26,7 @@ public:
     enum class Pass { Complete, BeforeAir, AfterAir };
 
     bool Prepare(){
+        if(!wake.Prepare())return false;
         program=compileShaderProgram(R"(#version 330 core
 layout(location=0) in vec4 parcel;
 uniform mat4 viewProjection;
@@ -121,17 +123,20 @@ void main(){
         // Keep local jets in front of its air. Ease distant jets back into the
         // weather pass over 200-800 m in dense air, farther in thin air.
         const auto contribution=[pass](const auto& ship){
-            if(ship.throttle<=.001f)return 0.f;
             if(pass==Pass::Complete)return 1.f;
             const glm::vec3 offset(ship.transform[3]);
             const float range=std::sqrt(glm::dot(offset,offset)*glm::clamp(ship.density,0.f,1.f));
             const float distant=glm::smoothstep(200.f,800.f,range);
             return pass==Pass::BeforeAir?distant:1.f-distant;
         };
-        const auto first=std::find_if(ships.begin(),ships.end(),[&](const auto& ship){return contribution(ship)>0;});
-        if(first==ships.end())return;
+        const bool trails=wake.Queue(ships,view,contribution);
+        const auto first=std::find_if(ships.begin(),ships.end(),[&](const auto& ship){
+            return ship.throttle>.001f && contribution(ship)>0;
+        });
+        if(first==ships.end() && !trails)return;
         const bool blend=glIsEnabled(GL_BLEND),cull=glIsEnabled(GL_CULL_FACE),test=glIsEnabled(GL_DEPTH_TEST);
-        GLint src,dst,srcA,dstA,previousProgram,previousVao;
+        GLint src,dst,srcA,dstA,previousProgram,previousVao,previousBuffer=0;
+        if(trails)glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&previousBuffer);
         GLboolean depth;
         glGetIntegerv(GL_CURRENT_PROGRAM,&previousProgram);glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&previousVao);
         glGetIntegerv(GL_BLEND_SRC_RGB,&src);glGetIntegerv(GL_BLEND_DST_RGB,&dst);
@@ -147,6 +152,7 @@ void main(){
                    timing=uniform("timing"),ground=uniform("ground");
         for(auto it=first;it!=ships.end();++it){
             const auto& ship=*it;
+            if(ship.throttle<=.001f)continue;
             const float weight=contribution(ship);
             if(weight<=0)continue;
             const glm::vec3 origin(ship.transform[3]);
@@ -156,8 +162,7 @@ void main(){
                 for(const auto& jet:bank){
                     const float power=glm::clamp(-glm::dot(ship.thrust,jet.direction)*ship.throttle,0.f,1.f);
                     if(power<.001f)continue;
-                    auto outlet=jet.outlet;
-                    if(Multiplayer::LuxuryTier(ship.variant))outlet.x+=std::copysign(LuxuryMesh::engineOffset,outlet.x);
+                    const auto outlet=ExplorerNozzles::ShipOutlet(jet,ship.variant);
                     const auto exit=frame*outlet,centre=origin+exit,direction=frame*jet.direction;
                     // The bridge and the near engine can be over 60 m apart.
                     // Select detail at the exit plane, even from inside a bay.
@@ -177,10 +182,25 @@ void main(){
             };
             if(ship.carrier){
                 jets(ExplorerNozzles::carrierJets);
+                if(ship.variant==Multiplayer::HalcyonHull)jets(ExplorerNozzles::halcyonJets);
+                if(ship.variant==Multiplayer::SolsticeHull)jets(ExplorerNozzles::solsticeJets);
                 continue;
             }
             jets(ExplorerNozzles::mainJets);jets(ExplorerNozzles::liftJets);
-            jets(ExplorerNozzles::brakeJets);jets(ExplorerNozzles::topJets);jets(ExplorerNozzles::sideJets);
+            if(ship.variant==Multiplayer::KiteHull)jets(ExplorerNozzles::kiteLift);
+            if(ship.variant==Multiplayer::IbexHull)jets(ExplorerNozzles::ibexLift);
+            if(ship.variant==Multiplayer::VigilHull)jets(ExplorerNozzles::vigilDrives);
+            jets(ExplorerNozzles::brakeJets);jets(ExplorerNozzles::topJets);
+            jets(ship.variant==Multiplayer::ShrikeHull?ExplorerNozzles::shrikeSideJets:
+                 ship.variant==Multiplayer::KiteHull?ExplorerNozzles::kiteSideJets:
+                 ship.variant==Multiplayer::IbexHull?ExplorerNozzles::ibexSideJets:
+                 ship.variant==Multiplayer::VigilHull?ExplorerNozzles::vigilSideJets:
+                 ship.variant==Multiplayer::KingfisherHull?ExplorerNozzles::kingfisherSideJets:
+                 ship.variant==Multiplayer::NacreHull?ExplorerNozzles::nacreSideJets:ExplorerNozzles::sideJets);
+        }
+        if(trails){
+            wake.Draw(view.viewProjection);
+            glBindBuffer(GL_ARRAY_BUFFER,previousBuffer);
         }
         glBindVertexArray(previousVao);glUseProgram(previousProgram);
         glDepthMask(depth);glBlendFuncSeparate(src,dst,srcA,dstA);
@@ -189,6 +209,7 @@ void main(){
         if(!test)glDisable(GL_DEPTH_TEST);
     }
     void Release(){
+        wake.Release();
         if(vao)glDeleteVertexArrays(1,&vao);
         if(buffer)glDeleteBuffers(1,&buffer);
         if(program)glDeleteProgram(program);

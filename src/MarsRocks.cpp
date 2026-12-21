@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "MarsRocks.h"
+#include "EarthExcavation.h"
 #include "SurfaceCollision.h"
 #include "Astronaut.h"
 #include "PlanetTerrain.h"
@@ -222,6 +223,7 @@ void MarsRocks::PreparePatch(Patch& patch,glm::dvec3 start,glm::dvec3 motion,dou
 }
 
 void MarsRocks::SuitContacts(SurfaceCollision& contacts,const Patch* patch)const{
+    const auto& terrain=EarthExcavation::Local({-2,3});
     const auto up=contacts.up;
     const auto east=glm::normalize(glm::cross(std::abs(up.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),up));
     const glm::dmat3 frame(east,up,glm::cross(east,up));
@@ -231,6 +233,7 @@ void MarsRocks::SuitContacts(SurfaceCollision& contacts,const Patch* patch)const
         // The sole probes already cover gravel. Sweep the sides of boulders
         // with the same per-instance scale and rotation as the vertex shader.
         if(rock.size<.3f || glm::length(offset)>contacts.reach+rock.size*1.3)continue;
+        if(terrain.Contains(rock.center))continue;
         const auto v=rock.variation;
         auto point=[&](int i){
             const auto p=mesh[i].position;
@@ -254,6 +257,7 @@ void MarsRocks::SuitContacts(SurfaceCollision& contacts,const Patch* patch)const
 }
 
 float MarsRocks::ContactHeight(glm::dvec3 direction,double radius,const Patch* patch) const {
+    const auto& terrain=EarthExcavation::Local({-2,3});
     float height=PlanetTerrain::MarsElevationMetres(direction);
     const auto east=glm::normalize(glm::cross(std::abs(direction.y)<.99?glm::dvec3(0,1,0):glm::dvec3(1,0,0),direction));
     const auto north=glm::cross(east,direction);
@@ -262,7 +266,7 @@ float MarsRocks::ContactHeight(glm::dvec3 direction,double radius,const Patch* p
         const auto v=rock.variation;
         const auto delta=direction*radius-rock.center;
         float x=float(glm::dot(delta,east))/rock.size,z=float(glm::dot(delta,north))/rock.size;
-        if(x*x+z*z>1.69f)continue;
+        if(x*x+z*z>1.69f || terrain.Contains(rock.center))continue;
         const glm::vec3 origin(v.x*x+v.y*z,2,-v.y*x+v.x*z);
         // Intersect the very same triangles and instance transform used by Render.
         for(int i=count*rock.kind;i<count*(rock.kind+1);i+=3){
@@ -287,13 +291,14 @@ void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm:
     for(auto& batch:batches)batch.clear();
     float best=0,nearest=65;
     const int count=int(mesh.size()/3);
+    const auto& terrain=EarthExcavation::Local({-2,3});
     for(const auto& rock:field){
         const glm::vec3 delta(rotation*(rock.center-camera));
         float distance=glm::length(delta);
         float limit=rock.range;
         float size=rock.size*(1-glm::smoothstep(.8f*limit,limit,distance));
         float along=glm::dot(delta,front);
-        if(size<.002f || along<-size*1.5f)continue;
+        if(size<.002f || along<-size*1.5f || terrain.Contains(rock.center))continue;
         if(player && player->ShipFootprint(delta,size))continue;
         auto v=rock.variation;
         batches[rock.kind].push_back({glm::vec4(delta,size),v});
@@ -318,7 +323,7 @@ void MarsRocks::Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm:
         auto direction=glm::transpose(rotation)*glm::dvec3(front);
         for(int i=1;i<=8;++i){
             auto p=camera+direction*(nearest*i/8.0);
-            if(glm::length(p)<radius+PlanetTerrain::MarsElevationMetres(glm::normalize(p))){
+            if(glm::length(p)<radius+PlanetTerrain::MarsElevationMetres(glm::normalize(p)) && !terrain.Contains(p)){
                 focus=-1;break;
             }
         }

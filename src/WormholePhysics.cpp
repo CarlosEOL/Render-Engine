@@ -85,8 +85,10 @@ bool WormholeTransit::AdvanceNearMouth(ExplorerFlight& ship,bool solar,double ti
     auto field=FieldAt(solar,time-seconds);
     for(int i=1;i<=steps;++i){
         const auto gravity=field.Gravity(ship.position);
-        const auto drive=ship.stabilizing ? (ship.requestedVelocity-ship.velocity)*1.65-gravity
-                                          : thrust*ship.AvailableAcceleration(dt);
+        const double limit=ship.AvailableAcceleration(dt);
+        const auto drive=ship.stabilizing ? ship.AssistedDrive(-gravity,(ship.requestedVelocity-ship.velocity)*1.65,
+                                                              limit,ship.requestedVelocity!=glm::dvec3(0))
+                                          : thrust*limit;
         const auto burn=ship.Burn(drive,dt);
         ship.velocity+=gravity*(.5*dt)+burn.first;
         ship.position+=ship.velocity*dt;

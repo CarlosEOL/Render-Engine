@@ -8,6 +8,16 @@
 class CameraOptics
 {
   public:
+    enum Effect { Bloom, DepthOfField, ChromaticAberration, AmbientOcclusion, ColorGrade, EffectCount };
+    struct PostProcessing {
+        bool enabled=true;
+        std::array<bool,EffectCount> effects{true,true,true,true,true};
+        bool Has(Effect effect)const{return enabled && effects[effect];}
+    };
+    // Sphere centre in view-space metres and radius. A zero radius keeps
+    // the calibrated astronomical view without a local lighting volume.
+    void SetPostProcessing(PostProcessing settings,glm::vec4 volume,bool logarithmic,
+                           const glm::mat4& projection);
     bool Initialize();
     void BeginFrame();
     void Render(int profile, float fieldOfView, float exposureEv, bool hdrMode, float flareStrength = .45f,
@@ -60,17 +70,20 @@ class CameraOptics
         int scene,diskForeground,hasDiskForeground,exposureState;
     } diskUniform{};
     struct BloomUniforms {
-        int scene,localDepth,hdrMode,stellarAir,stellarHint,texel;
+        int scene,localDepth,hdrMode,stellarAir,stellarHint,texel,volume,depthParameters;
     } bloomUniform{};
     struct FlareUniforms {
         int scene,stellarHint,systemSourceCount,systemSources;
     } flareUniform{};
     struct OpticsUniforms {
-        int stellarHint,stellarAir,scene,flareSources,systemScoped,exposureState,automaticExposure;
+        int stellarHint,stellarAir,scene,flareSources,systemSourceCount,exposureState,automaticExposure;
         int atmosphereMetering,marineMetering,localDepth,bloom,referenceGlare,flareStrength,profile;
         int distortionModel,distortion,redTca,blueTca,vignetting,sensorScale,captureSlope,geometricVignetting;
         int fixedInstrument,nativeEdges,webbDiffraction,diffractionSigma,exposureGain,hdrMode,texel;
+        int lensEffects,depthParameters;
     } opticsUniform{};
+    PostProcessing post{};
+    glm::vec4 bloomVolume{},depthParameters{};
     unsigned int vao = 0;
     unsigned int reconstructionTexture = 0;
     unsigned int framebuffer = 0;

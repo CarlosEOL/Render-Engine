@@ -90,8 +90,11 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
     }
     if(onDeck && (!nearby->grounded || mount.motion.loose)){
         pilot.CutThrust();
-        if(controls && (right || ahead || vertical))ShowStatusToast(yacht?"Aboard yacht   Space to lift off":
-            mount.motion.loose?"Floating on Wayfarer   Restore deck gravity to taxi":"Secured to Wayfarer until landing");
+        if(controls && (right || ahead || vertical)){
+            const std::string ship=SpawnCatalog::ShipName(SpawnCatalog::HullId(nearby->variant,false,true));
+            ShowStatusToast(yacht?"Aboard "+ship+"   Space to lift off":
+                mount.motion.loose?"Floating on "+ship+"   Restore deck gravity to taxi":"Secured to "+ship+" until landing");
+        }
         return true;
     }
     // Ordinary launch/assist remains available away from the carrier. On
@@ -131,9 +134,10 @@ bool WindowManager::TaxiShip(float dt,glm::dvec3& front,glm::dvec3& viewUp,
         if(ship.carrier){
             // Guide the taxi across an open ramp. On the apron the
             // continuous hull sweep handles other ships and closed gates.
-            if((ship.cargoOpen || onDeck) && footprint.Blocked(ship.cargoOpen!=0))return true;
-            if(ship.grounded && (ship.cargoOpen || onDeck) &&
-               (CargoDeck::Inside(local) || (ship.cargoOpen && CargoDeck::OnRamp(local)))){
+            const bool lowered=ship.GateReady();
+            if((lowered || onDeck) && footprint.Blocked(lowered))return true;
+            if(ship.grounded && (lowered || onDeck) &&
+               (CargoDeck::Inside(local) || (lowered && CargoDeck::OnRamp(local)))){
                 CargoDeck::Supported(ship,next,surface);
                 support=&ship;
                 up=V(ship.axes[1]);

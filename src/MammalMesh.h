@@ -7,12 +7,19 @@
 #include <utility>
 
 namespace Mammal {
+// Rest-space weight and its two derivatives in body lengths and widths.
+// The skin and its follicles share the same field across triangle edges.
+struct Flex {
+    unsigned char weight=0;
+    signed char dx=0,dy=0;
+};
 struct Vertex {
     V position,normal,color;
     unsigned bone;
     bool horn=false,bare=false;
     // Baked weight on the next joint of this limb, packed in existing padding.
     unsigned char blend=0,ear=0;
+    Flex flex{};
     float Weight()const{return blend*(1.f/255.f);}
 };
 
@@ -1142,6 +1149,20 @@ inline std::vector<Vertex> Build(Species s,bool detailed,bool includeEyes=true,s
         const V mid=glm::mix(s==Bison || s==Elk?throat*.67f:belly,throat,glm::smoothstep(-.81f,-.32f,normal.y));
         v.normal=glm::normalize(glm::mix(v.normal,normal,fade));
         v.color=glm::mix(v.color,mid,fade*.91f);
+    }
+    if(detailed)for(auto& v:mesh.vertices){
+        const unsigned j=v.bone;
+        const bool socket=j>=Leg0 && j<Withers && (j-Leg0)%4==0;
+        if(j!=Chest && !socket)continue;
+        // Fade into both girdles and the back. Carry the skin attachment
+        // at the top of each leg, leaving all lower limb joints stationary.
+        const float x=v.position.x/(.48f*info.length);
+        if(std::abs(x)>=1.f)continue;
+        const float y=glm::clamp((.28f+(info.height-v.position.y)/w)/.78f,0.f,1.f);
+        const float axial=1.f-x*x,radial=y*y*(3.f-2.f*y),free=1.f-v.Weight();
+        v.flex.weight=static_cast<unsigned char>(255.f*free*axial*axial*radial+.5f);
+        v.flex.dx=static_cast<signed char>(-30.f*free*4.f*x*axial*radial/.48f);
+        v.flex.dy=static_cast<signed char>(-30.f*free*axial*axial*6.f*y*(1.f-y)/.78f);
     }
     return std::move(mesh.vertices);
 }

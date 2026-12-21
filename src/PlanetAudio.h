@@ -7,6 +7,7 @@ namespace PlanetWeather { struct State; }
 
 namespace PlanetAudio {
 enum class Terrain { Temperate, ThinAir, Desert, Ice, DenseAir, GasGiant, IceGiant, Ocean };
+enum class Footing { Padded, Metal, Stone, Gravel, Sand, Ice, Grass, Water };
 enum class Effect {
     Pulse, Impact, Explosion, Walk, Run, Arc, Heritage, Nightfall, Ridge, Vector, Stunner,
     Prism, Nova, Echo, Shock, Cling, Flash
@@ -21,6 +22,9 @@ struct Environment {
     double thunderTime=-1;
     bool stormsAudible=false;
     float packThrust=0; // Local suit feedback, 0 to 1, independent of air density.
+    bool helmet=false;
+    float clubGain=0,clubSeconds=0;
+    int clubTrack=0;
 };
 
 Environment Sample(Terrain terrain,const PlanetWeather::State& weather,const glm::dmat3& rotation,
@@ -37,7 +41,7 @@ public:
     bool Running() const { return static_cast<bool>(output); }
     void Set(const Environment& environment,bool thunder=false);
     // One-shot game cues. Pan runs from -1 (left) to +1 (right).
-    void Play(Effect effect,float gain=1.f,float pan=0.f);
+    void Play(Effect effect,float gain=1.f,float pan=0.f,Footing footing=Footing::Padded);
     void MuteEffects(bool muted);
     bool CheckOutput();
 private:

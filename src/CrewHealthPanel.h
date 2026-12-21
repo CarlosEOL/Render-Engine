@@ -33,6 +33,24 @@ inline Color Fade(Color c,BYTE alpha){return Color(alpha,c.GetR(),c.GetG(),c.Get
 inline std::wstring Percent(double x){return std::to_wstring(std::lround(100*std::clamp(x,0.,1.)))+L"%";}
 inline std::wstring Wide(const char* s){return s?std::wstring(s,s+std::char_traits<char>::length(s)):std::wstring();}
 inline Color Risk(double severity){return severity>=.55?red:severity>.001?amber:cyan;}
+inline std::wstring Countdown(double seconds){
+    const auto t=int(std::ceil(seconds));
+    return std::to_wstring(t/60)+L":"+(t%60<10?L"0":L"")+std::to_wstring(t%60);
+}
+inline std::wstring Guidance(const State& s){
+    if(s.Dead())return L"Ctrl+Alt+V   Leave astronaut mode";
+    if(s.Hypoxia()>0)return L"Restore suit pressure or move to a pressurized cabin.";
+    if(s.Toxicity()>=.48 || s.Alcohol()>.82)return L"An antidote clears morphine and alcohol effects.";
+    if(s.InternalBleeding()>.01)return L"Use a coagulant to slow internal bleeding.";
+    if(s.Blood()<.35)return L"Trauma gel restores blood volume and treats wounds.";
+    if(s.Stunned() || s.Unconscious())return L"A stimulant can clear impact shock.";
+    if(s.MissingCount())return L"Stay in a medbay bed for 30 seconds to replace missing limbs.";
+    if(s.FractureCount())return L"Stay in a medbay bed for 15 seconds to repair fractures.";
+    if(s.Pain()>.05)return L"Trauma gel treats wounds. Morphine eases pain but increases toxicity.";
+    if(s.Morphine()>0)return L"Morphine is active. Alcohol increases its toxicity.";
+    if(s.Fatigue()>.8)return L"A stimulant reduces fatigue.";
+    return L"Select a body region or its label to inspect it. Visit a medbay for treatment.";
+}
 
 // The viewer's right is anatomical left in the front view. The contours,
 // callouts and skeleton share the same coordinates and side convention.
@@ -245,7 +263,14 @@ inline void Paint(Graphics& g,const View& v,const State& health,const CrewMetabo
     Text(g,L"Crew health",80,38,225,27,white);
     const auto warning=Wide(health.Warning());
     const bool stable=warning==L"Stable";
-    const Color signal=stable?cyan:health.InternalBleeding()>.01 || health.Health()<.35?red:amber;
+    const Color signal=health.Dead() || health.Unconscious() || health.InternalBleeding()>.01 ||
+                       health.Health()<.35?red:stable?cyan:amber;
+    if(health.Unconscious() || health.Stunned() || health.Dead()){
+        std::wstring status=Wide(health.Cause());
+        const double wait=health.RecoverySeconds();
+        if(wait>0)status+=L"    /    Recovery "+Countdown(wait);
+        Text(g,status,292,37,352,16,signal,StringAlignmentFar);
+    }
     Box(g,{667,19,245,38},10,Fade(signal,20),Fade(signal,75));
     Box(g,{684,34,8,8},4,signal);
     Text(g,warning,704,37,195,16,signal);
@@ -255,21 +280,25 @@ inline void Paint(Graphics& g,const View& v,const State& health,const CrewMetabo
     Box(g,{20,80,258,309},15,surface,frame);
     Text(g,L"VITAL SIGNS",40,108,204,14,sub);
     Text(g,Percent(health.Health()),39,149,132,42,Risk(1-health.Health()));
-    // A stylised pulse is part of the heading, not a fabricated measurement.
-    Pen wave(cyan,2);wave.SetLineJoin(LineJoinRound);
-    const Point points[]={{165,151},{183,151},{190,142},{198,159},{208,124},{217,170},{227,151},{255,151}};
-    g.DrawLines(&wave,points,int(std::size(points)));
-    Meter(g,40,194,218,L"Blood volume",health.Blood(),health.Blood()<.35?red:health.Blood()<.99?amber:cyan);
-    Meter(g,40,244,218,L"Bone density",health.BoneDensity(),health.BoneDensity()<.70?amber:cyan);
-    Meter(g,40,294,218,L"Fatigue",health.Fatigue(),health.Fatigue()>.8?amber:cyan);
-    Meter(g,40,344,218,L"Alcohol effect",health.Alcohol(),health.Alcohol()>.55?amber:cyan);
+    // A segmented readout follows actual remaining health.
+    for(int i=0;i<12;++i){
+        const float h=8.f+1.8f*i;
+        Box(g,{164.f+8*i,162.f-h,5,h},1,i<health.Health()*12?Risk(1-health.Health()):frame);
+    }
+    Meter(g,40,189,218,L"Blood volume",health.Blood(),health.Blood()<.35?red:health.Blood()<.99?amber:cyan);
+    Meter(g,40,228,218,L"Hypoxia",health.Hypoxia(),health.Hypoxia()>=.32?red:Risk(health.Hypoxia()));
+    Meter(g,40,267,218,L"Pain",health.Pain(),Risk(health.Pain()));
+    Meter(g,40,306,218,L"Morphine",health.Morphine(),health.Morphine()>.6?red:cyan);
+    Meter(g,40,345,218,L"Toxicity",health.Toxicity(),health.Toxicity()>=.48?red:Risk(health.Toxicity()));
     Box(g,{20,401,258,217},15,surface,frame);
     Text(g,L"FITNESS",40,429,210,14,sub);
     auto kcal=[](double energy){return std::to_wstring(std::llround(energy))+L" kcal";};
-    Reading(g,40,464,218,L"Energy stored",kcal(fitness.Energy()),white);
-    Reading(g,40,495,218,L"Energy used",kcal(fitness.Burned()),white);
-    Meter(g,40,534,218,L"Conditioning",fitness.Fitness(),cyan);
-    Meter(g,40,579,218,L"Cold exposure",fitness.Cold(),fitness.Cold()>.35?amber:cyan);
+    Reading(g,40,458,218,L"Energy stored",kcal(fitness.Energy()),white);
+    Reading(g,40,485,218,L"Energy used",kcal(fitness.Burned()),white);
+    Reading(g,40,512,218,L"Conditioning",Percent(fitness.Fitness()),cyan);
+    Reading(g,40,539,218,L"Cold exposure",Percent(fitness.Cold()),fitness.Cold()>.35?amber:cyan);
+    Reading(g,40,566,218,L"Bone density",Percent(health.BoneDensity()),health.BoneDensity()<.70?amber:cyan);
+    Reading(g,40,593,218,L"Fatigue",Percent(health.Fatigue()),health.Fatigue()>.8?amber:cyan);
 
     Scan(g,v,health,woman);
     Box(g,{702,80,278,309},15,surface,frame);
@@ -291,19 +320,16 @@ inline void Paint(Graphics& g,const View& v,const State& health,const CrewMetabo
 
     Box(g,{702,401,278,217},15,surface,frame);
     Text(g,L"WHOLE BODY",722,429,232,14,sub);
-    Reading(g,722,464,238,L"Blood loss",Percent(health.BloodLoss()),Risk(health.BloodLoss()));
-    Reading(g,722,495,238,L"Active bleeding",Percent(health.InternalBleeding()),Risk(health.InternalBleeding()));
+    Reading(g,722,458,238,L"Blood loss",Percent(health.BloodLoss()),Risk(health.BloodLoss()));
+    Reading(g,722,485,238,L"Active bleeding",Percent(health.InternalBleeding()),Risk(health.InternalBleeding()));
     const auto broken=health.FractureCount(),missing=health.MissingCount();
-    Reading(g,722,526,238,L"Fractures",std::to_wstring(broken),broken?red:white);
-    Reading(g,722,557,238,L"Missing regions",std::to_wstring(missing),missing?lost:white);
-    Reading(g,722,588,238,L"Mobility",Percent(health.SpeedScale()),health.SpeedScale()<.8?amber:cyan);
+    Reading(g,722,512,238,L"Fractures",std::to_wstring(broken),broken?red:white);
+    Reading(g,722,539,238,L"Missing regions",std::to_wstring(missing),missing?lost:white);
+    Reading(g,722,566,238,L"Mobility",Percent(health.SpeedScale()),health.SpeedScale()<.8?amber:cyan);
+    Reading(g,722,593,238,L"Alcohol effect",Percent(health.Alcohol()),health.Alcohol()>.55?amber:cyan);
 
     Box(g,{20,632,960,60},12,Color(15,34,49),frame);
-    const auto hint=missing?L"Stay in a medbay bed for 30 seconds to replace missing limbs.":
-        broken?L"Stay in a medbay bed for 15 seconds to repair fractures.":
-        stable?L"Select a body region or its label to inspect it. Visit a medbay for treatment.":
-               L"Use a medbay bed to recover. Select a region for injury details.";
-    Text(g,hint,40,661,725,16,white,StringAlignmentNear,false);
+    Text(g,Guidance(health),40,661,725,16,white,StringAlignmentNear,false);
     SuitPanel::Key(g,L"H",813,662);Text(g,L"or",844,661,26,15,sub);
     SuitPanel::Key(g,L"Esc",867,662,false,38);Text(g,L"Close",916,661,53,15,sub);
     g.Restore(state);

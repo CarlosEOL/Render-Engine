@@ -1,6 +1,7 @@
 #pragma once
 #include "Wildlife.h"
 #include "WildlifeContacts.h"
+#include "WildlifeTissue.h"
 
 #include <glm/glm.hpp>
 #include <array>
@@ -31,6 +32,7 @@ public:
         return targets.Sample(origin,direction,reach);
     }
     void SuitContacts(SurfaceCollision& contacts) const { bodies.Collect(contacts); }
+    void PressPlants(GrassPressure& pressure,int planet) const { bodies.PressPlants(pressure,planet); }
     std::size_t VisibleCount() const { return visibleCount; }
     unsigned VisibleSpecies() const { return visibleSpecies; }
 
@@ -48,6 +50,7 @@ private:
         glm::dvec3 origin;
         glm::dmat3 frame;
         Species species;
+        std::array<WildlifeTissue::Motion,12> tissue{};
     };
     struct Vertex {
         glm::vec3 position, normal, color;
@@ -55,7 +58,7 @@ private:
         float roughness=.78f;
     };
     struct Instance {
-        glm::vec4 positionScale, headingBank, wingPose;
+        glm::vec4 positionScale, headingBank, wingPose, inertia{};
     };
 
     static std::vector<Vertex> BuildMesh(Species species, bool close);

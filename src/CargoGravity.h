@@ -14,7 +14,7 @@ inline constexpr double ceiling=6.55;
 
 inline BayPhysics::Bounds Bounds(const Multiplayer::ShipState& parent,V centre){
     const auto infinity=std::numeric_limits<double>::infinity();
-    const double stern=parent.cargoOpen && std::abs(centre.x)<CargoDeck::rampWidth*.5?-infinity:CargoDeck::rear;
+    const double stern=parent.GateReady() && std::abs(centre.x)<CargoDeck::rampWidth*.5?-infinity:CargoDeck::rear;
     return {{-CargoDeck::halfWidth,CargoDeck::Level(centre),stern},
             { CargoDeck::halfWidth,ceiling,CargoDeck::front}};
 }

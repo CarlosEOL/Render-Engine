@@ -10,6 +10,7 @@
 #include "StellarPhotometry.h"
 #include "OrbitalMechanics.h"
 #include "PlanetTerrain.h"
+#include "EarthExcavation.h"
 #include "StarSystem.h"
 #include "InterstellarWorlds.h"
 #include "EnduranceModel.h"
@@ -129,6 +130,7 @@ out vec3 worldPosition;
 out vec3 relativePosition;
 out vec3 patchDeltaMetres;
 out vec2 patchTangentMetres;
+flat out int cavityIndex;
 uniform vec3 cameraPosition;
 out vec3 photonColor;
 out float sourceTemperature;
@@ -139,12 +141,19 @@ void main() {
     craftFinish=roughnessVisibilityMetallic;
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
+    cavityIndex=-1;
     if(surface==2 && patchDrawing){
-        patchTangentMetres=position.xy+patchGrid.xy;
-        localPosition=surfacePatchDirection(patchTangentMetres);
-        float elevation=oceanWorld && millerSeabedElevation<0.0
-            ?millerSeabedElevation:interstellarElevation(localPosition,wavePhase);
-        patchDeltaMetres=surfacePatchDelta(patchTangentMetres,elevation);
+        if(drawingInterior && gl_InstanceID<cavityCount){
+            cavityIndex=gl_InstanceID;
+            patchDeltaMetres=cavityVertex(cavityIndex,position,patchTangentMetres);
+            localPosition=surfacePatchDirection(patchTangentMetres);
+        }else{
+            patchTangentMetres=position.xy+patchGrid.xy;
+            localPosition=surfacePatchDirection(patchTangentMetres);
+            float elevation=oceanWorld && millerSeabedElevation<0.0
+                ?millerSeabedElevation:interstellarElevation(localPosition,wavePhase);
+            patchDeltaMetres=surfacePatchDelta(patchTangentMetres,elevation);
+        }
         relativePosition=surfacePatchRelative(patchDeltaMetres);
         worldPosition=relativePosition+cameraPosition;
         photonColor=vec3(0);sourceTemperature=0;sourceLuminosity=0;
@@ -199,6 +208,7 @@ in vec3 worldPosition;
 in vec3 relativePosition;
 in vec3 patchDeltaMetres;
 in vec2 patchTangentMetres;
+flat in int cavityIndex;
 in vec3 photonColor;
 in float sourceTemperature;
 in float sourceLuminosity;
@@ -253,6 +263,7 @@ void main() {
         vec3 localNormal=radial;
         float roughness=.88,f0=.04;
         if(!oceanWorld){
+            clipCavities(patchDeltaMetres,cavityIndex);
             float elevation=interstellarElevation(radial,wavePhase);
             vec3 field=patchDrawing?surfacePatchDelta(patchTangentMetres,elevation):radial*(1.0+elevation);
             localNormal=terrainNormal(field,radial);
@@ -263,6 +274,11 @@ void main() {
                 roughness=mix(.26,.78,frost);
                 f0=.018; // Ice, index of refraction about 1.31.
             }else material*=.7+.3*sin(radial.x*36.0+sin(radial.z*17.0));
+            if(cavityIndex>=0){
+                fragColor=cavityWall(cavityIndex,patchDeltaMetres,relativePosition,field,radial,
+                                     mat3(model),lightDirection,vec3(1),material);
+                return;
+            }
         }
         if(oceanWorld) {
             localNormal=radial;
@@ -491,10 +507,19 @@ float fbm(vec3 p) {
 float filteredFbm(vec3 p,float footprint){
     float value=0.0,amplitude=.55;
     for(int octave=0;octave<4;++octave){
-        float resolved=1.0-smoothstep(.35,.9,footprint);
-        value+=amplitude*mix(.5,valueNoise(p),resolved);
-        p=p*2.07+vec3(11.3,7.7,5.1);footprint*=2.07;amplitude*=.48;
-    }return value;
+        // Once the footprint covers this octave the rest are unresolved
+        // too. Keep their mean radiance without evaluating the lattice.
+        float band=.5;
+        if(footprint<.9){
+            float resolved=1.0-smoothstep(.35,.9,footprint);
+            band=mix(.5,valueNoise(p),resolved);
+            p=p*2.07+vec3(11.3,7.7,5.1);
+            footprint*=2.07;
+        }
+        value+=amplitude*band;
+        amplitude*=.48;
+    }
+    return value;
 }
 
 )") + R"(
@@ -703,54 +728,56 @@ void main() {
                 }
             }
         }
+        float planeBefore = dot(position, diskAxis);
+        float planeAfter = dot(nextPosition, diskAxis);
         // Other presets retain their existing thin-disk atmosphere.
         if (accretionCloudsEnabled && accretionModel==0 && midFraction > 0.0 && midFraction < 1.0) {
             float flare = (0.012 + 0.065 * pow(midFraction, 1.35))*diskThickness;
-            float vertical = slabAverage(dot(position,diskAxis),dot(nextPosition,diskAxis),flare);
+            float vertical = slabAverage(planeBefore,planeAfter,flare);
             if (vertical > 0.02) {
-                // Integrate cloud structure through the segment, rather than
-                // sampling one point that jumps between noise cells at adjacent
-                // pixels. Filter only frequencies smaller than a ray footprint.
-                for(int cloudSample=0;cloudSample<4;++cloudSample){
-                float a=float(cloudSample)/4.0,b=float(cloudSample+1)/4.0;
-                vec3 samplePoint=raySegmentPoint(position,nextPosition,tangent,nextTangent,interval,(a+b)*.5);
-                vec3 before=raySegmentPoint(position,nextPosition,tangent,nextTangent,interval,a);
-                vec3 after=raySegmentPoint(position,nextPosition,tangent,nextTangent,interval,b);
-                float cloudVertical=slabAverage(dot(before,diskAxis),dot(after,diskAxis),flare);
-                if(cloudVertical<.0001)continue;
-                vec3 diskPosition = (inverseDiskOrientation * vec4(samplePoint, 1.0)).xyz;
+                // All four density samples share the spectrum at the segment midpoint.
+                float shift;
+                if(spinning)shift=kerrDiskShift(midRadius,horizonRadius,blackHoleSpin,blackHoleCharge,
+                    pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
+                else shift=clamp(frequencyRatio(midRadius,observerRadius,circularVelocityBeta(midpoint,diskAxis),
+                    -localPhotonDirection(midpoint,tangent)),.05,6.0);
+                float temperature = diskTemperature * pow(max(midRadius / diskRadii.x, 1.0), -0.75);
+                float beaming = pow(shift, physicalObserver?3.0:3.2);
+                vec3 spectrum=flowTransmission*blackbody(temperature * shift)*beaming;
+                float radialFade=smoothstep(0.0,.06,midFraction)*(1.0-smoothstep(.78,1.0,midFraction));
                 float cloudAngle = diskPhase * 0.35;
                 float cloudCos = cos(cloudAngle);
                 float cloudSin = sin(cloudAngle);
-                vec2 rotated = vec2(cloudCos * diskPosition.x - cloudSin * diskPosition.y,
-                                    cloudSin * diskPosition.x + cloudCos * diskPosition.y);
-                vec3 cloudPosition = vec3(rotated * 7.5, diskPosition.z * 26.0)
-                    + vec3(0.0, 0.0, plasmaTime * 0.3);
-                float footprint=max(length(samplePoint-cameraPosition)*rayPixelAngle,segmentLength*.25)*26.0;
-                float turbulence = filteredFbm(cloudPosition,footprint);
-                float clumps = smoothstep(0.30, 0.78, turbulence);
-                float density = cloudVertical * (0.20 + 1.8 * clumps);
-                vec3 toObserver = -localPhotonDirection(midpoint, tangent);
-                float shift = clamp(frequencyRatio(midRadius, observerRadius,
-                    circularVelocityBeta(midpoint, diskAxis), toObserver), 0.05, 6.0);
-                if(spinning)shift=kerrDiskShift(kerrRadius(toDisk*midpoint,.5*horizonRadius*blackHoleSpin),horizonRadius,blackHoleSpin,blackHoleCharge,pt,angularZ,physicalObserver?vec3(0):observerBeta,direction);
-                float temperature = diskTemperature * pow(max(midRadius / diskRadii.x, 1.0), -0.75);
-                float beaming = pow(shift, physicalObserver?3.0:3.2);
-                float radialFade=smoothstep(0.0,.06,midFraction)*(1.0-smoothstep(.78,1.0,midFraction));
-                vec3 emission=flowTransmission*blackbody(temperature * shift) * beaming * density
-                    * segmentLength * .25 * 0.55 * diskEmission*radialFade;
-                plasma+=emission;
-                if(dot(emission,vec3(.2126,.7152,.0722))>1e-6){
-                    crossedDiskVolume=true;
-                    firstEmissionDistance=min(firstEmissionDistance,travelled+length(samplePoint-position));
-                }
+                // Consecutive subintervals share one endpoint on the curved ray.
+                float before=planeBefore;
+                for(int cloudSample=0;cloudSample<4;++cloudSample){
+                    float a=float(cloudSample)/4.0,b=float(cloudSample+1)/4.0;
+                    float after=cloudSample==3?planeAfter:
+                        dot(raySegmentPoint(position,nextPosition,tangent,nextTangent,interval,b),diskAxis);
+                    float cloudVertical=slabAverage(before,after,flare);
+                    before=after;
+                    if(cloudVertical<.0001)continue;
+                    vec3 samplePoint=raySegmentPoint(position,nextPosition,tangent,nextTangent,interval,(a+b)*.5);
+                    vec3 diskPosition = (inverseDiskOrientation * vec4(samplePoint, 1.0)).xyz;
+                    vec2 rotated = vec2(cloudCos * diskPosition.x - cloudSin * diskPosition.y,
+                                        cloudSin * diskPosition.x + cloudCos * diskPosition.y);
+                    vec3 cloudPosition = vec3(rotated * 7.5, diskPosition.z * 26.0)
+                        + vec3(0.0, 0.0, plasmaTime * 0.3);
+                    float footprint=max(length(samplePoint-cameraPosition)*rayPixelAngle,segmentLength*.25)*26.0;
+                    float turbulence = filteredFbm(cloudPosition,footprint);
+                    float clumps = smoothstep(0.30, 0.78, turbulence);
+                    float density = cloudVertical * (0.20 + 1.8 * clumps);
+                    vec3 emission=spectrum*density*segmentLength*.25*.55*diskEmission*radialFade;
+                    plasma+=emission;
+                    if(dot(emission,vec3(.2126,.7152,.0722))>1e-6){
+                        crossedDiskVolume=true;
+                        firstEmissionDistance=min(firstEmissionDistance,travelled+length(samplePoint-position));
+                    }
                 }
             }
         }
 
 )" + R"(
-        float planeBefore = dot(position, diskAxis);
-        float planeAfter = dot(nextPosition, diskAxis);
         if (accretionModel==0 && accretionPlaneEnabled && planeBefore * planeAfter < 0.0) {
             float lower=0.0,upper=1.0;
             // Locate the plane event on the curved RK segment, rather than
@@ -1091,6 +1118,7 @@ void BlackHole::ResetSpacecraft(double seconds) {
     fuelSeconds = InterstellarWorlds::FuelSeconds;
     boosterFiring = false;
     lastThrustAxis={};
+    lastThrustPower=1.;
     manualBoost = false;
     spacecraftCaptured = false;
     spacecraftProperTime=0;rangersDetached=false;rangerSeparationTime=0;rangerHistory.clear();
@@ -1137,7 +1165,7 @@ const char* BlackHole::SpacecraftStatus() const {
     if (spacecraftCaptured)
         return "Captured";
     if (boosterFiring && fuelSeconds > 0.0)
-        return "Boosting";
+        return lastThrustPower>0?"Boosting":"Manual thrust idle";
     if(InterstellarWorlds::SpecificEnergy(spacecraft)>0)
         return glm::dot(spacecraft.position,spacecraft.velocity)>0?"Unbound outbound / escaping":"Unbound flyby";
     if (fuelSeconds > 0.0)
@@ -1147,10 +1175,11 @@ const char* BlackHole::SpacecraftStatus() const {
     return specificEnergy > 0.0 ? "Escape trajectory" : "Bound orbit";
 }
 
-void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
+void BlackHole::Update(double seconds,glm::dvec3 thrustAxis,double manualPower) {
     if (seconds <= spacecraftTime || spacecraftCaptured)
         return;
     lastThrustAxis=thrustAxis;
+    lastThrustPower=manualBoost?glm::clamp(manualPower,0.,1.):1.;
     while (spacecraftTime < seconds && !spacecraftCaptured) {
         const double radius = glm::length(spacecraft.position);
         if (radius <= horizonRadius * 1.05) {
@@ -1160,7 +1189,8 @@ void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
         }
         const double fuelBefore=fuelSeconds;
         double proper=0;
-        const double interval=InterstellarWorlds::AdvanceMission(spacecraft,fuelSeconds,boosterFiring,manualBoost,seconds-spacecraftTime,&proper,thrustAxis);
+        const double interval=InterstellarWorlds::AdvanceMission(spacecraft,fuelSeconds,boosterFiring,manualBoost,
+            seconds-spacecraftTime,&proper,thrustAxis,lastThrustPower);
         spacecraftProperTime+=proper;
         if(rangersDetached){
             for(auto& ranger:rangers)OrbitalMechanics::AdvanceSchwarzschild(ranger,gravitationalParameter,Astronomy::lightSpeedAu,0,interval);
@@ -1181,7 +1211,7 @@ void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
         const double sampleInterval = std::max(1.0,std::min(std::max(0.02*timeScale,(spacecraftTime-missionStart)*.01),
             .02*std::sqrt(radius*radius*radius/gravitationalParameter)));
         if (spacecraftTime - flightHistory.back().time >= sampleInterval || burning || separation)
-            flightHistory.push_back({spacecraftTime, spacecraft, boosterFiring, false,spacecraftProperTime});
+            flightHistory.push_back({spacecraftTime, spacecraft, boosterFiring && lastThrustPower>0, false,spacecraftProperTime});
         if(rangersDetached && spacecraftTime-rangerHistory.back().time>=sampleInterval)
             rangerHistory.push_back({spacecraftTime,rangers});
         if (spacecraftTime - trailSampleTime >= 0.04*timeScale) {
@@ -1196,9 +1226,11 @@ void BlackHole::Update(double seconds,glm::dvec3 thrustAxis) {
 BlackHole::FlightSample BlackHole::FlightAt(double seconds) const {
     if(seconds<=spacecraftTime && seconds>=spacecraftTime-1.0) {
         const double dt=spacecraftTime-seconds;
-        const auto acceleration=OrbitalMechanics::SchwarzschildAcceleration(spacecraft,gravitationalParameter,Astronomy::lightSpeedAu,boosterFiring?boosterAcceleration:0,lastThrustAxis);
+        const bool burning=boosterFiring && lastThrustPower>0;
+        const auto acceleration=OrbitalMechanics::SchwarzschildAcceleration(spacecraft,gravitationalParameter,
+            Astronomy::lightSpeedAu,burning?boosterAcceleration*lastThrustPower:0,lastThrustAxis);
         return {seconds,{spacecraft.position-spacecraft.velocity*dt+.5*acceleration*dt*dt,
-            spacecraft.velocity-acceleration*dt},boosterFiring,spacecraftCaptured,
+            spacecraft.velocity-acceleration*dt},burning,spacecraftCaptured,
             spacecraftProperTime-dt*OrbitalMechanics::SchwarzschildClockRate(spacecraft,horizonRadius,Astronomy::lightSpeedAu)};
     }
     if (seconds < missionStart) {
@@ -1494,7 +1526,7 @@ float BlackHole::MarineMeteringWeight(const glm::dvec3& camera,double seconds) c
 const PlanetWeather::State& BlackHole::MillerWeather(double seconds) const {
     const float wind=weatherEnabled?weatherWindScale:0,storm=weatherEnabled?weatherStormScale:0;
     if(miller.time!=seconds || miller.wind!=wind || miller.storm!=storm){
-        miller={seconds,wind,storm,PlanetWeather::Make(PlanetWeather::Miller(),seconds,wind,storm)};
+        miller={seconds,wind,storm,PlanetWeather::Make(PlanetWeather::Miller(),seconds,wind,storm,{auroraMode})};
         if(weatherEnabled && forecast.body==0)miller.state.forecast=forecast;
     }
     return miller.state;
@@ -1644,6 +1676,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
         glUniform1f(bodyUniform.groundClearanceMetres,static_cast<float>(std::max(0.0,groundClearance)));
         glUniform1i(bodyUniform.patchEnabled,patch);
         glUniform1i(bodyUniform.patchDrawing,false);
+        int cavityCount=0;
         if(patch) {
             const auto rotation=PlanetRotationDouble(seconds,planet);
             const auto direction=glm::normalize(glm::transpose(rotation)*(cameraPosition-center));
@@ -1658,7 +1691,8 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             const float elevation=planet==0?(depthBelowMiller>0?seabedElevation:
                 static_cast<float>(PlanetWeather::WaveHeight(weather,waterPatchDirection*metres,glm::vec3(waterPatchDirection))/metres)):
                 InterstellarWorlds::Elevation(glm::vec3(waterPatchDirection),planet,static_cast<float>(std::remainder(seconds,glm::two_pi<double>())));
-            patchUniforms.Upload(waterGrid,rotation,center-cameraPosition,metres,elevation);
+            cavityCount=patchUniforms.Upload(waterGrid,rotation,center-cameraPosition,metres,elevation,
+                EarthExcavation::Local({0,planet}));
         }
 #ifdef RENDER_ENGINE_DX12
         const bool rayPlanet=rayScene && surface==Planet && groundClearance<125000.0;
@@ -1691,6 +1725,7 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
             }
             if(rayScene)NativeDX12::SetRayMaterial({});
 #endif
+            patchUniforms.DrawInteriors(caveMesh,cavityCount);
         }
         glUniform1i(bodyUniform.patchEnabled,false);
         glUniform1i(bodyUniform.patchDrawing,false);
@@ -1908,7 +1943,18 @@ void BlackHole::Render(const glm::mat4& viewProjection, const glm::dvec3& camera
     }
     RenderLensing(viewProjection,cameraPosition,seconds,observerBeta,physicalObserverBeta,physicalObserver,-1,captureReflectionSky);
     ExplorerExhaust::View foregroundExhaust;
-    if(player && !captureReflectionSky)player->Draw(viewProjection,glm::normalize(-cameraFloat),-1.,&foregroundExhaust);
+    if(player && !captureReflectionSky){
+        glm::vec4 waterPlane(0);
+        const auto offset=cameraPosition-PlanetPosition(seconds);
+        const double range=glm::length(offset);
+        if(range>0. && (range-bodies[0].radius)*Astronomy::metresPerAu<180.){
+            const glm::vec3 radial(offset/range);
+            const float depth=depthBelowMiller>0?depthBelowMiller:
+                float((PlanetSurfaceRadius(radial,seconds)-range)*Astronomy::metresPerAu);
+            waterPlane=glm::vec4(radial,depth);
+        }
+        player->Draw(viewProjection,glm::normalize(-cameraFloat),-1.,&foregroundExhaust,waterPlane);
+    }
     if(interiorVehicle && !captureReflectionSky && drawCabin)drawCabin();
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
@@ -1973,29 +2019,58 @@ void BlackHole::UploadStream(const glm::dvec3& camera) const {
     glBindVertexArray(0);glBindBuffer(GL_ARRAY_BUFFER,0);
 }
 
-void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons) const {
+void BlackHole::UpdateStarDrawRanges(const glm::mat4& vp,const glm::dvec3& camera,bool photons,bool guarded) const {
     if(catalogue.GeneratedHidden()){
         starDrawRanges.clear();
         starDrawValid=false;
         return;
     }
-    if(starDrawValid && starDrawCamera==camera && starDrawProjection==vp && starDrawPhotons==photons &&
-       starDrawMagnitude==magnitudeLimit && starDrawInfrared==infraredStars)return;
+    // Planetary motion changes both the camera and its co-rotating view every
+    // frame. Keep the original anchor until a rebuild so small changes cannot
+    // accumulate outside the padding used to select the submitted batches.
+    constexpr double travelAu=1.,normalChange=.0005;
+    const bool matching=starDrawValid && starDrawGuarded==guarded && starDrawPhotons==photons &&
+        starDrawMagnitude==magnitudeLimit && starDrawInfrared==infraredStars;
+    if(matching && starDrawCamera==camera && starDrawProjection==vp)return;
+    const auto sidePlanes=[](const glm::mat4& matrix){
+        const auto rows=glm::transpose(glm::dmat4(matrix));
+        const glm::dvec3 x(rows[0]),y(rows[1]),w(rows[3]);
+        return std::array<glm::dvec3,4>{w+x,w-x,w+y,w-y};
+    };
+    const auto planes=sidePlanes(vp);
+    if(matching && guarded && glm::distance(camera,starDrawCamera)<=travelAu && vp[3]==starDrawProjection[3]){
+        const auto anchor=sidePlanes(starDrawProjection);
+        bool reuse=true;
+        for(size_t i=0;i<planes.size();++i){
+            const double a=glm::length(anchor[i]),b=glm::length(planes[i]);
+            // Keep the same projection scale apart from float roundoff.
+            if(!(a>0 && b>0 && std::abs(a-b)<=a*1.e-6 &&
+                 glm::distance(anchor[i]/a,planes[i]/b)<=normalChange)){
+                reuse=false;break;
+            }
+        }
+        if(reuse)return;
+    }
     starDrawCamera=camera;starDrawProjection=vp;starDrawPhotons=photons;
+    starDrawGuarded=guarded;
     starDrawMagnitude=magnitudeLimit;starDrawInfrared=infraredStars;starDrawValid=true;
     starDrawRanges.clear();
     const glm::dmat4 precise(vp);
-    const glm::dvec3 rowX(precise[0][0],precise[1][0],precise[2][0]),rowY(precise[0][1],precise[1][1],precise[2][1]),rowW(precise[0][3],precise[1][3],precise[2][3]);
-    const double left=glm::length(rowW+rowX),right=glm::length(rowW-rowX),bottom=glm::length(rowW+rowY),top=glm::length(rowW-rowY);
+    const double left=glm::length(planes[0]),right=glm::length(planes[1]),bottom=glm::length(planes[2]),top=glm::length(planes[3]);
     const double solarReach=StellarPhotometry::SolarVisibilityDistanceAu(magnitudeLimit);
     const double bandScale=infraredStars?2.:1.;
     for(const auto& batch:starBatches){
         const auto delta=batch.center-camera;
-        if(!batch.InRange(glm::dot(delta,delta),solarReach,bandScale))continue;
+        const double distanceSquared=glm::dot(delta,delta);
+        if(!batch.InRange(distanceSquared,solarReach,bandScale,guarded?travelAu:0.))continue;
         if(!photons){
+            // A unit plane's signed distance can change by at most the eye
+            // displacement plus |delta| times the change in its unit normal.
+            // The shader still projects and grades every star at the live eye.
+            const double radius=batch.radius+(guarded?travelAu+normalChange*std::sqrt(distanceSquared):0.);
             const auto clip=precise*glm::dvec4(delta,1);
-            if(clip.w+clip.x < -batch.radius*left || clip.w-clip.x < -batch.radius*right ||
-               clip.w+clip.y < -batch.radius*bottom || clip.w-clip.y < -batch.radius*top)continue;
+            if(clip.w+clip.x < -radius*left || clip.w-clip.x < -radius*right ||
+               clip.w+clip.y < -radius*bottom || clip.w-clip.y < -radius*top)continue;
         }
         const int end=batch.first+batch.count;
         if(!starDrawRanges.empty() && starDrawRanges.back().end==batch.first)starDrawRanges.back().end=end;
@@ -2063,7 +2138,9 @@ void BlackHole::RenderBackground(const glm::mat4& vp,const glm::dvec3& camera,bo
     stellarActivity.BindCorona(3);
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(backgroundStars.vao);glPointSize(photons?2.f:starPointSize);
-    UpdateStarDrawRanges(vp,camera,photons);
+    // Packet paths and displaced or auxiliary captures keep exact culling.
+    const bool guarded=!photons && includeLocal && starPointSize==7.f && vp[3].x==0 && vp[3].y==0 && vp[3].w==0;
+    UpdateStarDrawRanges(vp,camera,photons,guarded);
 #ifdef RENDER_ENGINE_DX12
     NativeDX12::DrawPointRanges(starDrawRanges,photons?4:1);
 #endif
@@ -2219,6 +2296,7 @@ void BlackHole::Release() {
     galaxies.Release();
     sphere.Release();
     waterPatch.Release();
+    caveMesh.Release();
     for (auto* mesh : {&backgroundStars,&streamedStars,&craftRing,&craftRingFar,
                        &rangerNear.hull,&rangerNear.glass,&rangerFar.hull,&rangerFar.glass,
                        &craftTrail,&photonPackets,&guides}) {

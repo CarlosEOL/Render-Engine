@@ -9,7 +9,7 @@
 #include "UiTheme.h"
 #ifdef _WIN32
 namespace {
-constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybinds\r\n\r\nFLIGHT\r\n\r\nW A S D  Move     Hold Space / Ctrl  Rise / descend\r\nQ / E  Roll     RMB  Look around\r\nWheel  Adjust flight speed gradually\r\nCtrl + Wheel / Ctrl + [ ]  Star magnitude limit\r\n[ / ]  Halve / double flight speed\r\nShift + RMB  Zoom     MMB  Reset zoom\r\n\r\nSELECTION & NAVIGATION\r\n\r\nClick  Select object or clear on empty space\r\nG  Go to    Esc  Stop flight    Home  Overview\r\nL  Land / lift off\r\nPlayer > Astronaut Mode  Enter on land or in space\r\nV  Switch camera\r\nCtrl + V  Cycle astronaut model     Alt + V  Toggle visor\r\nChanging pod  E preview / equip, arrows select\r\nPlayer menu  Leave astronaut mode\r\nWASD  Walk / swim    Shift  Faster\r\n"
+constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybinds\r\n\r\nFLIGHT\r\n\r\nW A S D  Move     Hold Space / Ctrl  Rise / descend\r\nQ / E  Roll     RMB  Look around\r\nWheel  Adjust free camera speed\r\nCtrl + Wheel / Ctrl + [ ]  Star magnitude limit\r\n[ / ]  Halve / double free camera speed\r\nShift + RMB  Zoom     MMB  Reset zoom\r\n\r\nSELECTION & NAVIGATION\r\n\r\nClick  Select object or clear on empty space\r\nG  Go to    Esc  Stop flight    Home  Overview\r\nL  Land / lift off\r\nPlayer > Astronaut Mode  Toggle on land or in space\r\nV  Switch camera\r\nCtrl + V  Cycle astronaut model     Alt + V  Toggle visor\r\nChanging pod  E preview / equip, arrows select\r\nCtrl + Alt + V  Enter / leave astronaut mode\r\nWASD  Walk / swim    Shift  Faster\r\n"
     L"\r\nEQUIPMENT\r\n\r\nAim at your gear within reach or hold it in your hand\r\n"
     L"Hold F  Open the interaction menu\r\n"
     L"Wheel  Select    LMB  Confirm    Release F  Cancel\r\n"
@@ -19,6 +19,7 @@ constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybind
     L"Tap F  Pick up / stow    E  Pick up / drop on a planet\r\n"
     L"Tap F with a portable import in hand to drop it\r\n"
     L"Equipped gear  Hold RMB to aim   Esc to release mouse\r\nN  Attachments    Tab  Search #attachment\r\n"
+    L"Tab > Equipment  Ship catalogue    Hold F to read all 17 entries\r\n"
     L"Tab > Equipment  Search #blaster for Prism, Nova or Echo\r\n"
     L"Search #magazine for matching collectibles on hip slots 3 and 4\r\n"
     L"Search #burst for Shock, Cling or Flashbang on leg slots 5 and 6\r\n"
@@ -26,7 +27,7 @@ constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybind
     L"\r\nMOVEMENT AND INTERACTIONS\r\n\r\nSpace / J  Jump     X  Fall or get up\r\nImpacts at 20 km/h or faster cause ragdoll\r\nC  Flight pack / automatic descent brake\r\nHold F  Nearby actions    Wheel  Select    LMB  Confirm\r\nHold F  Carry on back or shoulder / set down\r\nX  Release carry from either side\r\nE  Board at the ramp while carrying a player\r\nCtrl / Space  Dive / rise     Wheel  Camera distance\r\nShift + F / T  Follow position\r\nShift + R  Follow rotation\r\nShift + L  Look at planet\r\nF8  Cycle vehicle interiors / free flight\r\nCockpit  Look around while seated    Home  Exit\r\n"
     L"\r\nCOMPANIONS\r\n\r\nHold Tab  Search baby and select a boy or girl\r\nClick / Enter  Adopt an NPC (one companion per player)\r\nN  Scan wildlife as an adult / check companion status\r\nShift + N  Cancel incubation / release companion\r\nHold F  Commands while carrying or facing your companion\r\nWheel  Select    LMB  Confirm    Release F / RMB  Cancel\r\nOn foot or aboard  Pick up, Set down, Follow, Stay\r\nAboard while carrying  Look down and hold F or use Shift + F\r\nFind food  Fallen mammals on the surface\r\nHunt  Live adult wild mammals on the surface\r\n"
     L"\r\nPLAYER INTERACTIONS\r\n\r\nFace a standing player within 2.5 m on dry ground or the same ship deck.\r\nHold F  Scroll to choose, then left-click to request\r\nHold hands  The requester leads\r\nKiss / Procreate  Both avatars must be adults\r\nHold F  Accept or decline within 12 seconds\r\nHold F  Either player can let go or stop\r\nCompleting Procreate gives the requester a human baby if their companion slot is free.\r\n"
-    L"\r\nEXPLORER SHIP\r\n\r\nP  Spawn ship / leave current ship\r\nE  Board at the rear of a parked ship\r\nHold F  Open or close doors and enable or disable the ramp\r\n"
+    L"\r\nSPACECRAFT\r\n\r\nP  Spawn Explorer / leave current ship\r\nE  Board at the rear of a parked ship\r\nHold F  Open or close doors and enable or disable the ramp\r\n"
     L"Equip a space suit for EVA, magnetic boots and automatic descent braking.\r\n"
     L"Low gravity   Match speed near hull   C pack off to lock boots\r\n"
     L"WASD walk   Space push off hull   C resume flight\r\n"
@@ -37,6 +38,7 @@ constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybind
     L"Once seated  Hold F and click Flight control on the centre display\r\n"
     L"E  Stand up before taking control\r\n"
     L"While piloting  Hold Y or hold F and click Exit seat\r\n"
+    L"Powered ships project flight instruments at the helm.\r\n"
     L"Hold F  Use the three cockpit panels\r\n"
     L"Crew  Mouse to look around in a seat or bed    V  Switch view\r\n"
     L"Left  Power or flight mode, gravity, sticks and Rename ship (owner)\r\n"
@@ -44,10 +46,17 @@ constexpr wchar_t controls[]=L"DEFAULT KEYS    Change them in Settings > Keybind
     L"Right  Doors, ramp, ship markers and docking\r\n"
     L"Hold F  Drag the amber grip to move or the cyan grip to steer\r\n"
     L"Hold F  Click FTL, choose a destination and click Burn\r\n"
-    L"Yacht upper bridge or Endurance mission  Stay standing.\r\n"
+    L"Upper bridge  E at captain chair, or stand at a side console\r\nEndurance mission  Stay standing at a console\r\n"
     L"Hold F  Click Flight control at a forward console\r\n"
-    L"Zero G    C pack    WASD thrust    Space / Ctrl rise / descend\r\nLuxury cabin   Hold F at tables or the galley\r\nBeds and bunks  Aim at a mattress and press E or hold F\r\nE, Space or WASD  Wake up\r\nWalk off the open ramp to drop during flight\r\nF  Use target    Hold F + click  Select control\r\nE  Interact on foot\r\nAlt+R  Flight ready     U  Toggle power\r\nWASD  Walk on board     X  Fall / get up\r\nSpace / Ctrl  Lift / descend    W / S  Forward / reverse\r\nA / D  Strafe   Q / E  Roll   Shift  Boost\r\nHold Alt  Free look     Backspace  Brake\r\nCtrl + M  Toggle chase camera ship markers\r\nPilot   L  Land    O  Orbit    X  Escape\r\nV  Switch camera     Shift + V  Leave controls\r\nC  Toggle inertial flight (float freely)\r\nN  Approach   Wheel  Speed limit (assisted cockpit)\r\nShift  20x coast in orbit or while using flight assists\r\n"
-    L"\r\nDOCKING\r\n\r\nTab > Spacecraft  Search #dock for all 11 flyable ships\r\nFly at least 55 m up. Close doors and retract ramps.\r\nAim for 19-180 m apart and at most 12 m/s relative speed.\r\nHold F at helm  Dock nearest / Cancel docking / Undock\r\nAlt+D  Manual dock / release    Alt+Shift+D  Auto dock if equipped\r\nHold Y  Leave controls once docked\r\nF or E  Ride the docking lift at a floor port\r\nOwner popup  Alt+Y accept / Alt+N decline within 30 s\r\nHold F at the inside door panel to accept or decline\r\nChat  /dock accept or /dock decline\r\nPorts open automatically. Owners share access while docked.\r\n"
+    L"Zero G    C pack    WASD thrust    Space / Ctrl rise / descend\r\nLuxury cabin   Hold F at tables or the galley\r\nBeds and bunks  Aim at a mattress and press E or hold F\r\nE, Space or WASD  Wake up\r\nWalk off the open ramp to drop during flight\r\nF  Use target    Hold F + click  Select control\r\nE  Interact on foot\r\nAlt+R  Flight ready     U  Toggle power\r\nWASD  Walk on board     X  Fall / get up\r\nSpace / Ctrl  Lift / descend    W / S  Forward / reverse\r\nA / D  Strafe   Q / E  Roll   Shift  Boost\r\nHold Alt  Free look     Backspace  Brake\r\nCtrl + M  Toggle chase camera ship markers\r\nPilot   L  Land    O  Orbit    X  Escape\r\nV  Switch camera     Shift + V  Leave controls\r\nC  Toggle inertial flight (float freely)\r\nN  Approach   Wheel  Manual thrust 0-100%\r\nAlt + Wheel  Chase zoom / assisted speed limit\r\nC  Resume assist and protect low orbits\r\n"
+    L"\r\nVESPER AND KESTREL\r\n\r\n"
+    L"Sight  Tracks the ship nearest the reticle\r\n"
+    L"T  Pin target / resume scanning\r\n"
+    L"Aim at the lead circle when both ships are flying.\r\n"
+    L"Hold J or captured LMB  Fire paired pulses\r\n"
+    L"Solo  Hold Tab and choose Practice ship to start or reset\r\n"
+    L"Airborne  Moving Vesper    Grounded  Stationary Explorer\r\n"
+    L"\r\nDOCKING\r\n\r\nTab > Spacecraft  Search #dock for all flyable ships\r\nFly at least 55 m up. Close doors and retract ramps.\r\nAim for 19-180 m apart and at most 12 m/s relative speed.\r\nHold F at helm  Dock nearest / Cancel docking / Undock\r\nAlt+D  Manual dock / release    Alt+Shift+D  Auto dock if equipped\r\nHold Y  Leave controls once docked\r\nF or E  Ride the docking lift at a floor port\r\nOwner popup  Alt+Y accept / Alt+N decline within 30 s\r\nHold F at the inside door panel to accept or decline\r\nChat  /dock accept or /dock decline\r\nPorts open automatically. Owners share access while docked.\r\n"
     L"Centre display  Choose Docked pair to fly both ships\r\n"
     L"Off-centre thrust can turn the pair. Each ship uses its own fuel to counter the turn.\r\n"
     L"C  Switch between assisted and inertial flight at either helm\r\n"
@@ -159,7 +168,7 @@ bool ControlsPanel::Create(void* parent){
     WNDCLASSW type={};type.lpfnWndProc=ControlsPanelWin32::Procedure;type.hInstance=GetModuleHandleW(nullptr);type.hCursor=LoadCursorW(nullptr,IDC_ARROW);type.lpszClassName=L"RenderEngineControls";
     if(!RegisterClassW(&type) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
     brush=CreateSolidBrush(UiTheme::Panel);
-    font=CreateFontW(-MulDiv(10,GetDpiForWindow(static_cast<HWND>(parent)),72),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+    font=UiFont::Native(-MulDiv(10,GetDpiForWindow(static_cast<HWND>(parent)),72));
     auto native=static_cast<HWND>(parent);
     RECT p;GetWindowRect(native,&p);
     const int width=std::min<int>(p.right-p.left-40,UiTheme::Px(native,510));

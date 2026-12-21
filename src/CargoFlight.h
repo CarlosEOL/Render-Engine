@@ -1,5 +1,6 @@
 #pragma once
 #include "CargoDeck.h"
+#include "FleetShapes.h"
 #include "CargoGravity.h"
 #include "RingDeck.h"
 #include <algorithm>
@@ -18,6 +19,10 @@ constexpr double gear=2.25;
 struct Envelope {double z,width,length;};
 inline constexpr Envelope Dimensions(bool fighter,unsigned variant){
     if(fighter)return {1.60,8.25,8.12};
+    if(Multiplayer::CarrierVariant(variant) || Multiplayer::LightFleet(variant)){
+        const auto hull=FleetShapes::Hull(variant);
+        return {hull.Centre(),hull.beam,hull.Length()*.5};
+    }
     if(variant==Multiplayer::EnduranceHull)return {0.,RingDrive::outerRadius,RingDrive::outerRadius};
     if(variant==Multiplayer::RangerHull)return {1.75,6.7,8.25};
     if(variant==1 || variant==2)return {0.,9.25,6.8};
@@ -56,8 +61,9 @@ struct Bindings {
         VehiclePhysics::Condition condition;
         condition.Restore(ship.health,ship.wear);
         const auto shape=Dimensions(ship.fighter!=0,ship.variant);
-        const V half(shape.width,gear,shape.length);
-        const V centre(0,0,shape.z);
+        const double roof=Multiplayer::LightFleet(ship.variant)?FleetShapes::Hull(ship.variant).roof:gear;
+        const V half(shape.width,(roof+gear)*.5,shape.length);
+        const V centre(0,(roof-gear)*.5,shape.z);
         const bool inside=CargoGravity::Step(mount.offset,mount.rotation,mount.motion,
             half,centre,condition,carrier,dt,nullptr,parkedGravity);
         ship.health=float(condition.Health());ship.wear=float(condition.wear);
@@ -129,8 +135,11 @@ inline bool BlocksGate(const Ship& carrier,const Ship& other){
     const auto inverse=glm::transpose(Axes(carrier.axes));
     const auto axes=inverse*Axes(other.axes);
     const auto shape=Dimensions(other.fighter!=0,other.variant);
-    const V half=other.carrier?V(32.,6.,39.):V(shape.width,gear,shape.length);
-    const auto center=inverse*(other.position-carrier.position)+axes[2]*(other.carrier?-32.:shape.z);
+    const double roof=Multiplayer::CarrierVariant(other.variant) || Multiplayer::LightFleet(other.variant)?
+        FleetShapes::Hull(other.variant).roof:gear;
+    const bool wayfarer=other.carrier && !other.variant;
+    const V half=wayfarer?V(32.,6.,39.):V(shape.width,(roof+gear)*.5,shape.length);
+    const auto center=inverse*(other.position-carrier.position)+axes*V(0,(roof-gear)*.5,wayfarer?-32.:shape.z);
     const auto extent=glm::abs(axes[0])*half.x+glm::abs(axes[1])*half.y+glm::abs(axes[2])*half.z;
     return CargoDeck::InGateSweep(center,extent);
 }
@@ -170,7 +179,8 @@ inline bool Touchdown(Ship& ship,const Ship& carrier,V start,V priorVelocity,V p
     const auto before=inverse*start;
     auto local=inverse*((ship.position-carrier.position)+prediction);
     constexpr double deck=CargoDeck::floor+gear;
-    if(before.y<deck-.001 || before.y+gear>CargoGravity::ceiling || local.y>=before.y ||
+    const double roof=Multiplayer::LightFleet(ship.variant)?FleetShapes::Hull(ship.variant).roof:gear;
+    if(before.y<deck-.001 || before.y+roof>CargoGravity::ceiling || local.y>=before.y ||
        !CargoDeck::Inside(local))return false;
     // A long tick may already have brought the craft to rest on the
     // terrain below the bay. Test its speed before that impulse.
@@ -181,11 +191,11 @@ inline bool Touchdown(Ship& ship,const Ship& carrier,V start,V priorVelocity,V p
     if(attitude[1].y<.98)return false;
     const V up(0,1,0),side=glm::normalize(glm::cross(up,attitude[2]));
     double contact=deck;
-    if(!ship.gearUp && !ship.fighter && ship.variant==0){
-        // The Explorer has individually modelled feet. A slight pitch
-        // puts one pair on the floor before the other.
+    if(!ship.gearUp && !ship.fighter && (ship.variant==0 || Multiplayer::LightFleet(ship.variant))){
+        // On the Explorer chassis, a slight pitch puts one pair of feet
+        // on the floor before the other.
         const auto normal=glm::transpose(attitude)*up;
-        for(const auto& part:BodyPhysics::shipBoxes)
+        for(const auto& part:BodyPhysics::shipBoxes)if(ship.variant==0 || part.center.y< -1.)
             contact=std::max(contact,CargoDeck::floor+glm::dot(glm::abs(normal),part.half)-glm::dot(normal,part.center));
     }
     if(local.y>contact+.001)return false;
@@ -210,7 +220,7 @@ inline bool Guide(ExplorerFlight& pilot,const Ship& carrier,int system,double dt
     const V offset=pilot.position-carrier.position+carrier.velocity*dt;
     const auto local=glm::transpose(Axes(carrier.axes))*offset;
     if(local.y<0 || local.y>CargoGravity::ceiling || std::abs(local.x)>CargoDeck::halfWidth ||
-       local.z>CargoDeck::front || local.z<CargoDeck::rear-(carrier.cargoOpen?2.*CargoDeck::rampLength:0.))return false;
+       local.z>CargoDeck::front || local.z<CargoDeck::rear-(carrier.GateReady()?2.*CargoDeck::rampLength:0.))return false;
     pilot.launching=pilot.boost=false;
     pilot.requestedVelocity/=std::max(1.,glm::length(pilot.requestedVelocity)/3.);
     pilot.requestedVelocity+=carrier.velocity+glm::cross(carrier.angularVelocity,offset);

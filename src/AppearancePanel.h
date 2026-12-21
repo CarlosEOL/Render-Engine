@@ -1,6 +1,7 @@
 #pragma once
 #include "CrewPortrait.h"
 #include "SuitInventoryPanel.h"
+#include "Economy.h"
 
 namespace AppearancePanel {
 using namespace Gdiplus;
@@ -31,9 +32,9 @@ struct Layout {
 };
 constexpr int rows[7][15]={
     {-1},
-    {bodyChoice,presetChoice,Muscle,Fat,Chest,Breast,Shoulders,Hips,Thighs,Calves,Abdomen,Height,-1},
+    {bodyChoice,Species,presetChoice,Muscle,Fat,Chest,Breast,Shoulders,Hips,Thighs,Calves,Abdomen,Height,-1},
     {faceChoice,Face,Cheekbones,Jaw,Brows,EyeHeight,EyeSpacing,EyeShape,Bridge,NoseShape,NoseHeight,MouthShape,MouthHeight,Lashes,-1},
-    {bodyChoice,Skin,hairChoice,HairColor,EyeColor,Makeup,FacialHair,Blemishes,Scars,-1},
+    {Species,bodyChoice,Skin,Undertone,hairChoice,HairColor,EyeColor,Makeup,FacialHair,Blemishes,Scars,-1},
     {Mode,Top,Bottom,Hosiery,Footwear,Hat,Accessory,FabricColor,-1},
     {Mode,Suit,Armor,FabricColor,-1},
     {Personality,-1}
@@ -63,11 +64,15 @@ inline int Slide(float x){return std::clamp(int(std::round(100.f*(x-trackX)/trac
 inline bool Range(int id){return id<int(Count) && options[id].Slider();}
 inline float RowY(Page page,int n){
     if(page==Features)return 191.f+32.f*n;
-    if(page==Beauty)return 202.f+39.f*n;
+    if(page==Beauty)return 191.f+37.f*n;
     if(page==Clothes)return 204.f+44.f*n;
-    return page==Body?193.f+37.5f*n:page>=Clothes?208.f+53.f*n:202.f+45.f*n;
+    return page==Body?191.f+34.f*n:page>=Clothes?208.f+53.f*n:202.f+45.f*n;
 }
-inline RectF EnsembleButton(int i){return {38.f+i*85.f,137,80,35};}
+inline RectF EnsembleButton(int i){
+    // Workwear fits alongside the heading, with swimwear in its own row.
+    if(i>=5)return {270.f+(i-5)*97.f,84,91,33};
+    return {38.f+i*85.f,144,80,35};
+}
 struct Control {int code;RectF rect;const wchar_t* label;};
 inline const Control tabs[]={
     {Inventory,{19,14,148,46},L"Inventory"},{Body,{170,14,166,46},L"Appearance"},
@@ -99,7 +104,7 @@ inline int Hit(const Editor& e,PointF p){
         const int id=rows[e.page][n];
         if(id==Top && Dress(e.draft.look[Bottom]))continue;
         const float y=RowY(e.page,n);
-        if(std::abs(p.Y-y)>(e.page==Features?15.5f:19.f))continue;
+        if(std::abs(p.Y-y)>(e.page==Features?15.5f:e.page==Body?16.5f:18.5f))continue;
         if(Range(id)){
             if(p.X>=trackX-10 && p.X<=trackX+trackW+10)return slider+id;
         }else{
@@ -116,7 +121,32 @@ inline void Button(Graphics& g,RectF rect,const wchar_t* text,bool over,bool sel
     Text(g,text,rect.X+5,rect.Y+rect.Height*.5f-1,rect.Width-10,size,
          selected?ink:over?cyan:white,StringAlignmentCenter);
 }
-inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot,int bagDrag){
+inline std::wstring Amount(Economy::Money value){
+    auto digits=std::to_wstring(value);
+    for(int i=int(digits.size())-3;i>0;i-=3)digits.insert(i,1,L',');
+    return digits;
+}
+inline void Balances(Graphics& g,const Economy::Wallet& wallet){
+    // Keep both balances outside the slot and appearance button hit areas.
+    Box(g,{602,643,376,54},11,Color(14,31,47),Color(47,69,90));
+    Pen divider(Color(54,79,98),1);
+    g.DrawLine(&divider,790,653,790,687);
+    const Color gold(255,201,112);
+    Pen coin(gold,1.8f),token(cyan,1.8f);
+    g.DrawEllipse(&coin,616,658,24,24);
+    g.DrawArc(&coin,622,664,12,12,43,274);
+    const Point hex[]={{816,657},{827,663},{827,677},{816,683},{805,677},{805,663}};
+    g.DrawPolygon(&token,hex,6);
+    const Point gem[]={{816,663},{821,670},{816,677},{811,670}};
+    SolidBrush fill(cyan);
+    g.FillPolygon(&fill,gem,4);
+    Text(g,L"CREDITS",650,659,130,12,gold);
+    Text(g,Amount(wallet.credits),650,679,130,19,white);
+    Text(g,L"TOKENS",838,659,130,12,cyan);
+    Text(g,Amount(wallet.tokens),838,679,130,19,white);
+}
+inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot,int bagDrag,
+                  const Economy::Wallet& wallet){
     LinearGradientBrush shell(Point(0,0),Point(width,height),Color(252,10,20,32),Color(251,5,14,26));
     SuitPanel::Round(g,{1,1,width-2,height-2},20,shell,Color(79,111,131));
     const int active=Styling(e.page)?Body:e.page;
@@ -128,11 +158,11 @@ inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot
         g.Restore(state);
     }else{
         Box(g,{20,76,456,558},15,Color(14,29,44),Color(47,69,90));
-        Text(g,e.page==Clothes?L"Off-duty wardrobe":e.page==ArmorPage?L"Suit & armor":L"Character",39,99,380,22,white);
+        Text(g,e.page==Clothes?L"Crew wardrobe":e.page==ArmorPage?L"Suit & armor":L"Character",39,99,380,22,white);
         if(Styling(e.page)){
             for(const auto& b:sections)Button(g,b.rect,b.label,e.hot==b.code,e.page==b.code);
         }else if(e.page==Clothes){
-            Text(g,L"Lingerie and swimwear inspired by Victoria's Secret",39,120,420,14,sub);
+            Text(g,L"Lingerie and swimwear inspired by Victoria's Secret",39,129,420,14,sub);
             for(int i=0;i<int(std::size(collection));++i)
                 Button(g,EnsembleButton(i),Wide(collection[i].name).c_str(),e.hot==ensemble+i,collection[i].Matches(e.draft.look),15);
         }else{
@@ -192,7 +222,10 @@ inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot
             metric(L"Fullness",4,e.fullness,L"%");
             metric(L"Cold exposure",5,e.cold,L"%");
         }
-        if(e.page==Clothes || e.page==ArmorPage || e.page==Beauty){
+        if(e.page==Beauty){
+            Text(g,L"Natural eye color follows your species.",40,606,415,15,sub);
+        }
+        if(e.page==Clothes || e.page==ArmorPage){
             const auto& look=e.draft.look;
             const std::wstring summary=look[Mode]?Choice(e.draft,Top)+L"   /   "+Choice(e.draft,Bottom):
                                                 Choice(e.draft,Suit)+L"   /   "+Choice(e.draft,Armor);
@@ -212,12 +245,19 @@ inline void Paint(Graphics& g,Editor& e,const SuitPanel::Items& items,int bagHot
         p.look[Mode]?Choice(p,Top)+L"   /   "+Choice(p,Bottom):Choice(p,Suit)+L"   /   "+Choice(p,Armor);
     Box(g,{510,577,458,36},8,Color(218,6,18,31));
     Text(g,e.page==Movement?Choice(p,Personality)+L"   /   "+activities[e.activity]:
-        e.face?Choice(p,hairChoice)+L"   /   "+Choice(p,HairColor):equipped,519,594,440,15,white,StringAlignmentCenter);
+        e.face?Choice(p,Species)+L"   /   "+Choice(p,hairChoice)+L"   /   "+Choice(p,HairColor):equipped,519,594,440,15,white,StringAlignmentCenter);
     for(const auto& b:footer)if(e.page!=Inventory || b.code<reset)
         Button(g,b.rect,b.label,e.hot==b.code,b.code==apply,b.code<save?24.f:16.f);
-    if(e.page==Inventory)Text(g,L"Currently equipped",741,669,224,15,cyan,StringAlignmentFar);
     Text(g,L"Look "+std::to_wstring(e.slot),56,669,96,16,white,StringAlignmentCenter);
+    if(e.page==Inventory){
+        Balances(g,wallet);
+        if(e.notice.empty() && e.saved==e.draft){
+            Text(g,L"XML presets in",394,660,194,13,sub,StringAlignmentCenter,false);
+            Text(g,L"Smoonthy / Appearances",394,678,194,14,sub,StringAlignmentCenter,false);
+            return;
+        }
+    }
     Text(g,!e.notice.empty()?e.notice:e.saved==e.draft?L"XML presets in Smoonthy / Appearances":L"Preview only    Apply to wear",
-        394,669,332,14,e.notice.empty()?sub:cyan,StringAlignmentCenter,false);
+        394,669,e.page==Inventory?194.f:332.f,14,e.notice.empty()?sub:cyan,StringAlignmentCenter,false);
 }
 }

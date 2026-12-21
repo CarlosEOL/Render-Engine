@@ -16,11 +16,15 @@ using std::max;
 namespace SuitPanel {
 using namespace Gdiplus;
 constexpr int width=456,height=558;
-constexpr int hand=SuitInventory::count,interact=hand+1,stow=hand+2,close=hand+3;
+constexpr int hand=SuitBackpack::hand,interact=SuitBackpack::end,stow=interact+1,close=interact+2,consume=interact+3;
 constexpr int outside=-2,none=-1;
-using Items=std::array<int,hand+1>;
-inline RectF Slot(int i){return {22.f+211*(i%2),198.f+104*(i/2),201,94};}
-inline const RectF grip(22,78,412,70),use(327,95,96,36),pack(159,513,133,34),dismiss(349,513,85,34);
+using Items=std::array<int,SuitBackpack::end>;
+inline RectF Slot(int i){
+    if(SuitBackpack::Pocket(i))return {22.f+52*(i-SuitBackpack::first),445,48,53};
+    return {22.f+211*(i%2),187.f+75*(i/2),201,68};
+}
+inline const RectF grip(22,74,412,70),use(327,91,96,36),serve(245,91,77,36),
+                   pack(159,513,133,34),dismiss(349,513,85,34);
 struct Layout {
     int w,h,x,y;
     Layout(int screenW,int screenH,int dpi){
@@ -34,8 +38,9 @@ struct Layout {
         const PointF p(float((px-x)*width/w),float((py-y)*height/h));
         if(!RectF(0,0,width,height).Contains(p))return outside;
         if(use.Contains(p))return interact;
+        if(serve.Contains(p) && (PickupMesh::Provision(held) || PickupMesh::Catalogue(held)))return consume;
         if(grip.Contains(p))return hand;
-        for(int i=0;i<hand;++i)if(Slot(i).Contains(p))return i;
+        for(int i=0;i<SuitBackpack::end;++i)if(i!=hand && Slot(i).Contains(p))return i;
         return pack.Contains(p) && !SharedProp::IsId(held)?stow:dismiss.Contains(p)?close:none;
     }
 };
@@ -170,7 +175,7 @@ inline void Box(Graphics& g,RectF rect,float r,Color color,Color edge=Color(0,0,
 }
 inline void Text(Graphics& g,const std::wstring& str,float x,float y,float span,float px,Color color,
                  StringAlignment align=StringAlignmentNear,bool heavy=true){
-    Font font(heavy?L"Segoe UI Semibold":L"Segoe UI",px,FontStyleRegular,UnitPixel);
+    auto font=UiFont::Face(px,heavy);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     format.SetLineAlignment(StringAlignmentCenter);
@@ -238,10 +243,11 @@ inline void Outline(Graphics& g,int index,float x,float y){
 
 inline void Paint(Graphics& g,const Items& items,int hot,int drag){
     const int held=items[hand],moving=drag>=0?items[drag]:held;
-    int grams=0,count=0;
-    for(int i=0;i<=hand;++i)if(items[i]>=0){
+    int grams=0,count=0,stored=0;
+    for(int i=0;i<SuitBackpack::end;++i)if(items[i]>=0){
         grams+=Grams(items[i]);
         count+=i<hand;
+        stored+=SuitBackpack::Pocket(i);
     }
     LinearGradientBrush bg(Point(0,0),Point(width,height),Color(247,17,37,53),Color(244,6,14,26));
     Round(g,{1,1,width-2,height-2},19,bg,Color(94,126,152));
@@ -252,39 +258,56 @@ inline void Paint(Graphics& g,const Items& items,int hot,int drag){
     Text(g,Mass(grams),300,48,133,17,cyan,StringAlignmentFar);
     const bool ready=held>=0;
     const bool custom=SharedProp::IsId(held);
-    const bool canTake=!custom && drag>=0 && drag<hand;
+    const bool canTake=!custom && drag>=0 && drag!=hand;
     Box(g,grip,11,ready || canTake?Color(18,48,58):Color(23,37,54),
         hot==hand || canTake?cyan:Color(52,75,94));
     if(ready)Thumbnail(g,held,33,87,52);
     else Outline(g,hand,38,93);
     Text(g,L"IN HAND",98,101,206,11.5f,ready?cyan:sub);
-    Text(g,ready?Name(held):L"Empty",98,122,218,17,white);
+    const bool usable=PickupMesh::Provision(held) || PickupMesh::Catalogue(held);
+    Text(g,ready?Name(held):L"Empty",98,122,usable?142.f:218.f,17,white);
+    if(usable){
+        Box(g,serve,7,hot==consume?Color(24,101,97):Color(21,69,76));
+        Text(g,PickupMesh::Catalogue(held)?L"Read":PickupMesh::Medicine(held)?L"Use":PickupMesh::Drink(held)?L"Drink":L"Eat",245,109,77,15,cyan,StringAlignmentCenter);
+    }
     if(hot==interact)Box(g,use,7,Color(37,63,78));
     Key(g,L"E",334,113,hot==interact);
     Text(g,ready?L"Drop":L"Pick up",366,112,55,14,white);
-    Text(g,L"SUIT MOUNTS",23,173,174,12,sub);
+    Text(g,L"SUIT MOUNTS",23,165,174,12,sub);
     for(int j=0;j<hand;++j)
-        Box(g,{267.f+20*j,172,16,4},2,j<count?cyan:Color(50,71,91));
-    Text(g,std::to_wstring(count)+L" / 6",390,173,43,14,white,StringAlignmentFar);
-    for(int i=0;i<hand;++i){
+        Box(g,{267.f+20*j,164,16,4},2,j<count?cyan:Color(50,71,91));
+    Text(g,std::to_wstring(count)+L" / 6",390,165,43,14,white,StringAlignmentFar);
+    Text(g,L"BACKPACK",23,425,90,12,sub);
+    if(SuitBackpack::Pocket(hot) && items[hot]>=0)
+        Text(g,Name(items[hot])+L"   "+Mass(Grams(items[hot])),114,425,264,14,cyan);
+    else Text(g,L"Click or drag to store and retrieve",114,425,264,13,quiet);
+    Text(g,std::to_wstring(stored)+L" / "+std::to_wstring(SuitBackpack::count),383,425,50,14,white,StringAlignmentFar);
+    for(int i=0;i<SuitBackpack::end;++i){
+        if(i==hand)continue;
         const RectF cell=Slot(i);
         const float x=cell.X,y=cell.Y;
         const int model=items[i];
-        const bool filled=model>=0,target=moving>=0 && SuitInventory::FirstSlot(moving)==(i&~1) && i!=drag;
+        const bool filled=model>=0,target=moving>=0 && i!=drag && SuitBackpack::Accepts(i,moving) &&
+            (drag<0 || drag==hand || SuitBackpack::Accepts(drag,model));
         const bool hover=i==hot && (moving<0?filled:target);
         const Color base=hover?Color(21,66,78):target?Color(15,48,60):filled?Color(20,41,56):Color(18,29,44);
         const Color border=hover?white:target?cyan:filled?Color(58,105,121):Color(44,60,79);
         Box(g,cell,11,base,border);
+        if(SuitBackpack::Pocket(i)){
+            if(filled)Thumbnail(g,model,x+3,y+5,42);
+            else Text(g,L"+",x,y+25,48,23,target?cyan:quiet,StringAlignmentCenter);
+            continue;
+        }
         const auto label=std::string(SuitInventory::labels[i]);
-        Text(g,{label.begin(),label.end()},x+14,y+19,140,14,filled || target?white:sub);
-        Key(g,std::to_wstring(i+1),x+cell.Width-36,y+20,hover || target);
+        Text(g,{label.begin(),label.end()},x+61,y+14,98,12,filled || target?cyan:sub);
+        Key(g,std::to_wstring(i+1),x+cell.Width-36,y+16,hover || target);
         if(filled){
-            Thumbnail(g,model,x+9,y+33,53);
-            Text(g,Name(model),x+71,y+50,cell.Width-81,15,white);
-            Text(g,target?L"Swap":Mass(Grams(model)),x+71,y+70,119,13,cyan);
+            Thumbnail(g,model,x+7,y+10,47);
+            Text(g,Name(model),x+61,y+35,cell.Width-70,15,white);
+            Text(g,target?L"Swap":Mass(Grams(model)),x+61,y+53,119,12,sub);
         }else{
-            Outline(g,i,x+15,y+40);
-            Text(g,target?L"Store here":L"Empty",x+71,y+59,116,15,target?cyan:quiet);
+            Outline(g,i,x+10,y+14);
+            Text(g,target?L"Store here":L"Empty",x+61,y+41,116,15,target?cyan:quiet);
         }
     }
     Pen divider(Color(40,59,76));
@@ -305,7 +328,7 @@ inline void Paint(Graphics& g,const Items& items,int hot,int drag){
 struct Menu {
     using Action=ExplorerInteraction::Action;
     struct Row {Action action;const wchar_t* label;bool enabled;};
-    std::array<Row,4> rows{};
+    std::array<Row,5> rows{};
     int count=0,hot=-1,model;
     bool held,space;
     InteractionList::Layout layout;
@@ -314,7 +337,9 @@ struct Menu {
         if(!Fleet::Portable(id))return;
         const bool stowable=PickupMesh::IsItem(id);
         if(!held)rows[count++]={Action::GrabItem,L"Pick up",true};
-        if(stowable)rows[count++]={Action::StowItem,space?L"Stow":L"Mounts full",space};
+        if(PickupMesh::Catalogue(id))rows[count++]={Action::ReadCatalogue,L"Read catalogue",true};
+        if(PickupMesh::Provision(id))rows[count++]={Action::ConsumeItem,PickupMesh::Medicine(id)?L"Use medicine":PickupMesh::Drink(id)?L"Drink":L"Eat",true};
+        if(stowable)rows[count++]={Action::StowItem,space?L"Stow":L"No space",space};
         if(held){
             rows[count++]={Action::PlaceItem,L"Place",true};
             rows[count++]={Action::DropItem,L"Drop",true};
@@ -335,15 +360,7 @@ struct Menu {
     }
 };
 
-inline bool DrawingReady(){
-    struct Session {
-        ULONG_PTR token=0;
-        Session(){GdiplusStartupInput input;GdiplusStartup(&token,&input,nullptr);}
-        ~Session(){if(token)GdiplusShutdown(token);}
-    };
-    static Session session;
-    return session.token!=0;
-}
+inline bool DrawingReady(){return UiFont::DrawingReady();}
 template<class PaintView>
 inline bool Render(int w,int h,std::vector<unsigned char>& pixels,PaintView paintView){
     if(!DrawingReady())return false;

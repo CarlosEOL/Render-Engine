@@ -169,10 +169,7 @@ void ObjectEditor::BuildControls() {
   const auto native = static_cast<HWND>(window);
   UiTheme::DarkTitle(native);
   brush = CreateSolidBrush(UiTheme::Panel);
-  font = CreateFontW(-MulDiv(10, GetDpiForWindow(native), 72), 0, 0, 0,
-                     FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                     DEFAULT_PITCH, L"Segoe UI");
+  font = UiFont::Native(-MulDiv(10, GetDpiForWindow(native), 72));
   const auto add = [&](const wchar_t *type, const wchar_t *text, int id,
                        DWORD style) {
     const auto child = CreateWindowExW(

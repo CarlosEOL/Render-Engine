@@ -1,5 +1,6 @@
 #include "glad/glad.h"
 #include "Atmosphere.h"
+#include "AuroraPhysics.h"
 #include "ScreenPass.h"
 #include "GiantAtmosphere.h"
 #ifdef RENDER_ENGINE_DX12
@@ -73,6 +74,20 @@ unsigned UploadEarthSunColumns(){
     glGenTextures(1,&texture);
     glBindTexture(GL_TEXTURE_2D,texture);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,sunlightWidth,sunlightHeight*2,0,GL_RGBA,GL_FLOAT,columns.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    return texture;
+}
+
+unsigned UploadAuroraProfile(){
+    const auto pixels=AuroraPhysics::BuildProfile();
+    unsigned texture;
+    glGenTextures(1,&texture);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,AuroraPhysics::heights,AuroraPhysics::energies,0,
+                 GL_RGBA,GL_FLOAT,pixels.data());
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
@@ -177,8 +192,12 @@ uniform vec3 giantGas,giantHaze,giantUpperDeck,giantMiddleDeck,giantLowerDeck;
 uniform bool earthAtmosphere;
 uniform bool detailedScattering;
 uniform sampler2D earthSunColumns;
+uniform sampler2D auroraProfile;
+uniform vec4 auroraResponse; // inverse Alfven speed (s/km), layer depth, green and red lifetimes
 uniform sampler2D shaftGrid;
 uniform float shaftGridWeight;
+uniform sampler2D cloudRays;
+uniform int cloudPass;
 uniform int cloudShadowLevel;
 uniform float cloudStepBudget;
 uniform sampler2D weatherMap;
@@ -239,6 +258,10 @@ float cloudNoise(vec3 p){
 vec3 cloudCoordinates(vec3 n){
  float latitude=abs(n.y);
  float a=weatherAdvection.x,b=weatherAdvection.y,c=weatherAdvection.z;
+ if(latitude>=.9){
+  vec2 drift=mat2(cos(c),-sin(c),sin(c),cos(c))*n.xz;
+  return vec3(drift.x,n.y,drift.y);
+ }
  vec2 trades=mat2(cos(a),-sin(a),sin(a),cos(a))*n.xz;
  vec2 westerlies=mat2(cos(b),-sin(b),sin(b),cos(b))*n.xz;
  vec2 polar=mat2(cos(c),-sin(c),sin(c),cos(c))*n.xz;
@@ -424,8 +447,10 @@ vec2 sphereInterval(vec3 origin, vec3 direction, float radius) {
 
 float depthDistance(float z){return (exp2(z*log2(1.0+20000.0*1e12))-1.0)/1e12;}
 
-vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float depthMoment){
-    depthMoment=0.0;
+// Ambient and direct light have fixed spectra throughout a ray. Integrate
+// their weights separately so the two weights, distance moment (km) and
+// transmittance fit into a single RGBA texture without packing colour bits.
+vec4 cloudIntegral(vec3 origin,vec3 direction,float begin,float end){
     if(end<=begin)return vec4(0,0,0,1);
     // Keep the weather sampling separate from the fine density samples.
     vec3 layers[5];
@@ -474,16 +499,21 @@ vec4 marchClouds(vec3 origin,vec3 direction,float begin,float end,out float dept
                 +1.7*(cloudDensity(p+stepKm*1.55,localLayers)+cloudDensity(p+stepKm*3.25,localLayers));
         }
         float phase=.25+.65*pow(max(dot(direction,sun),0.0),8.0);
-        vec3 lighting=vec3(.12,.17,.25)*(.08+.92*daylight)
-            +vec3(1.0,.96,.88)*daylight*exp(-shadow)*(.55+phase);
+        vec2 lighting=vec2(.08+.92*daylight,daylight*exp(-shadow)*(.55+phase));
         float passing=exp(-density*interval*auToKm);
         float weight=result.a*(1.0-passing);
-        result.rgb+=weight*lighting;
-        depthMoment+=weight*(begin+midpoint);
+        result.xy+=weight*lighting;
+        result.z+=weight*(begin+midpoint);
         result.a*=passing;
         if(result.a<.00003){result.a=0.0;break;}
     }
+    result.z*=auToKm;
     return result;
+}
+
+vec4 cloudRadiance(vec4 ray,out float depthMoment){
+    depthMoment=ray.z/auToKm;
+    return vec4(vec3(.12,.17,.25)*ray.x+vec3(1.0,.96,.88)*ray.y,ray.w);
 }
 
 float cloudSunlight(vec3 p,vec3 sun){
@@ -555,42 +585,253 @@ float lightningBolt(vec3 origin,vec3 direction,float finish){
     return localPrecipitation.z*(channel*1.7+branch*.67+exp(-abs(x-bend)/12.0)*.18);
 }
 
-vec3 auroralLight(vec3 origin,vec3 direction,float finish){
-    if(auroraAxis.w<=0.0)return vec3(0);
-    float km=149597870.7;
-    bool saturn=saturnAurora;
-    float top=min(saturn?1400.0:350.0,planetRadius*km*.09),base=top*.26;
-    vec2 outer=sphereInterval(origin,direction,planetRadius+top/km);
-    vec2 inner=sphereInterval(origin,direction,planetRadius+base/km);
-    float begin=max(0.0,outer.x),end=min(finish,outer.y);
-    if(inner.x>begin)end=min(end,inner.x);
-    if(length(origin)<planetRadius+base/km)begin=max(begin,inner.y);
-    if(end<=begin)return vec3(0);
-    vec3 axis=auroraAxis.xyz,east=normalize(cross(vec3(0,0,1),axis)),north=cross(axis,east);
-    vec3 light=vec3(0);float step=(end-begin)/20.0;
-    for(int i=0;i<20;++i){
-        vec3 p=origin+direction*(begin+(float(i)+.5)*step);
-        float height=(length(p)-planetRadius)*km;
-        vec3 n=normalize(cloudFrame*p);
-        float angle=atan(dot(n,north),dot(n,east));
-        float colatitude=acos(clamp(abs(dot(n,axis)),0.0,1.0));
-        float folds=sin(angle*7.0+auroraMotion.x)*.018+sin(angle*13.0-auroraMotion.y)*.008;
-        float oval=gaussian((colatitude-(saturn?.27:.32)-folds)/.022);
-        if(oval<.001)continue;
-        float rays=.18+.82*pow(.5+.5*sin(angle*83.0+sin(angle*17.0+auroraMotion.x)*3.0+auroraMotion.y),2.0);
-        float ripples=.55+.45*cloudNoise(n*75.0+vec3(auroraMotion.z,auroraMotion.x,0));
-        float green=gaussian((height/top-.38)/.16);
-        float red=gaussian((height/top-.75)/.21);
-        float purple=gaussian((height/top-.28)/.055);
-        vec3 sun=normalize(lightPosition-planetCenter-p);
-        float night=1.0-smoothstep(-.15,.18,dot(normalize(p),sun));
-        vec3 emission=vec3(.06,1.0,.20)*green+vec3(.34,.015,.05)*red+vec3(.14,.035,.30)*purple;
-        if(saturn)emission=.10*(vec3(.82,.035,.10)*green+vec3(.45,.075,.78)*red);
-        light+=emission*oval*rays*ripples*night*step*km*.004*auroraAxis.w;
-    }
-    return light;
+)"+R"(
+// Periodic value noise in magnetic longitude. Both the longitude seam and
+// every wrapped time phase must join continuously at accelerated time rates.
+vec2 arcValueSlope(float turns,float cells){
+    float x=fract(turns)*cells;
+    float k=floor(x),t=fract(x);
+    float a=cloudHash(uint(k)+137u);
+    float b=cloudHash(uint(k+1.0>=cells?0.0:k+1.0)+137u);
+    // Value and derivative per radian, including the final wrap interval.
+    return vec2(mix(a,b,t*t*(3.0-2.0*t)),6.0*t*(1.0-t)*(b-a)*cells*.15915494309);
+}
+float arcNoise(float turns,float cells){return arcValueSlope(turns,cells).x;}
+
+// A ray can cross several thin strands in one step near the horizon.
+// Fade unresolved detail to its mean instead of drawing repeated stripes.
+float strandNoise(float turns,float cells,float footprint){
+    return mix(arcNoise(turns,cells),.5,smoothstep(.23,.95,footprint*cells));
 }
 
+// Two coherent modes propagate down the field and in opposite directions
+// around the oval. The phase follows simulation time, including on rewind.
+const vec2 alfvenOmega=vec2(1.0/23.0,2.0/4.7);
+const vec2 alfvenModes=vec2(37.0,-131.0);
+const vec2 fluxAmplitude=vec2(.23,.15);
+
+// Solve dN/dt = excitation - N/tauEff for periodic forcing cos(m*phi-omega*t).
+// The delayed solution is exact for each mode. Collisions both shorten the
+// lifetime and reduce the probability of a photon escaping the excited state.
+float lineResponse(vec2 waveCos,vec2 waveSin,float lifetime,float yieldFraction){
+    vec2 lag=alfvenOmega*(lifetime*yieldFraction);
+    vec2 delayed=(waveCos-lag*waveSin)/(1.0+lag*lag);
+    return yieldFraction*(1.0+dot(fluxAmplitude,delayed));
+}
+
+// A thinner core inside the sheet makes a long, bright sightline where
+// the fold turns edge-on. Use the gradient of the actual dipole footprint,
+// not screen derivatives in a divergent ray march. Filter unresolved cores.
+float foldCore(float ribbon,float slope,vec3 n,vec3 axis,vec3 ray,float polar,
+               float foot,float stepAngle,float pixelAngle){
+    float p2=1.0-polar*polar;
+    vec3 grad=-.5*foot*n-(foot*polar*(axis-polar*n)+slope*cross(axis,n))/p2;
+    float along=abs(dot(ray,grad));
+    float normalScale=length(grad);
+    float tangent=1.0-smoothstep(.045,.37,along/normalScale);
+    float blur=.42*stepAngle*along+.32*pixelAngle*normalScale;
+    const float width=.00033;
+    float w=sqrt(width*width+blur*blur);
+    return tangent*gaussian(ribbon/w)*width/w;
+}
+
+// The emission pattern lives at the foot of a dipole field line. Mapping all
+// heights to that same footprint produces tall, inclined rays instead of smoke.
+vec3 auroralLight(vec3 origin,vec3 direction,float finish,float distanceScale,float rayOffset,float pixelAngle){
+    if(auroraAxis.w<=0.0 || finish<=0.0)return vec3(0);
+    bool giant=auroraFlattening>1.0;
+    float top=min(giant?(saturnAurora?1400.0:1250.0):350.0,planetRadius*auToKm*.09);
+    float innerRadius=planetRadius+.225*top/auToKm;
+    vec2 outer=sphereInterval(origin,direction,planetRadius+top/auToKm);
+    float begin=max(0.0,outer.x),end=min(finish,outer.y);
+    if(end<=begin)return vec3(0);
+
+    vec3 axis=auroraAxis.xyz;
+    vec3 o=cloudFrame*origin,d=cloudFrame*direction;
+    float a=dot(o,axis),b=dot(d,axis);
+    // Linear projection bounds the whole ray, including both limb crossings.
+    // A large measured geomagnetic storm can reach well outside the usual
+    // polar cap. Keep both the segment and sample bounds conservative.
+    float polarLimit=.825-.80*auroraScale.y;
+    if(max(abs(a+b*begin),abs(a+b*end))<polarLimit*innerRadius)return vec3(0);
+    vec2 inner=sphereInterval(origin,direction,innerRadius);
+    vec2 gap=clamp(inner,begin,end);
+    if(gap.y<=gap.x)gap=vec2(end);
+    vec3 east=normalize(cross(vec3(0,0,1),axis)),north=cross(axis,east);
+    vec3 sun=cloudFrame*(lightPosition-planetCenter);
+    sun*=inversesqrt(max(1e-24,dot(sun,sun)));
+    vec3 noon=sun-dot(sun,axis)*axis;
+    noon*=inversesqrt(max(.0025,dot(noon,noon)));
+    float activity=auroraAxis.w;
+    float drift=auroraMotion.x,fold=auroraMotion.y,pulse=auroraMotion.z;
+    float seed=auroraMotion.w;
+    float azimuthRate=abs(dot(cross(o,d),axis));
+    vec3 light=vec3(0);
+    // Interleave the step positions across pixels so a narrow folded sheet
+    // cannot line up with entire rows of samples at reduced quality.
+    float samplePhase=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+
+    // The two sections are disconnected for a grazing ray passing below
+    // the emitting layer but above the terrain. Never march the empty gap.
+    for(int section=0;section<2;++section){
+        float lo=section==0?begin:gap.y,hi=section==0?gap.x:end;
+        if(hi<=lo)continue;
+        // A straight segment stays inside a convex cone if both ends
+        // are inside. Skip the central hole of either polar oval and the
+        // sunlit cap without shifting any surviving sample positions.
+        float lowAxis=a+b*lo,highAxis=a+b*hi;
+        if(max(abs(lowAxis),abs(highAxis))<polarLimit*innerRadius)continue;
+        vec3 p0=o+d*lo,p1=o+d*hi;
+        vec2 radii=vec2(length(p0),length(p1));
+        vec2 latitudes=vec2(lowAxis,highAxis)/radii;
+        if(min(latitudes.x,latitudes.y)>.99701 || max(latitudes.x,latitudes.y)<-.99701)continue;
+        if(!giant && min(dot(p0,sun)/radii.x,dot(p1,sun)/radii.y)>.09001)continue;
+        // Keep the sample grid stable across neighbouring sky pixels.
+        // Near-tangent paths through the limb need the most samples.
+        bool close=length(origin)<planetRadius+top/auToKm;
+        int count=(hi-lo)*auToKm>3.0*top?144:(close?112:48);
+        if(auroraScale.x<1.0)count/=2;
+        float stride=(hi-lo)/float(count);
+        float ds=stride*auToKm/distanceScale;
+        for(int i=0;i<count;++i){
+            float distanceAlongRay=lo+(float(i)+samplePhase)*stride;
+            vec3 p=o+d*distanceAlongRay;
+            float r=length(p);
+            vec3 n=p/r;
+            float polar=dot(n,axis);
+            if(abs(polar)<polarLimit || abs(polar)>.997)continue;
+            vec3 normal=normalize(vec3(n.x,n.y*auroraFlattening,n.z));
+            float night=1.0-smoothstep(-.18,.09,dot(normal,sun));
+            if(!giant && night<=0.0)continue;
+            // Dipole invariant r/sin^2(theta). The centre of the oval
+            // shifts equatorward near magnetic midnight and during storms.
+            vec3 around=normalize(n-polar*axis);
+            float midnight=.5-.5*dot(around,noon);
+            float foot=sqrt(max(0.0,(1.0-polar*polar)*planetRadius/r));
+            float centre=giant?.224+.035*midnight+.030*activity:
+                               .248+.079*midnight+.066*activity+auroraScale.y;
+            float across=foot-centre;
+            if(abs(across)>.085)continue;
+            float phi=atan(dot(around,north),dot(around,east))+seed;
+            float u=phi*.15915494309;
+            vec2 surgeField=arcValueSlope(u+.018*sin(drift),11.0);
+            vec2 foldField=arcValueSlope(u+.006*sin(fold)+.37,28.0);
+            float surge=surgeField.x,folds=foldField.x;
+            float broad=sin(3.0*phi+drift)*.009+sin(7.0*phi-drift)*.005;
+            float rho=r*sqrt(1.0-polar*polar);
+            // Include camera distance even when the integration origin was
+            // moved near the planet for numerical precision.
+            float pixelWidth=pixelAngle*(rayOffset+distanceAlongRay);
+            float footprint=.15915494309*max(azimuthRate*stride/rho,pixelWidth)/rho;
+            float h=(r-planetRadius)*auToKm/top;
+            float edge=smoothstep(.225,.25,h)*(1.0-smoothstep(.88,1.0,h));
+            float twistPhase=17.0*phi+2.4*surge+fold+1.8*folds;
+            float twist=sin(twistPhase);
+            float ripplePhase=43.0*phi+2.7*twist-fold;
+            float ripple=sin(ripplePhase);
+            float curlPhase=97.0*phi+3.0*ripple+fold;
+            float curl=sin(curlPhase);
+            vec3 amplitude=(giant?vec3(.004,.004,.0017):vec3(.010,.007,.0034));
+            amplitude.x+=.010*folds;
+            float ribbon=across-broad-dot(amplitude,vec3(twist,ripple,curl));
+            // Retard the driver by the travel time from a representative
+            // 6000 km acceleration region along the local dipole direction.
+            float radialB=2.0*abs(polar)*inversesqrt(1.0+3.0*polar*polar);
+            float travel=(6000.0-h*top)*auroraResponse.x/radialB;
+            vec2 phase=alfvenModes*phi-vec2(fold,2.0*pulse)+alfvenOmega*travel;
+            vec2 waveSin=sin(phase),waveCos=cos(phase);
+            vec2 displacement=vec2(.00112,.00023)*activity;
+            float deflection=dot(displacement,waveSin);
+            ribbon-=deflection;
+            float intensity=(.22+.78*surge)*(.58+.80*folds);
+            // Separate the returning arc from the bright, narrow leading
+            // curtain. A broad, faint background fills the polar side.
+            float width=giant?.0038:.00105;
+            float blur=.37*stride/r+.22*azimuthRate*stride/(rho*rho);
+            if(!giant){
+                blur+=.18*pixelWidth/r;
+                // Looking straight along a meridian, changes of height and
+                // field inclination still move the sample across a ray.
+                footprint=max(footprint,.026*stride/rho);
+            }
+            float w=sqrt(width*width+blur*blur);
+            float primary=gaussian(ribbon/w)*width/w;
+            float secondary=gaussian((ribbon+.014+.006*ripple-.003*twist)/(1.35*w))*width/w;
+            float veil=gaussian((ribbon+.006)/.018);
+            if(veil<.0005)continue;
+            float arc=primary+.54*secondary*(.55+.45*sin(11.0*phi-drift));
+            if(!giant){
+                float returning=gaussian((ribbon-.010+.007*twist-.004*curl)/(1.12*w))*width/w;
+                arc+=.68*returning*(.58+.42*sin(19.0*phi+fold))+.24*secondary;
+            }
+            float grain=u+.00032*ripple+.00016*curl;
+            float wave=strandNoise(grain+.0023*sin(fold),153.0,footprint);
+            float rays=strandNoise(grain+sin(fold)*.00071,746.0,footprint);
+            float detail=strandNoise(grain+.00018*sin(pulse)+.31,2179.0,footprint);
+            float filaments=(.25+1.55*wave)*(.24+2.1*rays*rays*(.48+detail));
+            // Differentiate the folded centreline, including the magnetic
+            // midnight shift. Only a grazing path can form a narrow glint.
+            float glint=0.0;
+            if(abs(ribbon)<.003+3.0*blur){
+                float dt=cos(twistPhase)*(17.0+2.4*surgeField.y+1.8*foldField.y);
+                float dr=cos(ripplePhase)*(43.0+2.7*dt);
+                float dc=cos(curlPhase)*(97.0+3.0*dr);
+                float slope=.027*cos(3.0*phi+drift)+.035*cos(7.0*phi-drift)
+                    +.010*foldField.y*twist+dot(amplitude,vec3(dt,dr,dc))
+                    +dot(displacement*alfvenModes,waveCos)
+                    -.5*(giant?.035:.079)*dot(cross(axis,around),noon);
+                glint=foldCore(ribbon,slope,n,axis,d,polar,foot,stride/r,pixelWidth/r);
+            }
+
+            // Lookup axes are equivalent column altitude and Maxwellian
+            // characteristic energy (0.5 to 4.5 keV). Hardness varies on the
+            // scale of a fold. Fine fibres do not disturb its lower edge.
+            float pump=dot(fluxAmplitude,waveCos);
+            float hardness=clamp(.11+.51*activity+.11*wave-.12*ripple+.17*pump,0.0,1.0);
+            float altitude=h*auroraResponse.y;
+            if(!giant)altitude-=8.0*log(clamp(airDensity,.25,4.0));
+            vec2 extent=vec2(textureSize(auroraProfile,0));
+            vec2 uv=(vec2(altitude-75.0,hardness*(extent.y-1.0))+.5)/extent;
+            vec4 profile=textureLod(auroraProfile,uv,0.0);
+            float direct=profile.x,soft=profile.y;
+            float prompt=1.0+pump;
+            if(!giant){
+                // Oxygen outlives the prompt nitrogen bands. The longer
+                // lived red line also retains the recent wave displacement.
+                float green=lineResponse(waveCos,waveSin,auroraResponse.z,profile.z);
+                float red=lineResponse(waveCos,waveSin,auroraResponse.w,profile.w);
+                vec2 lag=alfvenOmega*(auroraResponse.w*profile.w);
+                float redShift=dot(displacement,(waveSin+lag*waveCos)/(1.0+lag*lag));
+                float redArc=gaussian((ribbon+deflection-redShift)/(2.6*w))*width/(2.6*w);
+                float shafts=arc*(.32+1.23*wave)*(.42+1.25*rays+.96*detail*detail);
+                float purple=smoothstep(.24,.82,arcNoise(u+.002*sin(fold)+.42,83.0));
+                float oxygen=(33.0*direct+12.0*soft)*green;
+                float fringe=direct*(1.0-smoothstep(94.0,123.0,altitude))*prompt;
+                float violet=(11.0*direct+83.0*soft)*(.11+.52*purple)*prompt;
+                vec3 curtain=vec3(.29,1.0,.24)*oxygen*(shafts+.074*veil)
+                    +vec3(.69,.66,.64)*fringe*19.0*shafts
+                    +vec3(.54,.29,1.0)*violet*shafts
+                    +vec3(.26,.033,.096)*soft*red*244.0*(redArc+.27*arc+.025*veil)
+                    +vec3(.44,.08,.60)*fringe*15.0*arc*filaments*purple
+                    +glint*(vec3(.48,.76,.28)*oxygen+vec3(.5,.51,.6)*violet);
+                curtain*=intensity;
+                light+=curtain*night*(.36+.64*midnight)*edge*ds;
+                continue;
+            }
+            // Scale the deposition column to the giant's emitting layer.
+            // Its hydrogen bands are prompt, without Earth's oxygen lines.
+            vec3 low=saturnAurora?vec3(.95,.007,.14):vec3(.065,.48,1.0);
+            vec3 high=saturnAurora?vec3(.47,.013,.87):vec3(.38,.095,.98);
+            float glow=(arc*filaments*1.15+.042*veil+.32*glint)*intensity;
+            vec3 emission=(low*direct*35.0+high*soft*56.0)*prompt*glow*(.12+.88*night);
+            light+=emission*edge*ds;
+        }
+    }
+    float strength=auroraScale.x*smoothstep(0.0,.25,activity);
+    return light*((giant?1.34:23.0)/top)*(.30+1.15*activity)*strength;
+}
+
+)"+R"(
 vec3 oceanReflection(vec3 background,vec3 origin,vec3 direction,float z){
     if(!oceanReflections || z>=.99999)return background;
     float waterMask=texture(scene,screenPosition*.5+.5).a;
@@ -989,6 +1230,23 @@ void main() {
         fragColor=vec4(light);
         return;
     }
+    vec4 farPoint = inverseViewProjection * vec4(screenPosition, 1.0, 1.0);
+    vec3 direction = normalize(farPoint.xyz - cameraPosition * farPoint.w);
+    if(!orbitalPreview && cloudPass<0){
+        // Below the cloud base there is only one forward segment. Cache
+        // complete rays only. A negative transmission means to march live.
+        vec3 origin=cameraPosition-planetCenter;
+        float begin=sphereInterval(origin,direction,planetRadius+cloudBottom/auToKm).y;
+        float end=min(begin+200.0/auToKm,sphereInterval(origin,direction,planetRadius+cloudTop/auToKm).y);
+        float z=textureLod(sceneDepth,uv,0.).r;
+        fragColor=vec4(0,0,0,-1);
+        if(begin>0.0 && end>begin && (z>=1.0 || depthDistance(z)>=end))
+            fragColor=cloudIntegral(origin,direction,begin,end);
+        return;
+    }
+    // Compute derivatives before any per-pixel branch. This also follows the
+    // camera's field of view when zoomed in from telescope distances.
+    float pixelAngle=max(length(dFdx(direction)),length(dFdy(direction)));
     vec4 source = texture(scene, uv);
     bool diskEmitter=source.a>1.5;
     if(diskForegroundPass!=0 && !diskEmitter){
@@ -999,8 +1257,6 @@ void main() {
     // foreground light already accumulated by a previous pass.
     vec3 background=diskForegroundPass==0?source.rgb:diskForegroundPass==2
         ?texture(previousDiskForeground,uv).rgb:vec3(0);
-    vec4 farPoint = inverseViewProjection * vec4(screenPosition, 1.0, 1.0);
-    vec3 direction = normalize(farPoint.xyz - cameraPosition * farPoint.w);
     vec3 viewOrigin = cameraPosition - planetCenter;
     float opaqueDepth=texture(sceneDepth,uv).r;
     if(!orbitalPreview && depthBelowWater>0.0){
@@ -1036,7 +1292,7 @@ void main() {
         vec2 ground=sphereInterval(origin,ray,planetRadius);
         bool hitsGlobe=ground.x>0.0 && ground.y>ground.x;
         float auroraEnd=hitsGlobe?min(finish,ground.x):finish;
-        vec3 aurora=auroralLight(origin,ray,auroraEnd);
+        vec3 aurora=auroralLight(origin,ray,auroraEnd,distanceScale,max(0.0,originShift),pixelAngle);
         vec3 color=background+aurora;
         float visibility=1.0;
         if(giantVolumeWeight>0.0){
@@ -1060,7 +1316,7 @@ void main() {
     float viewDistance=length(viewOrigin);
     vec3 origin=viewOrigin;
     float rayOffset=0.0;
-    if((earthAtmosphere || martianAtmosphere || venusAtmosphere) && viewDistance>planetRadius*8.0){
+    if((earthAtmosphere || martianAtmosphere || venusAtmosphere || auroraAxis.w>0.0) && viewDistance>planetRadius*8.0){
         float closestDistance=-dot(viewOrigin,direction);
         if(closestDistance>planetRadius*2.0){
             // Move the integration origin just outside the atmosphere. At a
@@ -1156,7 +1412,7 @@ void main() {
         // Only distant rays and the altitude crossfade need the orbital sheet.
         // Find both traced cloud intervals before sampling its weather field.
         float cloudBegin=0.,nearEnd=0.,farBegin=0.,farEnd=0.,distantWeight=0.;
-        bool sheetInBack=false;
+        bool sheetInBack=false,completeRay=false;
         if(volumeWeight>0.0){
             vec2 cloudShell=sphereInterval(origin,direction,planetRadius+cloudTop/auToKm);
             cloudBegin=max(0.0,cloudShell.x);
@@ -1168,6 +1424,7 @@ void main() {
                 nearEnd=min(intersectsBase?min(cloudEnd,cloudBase.x):cloudEnd,cloudBegin+marchLimit);
                 farBegin=intersectsBase?max(cloudBegin,cloudBase.y):cloudEnd;
                 farEnd=min(cloudEnd,farBegin+marchLimit);
+                completeRay=farEnd>=min(cloudShell.y,farBegin+marchLimit);
                 sheetInBack=farEnd>farBegin && sheetDistance>=farBegin;
                 float tracedEnd=sheetInBack?farEnd:nearEnd;
                 distantWeight=smoothstep(0.0,40.0,(sheetDistance-tracedEnd)*auToKm);
@@ -1199,7 +1456,8 @@ void main() {
         if(!orbitalPreview && (nearEnd>cloudBegin || farEnd>farBegin || distantWeight>0.0)){
             float distantT=exp(-sheetOpticalDepth*distantWeight);
             vec3 distantLight=sheetSource*(1.0-distantT);
-            volume=marchClouds(origin,direction,cloudBegin,nearEnd,volumeMoment);
+            if(nearEnd>cloudBegin)
+                volume=cloudRadiance(cloudIntegral(origin,direction,cloudBegin,nearEnd),volumeMoment);
             if(!sheetInBack){
                 volumeMoment+=volume.a*(1.0-distantT)*sheetDistance;
                 volume.rgb+=volume.a*distantLight;
@@ -1207,7 +1465,10 @@ void main() {
             }
             if(farEnd>farBegin && volume.a>0.0){
                 float backMoment;
-                vec4 back=marchClouds(origin,direction,farBegin,farEnd,backMoment);
+                vec4 ray=vec4(0,0,0,-1);
+                if(cloudPass>0 && completeRay)ray=textureLod(cloudRays,uv,0.);
+                if(ray.w<0.)ray=cloudIntegral(origin,direction,farBegin,farEnd);
+                vec4 back=cloudRadiance(ray,backMoment);
                 if(sheetInBack){
                     backMoment+=back.a*(1.0-distantT)*sheetDistance;
                     back.rgb+=back.a*distantLight;
@@ -1268,16 +1529,18 @@ void main() {
         if(opaqueBank && end>=cloudDistance)break;
         float u1=float(sampleIndex+1)/float(samples);
         float begin=end;
-        end=mix(mix(start,finish,u1*u1),start+(exp(logSpan*u1)-1.0)/auToKm,localWeight);
+        end=mix(start,finish,u1*u1);
+        if(localWeight>0.)end=mix(end,start+(exp(logSpan*u1)-1.0)/auToKm,localWeight);
         if(sampleIndex==samples-1)end=finish;
         float interval=end-begin;
         vec3 samplePosition = origin + direction * ((begin+end)*.5);
-        float altitude = max(length(samplePosition) - planetRadius, 0.0);
+        float sampleRadius=length(samplePosition);
+        float altitude = max(sampleRadius - planetRadius, 0.0);
         float density = exp(-altitude / rayleighHeight);
         float haze = exp(-altitude / aerosolHeight);
         float ozone = max(0.0,1.0-abs(altitude/planetRadius-ozonePeakRadius)/ozoneHalfWidth);
         vec3 sunDirection = normalize(lightPosition - planetCenter - samplePosition);
-        float elevation=clamp(dot(normalize(samplePosition),sunDirection),-1.0,1.0);
+        float elevation=clamp(dot(samplePosition,sunDirection)/sampleRadius,-1.0,1.0);
         // A sample in a valley can be below the reference radius and still
         // above real terrain. A positive sphere-entry root fails at that point
         // and would abruptly turn the night-side air into daylight.
@@ -1331,14 +1594,18 @@ void main() {
             mistExtinction+=sprayExtinction;
             mistScattering+=vec3(1.0,.94,.84)*sprayExtinction*(.053*mistRadiance)*visibleDisk;
         }
-        float heightKm=max(0.0,(length(samplePosition)-planetRadius)*auToKm-lowerAir.z);
+        float heightKm=max(0.0,(sampleRadius-planetRadius)*auToKm-lowerAir.z);
         float lowAir=1.0-smoothstep(2.5,5.5,heightKm);
         float direct=1.0;
         if(shaftViewWeight*lowAir>0.0 && illumination>0.0){
             direct=mix(1.0,shaftLight(samplePosition,sunDirection,(begin+end)*(.5*auToKm)),shaftViewWeight*lowAir);
         }
-        float fog=lowerAir.x*exp(-heightKm/.95)*lowAir;
-        float dust=lowerAir.y*exp(-heightKm/2.1)*lowAir;
+        float fog=0.,dust=0.;
+        if(lowAir>0. && lowerAir.x+lowerAir.y>0.){
+            fog=lowerAir.x*exp(-heightKm/.95)*lowAir;
+            dust=lowerAir.y*exp(-heightKm/2.1)*lowAir;
+            direct*=exp(-fog*.95/max(.16,elevation));
+        }
         if(dust>0.0){
             // Project shadows through elevated dust plumes even on dry worlds.
             float pathKm=1.3/max(.22,elevation);
@@ -1346,7 +1613,6 @@ void main() {
             direct*=exp(-dust*pathKm*(.12+.80*bank));
             dust*=.036+.19*dustBank(samplePosition);
         }
-        direct*=exp(-fog*.95/max(.16,elevation));
         float weatherExtinction=(fog+dust)*auToKm;
         weatherDepth+=weatherExtinction*interval;
         vec3 extinction=betaRayleigh*density+betaMie*haze*aerosolExtinction+betaOzone*ozone+mistExtinction+weatherExtinction;
@@ -1386,7 +1652,8 @@ void main() {
         transmitted=mix(transmitted,warm*(dot(transmitted,luminance)/dot(warm,luminance)),veil);
     }
     float auroraT=mix(cloudT,1.0,smoothstep(50.0,100.0,altitudeKm));
-    vec3 color=transmitted+scattering+cloudLight*airToCloud+auroralLight(origin,direction,finish)*sqrt(transmittance)*auroraT;
+    vec3 aurora=auroralLight(origin,direction,finish,1.0,rayOffset,pixelAngle);
+    vec3 color=transmitted+scattering+cloudLight*airToCloud+aurora*sqrt(transmittance)*auroraT;
     if(!waterReceiver)sourceEligibility*=exp(-weatherDepth);
     if(localPrecipitation.x+localPrecipitation.y>.012){
         float flash=localPrecipitation.z;
@@ -1413,6 +1680,7 @@ void main() {
         airUniform={
             .cloudShadowLevel=loc("cloudShadowLevel"), .cloudStepBudget=loc("cloudStepBudget"),
             .cloudLattice=loc("cloudLattice"), .earthSunColumns=loc("earthSunColumns"),
+            .auroraProfile=loc("auroraProfile"), .auroraResponse=loc("auroraResponse"),
             .inverseViewProjection=loc("inverseViewProjection"), .viewProjection=loc("viewProjection"),
             .cameraPosition=loc("cameraPosition"), .planetCenter=loc("planetCenter"),
             .lightPosition=loc("lightPosition"), .marineHazeLight=loc("marineHazeLight"),
@@ -1438,11 +1706,13 @@ void main() {
             .weatherMap=loc("weatherMap"), .weatherMapFrame=loc("weatherMapFrame"),
             .shaftGridWeight=loc("shaftGridWeight"), .shaftGrid=loc("shaftGrid"),
             .previousDiskForeground=loc("previousDiskForeground"),
+            .cloudPass=loc("cloudPass"), .cloudRays=loc("cloudRays"),
         };
     }
     glGenVertexArrays(1, &vao);
     glGenFramebuffers(1,&diskForegroundFramebuffer);
     glGenFramebuffers(1,&shaftFramebuffer);
+    glGenFramebuffers(1,&cloudFramebuffer);
     glGenFramebuffers(1,&weatherFramebuffer);
     if(precipitation.Initialize())return true;
     Release();
@@ -1458,6 +1728,15 @@ Atmosphere::Coverage Atmosphere::Project(const glm::mat4& viewProjection,const g
     result.region=distance>radius*2 ? ScreenPass::SphereBounds(viewProjection,center,radius*1.15,viewport,2.)
                                     : glm::ivec4(0,0,viewport[2],viewport[3]);
     return result;
+}
+
+bool Atmosphere::CloudView::Near(const CloudView& other,float tolerance,double metres)const{
+    if(quality!=other.quality || reduced!=other.reduced || forecast!=other.forecast ||
+       std::abs(seconds-other.seconds)>.085 || std::abs(ground-other.ground)>2.f ||
+       glm::distance(eye,other.eye)>metres ||
+       glm::distance(sun,other.sun)>.0002f || glm::distance(bank,other.bank)>.002f)return false;
+    for(int i=0;i<3;++i)if(glm::distance(rays[i],other.rays[i])>tolerance)return false;
+    return true;
 }
 
 void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camera,
@@ -1539,6 +1818,14 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         else glBindTexture(GL_TEXTURE_2D,earthSunColumns);
         glActiveTexture(GL_TEXTURE1);
     }
+    const bool auroral=weather && weather->auroraAxis.w>0;
+    GLint previousAurora=0;
+    if(auroral){
+        glActiveTexture(GL_TEXTURE7);glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousAurora);
+        if(!auroraProfile)auroraProfile=UploadAuroraProfile();
+        else glBindTexture(GL_TEXTURE_2D,auroraProfile);
+        glActiveTexture(GL_TEXTURE1);
+    }
     GLint previousLattice=0;
     if(earthClouds){
         glActiveTexture(GL_TEXTURE6);glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousLattice);
@@ -1551,6 +1838,9 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glUniform1f(airUniform.cloudStepBudget,reducedFlightDetail && !reflectionCapture?48.f:128.f);
     glUniform1i(airUniform.cloudLattice,earthClouds?6:0);
     glUniform1i(airUniform.earthSunColumns,3);
+    glUniform1i(airUniform.auroraProfile,auroral?7:0);
+    glUniform4f(airUniform.auroraResponse,float(1./AuroraPhysics::AlfvenSpeedKmS()),350.f,
+        float(AuroraPhysics::greenSeconds),float(AuroraPhysics::redSeconds));
     weatherUniforms.Upload(weather?*weather:PlanetWeather::Make(PlanetWeather::Profile{},seconds));
     const auto inverse = glm::inverse(viewProjection);
     glUniformMatrix4fv(airUniform.inverseViewProjection, 1, GL_FALSE, glm::value_ptr(inverse));
@@ -1625,6 +1915,11 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
             forecastArea=glm::vec4(glm::vec3(rotation*(command.center/radiusMetres)),
                 command.mode==Multiplayer::WeatherOverride::Clear?-float(command.radius):float(command.radius));
     }
+    // Replace only the nearby bank with observed coverage. Keep the
+    // procedural weather visible beyond it and respect the host's area.
+    const auto* live=localWeather && weather && earthClouds?
+        weather->ObservationAt(glm::vec3(glm::normalize(cameraMetres))):nullptr;
+    if(live)forecastArea=glm::vec4(glm::vec3(rotation*glm::dvec3(weather->observationCenter)),-34000.f);
     glUniform4fv(airUniform.forecastArea,1,glm::value_ptr(forecastArea));
     float driftSpeed=weather?weather->parameters.x:0.f;
     if(localWeather && weather && weather->dustWind>0 && scattering==Scattering::Mars){
@@ -1634,12 +1929,14 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         conditions.dust=glm::smoothstep(0.f,16.f,driftSpeed)*(1-glm::smoothstep(3000.f,6500.f,aboveGround))
             *(1-glm::smoothstep(11000.f,13500.f,float(std::abs(glm::length(cameraMetres)-radius*Astronomy::metresPerAu))));
     }
-    const float moisture=.17f*conditions.rain+.27f*conditions.snow+
+    const float fog=live && (live->code==45 || live->code==48)?.38f:0.f;
+    const float moisture=.17f*conditions.rain+.27f*conditions.snow+fog+
         .065f*glm::smoothstep(.70f,.98f,conditions.humidity);
     const float drift=float(std::remainder(seconds*driftSpeed/(radius*Astronomy::metresPerAu),glm::two_pi<double>()));
     glUniform4f(airUniform.lowerAir,moisture,conditions.dust,conditions.groundMetres*.001f,drift);
-    glUniform3f(airUniform.precipitationCloud,amount,conditions.cloudBaseMetres*.001f,
-        glm::smoothstep(.74f,.96f,conditions.humidity)*(1-glm::smoothstep(.012f,.22f,amount)));
+    const glm::vec3 bank(amount,conditions.cloudBaseMetres*.001f,
+        live?live->cloudCover:glm::smoothstep(.74f,.96f,conditions.humidity)*(1-glm::smoothstep(.012f,.22f,amount)));
+    glUniform3fv(airUniform.precipitationCloud,1,glm::value_ptr(bank));
     const int precipitationLocation=airUniform.localPrecipitation;
     if(reflectionCapture)glUniform3f(precipitationLocation,0,0,0);
     else glUniform3f(precipitationLocation,conditions.rain,conditions.snow,conditions.flash);
@@ -1657,9 +1954,10 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_FALSE);
     if(attachedDepth)glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,0,0);
     glBindVertexArray(vao);
-    // Rebuild these maps once per view so the ocean and foreground passes
-    // can reuse them. Reflection probes and small views use direct sampling.
-    const auto drawMap=[&](GLenum unit,GLint& previous,GLuint fbo,GLuint& texture,int width,int height){
+    // Reflection probes and small views use direct sampling. The light grid
+    // is view dependent, while the layer map can rotate with the planet.
+    const auto drawMap=[&](GLenum unit,GLint& previous,GLuint fbo,GLuint& texture,int width,int height,
+                           int first=0,int count=CloudHistory::strips){
         glActiveTexture(unit);
         glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
         glBindFramebuffer(GL_FRAMEBUFFER,fbo);
@@ -1667,13 +1965,19 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
             glGenTextures(1,&texture);
             glBindTexture(GL_TEXTURE_2D,texture);
             glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_FLOAT,nullptr);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            const auto filter=fbo==cloudFramebuffer?GL_NEAREST:GL_LINEAR;
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);
             glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
         }
         glBindTexture(GL_TEXTURE_2D,0);
         glViewport(0,0,width,height);
-        glDrawArrays(GL_TRIANGLES,0,3);
+        if(count==CloudHistory::strips)glDrawArrays(GL_TRIANGLES,0,3);
+        else{
+            const int view[]={0,0,width,height};
+            const int left=width*first/CloudHistory::strips;
+            ScreenPass::Draw(view,{left,0,width*(first+count)/CloudHistory::strips-left,height});
+        }
         glBindFramebuffer(GL_FRAMEBUFFER,target);
         glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         glBindTexture(GL_TEXTURE_2D,texture);
@@ -1681,21 +1985,46 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     };
     const bool localMaps=earthClouds && renderAir && localWeather && depthBelowWater<=0 && !reflectionCapture &&
         viewport[2]*viewport[3]>=300000 && !glIsEnabled(GL_SCISSOR_TEST);
-    const bool mapLayers=localMaps && radius*Astronomy::metresPerAu>=3000000;
+    const bool mapLayers=localMaps && weather && radius*Astronomy::metresPerAu>=3000000;
     const int mapMode=airUniform.weatherMapMode;
+    glUniform1i(airUniform.cloudPass,0);
+    glUniform1i(airUniform.cloudRays,0);
     glUniform1i(airUniform.weatherMap,mapLayers?5:0);
     GLint previousWeather=0,previousGrid=0;
     float gridWeight=0;
     if(localMaps){
         const auto up=glm::normalize(camera-center);
         if(mapLayers){
-            // Planet-fixed axes keep the interpolation stable under rotation.
-            const auto pole=std::abs(glm::dot(up,rotation[1]))<.95?rotation[1]:rotation[0];
-            const auto east=glm::normalize(glm::cross(pole,up));
-            const glm::mat3 frame(glm::dmat3(east,glm::cross(up,east),up));
+            // At 60 m/s a quarter second moves the field only 15 m, well
+            // below one 667 m texel. Reproject the existing 512 km patch
+            // until the eye approaches its margin. Local rain follows the
+            // camera so it needs a much tighter movement bound.
+            const auto localUp=glm::normalize(cameraMetres);
+            const auto& climate=weather->climate;
+            const bool refresh=!weatherTexture || layerMap.radius!=radius ||
+                std::abs(seconds-layerMap.seconds)>.25 || layerMap.parameters!=weather->parameters ||
+                layerMap.temperature!=climate.temperature || layerMap.ocean!=climate.oceanOnly ||
+                layerMap.thinPoles!=weather->thinPolarClouds || layerMap.stormActivity!=weather->stormActivity ||
+                std::abs(layerMap.rain-amount)>.001f || (layerMap.rain>.02f)!=(amount>.02f) ||
+                glm::distance(localUp,layerMap.localFrame[2])*radius*Astronomy::metresPerAu>(amount>.02f?25.:4000.);
+            if(refresh){
+                shaftValid=cloudHistory.valid=false;
+                const auto pole=std::abs(localUp.y)<.95?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
+                const auto east=glm::normalize(glm::cross(pole,localUp));
+                layerMap={{east,glm::cross(localUp,east),localUp},weather->parameters,seconds,radius,
+                    amount,climate.temperature,weather->stormActivity,climate.oceanOnly,weather->thinPolarClouds};
+            }
+            const glm::mat3 frame(rotation*layerMap.localFrame);
             glUniformMatrix3fv(airUniform.weatherMapFrame,1,GL_FALSE,glm::value_ptr(frame));
-            glUniform1i(mapMode,-1);
-            drawMap(GL_TEXTURE5,previousWeather,weatherFramebuffer,weatherTexture,768,768);
+            if(refresh){
+                glUniform1i(mapMode,-1);
+                drawMap(GL_TEXTURE5,previousWeather,weatherFramebuffer,weatherTexture,768,768);
+            }else{
+                glActiveTexture(GL_TEXTURE5);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousWeather);
+                glBindTexture(GL_TEXTURE_2D,weatherTexture);
+                glActiveTexture(GL_TEXTURE1);
+            }
         }
         if((distance-radius)*Astronomy::metresPerAu-conditions.groundMetres<6000){
             // Low-angle light paths sweep across more of the field between
@@ -1705,13 +2034,77 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
         }
     }
     glUniform1i(mapMode,mapLayers?1:0);
+    CloudView view;
+    if(mapLayers){
+        // Compare directions in the rotating planet's frame. Orbital motion
+        // can move the world by kilometres without changing the local sky.
+        view.eye=cameraMetres;
+        const auto ray=[&](glm::vec4 p){return cloudFrame*(glm::vec3(p)-glm::vec3(camera)*p.w);};
+        view.rays={ray(inverse[0]),ray(inverse[1]),ray(inverse[2]+inverse[3])};
+        view.sun=cloudFrame*glm::vec3(glm::normalize(glm::dvec3(lightPosition)-camera));
+        view.seconds=seconds;
+        view.ground=conditions.groundMetres;
+        view.bank=bank;
+        view.forecast=forecastArea;
+        view.quality=shadowQuality;
+        view.reduced=reducedFlightDetail;
+    }
     const int gridUniform=airUniform.shaftGridWeight;
     glUniform1i(airUniform.shaftGrid,gridWeight>0?4:0);
     if(gridWeight>0){
-        glUniform1f(gridUniform,-1.f);
-        drawMap(GL_TEXTURE4,previousGrid,shaftFramebuffer,shaftTexture,128*8,72*8);
+        if(mapLayers && shaftValid && view.Near(shaftView,.001f,4.)){
+            glActiveTexture(GL_TEXTURE4);
+            glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousGrid);
+            glBindTexture(GL_TEXTURE_2D,shaftTexture);
+            glActiveTexture(GL_TEXTURE1);
+        }else{
+            glUniform1f(gridUniform,-1.f);
+            drawMap(GL_TEXTURE4,previousGrid,shaftFramebuffer,shaftTexture,128*8,72*8);
+            shaftValid=mapLayers;
+            shaftView=view;
+        }
     }
     glUniform1f(gridUniform,gridWeight);
+
+    // Share full-resolution, unoccluded integrals only below the 700 m
+    // base. Recheck depth every frame. Fast pans and time jumps use the
+    // direct path and never pay to build a history they cannot reuse.
+    GLint previousRays=0;
+    const bool belowBase=mapLayers && logarithmicDepth && (distance-radius)*Astronomy::metresPerAu<680.;
+    const float tolerance=.45f*glm::length(view.rays[1])/textureHeight;
+    auto& history=cloudHistory;
+    const bool useRays=belowBase && previousValid && view.Near(previousView,tolerance*.5f,1.05)
+                       && std::abs(seconds-previousView.seconds)<=.042;
+    if(useRays){
+        const glm::ivec2 extent(textureWidth,textureHeight);
+        if(history.extent!=extent){
+            if(history.texture)glDeleteTextures(1,&history.texture);
+            history={};
+            history.extent=extent;
+        }
+        // Update more strips at lower frame rates or in flight. Always
+        // compare retained strips to their actual sampling pose, so a
+        // sequence of small movements cannot build up a large reprojection error.
+        const double elapsed=std::abs(seconds-previousView.seconds);
+        int count=elapsed<=.017 && view.Near(previousView,tolerance/5,.42)?1:
+                  elapsed<=.034 && view.Near(previousView,tolerance/2,.95)?2:3;
+        if(history.next+count>CloudHistory::strips)count=CloudHistory::strips-history.next;
+        for(int i=0;i<CloudHistory::strips;++i)
+            if((i<history.next || i>=history.next+count) && !view.Near(history.view[i],tolerance,2.2))history.valid=false;
+        if(!history.valid){
+            count=CloudHistory::strips;
+            history.next=0;
+        }else ++cloudHistoryHits;
+        glUniform1i(airUniform.cloudPass,-1);
+        drawMap(GL_TEXTURE8,previousRays,cloudFramebuffer,history.texture,textureWidth,textureHeight,history.next,count);
+        for(int i=0;i<count;++i)history.view[history.next+i]=view;
+        history.next=(history.next+count)%CloudHistory::strips;
+        history.valid=true;
+        glUniform1i(airUniform.cloudRays,8);
+        glUniform1i(airUniform.cloudPass,1);
+    }else history.valid=false;
+    previousValid=belowBase;
+    previousView=view;
     if(renderAir)ScreenPass::Draw(viewport,region);
     if(captureDiskForeground){
         const int nextIndex=diskForegroundIndex==0?1:0;
@@ -1752,6 +2145,8 @@ void Atmosphere::Render(const glm::mat4& viewProjection, const glm::dvec3& camer
     glDepthMask(GL_TRUE);
     glEnable(GL_DEPTH_TEST);if(blending)glEnable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    if(useRays){glActiveTexture(GL_TEXTURE8);glBindTexture(GL_TEXTURE_2D,previousRays);}
+    if(auroral){glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D,previousAurora);}
     if(earthClouds){glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_2D,previousLattice);}
     if(mapLayers){glActiveTexture(GL_TEXTURE5);glBindTexture(GL_TEXTURE_2D,previousWeather);}
     if(gridWeight>0){glActiveTexture(GL_TEXTURE4);glBindTexture(GL_TEXTURE_2D,previousGrid);}
@@ -1774,9 +2169,16 @@ void Atmosphere::Release() {
     cloudLattice=0;
     if(earthSunColumns)glDeleteTextures(1,&earthSunColumns);
     earthSunColumns=0;
+    if(auroraProfile)glDeleteTextures(1,&auroraProfile);
+    auroraProfile=0;
     if(shaftTexture)glDeleteTextures(1,&shaftTexture);
     if(shaftFramebuffer)glDeleteFramebuffers(1,&shaftFramebuffer);
     shaftTexture=shaftFramebuffer=0;
+    if(cloudHistory.texture)glDeleteTextures(1,&cloudHistory.texture);
+    if(cloudFramebuffer)glDeleteFramebuffers(1,&cloudFramebuffer);
+    cloudFramebuffer=0;
+    cloudHistory={};
+    previousValid=shaftValid=false;
     if(weatherTexture)glDeleteTextures(1,&weatherTexture);
     if(weatherFramebuffer)glDeleteFramebuffers(1,&weatherFramebuffer);
     weatherTexture=weatherFramebuffer=0;

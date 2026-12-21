@@ -88,6 +88,8 @@ void WindowManager::DrawShipMarkers(int width,int height){
     std::vector<glm::vec4> occupied;
     const float top=speedToastUntil>now?.10f*height:4.f;
     for(const auto& contact:shipContacts){
+        if(HasPulseBank() && fighterView.visible && contact.slot==fighterView.track.id &&
+           contact.slot<Multiplayer::MaxShips)continue;
         const auto point=view*glm::dvec4(contact.fromEye,0);
         const bool portal=contact.slot==saturnTag;
         const double magnification=focal/std::max(.01,-point.z);

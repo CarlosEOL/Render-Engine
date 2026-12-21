@@ -1,4 +1,5 @@
 #include "Precipitation.h"
+#include "GrandDeck.h"
 #include "glad/glad.h"
 #include <algorithm>
 #include <cmath>
@@ -157,11 +158,17 @@ out vec4 color;
 uniform float daylight;
 uniform bool logarithmicDepth;
 void main(){
-    float snow=material.x;
+    float snow=max(0.,material.x);
     float profile=mix(abs(coordinate.x),length(coordinate),snow);
     float alpha=(1.0-smoothstep(.08,1.0,profile))*(1.0-smoothstep(.37,1.0,abs(coordinate.y)));
     if(alpha<.004)discard;
     vec3 base=mix(vec3(.54,.69,.84),vec3(.81,.89,1.0),snow);
+    if(material.x<0.){
+        // Cool rim light on the droplets and a warm sliver of the brass
+        // ceiling fixture. A negative tag is reserved for indoor showers.
+        float glint=exp(-62.*pow(abs(coordinate.x+.29),2.));
+        base=vec3(.57,.83,.97)+glint*vec3(.88,.63,.38);
+    }
     vec3 delta=weatherLightning.xyz-relativeMetres;
     // A flake/drop scatters the flash over a wide range of angles.
     float flash=weatherLightning.w*16e6/(dot(delta,delta)+1.8e6);
@@ -245,33 +252,39 @@ void Renderer::Shower(const glm::mat4& viewProjection,glm::vec3 plate,const glm:
         const float length=glm::length(side);
         if(length<1e-6f)return;
         side*=size/length;
-        const glm::vec2 look(0,alpha*glm::smoothstep(.035f,.20f,glm::length(p)));
+        const glm::vec2 look(-1,alpha*glm::smoothstep(.035f,.20f,glm::length(p)));
         const Vertex a{p-side-along,{-1,-1},look},b{p+side-along,{1,-1},look};
         const Vertex c{p+side+along,{1,1},look},d{p-side+along,{-1,1},look};
         vertices.insert(vertices.end(),{a,b,c,a,c,d});
     };
-    constexpr float fall=2.42f,gravity=9.81f;
-    for(int z=-6;z<=6;++z)for(int x=-6;x<=6;++x){
-        const unsigned seed=unsigned((z+6)*13+x+6);
-        const auto nozzle=plate+axes[0]*(x*.17f)+axes[2]*(z*.17f);
+    constexpr float fall=GrandDeck::showerPlate.y-GrandDeck::floor-GrandDeck::waterHeight,gravity=9.81f;
+    constexpr int n=GrandDeck::nozzleRadius;
+    for(int z=-n;z<=n;++z)for(int x=-n;x<=n;++x){
+        const unsigned seed=unsigned((z+n)*(2*n+1)+x+n);
+        const auto nozzle=plate+(axes[0]*float(x)+axes[2]*float(z))*GrandDeck::nozzleSpacing;
         const float speed=1.8f+.64f*PlanetWeather::Unit(seed+91);
         const float duration=(std::sqrt(speed*speed+2.f*gravity*fall)-speed)/gravity;
         const float start=static_cast<float>(glm::mod(seconds/duration+PlanetWeather::Unit(seed+17),1.));
-        for(int i=0;i<10;++i){
-            const float t=glm::fract(start+i*.1f)*duration;
+        // Smooth pencil jets separate into droplets as gravity accelerates them.
+        const float jetLength=.24f+.29f*PlanetWeather::Unit(seed+43);
+        streak(nozzle-axes[1]*(.5f*jetLength),axes[1]*(.5f*jetLength),.0034f,.32f);
+        for(int i=0;i<14;++i){
+            const float t=glm::fract(start+float(i)/14.f)*duration;
             const float distance=t*(speed+.5f*gravity*t);
-            const float half=std::min({distance,fall-distance,.008f*(speed+gravity*t)});
-            const auto spray=axes[0]*(PlanetWeather::Unit(seed*10+i+281)-.5f)+
-                             axes[2]*(PlanetWeather::Unit(seed*10+i+2117)-.5f);
-            const auto point=nozzle+spray*(.052f*distance)-axes[1]*distance;
-            streak(point,axes[1]*half,.0032f,.58f);
+            const float half=std::min({distance,fall-distance,.011f*(speed+gravity*t)});
+            const auto spray=axes[0]*(PlanetWeather::Unit(seed*14+i+281)-.5f)+
+                             axes[2]*(PlanetWeather::Unit(seed*14+i+2117)-.5f);
+            const auto point=nozzle+spray*(.11f*t)-axes[1]*distance;
+            const float size=PlanetWeather::Unit(seed*14+i+157);
+            streak(point,(axes[1]-spray*(.11f/(speed+gravity*t)))*half,
+                   .0024f+.0021f*size,.26f+.29f*size);
         }
         // Short arcs of spray at the surface of the bath.
         const float splash=glm::fract(start*5.f);
         const auto contact=nozzle-axes[1]*fall;
         const auto jet=axes[0]*(PlanetWeather::Unit(seed+161)-.5f)+axes[2]*(PlanetWeather::Unit(seed+353)-.5f);
-        streak(contact+.13f*splash*jet+axes[1]*(.18f*splash*(1.f-splash)),
-               .007f*(jet+axes[1]*(1.f-2.f*splash)),.004f,.55f);
+        streak(contact+.13f*splash*jet+axes[1]*(.24f*splash*(1.f-splash)),
+               .007f*(jet+axes[1]*(1.f-2.f*splash)),.005f,.7f);
     }
     Draw(viewProjection,true,{},1.f);
 }

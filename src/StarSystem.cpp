@@ -6,6 +6,8 @@
 #include "CameraMotion.h"
 #include "Astronomy.h"
 #include "PlanetTerrain.h"
+#include "EarthExcavation.h"
+#include "RaceCircuits.h"
 #include "CoastalRelief.h"
 #include "AssetManager.h"
 #include "UniverseCatalog.h"
@@ -352,6 +354,8 @@ void StarSystem::InvalidateCaches() {
     cachedPositionTime=cachedAsteroidTime=std::numeric_limits<double>::quiet_NaN();
     cachedPositions.clear();orbitPathRanges.clear();cachedAsteroids.clear();
     weatherSamples.clear();
+    ejectionTimes.clear();
+    observation.reset();
     waterSample={};
     detailRadius=0;
     beltDirty=true;
@@ -455,24 +459,56 @@ glm::dmat3 StarSystem::RotationDouble(int planet,double seconds) const {
     return glm::dmat3(glm::rotate(rotation,std::remainder(seconds/period,1.0)*glm::two_pi<double>(),glm::dvec3(0,1,0)));
 }
 
+void StarSystem::TriggerStellarFlare(double seconds){
+    stellarActivity.Trigger(seconds);
+    // The manual eruption includes a plasma pulse. Keep a short history so
+    // another flare doesn't cancel a pulse still travelling to an outer planet.
+    if(ejectionTimes.size()==8)ejectionTimes.erase(ejectionTimes.begin());
+    ejectionTimes.push_back(seconds);
+    weatherSamples.clear();
+}
+
 const PlanetWeather::State& StarSystem::SampleWeather(int planet,double seconds) const {
     if(weatherSamples.size()!=planets.size())weatherSamples.resize(planets.size());
     auto& sample=weatherSamples[planet];
     const float wind=weatherEnabled?weatherWindScale:0,storm=weatherEnabled?weatherStormScale:0;
-    if(sample.time==seconds && sample.wind==wind && sample.storm==storm && sample.auroras==aurorasEnabled)
+    if(sample.time==seconds && sample.wind==wind && sample.storm==storm)
         return sample.state;
     const auto& body=planets[planet];
     const PlanetWeather::Profile profile{body.seed,static_cast<float>(body.radiusEarth*6371000),body.seaLevel,
         static_cast<float>(body.temperature),solarSystem && planet==2?8.f:7.f+5*PlanetWeather::Unit(body.seed+17),false,
         body.atmosphere && body.HasSurfaceLiquid() && body.temperature>185 && body.temperature<335,
-        body.metalCore,body.magneticField && aurorasEnabled,body.atmosphere && !body.wormhole,false,body.earthPoles,!solarSystem,
+        body.metalCore,body.magneticField,body.atmosphere && !body.wormhole,false,body.earthPoles,!solarSystem,
         body.HasSurfaceLiquid()};
-    sample.state=PlanetWeather::Make(profile,seconds,wind,storm);
+    sample.state=PlanetWeather::Make(profile,seconds,wind,storm,auroras);
+    auto& dipole=sample.state.auroraAxis;
+    if(auroras.Simulated(body.earthPoles) && !ejectionTimes.empty() && glm::length(glm::vec3(dipole))>.5f){
+        // An illustrative expanding front at 800 km/s, with a fast arrival
+        // and slower recovery. Giant emission is less wind-driven.
+        const double travel=glm::length(Position(planet,seconds))*Astronomy::metresPerAu/800000.;
+        for(double start:ejectionTimes){
+            const double hours=(seconds-start-travel)/3600.;
+            if(hours<=0 || hours>=24)continue;
+            const double pulse=glm::smoothstep(0.,.5,hours)*(1.-glm::smoothstep(.5,24.,hours));
+            dipole.w=glm::mix(dipole.w,1.f,float(pulse)*(body.gas?.25f:.95f));
+        }
+    }
+    if(auroras.mode!=AuroraMode::Off && GiantAtmosphere::SolarProfile(solarSystem,planet)){
+        // Approximate centred dipoles for Jupiter, Saturn, Uranus and Neptune.
+        // Keep the spin axis and the magnetic axis separate on the ice giants.
+        constexpr float tilt[]{9.4f,0.f,58.6f,46.9f};
+        constexpr float longitude[]{200.1f,0.f,53.6f,288.f};
+        const int index=planet-GiantAtmosphere::firstSolarGiant;
+        dipole={PlanetWeather::Dipole(glm::radians(tilt[index]),glm::radians(longitude[index])),dipole.w};
+    }
     if(weatherEnabled && planet==forecast.body)sample.state.forecast=forecast;
+    if(weatherEnabled && profile.mappedEarth && observation){
+        sample.state.observation=observation;
+        sample.state.observationCenter=observationCenter;
+    }
     sample.time=seconds;
     sample.wind=wind;
     sample.storm=storm;
-    sample.auroras=aurorasEnabled;
     return sample.state;
 }
 
@@ -607,6 +643,42 @@ glm::dvec3 StarSystem::WaterSurfaceNormal() const {
     return immersion.planet>=0?glm::normalize(camera-Position(immersion.planet,lastTime)):glm::dvec3(0);
 }
 
+bool StarSystem::CanExcavate(int planet,glm::dvec3 direction) const{
+    if(planet<0 || planet>=int(planets.size()))return false;
+    const auto& body=planets[planet];
+    if(body.gas || body.wormhole)return false;
+    if(!solarSystem || planet!=2)return WaterDepth(planet,glm::vec3(direction),lastTime)<=.1;
+    if(!PlanetTerrain::HasEarthMap())return false;
+    const double datum=planets[2].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+    if(UrbanArea(direction*datum,datum) || Racing::Nearby(direction,800))return false;
+    const auto map=PlanetTerrain::EarthGeography(glm::vec3(direction));
+    return std::max(map.y,map.z)<.25f;
+}
+
+PlanetAudio::Footing StarSystem::SoundUnderfoot()const{
+    using PlanetAudio::Footing;
+    if(LandingBody()<0)return Footing::Stone;
+    const auto& body=planets[landedPlanet];
+    const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+    const auto& n=landing.direction;
+    if(body.earthPoles){
+        if(UrbanArea(n*radius,radius))return Footing::Stone;
+        if(const auto* track=Racing::Nearby(n);track && track->Edge(n)<0)return Footing::Stone;
+        if(n.y>.90 || n.y<-.84)return Footing::Ice;
+    }
+    if(landingWaterDepth>.01)return Footing::Water;
+    if(body.palette==Planet::Palette::Ice)return Footing::Ice;
+    if(body.palette==Planet::Palette::Basalt || body.palette==Planet::Palette::Lava)return Footing::Stone;
+    if(body.HasMulticellularLife()){
+        const auto habitat=PlanetVegetation::Sample({body.seed,radius,body.temperature,body.seaLevel,true,body.earthPoles},n);
+        if(habitat.suitable)return Footing::Grass;
+        if(habitat.moisture<.3f)return Footing::Sand;
+        return Footing::Stone;
+    }
+    if(body.palette==Planet::Palette::DryRock && body.atmosphere)return Footing::Sand;
+    return Footing::Gravel;
+}
+
 void StarSystem::PrepareFooting(){
     if(solarSystem && landedPlanet==3)
         marsRocks.PrepareContacts(landing.direction,planets[3].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu);
@@ -642,7 +714,7 @@ void StarSystem::GatherSuitContacts(int planet,SurfaceCollision& contacts,bool s
         marsRocks.SuitContacts(contacts,wheelPatch);
     }
     if(vegetationEnabled && body.HasMulticellularLife() && !swimming && !urban)
-        vegetation.TrunkContacts(contacts,body.seed,radius);
+        vegetation.TrunkContacts(contacts,body.seed,radius,EarthExcavation::Local({SystemId(),planet}));
     if(solarSystem && body.earthPoles){
         newYork.PrepareContacts(contacts.up,radius);
         sanFrancisco.PrepareContacts(contacts.up,radius);
@@ -685,7 +757,7 @@ bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dma
     // handles the vertical terrain contact separately.
     constexpr double extent=6.6;
     SurfaceCollision contacts(start,travel,extent);
-    if(woods && !city)vegetation.TrunkContacts(contacts,body.seed,radius);
+    if(woods && !city)vegetation.TrunkContacts(contacts,body.seed,radius,EarthExcavation::Local({SystemId(),planet}));
     if(earth){
         newYork.WallContacts(contacts,radius);
         sanFrancisco.WallContacts(contacts,radius);
@@ -703,14 +775,14 @@ bool StarSystem::ConstrainShip(int planet,BodyPhysics::Body& hull,const glm::dma
     return true;
 }
 
-float StarSystem::LandingFloor(glm::dvec3 direction) const {
-    const auto& body=planets[landedPlanet];
+float StarSystem::TerrainFloor(int planet,glm::dvec3 direction) const {
+    const auto& body=planets[planet];
     const double radius=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
-    if(solarSystem && landedPlanet==3)return marsRocks.ContactHeight(direction,radius);
+    if(solarSystem && planet==3)return marsRocks.ContactHeight(direction,radius);
     if(body.earthMoon)return PlanetTerrain::MoonElevationMetres(direction);
     float elevation=PlanetTerrain::SurfaceElevation(glm::vec3(direction),body.seed,0,body.seaLevel,.003f,0,
         false,nullptr,body.earthPoles,0,!solarSystem);
-    return float(radius*elevation-WaterDepth(landedPlanet,glm::vec3(direction),lastTime));
+    return float(radius*elevation-WaterDepth(planet,glm::vec3(direction),lastTime));
 }
 
 void StarSystem::UpdateLandingRadius(double seconds,double descentMetres)
@@ -1187,6 +1259,7 @@ out vec3 relativePosition;
 out vec3 patchDeltaMetres;
 out vec2 patchTangentMetres;
 out vec3 patchSurfaceNormal;
+flat out int cavityIndex;
 out vec4 patchCoast;
 #ifdef WRITE_RAY_LIQUID_MASK
 uniform bool rayCaptureLiquid;
@@ -1196,7 +1269,8 @@ float mappedPatchLevel(vec2 tangent,vec3 radial,out vec4 geography){
     bool useLocalCoordinates=preciseEarthPatch();
     vec2 offset=useLocalCoordinates?earthPatchMapOffset(tangent):vec2(0);
     geography=useLocalCoordinates?earthPatchGeography(offset):earthGeography(radial);
-    float sampled=useLocalCoordinates?earthPatchElevation(offset,geography):earthMappedElevation(radial,geography);
+    float geology;
+    float sampled=earthTerrainSample(radial,offset,useLocalCoordinates,geography,geology);
     vec4 city=cityRelief(radial,offset,useLocalCoordinates);
     sampled=cityElevation(sampled,city);
     geography=cityWaterMask(geography,city);
@@ -1217,8 +1291,17 @@ void main() {
     patchDeltaMetres=vec3(0);
     patchTangentMetres=vec2(0);
     patchSurfaceNormal=vec3(0);
+    cavityIndex=-1;
     patchCoast=vec4(0);
     if(bodyKind==1 && patchDrawing){
+        if(drawingInterior && gl_InstanceID<cavityCount){
+            cavityIndex=gl_InstanceID;
+            patchDeltaMetres=cavityVertex(cavityIndex,position,patchTangentMetres);
+            localPosition=surfacePatchDirection(patchTangentMetres);
+            relativePosition=surfacePatchRelative(patchDeltaMetres);
+            gl_Position=viewProjection*vec4(relativePosition,1);
+            return;
+        }
         vec2 tangent=position.xy+patchGrid.xy;
         patchTangentMetres=tangent;
         localPosition=surfacePatchDirection(tangent);
@@ -1320,6 +1403,7 @@ in vec3 relativePosition;
 in vec3 patchDeltaMetres;
 in vec2 patchTangentMetres;
 in vec3 patchSurfaceNormal;
+flat in int cavityIndex;
 in vec4 patchCoast;
 layout(location=0) out vec4 color;
 #ifdef WRITE_RAY_WATER_NORMAL
@@ -1487,6 +1571,7 @@ void main() {
     if (patchEnabled) {
         bool inside=dot(radial,patchCenter)>cos(0.020);
         if (inside != patchDrawing) discard;
+        clipCavities(patchDeltaMetres,cavityIndex);
     }
     vec3 light=normalize(starPosition-relativePosition);
     vec3 sunlight=vec3(1);
@@ -1531,6 +1616,12 @@ void main() {
         vec2 dx=dFdx(uv),dy=dFdy(uv);
         dx.x-=round(dx.x);dy.x-=round(dy.x);
         material=pow(textureGrad(rockyPlanetPhotoMap,uv,dx,dy).rgb,vec3(2.2));
+        if(cavityIndex>=0){
+            vec3 fieldPoint=surfacePatchDelta(patchTangentMetres,marsHeightMetres(radial)/patchRadiusMetres);
+            color=cavityWall(cavityIndex,patchDeltaMetres,relativePosition,fieldPoint,radial,
+                             mat3(model),light,sunlight,material);
+            return;
+        }
         // MOLA and LOLA slopes at their respective native horizontal spacings.
         vec3 basis=abs(radial.y)<.98?vec3(0,1,0):vec3(1,0,0);
         vec3 east=normalize(cross(basis,radial)),north=cross(radial,east);
@@ -1562,11 +1653,12 @@ void main() {
         vec4 geography=vec4(0);
         float height,depth,sampled=0.0,terrainOcean,cityCoverage=0.0,fieldElevation;
         vec2 cliff=vec2(0);
+        float geology=0.0;
         if(earthMapped){
             bool useLocalCoordinates=preciseEarthPatch();
             vec2 uvOffset=useLocalCoordinates?earthPatchMapOffset(patchTangentMetres):vec2(0);
             geography=useLocalCoordinates?earthPatchGeography(uvOffset):earthGeography(radial);
-            sampled=useLocalCoordinates?earthPatchElevation(uvOffset,geography):earthMappedElevation(radial,geography);
+            sampled=earthTerrainSample(radial,uvOffset,useLocalCoordinates,geography,geology);
             vec4 city=cityRelief(radial,uvOffset,useLocalCoordinates);
             sampled=cityElevation(sampled,city);
             geography=cityWaterMask(geography,city);
@@ -1595,6 +1687,13 @@ void main() {
         float cameraDistance=length(relativePosition)*149597870700.0;
         vec3 fieldPoint=patchDrawing?surfacePatchDelta(patchTangentMetres,fieldElevation)
             :radial*(1.0+fieldElevation)*bodyRadiusKm*1000.0;
+)"+R"(
+        if(cavityIndex>=0){
+            vec3 mineral=earthMapped?mix(vec3(.122,.111,.101),vec3(.304,.144,.066),smoothstep(.0,.72,-geology)):albedo;
+            color=cavityWall(cavityIndex,patchDeltaMetres,relativePosition,fieldPoint,radial,
+                             mat3(model),light,sunlight,mineral);
+            return;
+        }
         if(patchDrawing && earthMapped)normal=normalize(patchSurfaceNormal);
         else normal=terrainNormal(fieldPoint,radial);
         if(patchDrawing && !earthMapped){
@@ -1784,6 +1883,36 @@ void main() {
                 vec3 jagged=1.36*fracture.xyz+.40*cracks.xyz+radial*.26*seam;
                 normal=normalize(normal-cliff.y*(1.0-.85*turf)*(jagged-normal*dot(normal,jagged)));
                 grassCover=mix(grassCover,turf,cliff.y);
+            }
+)"+R"(
+            if(patchDrawing && abs(geology)>.001 && cityCoverage<.01 && cliff.y<.01){
+                float steep=1.0-clamp(dot(normal,radial),0.0,1.0);
+                float iron=1.0-smoothstep(-.55,.0,geology);
+                float weathering=groundLayer(wavePosition,.0625,footprint,vec3(17,3,8)).w;
+                vec4 grit=groundLayer(wavePosition,.5,footprint,vec3(31));
+                float band=.5+.5*sin(strataHeight*.54+weathering*1.3+.72*sin(strataHeight*.21));
+                float beds=mix(.5,band,1.0-smoothstep(2.0,8.0,footprint));
+                vec3 sandstone=mix(vec3(.38,.084,.027),vec3(.69,.355,.153),beds*beds);
+                vec3 granite=mix(vec3(.093,.095,.101),vec3(.20,.212,.215),beds);
+                vec3 stone=mix(granite,sandstone,iron)*max(.38,.97+.63*weathering+.56*grit.w);
+                float face=smoothstep(.036,.21,steep+.066*weathering);
+                float snowLine=4100.0-2420.0*abs(radial.y)+240.0*weathering;
+                float snow=smoothstep(snowLine-165.0,snowLine+85.0,strataHeight)
+                    *(1.0-smoothstep(.12,.43,steep))*(1.0-iron);
+                float bank=smoothstep(.04,.32,geography.a)*(1.0-smoothstep(.46,.62,geography.a));
+                vec3 soil=mix(material,vec3(.27,.118,.049),.68*iron);
+                vec3 slope=mix(soil,stone,face);
+                slope=mix(slope,vec3(.73,.80,.87),snow);
+                slope=mix(slope,vec3(.37,.31,.21)*(.91+.51*grit.w),bank);
+                float blend=abs(geology)*(1.0-smoothstep(33000.0,85000.0,cameraDistance));
+                material=mix(material,slope,blend);
+                normal=normalize(normal-.81*blend*face*(grit.xyz-normal*dot(normal,grit.xyz)));
+                grassCover*=1.0-blend*max(max(face,snow),max(bank,iron));
+                frost=max(frost,blend*snow);
+                if(geography.a>.0){
+                    vec3 tarn=mix(vec3(.034,.246,.198),vec3(.005,.081,.113),smoothstep(.2,16.0,depth));
+                    ocean=mix(ocean,tarn,blend*smoothstep(.36,.57,geography.a));
+                }
             }
             material=mix(material,ocean,oceanCoverage);
         }else{
@@ -2455,6 +2584,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             PlanetTerrain::BindEarthReliefDetail(glm::vec3(localDirection),earthDetailTexture,earthDetailOrigin);
             glUniform2f(surfaceUniform.earthDetailOffset,float(earthDetailOrigin.x),float(earthDetailOrigin.y));
         }
+        int cavityCount=0;
         glUniform1i(surfaceUniform.patchEnabled, patch);
         glUniform1i(surfaceUniform.patchDrawing, false);
         if (patch)
@@ -2468,8 +2598,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
                 phase,body.seaLevel,.003f,static_cast<float>(2/metres),
                 false,seabed?nullptr:&weather,body.earthPoles,arcticWinter,!solarSystem);
             if(seabed)elevation-=static_cast<float>(WaterDepth(planet,glm::vec3(patchDirection),seconds)/metres);
-            patchUniforms.Upload(patchGrid,orientation,relative,metres,elevation,
-                body.earthPoles && earthReliefTexture!=0);
+            cavityCount=patchUniforms.Upload(patchGrid,orientation,relative,metres,elevation,
+                EarthExcavation::Local({SystemId(),planet}),detail);
         }
         if(lunar){
             glActiveTexture(GL_TEXTURE0+10);glBindTexture(GL_TEXTURE_2D,lunarReliefTexture);
@@ -2512,6 +2642,7 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             }
             if(rayBody)NativeDX12::SetRayMaterial({});
 #endif
+            patchUniforms.DrawInteriors(caveMesh,cavityCount);
             glUniform1i(surfaceUniform.patchDrawing,false);
         }
         if(lunar || (mercury && mercuryColorTexture)){
@@ -2589,16 +2720,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto rotation=RotationDouble(livingPlanet,seconds);
         const auto& weather=SampleWeather(livingPlanet,seconds);
         const auto radiusMetres=body.radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
-        if(body.earthPoles && divePlanet>=0 && waterDepth<80.0f && earthReliefTexture)
-            oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather,
-                vegetationEnabled && waterDepth<44.0f);
-        const bool urban=body.earthPoles && UrbanArea(glm::transpose(rotation)*(camera-centre)*Astronomy::metresPerAu,radiusMetres);
-        if(vegetationEnabled && divePlanet<0 && !urban){
-            vegetation.SetSunlight(light);
-            vegetation.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.HasMulticellularLife(),body.earthPoles},
-                rotation,centre-camera,vp,front,seconds,weather,body.earthPoles?earthFlash:glm::vec4(0),
-                body.AtmosphericDensity(solarSystem));
-        }
+        const auto localCamera=glm::transpose(rotation)*(camera-centre)*Astronomy::metresPerAu;
+        const bool urban=body.earthPoles && UrbanArea(localCamera,radiusMetres);
         if(body.atmosphere && divePlanet<0 && !urban)
             mammals.Render(body.seed,radiusMetres,body.temperature,body.seaLevel,
                 float(9.81*body.massEarth/(body.radiusEarth*body.radiusEarth)),body.earthPoles,!solarSystem,
@@ -2623,6 +2746,23 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
             fish.Render(vp,rotation,delta,waterRadius,light,seconds,body.seed,divePlanet>=0,earthOcean,
                 [&](const glm::vec3& direction){return WaterDepth(livingPlanet,direction,seconds);},sync);
         }
+        // The opaque wildlife passes rebuild nearby bodies before frustum
+        // culling. Use this frame's poses only, excluding rocks and plants.
+        if(vegetationEnabled){
+            mammals.PressPlants(grassPressure,livingPlanet);
+            birds.PressPlants(grassPressure,livingPlanet);
+            fish.PressPlants(grassPressure,livingPlanet);
+        }
+        grassPressure.Prepare(livingPlanet,localCamera);
+        if(body.earthPoles && divePlanet>=0 && waterDepth<80.0f && earthReliefTexture)
+            oceanPlants.Render(vp,rotation,camera-centre,light,front,radiusMetres,body.seed,seconds,weather,
+                vegetationEnabled && waterDepth<44.0f,grassPressure);
+        if(vegetationEnabled && divePlanet<0 && !urban){
+            vegetation.SetSunlight(light);
+            vegetation.Render({body.seed,radiusMetres,body.temperature,body.seaLevel,body.HasMulticellularLife(),body.earthPoles},
+                rotation,centre-camera,vp,front,seconds,weather,body.earthPoles?earthFlash:glm::vec4(0),
+                body.AtmosphericDensity(solarSystem),EarthExcavation::Local({SystemId(),livingPlanet}),grassPressure);
+        }
     }
     if(solarSystem && !captureReflectionSky && planets.size()>2 && planets[2].earthPoles){
         constexpr int earth=2;
@@ -2641,7 +2781,19 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         // the planetary near plane may be thousands of kilometres away.
         const auto suitProjection=glm::perspective(glm::radians(fieldOfView),aspect,
             float(.04/Astronomy::metresPerAu),20000.f);
-        player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)),-1.,&foregroundExhaust);
+        // Keep the signed distance above the surface too. An observer can
+        // be dry while the lower part of a nearby canopy is underwater.
+        glm::vec4 waterPlane(0);
+        if(divePlanet>=0){
+            waterPlane=glm::vec4(glm::vec3(glm::normalize(camera-Position(divePlanet,seconds))),waterDepth);
+        }else if(closestSurface>=0 && closestAltitude*Astronomy::metresPerAu<180. &&
+                 planets[closestSurface].HasSurfaceLiquid()){
+            const auto radial=glm::normalize(camera-Position(closestSurface,seconds));
+            const auto local=glm::vec3(glm::transpose(RotationDouble(closestSurface,seconds))*radial);
+            if(WaterDepth(closestSurface,local,seconds)>.4)
+                waterPlane=glm::vec4(glm::vec3(radial),float(-closestAltitude*Astronomy::metresPerAu));
+        }
+        player->Draw(suitProjection*view,glm::vec3(glm::normalize(-camera)),-1.,&foregroundExhaust,waterPlane);
     }
 #ifdef RENDER_ENGINE_DX12
     if(rayScene)NativeDX12::ResolveRayScene(reflectionSky);
@@ -2662,10 +2814,8 @@ void StarSystem::Render(float fieldOfView, float aspect, const glm::vec3 &front,
         const auto& weather=SampleWeather(planet,seconds);
         if(giant){
             if(weather.auroraAxis.w>0 || planet==descentPlanet){
-                auto envelopeWeather=weather;
-                if(planet==saturnIndex)envelopeWeather.auroraAxis={0,1,0,weather.auroraAxis.w};
                 atmosphere.Render(vp,glm::dvec3(0),relative,radius,
-                    true,glm::vec3(-camera),false,seconds,RotationDouble(planet,seconds),false,1,&envelopeWeather,glm::vec2(0),
+                    true,glm::vec3(-camera),false,seconds,RotationDouble(planet,seconds),false,1,&weather,glm::vec2(0),
                     false,true,0,captureReflectionSky,Atmosphere::Scattering::Standard,9.80665f,giant,1,&coverage);
             }
             continue;
@@ -2903,6 +3053,7 @@ void StarSystem::Release()
     guideProgram=0;
     sphereMesh.Release();
     patchMesh.Release();
+    caveMesh.Release();
     for (auto vao : {lineVao, orbitPathVao, beltVao})
         if (vao)
             glDeleteVertexArrays(1, &vao);

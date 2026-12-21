@@ -110,7 +110,7 @@ void CheckBodyPhysics(){
             second.owner=ShipId(1,0);second.position=origin;second.velocity={};
             second.variant=std::uint16_t(variant<=LastHull?variant:0);
             second.fighter=variant==LastHull+1;
-            second.carrier=GrandYacht(variant) || variant==LastHull+2;
+            second.carrier=CarrierVariant(variant) || variant==LastHull+2;
             second.grounded=!Station(variant);
             first.position=origin+V(0,0,8);first.velocity={0,0,-14};
             check(ShipCollision::Resolve(first,origin+V(0,0,390),second,origin) &&

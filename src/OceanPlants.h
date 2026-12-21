@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlanetVegetation.h"
+#include "GrassPressure.h"
 #include "SurfaceMaterial.h"
 #include "WildlifeContacts.h"
 #include <string>
@@ -18,6 +19,7 @@ layout(location=2) in vec3 color;
 layout(location=3) in vec4 rootScale;
 layout(location=4) in vec4 variation;
 layout(location=5) in vec2 bladeUv;
+layout(location=6) in vec4 deflection;
 uniform mat4 viewProjection;
 uniform mat3 tangentFrame;
 uniform vec2 current;
@@ -36,10 +38,19 @@ void main(){
         n.y/=variation.y;
     }else{
         float pulse=swayPhase+variation.y;
-        vec2 bend=current*(.72+.38*sin(pulse))+vec2(sin(pulse+p.y*.69),cos(pulse+p.y*.58))*.15;
+        vec2 wave=pulse+vec2(.69,.58)*p.y;
+        vec2 bend=current*(.72+.38*sin(pulse))+vec2(sin(wave.x),cos(wave.y))*.15;
+        vec2 slope=vec2(.69*cos(wave.x),-.58*sin(wave.y))*.15;
         float flex=p.y/(.65+p.y);
-        p.xz+=bend*p.y*flex;
-        n.y-=dot(bend,n.xz)*flex*(2.0-flex);
+        // Bend above a short pinned root. Current is damped under load.
+        // Apply the inverse transpose of both offsets to ribbon normals.
+        float root=max(0.,p.y)/(.055+max(0.,p.y));
+        float gradient=root*(2.-root);
+        vec2 shear=deflection.xy*gradient+
+            deflection.w*flex*(bend*(2.-flex)+slope*p.y);
+        n.y=(n.y-dot(shear,n.xz))/(1.-deflection.z*gradient);
+        p.xz+=p.y*(deflection.xy*root+deflection.w*bend*flex);
+        p.y*=1.-deflection.z*root;
     }
     relativeMetres=rootScale.xyz+tangentFrame*(p*rootScale.w);
     leafNormal=tangentFrame*n;
@@ -123,13 +134,16 @@ void main(){
             glEnableVertexAttribArray(3+i);
             glVertexAttribDivisor(3+i,1);
         }
+        glVertexAttribPointer(6,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,deflection)));
+        glEnableVertexAttribArray(6);
+        glVertexAttribDivisor(6,1);
         glBindVertexArray(0);
         return true;
     }
 
     void Render(const glm::mat4& vp,const glm::dmat3& rotation,const glm::dvec3& relativeCameraAu,
         const glm::vec3& light,const glm::vec3& front,double radius,unsigned seed,double seconds,
-        const PlanetWeather::State& weather,bool vegetationEnabled) {
+        const PlanetWeather::State& weather,bool vegetationEnabled,const GrassPressure& pressure) {
         const auto localCamera=glm::transpose(rotation)*relativeCameraAu*Astronomy::metresPerAu;
         const auto up=glm::normalize(localCamera);
         if(std::abs(up.y)>.88)return;
@@ -149,11 +163,27 @@ void main(){
         for(const auto& object:bedObjects){
             if(!vegetationEnabled && object.kind!=rockKind)continue;
             const auto relative=rotation*(object.root-localCamera);
-            if(WildlifeContacts::Nearby(glm::vec3(relative)))AddBody(object,localFrame,current,sway);
             const double limit=object.kind==rockKind?34.0:object.kind==2?54.0:42.0;
-            if(glm::dot(relative,relative)>limit*limit || glm::dot(relative,glm::dvec3(front)) < -5.0)continue;
             auto& batch=batches[object.kind];
-            if(batch.size()<320)batch.push_back({glm::vec4(glm::vec3(relative),object.scale),object.variation});
+            const bool nearby=WildlifeContacts::Nearby(glm::vec3(relative));
+            const bool visible=batch.size()<320 && glm::dot(relative,relative)<=limit*limit &&
+                glm::dot(relative,glm::dvec3(front))>=-5.;
+            if(!visible && !nearby)continue;
+            glm::vec4 deflection(0,0,0,1);
+            if(object.kind!=rockKind){
+                const bool kelp=object.kind==2;
+                const auto push=pressure.Sample(object.root,localFrame,(kelp?3.74f:.83f)*object.scale,
+                                                (kelp?.86f:.31f)*object.scale);
+                const float load=glm::length(push);
+                if(load>.0001f){
+                    // Rotate the upright stem almost flat at full pressure,
+                    // preserving its length and leaving a little water motion.
+                    const float angle=1.45f*std::min(1.f,load);
+                    deflection={push*(std::sin(angle)/load),1.f-std::cos(angle),1.f-.92f*std::min(1.f,load)};
+                }
+            }
+            if(nearby)AddBody(object,localFrame,current,sway,deflection);
+            if(visible)batch.push_back({glm::vec4(glm::vec3(relative),object.scale),object.variation,deflection});
         }
         if(std::all_of(batches.begin(),batches.end(),[](const auto& batch){return batch.empty();}))return;
         const glm::mat3 frame(rotation*localFrame);
@@ -218,11 +248,11 @@ void main(){
 private:
     static constexpr unsigned rockKind=3;
     struct Vertex{glm::vec3 position,normal,color;glm::vec2 uv;};
-    struct Instance{glm::vec4 rootScale,variation;};
+    struct Instance{glm::vec4 rootScale,variation,deflection;};
     struct BedObject{glm::dvec3 root;glm::vec4 variation;float scale;unsigned kind;};
     WildlifeContacts bodies;
 
-    void AddBody(const BedObject& object,const glm::dmat3& frame,glm::dvec2 current,double sway){
+    void AddBody(const BedObject& object,const glm::dmat3& frame,glm::dvec2 current,double sway,glm::dvec4 deflection){
         const double c=std::cos(object.variation.x),s=std::sin(object.variation.x);
         const double scale=object.scale;
         const glm::dmat2 turn(c,-s,s,c);
@@ -249,8 +279,12 @@ private:
             const auto centre=kelp?turn*(glm::dvec2(.25,-.14)*t+glm::dvec2(.07,.24)*(t*(1.-t))):glm::dvec2(0);
             const auto bend=current*(.72+.38*std::sin(pulse))
                 +glm::dvec2(std::sin(pulse+y*.69),std::cos(pulse+y*.58))*.15;
-            const auto offset=centre+bend*(y*y/(.65+y));
-            const auto point=object.root+frame*glm::dvec3(offset.x,y,offset.y)*scale;
+            // Use the same displacement as the vertex shader so a flattened
+            // kelp stem does not leave an upright collision capsule behind.
+            const double root=y/(.055+y);
+            const auto offset=centre+glm::dvec2(deflection)*(root*y)+bend*(deflection.w*y*y/(.65+y));
+            const double pressed=y*(1.-deflection.z*root);
+            const auto point=object.root+frame*glm::dvec3(offset.x,pressed,offset.y)*scale;
             bodies.Add(previous,point,(kelp?.046:.092)*scale);
             previous=point;
         }

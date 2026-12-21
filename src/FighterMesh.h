@@ -1,6 +1,7 @@
 #pragma once
 #include "ExplorerMesh.h"
 #include "VehicleBuilder.h"
+#include "VesperCabin.h"
 
 // Vesper shares the pressure vessel, ramp, glazing and thrust sockets with
 // Explorer. Its outer lifting body uses different sections and planform.
@@ -8,8 +9,7 @@ namespace FighterMesh {
 using V=glm::vec3;
 inline constexpr V Glow(float side){return {side*4.68f,-.26f,2.62f};}
 
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
-                   ShipLandingGear::Parts* movingGear=nullptr){
+inline void AppendAirframe(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
     using namespace ExplorerMesh;
     using namespace AstronautMesh;
     Fleet::Builder b{batch,detailed};
@@ -47,9 +47,11 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
 
         // The inset light ribbon recedes under the cockpit's side strakes.
         struct Cheek {float x,y,z,w,h;};
-        const Cheek flanks[]={{1.43f,-.21f,2.29f,.62f,.51f},{1.04f,-.13f,4.06f,.77f,.30f},
+        constexpr float root=ExplorerCabin::liningX+.05f;
+        const Cheek flanks[]={{root,-.21f,2.29f,.45f,.51f},{root,-.18f,3.02f,.35f,.42f},
+                              {1.04f,-.13f,4.06f,.77f,.30f},
                               {.49f,-.12f,6.41f,.52f,.16f},{.29f,-.105f,7.93f,.12f,.072f}};
-        for(int j=0;j<3;++j){
+        for(int j=0;j<4;++j){
             auto point=[&](int i,float u,float v){
                 auto& f=flanks[i];
                 return p(f.x+f.w*u,f.y+f.h*v,f.z);
@@ -60,11 +62,11 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             strip(0,.71f,.62f,.87f,obsidian,coat);
             strip(.62f,.87f,.82f,.6f,pearl,coat);
             strip(.82f,.6f,1,.15f,alloy,Metal);
-            strip(1,.15f,1,-.14f,j==1?glow:deep,j==1?Lamp:Metal);
+            strip(1,.15f,1,-.14f,j==2?glow:deep,j==2?Lamp:Metal);
             strip(1,-.14f,.55f,-.97f,ink,Thermal);
             strip(.55f,-.97f,0,-.57f,alloy,Metal);
-            if(j==2){
-                auto t=[&](float u,float v){return point(3,u,v);};
+            if(j==3){
+                auto t=[&](float u,float v){return point(4,u,v);};
                 b.quad(t(0,.71f),t(.62f,.87f),t(.82f,.6f),t(1,.15f),obsidian,coat);
                 b.quad(t(0,.71f),t(1,.15f),t(1,-.14f),t(0,-.57f),ink,Metal);
                 b.tri(t(0,-.57f),t(1,-.14f),t(.55f,-.97f),ink,Thermal);
@@ -80,13 +82,27 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             {6.32f,-.34f,-1.71f,-5.26f,.245f},{6.54f,-.34f,-2.04f,-5.29f,.23f},
             {7.88f,-.11f,-4.54f,-6.28f,.116f},{8.2f,.08f,-5.07f,-6.45f,.078f}
         };
-        auto top=[&](int i,float chord,float thick){
-            const auto& a=spans[i];
-            return p(a.x,a.y+a.h*thick,glm::mix(a.zFore,a.zAft,chord));
+        // Round the cranks into a crescent planform. Keep the hard points
+        // at each station so that the pod, rudders and tip lights still fit.
+        const auto skinPoint=[&](int i,float u,float chord,float thick){
+            const auto& a=spans[i];const auto& c=spans[i+1];
+            const float hump=4.f*u*(1.f-u);
+            constexpr float sweep[]={.16f,.039f,.031f,.18f,0.f,.285f,.021f};
+            constexpr float scallop[]={.038f,-.098f,.011f,.276f,.01f,.164f,.01f};
+            const float fore=glm::mix(a.zFore,c.zFore,u)+hump*sweep[i];
+            const float aft=glm::mix(a.zAft,c.zAft,u)+hump*scallop[i];
+            const float lift=i==5?-.076f:i==6?-.021f:0.f;
+            return p(glm::mix(a.x,c.x,u),glm::mix(a.y,c.y,u)+lift*hump+
+                     glm::mix(a.h,c.h,u)*thick,glm::mix(fore,aft,chord));
         };
         for(int i=0;i<7;++i){
+            const int steps=(i==2 || i==4)?1:detailed?6:2;
             auto panel=[&](float a,float h,float c,float k,V color,int mat=Enamel){
-                b.quad(top(i,a,h),top(i+1,a,h),top(i+1,c,k),top(i,c,k),color,mat);
+                for(int j=0;j<steps;++j){
+                    const float l=float(j)/steps,r=float(j+1)/steps;
+                    b.quad(skinPoint(i,l,a,h),skinPoint(i,r,a,h),
+                           skinPoint(i,r,c,k),skinPoint(i,l,c,k),color,mat);
+                }
             };
             V skin=i==4?pearl:i==6?deep:obsidian;
             panel(0,.06f,.045f,.50f,alloy,Metal);
@@ -103,10 +119,15 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             if(!detailed)continue;
             auto surface=[&](float u,float v,float raise=.012f){
                 float t=glm::mix(.28f,.73f,v),h=glm::mix(1.f,.59f,v);
-                return glm::mix(top(i,t,h),top(i+1,t,h),u)+V(0,raise,0);
+                return skinPoint(i,u,t,h)+V(0,raise,0);
             };
             auto slash=[&](float l,float r,float v,float t,float width,V tint,int mat){
-                b.quad(surface(l,v),surface(r,t),surface(r,t+width),surface(l,v+width),tint,mat);
+                const int parts=r-l>.3f?steps:1;
+                for(int j=0;j<parts;++j){
+                    const float a=float(j)/parts,c=float(j+1)/parts;
+                    const float x=glm::mix(l,r,a),y=glm::mix(l,r,c),e=glm::mix(v,t,a),f=glm::mix(v,t,c);
+                    b.quad(surface(x,e),surface(y,f),surface(y,f+width),surface(x,e+width),tint,mat);
+                }
             };
             if(i==3 || i==5){
                 slash(.12f,.88f,.215f,.012f,.14f,pearl,Matte);
@@ -126,7 +147,7 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         }
 
         // Close the visible tip section without changing its projected outline.
-        auto tip=[&](float chord,float h){return top(7,chord,h);};
+        auto tip=[&](float chord,float h){return skinPoint(6,1,chord,h);};
         const V section[]={tip(0,.06f),tip(.045f,.5f),tip(.105f,.63f),tip(.28f,1),
                            tip(.73f,.59f),tip(.782f,.41f),tip(.962f,.18f),tip(1,.025f),
                            tip(1,-.29f),tip(.30f,-.89f)};
@@ -191,8 +212,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         const V node=Glow(s);
         // Dip under the lateral exhaust, rising to the light at the nose.
         auto podY=[&](float z){return node.y-.2f*(1.f-glm::smoothstep(.96f,2.49f,z));};
+        const int facets=detailed?24:12;
         auto pod=[&](float z,float w,float h,int i){
-            const float angle=.7853981634f*(float(i%8)+.5f);
+            const float angle=6.2831853f*(float(i%facets)+.5f)/facets;
             return p(4.68f+w*std::cos(angle),podY(z)+h*std::sin(angle),z);
         };
         struct Band {float z,w,h;V color;int mat;};
@@ -208,11 +230,11 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         };
         auto loop=[&](int k,int i){auto& t=rings[k];return pod(t.z,t.w,t.h,i);};
         constexpr int last=sizeof(rings)/sizeof(rings[0])-1;
-        for(int i=0;i<8;++i){
+        for(int i=0;i<facets;++i){
             int k=0;
             for(int j=1;j<=last;++j){
                 if(!detailed && j!=2 && j!=4 && j!=7 && j!=9 && j!=12 && j!=last)continue;
-                bool highlight=i==1 && j>2 && j<11;
+                bool highlight=i>=facets/8 && i<facets/4 && j>2 && j<11;
                 b.quad(loop(k,i),loop(k,i+1),loop(j,i+1),loop(j,i),
                        highlight?pearl:rings[j].color,highlight?coat:rings[j].mat);
                 k=j;
@@ -235,17 +257,22 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
 
         // Armour over the shoulders bridges each engine and the upper
         // pressure deck. The two pairs of vertical jets remain uncovered.
-        struct Rail{float z,inner,outer,high,low;};
+        struct Rail{float z,outer,high,low;};
         const Rail rails[]={
-            {-4.55f,1.35f,2.24f,1.29f,.54f},{-3.37f,1.24f,2.19f,1.75f,1.01f},
-            {-1.96f,1.18f,2.08f,1.86f,1.14f},{.82f,1.20f,2.08f,1.88f,.87f},
-            {2.81f,1.34f,2.01f,1.68f,.085f},{3.72f,1.07f,1.72f,.93f,-.01f}
+            {-4.55f,2.24f,1.29f,.54f},{-3.37f,2.19f,1.75f,1.01f},
+            {-1.96f,2.08f,1.86f,1.08f},{.82f,2.08f,1.88f,.87f},
+            {2.81f,2.01f,1.68f,.085f},{3.02f,1.94f,1.51f,.063f},{3.72f,1.72f,.93f,-.01f}
         };
         auto rail=[&](int i,float x,float y){
             auto& r=rails[i];
-            return p(glm::mix(r.inner,r.outer,x),glm::mix(r.low,r.high,y),r.z);
+            // Keep the return buried in the sidewall. Only the cap follows
+            // the canted roof and only past the windshield can it taper in.
+            const float height=(x==0 && y<1 && r.high>1.12f)
+                ?glm::mix(r.low,1.12f,y/.61f):glm::mix(r.low,r.high,y);
+            const float inner=r.z>3.02f?1.36f:root-.39f*glm::max(height-1.12f,0.f);
+            return p(glm::mix(inner,r.outer,x),height,r.z);
         };
-        for(int j=0;j<5;++j){
+        for(int j=0;j<6;++j){
             auto seam=[&](float x,float y,float u,float v,V col,int mat=Enamel){
                 b.quad(rail(j,x,y),rail(j+1,x,y),rail(j+1,u,v),rail(j,u,v),col,mat);
             };
@@ -255,12 +282,21 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             seam(.38f,.81f,.42f,.76f,aqua);
             seam(.42f,.76f,.91f,.195f,obsidian);
             seam(.91f,.195f,1,0,alloy,Metal);
-            seam(1,0,.07f,.25f,ink,Thermal);
+            seam(1,0,0,.25f,ink,Thermal);
+            seam(0,.25f,0,.61f,ink,Thermal);
         }
         // Flush, swept racing stripes on the forward cabin roof.
         auto paint=[&](float x,float z){return p(x,1.83f,z);};
         b.quad(paint(.13f,2.80f),paint(.55f,.04f),paint(.91f,-.50f),paint(.22f,2.80f),pearl,Matte);
         b.quad(paint(.28f,2.70f),paint(1.01f,-.51f),paint(1.08f,-.51f),paint(.31f,2.70f),aqua,Matte);
+    }
+}
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,bool detailed=true,
+                   ShipLandingGear::Parts* movingGear=nullptr){
+    AppendAirframe(batch,detailed);
+    if(detailed){
+        Fleet::Builder b{batch,detailed};
+        VesperCabin::Append(b);
     }
     ExplorerMesh::Append(batch,doors,ramp,detailed,true,true,false,FleetArt::Service::Expedition,
                          ExplorerMesh::Airframe::Standard,movingGear);

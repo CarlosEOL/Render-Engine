@@ -82,6 +82,7 @@ void WindowManager::PressSurfacePad(ShipAction action){
             return;
         }
         if(!aim.Test({w-scenePanel.Width(),h}))return;
+        const bool folding=ship.variant==LyraHull;
         const bool enabled=movingRamp?ship.rampEnabled:ship.open;
         if(ship.grounded && ship.powered && !enabled){ShowStatusToast("Power off first");return;}
         const float progress=movingRamp?ship.ramp:ship.hatch;
@@ -92,7 +93,7 @@ void WindowManager::PressSurfacePad(ShipAction action){
         ExplorerCabin sweep;
         sweep.ramp=1;
         const auto blocks=[&](glm::vec2 p){
-            return movingRamp?sweep.OnRamp(p):enabled && sweep.OnThreshold(p);
+            return (movingRamp || folding)?sweep.OnRamp(p):enabled && sweep.OnThreshold(p);
         };
         const auto obstructs=[&](glm::vec3 p){
             return p.y>ship.rampFoot-1.f && p.y<1.5f && blocks({p.x,p.z});
@@ -109,11 +110,12 @@ void WindowManager::PressSurfacePad(ShipAction action){
         // Let the server arbitrate even the owner's request.
         astronaut.panelGesture.Wrist();
         if(session.Active()){
-            if(movingRamp)session.SetRamp(id,!enabled);
+            if(movingRamp && !folding)session.SetRamp(id,!enabled);
             else session.SetHatch(id,!enabled);
         }else if(id==LocalShipId(ShipSlot(id))){
             auto& hull=unattended[ShipSlot(id)];
-            if(movingRamp)hull.rampEnabled=!enabled;
+            if(folding)hull.open=hull.rampEnabled=!enabled;
+            else if(movingRamp)hull.rampEnabled=!enabled;
             else hull.open=!enabled;
         }
         sceneCacheValid=false;
@@ -184,7 +186,7 @@ enum class ReaderEntrance { Closed, Hatch, Cargo };
 static ReaderEntrance OpenReaderEntrance(const Multiplayer::ShipState& ship,glm::dvec3 pelvis){
     const auto local=glm::transpose(ship.axes)*glm::vec3(pelvis-ship.position);
     if(ship.carrier && ShipReaders::WithinReach(local,ShipReaders::Cargo()))
-        return ship.cargoOpen?ReaderEntrance::Cargo:ReaderEntrance::Closed;
+        return ship.GateReady()?ReaderEntrance::Cargo:ReaderEntrance::Closed;
     return ship.open && ship.hatch>=.999f?ReaderEntrance::Hatch:ReaderEntrance::Closed;
 }
 

@@ -29,17 +29,17 @@ inline bool PartyCommand(const std::string& draft){
 
 inline bool Render(const std::vector<std::string>& history,const std::string& draft,bool typing,bool partyDraft,
                    const std::string& playerName,int availableW,int availableH,int dpi,
-                   int& width,int& height,std::vector<unsigned char>& pixels){
+                   int& width,int& height,std::vector<unsigned char>& pixels,bool local=false){
     width=height=0;
     if((!typing && history.empty()) || availableW<1 || availableH<1 || !SuitPanel::DrawingReady())return false;
     const float scale=std::min({std::max(1.f,dpi/96.f),.94f*availableW/336,.84f*availableH/220});
     const float w=std::clamp(.39f*availableW/scale,336.f,478.f);
-    constexpr float step=22.f;
+    constexpr float step=24.f;
     Bitmap scratch(1,1,PixelFormat32bppARGB);
     Graphics metrics(&scratch);
     metrics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    Font regular(L"Segoe UI",15,FontStyleRegular,UnitPixel);
-    Font bold(L"Segoe UI Semibold",15,FontStyleRegular,UnitPixel);
+    auto regular=UiFont::Face(15);
+    auto bold=UiFont::Face(15,true);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(StringFormatFlagsNoWrap|StringFormatFlagsMeasureTrailingSpaces);
     format.SetLineAlignment(StringAlignmentCenter);
@@ -118,7 +118,7 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         g.DrawPolygon(&stroke,bubble,7);
         SolidBrush dot(cyan);
         for(int x:{23,28,33})g.FillEllipse(&dot,x,22,2,2);
-        Text(g,party?L"Party chat":L"Session chat",49,23,116,17,party?green:white);
+        Text(g,local?L"Commands":party?L"Party chat":L"Session chat",49,23,116,17,party?green:white);
         if(typing)Text(g,Wide(playerName),171,23,w-190,14,cyan,StringAlignmentFar);
         else{
             SuitPanel::Key(g,L"Enter",w-116,24,false,46);
@@ -140,7 +140,7 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         Box(g,{15,y+4,w-30,18+step*inputLines},9,Color(104,3,12,22),party?green:Color(185,89,219,219));
         y+=13;
         SolidBrush ink(white);
-        if(compose.empty())Text(g,party?L"Message your fleet":L"Message everyone",34,y+10,w-64,15,sub,StringAlignmentNear,false);
+        if(compose.empty())Text(g,local?L"Enter a command":party?L"Message your fleet":L"Message everyone",34,y+10,w-64,15,sub,StringAlignmentNear,false);
         for(int i=std::max(0,int(compose.size())-inputLines);i<int(compose.size());++i){
             g.DrawString(compose[i].c_str(),-1,&regular,RectF(29,y,w-58,step),&format,&ink);
             if(i+1<int(compose.size()))y+=step;
@@ -148,10 +148,10 @@ inline bool Render(const std::vector<std::string>& history,const std::string& dr
         const float caret=29+(compose.empty()?0.f:measure(compose.back().data(),int(compose.back().size()),regular));
         g.DrawLine(&stroke,caret,y+3,caret,y+19);
         SuitPanel::Key(g,L"Enter",18,h-25,true,46);
-        Text(g,L"Send",71,h-26,39,13,white);
+        Text(g,local?L"Run":L"Send",71,h-26,39,13,white);
         SuitPanel::Key(g,L"Esc",120,h-25,false,35);
         Text(g,L"Cancel",162,h-26,47,13,sub);
-        Text(g,party?L"Fleet only":L"/help   Commands",213,h-26,w-232,13,party?green:cyan,StringAlignmentFar);
+        Text(g,local?L"Local only":party?L"Fleet only":L"/help   Commands",213,h-26,w-232,13,party?green:cyan,StringAlignmentFar);
     });
 }
 }

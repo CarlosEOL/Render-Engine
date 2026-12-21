@@ -6,6 +6,7 @@
 #include "LuxuryMesh.h"
 #include "MiningMesh.h"
 #include "MissionMesh.h"
+#include "LightFleetMesh.h"
 #include "StationMesh.h"
 #include "DisplayProps.h"
 #include "GearMods.h"
@@ -24,7 +25,7 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
         return missing;
     }
     static std::array<std::vector<Gdiplus::ARGB>,GearMods::count> attachments;
-    constexpr auto first=S::stationVariants.back();
+    constexpr auto first=S::firstId;
     static std::array<std::vector<Gdiplus::ARGB>,int(Fleet::models.size())-first> cache;
     auto& pixels=part>=0?attachments.at(part):cache.at(id-first);
     if(pixels.empty()){
@@ -51,6 +52,10 @@ inline std::vector<Gdiplus::ARGB>& Preview(int id){
         }else if(id==S::Aurelia || id==S::Nocturne)LuxuryMesh::Append(mesh,doors,ramp,false,id==S::Nocturne);
         else if(id==S::Prospector || id==S::Borealis)MiningMesh::Append(mesh,doors,ramp,false,id==S::Borealis);
         else if(id==S::Ranger || id==S::Endurance)MissionMesh::Append(mesh,doors,ramp,false,id==S::Endurance);
+        else if(Multiplayer::LightFleet(S::Variant(id))){
+            LightFleetMesh::Append(mesh,doors,ramp,false,S::Variant(id),nullptr);
+            if(S::Variant(id)==Multiplayer::LyraHull)mesh.resize(ramp);
+        }
         else if(S::IsStation(id))StationMesh::Append(mesh,false,S::Variant(id));
         else ExplorerMesh::Append(mesh,doors,ramp,false);
         // Show the reels on the player-facing side and the cards above the rail.

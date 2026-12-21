@@ -127,7 +127,8 @@ int main(int argc,char** argv){
             // Export the cargo gate in its closed pose, apart from the crew ramp.
             std::ofstream gate(dir+"gate"+std::to_string(k)+".raw",std::ios::binary);
             for(auto i=size_t(cargo);i<ship.size();++i){
-                const auto p=ship[i].position;
+                auto p=ship[i].position;
+                if(i>=ship.size()-CargoDeck::toeVertices)p+=CargoDeck::ToeOffset(0);
                 const glm::vec3 q(p.x,CargoDeck::floor-p.z,CargoDeck::rear+p.y);
                 gate.write(reinterpret_cast<const char*>(&q),12);
             }

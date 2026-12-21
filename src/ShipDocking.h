@@ -33,12 +33,14 @@ struct ShipDocking {
     bool Locked()const{return Active() && elapsed>=duration;}
     bool ManualApproach()const{return manual && Active() && !waiting && !Locked();}
 
-    // Mission ships, the heavy miner, the carrier and both yacht lines.
+    // Mission ships, heavy miners, carriers and both yacht lines.
     // FTL, repair state and the receiving hull do not determine eligibility.
     static constexpr bool AutoEquipped(bool carrier,unsigned variant){
-        return carrier || variant==4 || variant==Multiplayer::RangerHull ||
+        return carrier || variant==4 || variant==Multiplayer::MantaHull || variant==Multiplayer::SundiverHull ||
+            variant==Multiplayer::RangerHull || variant==Multiplayer::NacreHull ||
+            variant==Multiplayer::KingfisherHull ||
             variant==Multiplayer::EnduranceHull || Multiplayer::LuxuryTier(variant) ||
-            Multiplayer::GrandYacht(variant);
+            Multiplayer::CarrierVariant(variant);
     }
 
     static bool Ring(const Ship& s){return s.variant==Multiplayer::EnduranceHull;}
@@ -47,11 +49,31 @@ struct ShipDocking {
     struct Rating { double dryKg, newtons; };
     static constexpr double jetFraction=.16; // Opposing jets, combined force as a fraction of main thrust.
     static Rating Drive(const Ship& s){
+        if(s.variant==Multiplayer::WrenHull)return {8100,1720000};
+        if(s.variant==Multiplayer::KiteHull)return {10500,2060000};
+        if(s.variant==Multiplayer::CirrusHull)return {25500,3550000};
+        if(s.variant==Multiplayer::IbexHull)return {18400,2840000};
+        if(s.variant==Multiplayer::PetrelHull)return {32000,3900000};
+        if(s.variant==Multiplayer::PeregrineHull)return {37000,4250000};
+        if(s.variant==Multiplayer::AlbatrossHull)return {79000,5700000};
+        if(s.variant==Multiplayer::HalcyonHull)return {2510000,120000000};
+        if(s.variant==Multiplayer::KestrelHull)return {23100,3600000};
+        if(s.variant==Multiplayer::MantaHull)return {165000,9000000};
+        if(s.variant==Multiplayer::SundiverHull)return {92500,6200000};
+        if(s.variant==Multiplayer::VigilHull)return {67100,7200000};
+        if(s.variant==Multiplayer::NacreHull)return {72000,5300000};
+        if(s.variant==Multiplayer::KingfisherHull)return {64000,5100000};
+        if(s.variant==Multiplayer::ShrikeHull)return {16600,4600000};
+        if(s.variant==Multiplayer::LyraHull)return {25000,3300000};
+        if(s.variant==Multiplayer::BreakwaterHull)return {720000,34000000};
+        if(s.variant==Multiplayer::LongwaveHull)return {816000,41000000};
+        if(Multiplayer::ZenithVariant(s.variant))return {2250000,108000000};
+        if(s.variant==Multiplayer::SolsticeHull)return {2700000,126000000};
+        if(Multiplayer::GrandYacht(s.variant))return {1800000,90000000};
         if(s.carrier)return {480000,24000000};
         if(s.fighter)return {12000,2100000};
         if(Ring(s))return {720000,30000000};
         if(s.variant==Multiplayer::RangerHull)return {18000,2600000};
-        if(Multiplayer::GrandYacht(s.variant))return {240000,12500000};
         if(Multiplayer::LuxuryTier(s.variant))return {58000,4300000};
         if(s.variant==3)return {36000,3200000};
         if(s.variant==4)return {108000,6700000};
@@ -63,13 +85,14 @@ struct ShipDocking {
     static glm::dmat3 Inertia(const Ship& s,double mass){
         // Thin ring or uniform box about the local origin, in kg m^2.
         const auto footprint=CargoFlight::Dimensions(s.fighter,s.variant);
-        const auto size=s.carrier?glm::dvec3(33,9.5,40):glm::dvec3(footprint.width,3.,footprint.length);
+        const auto size=Multiplayer::CarrierVariant(s.variant)?glm::dvec3(footprint.width,9.5,footprint.length):
+            s.carrier?glm::dvec3(33,9.5,40):glm::dvec3(footprint.width,3.,footprint.length);
         const auto moments=Ring(s)?glm::dvec3(.5,1.,.5)*(mass*RingDrive::moduleRadius*RingDrive::moduleRadius):
             (glm::dvec3(glm::dot(size,size))-size*size)*(mass/3.);
         return {{moments.x,0,0},{0,moments.y,0},{0,0,moments.z}};
     }
     static ExplorerFlight::Load::Jets Jets(const Ship& s){
-        return {s.carrier?33.:CargoFlight::Dimensions(s.fighter,s.variant).width,
+        return {s.carrier?ShipDeployment::CarrierMax(s).x:CargoFlight::Dimensions(s.fighter,s.variant).width,
             s.powered && s.health>.25f?Drive(s).newtons*jetFraction:0.};
     }
     static ExplorerFlight::Load TowLoad(const Ship& helm,const Ship& tow){
@@ -148,6 +171,8 @@ struct ShipDocking {
         return carrier?CargoDeck::rear-CargoDeck::rampLength:ExplorerCabin::edge;
     }
     static double Radius(const Ship& s){
+        if(Multiplayer::CarrierVariant(s.variant) || Multiplayer::LightFleet(s.variant))
+            return FleetShapes::Hull(s.variant).radius;
         return s.carrier?80.:Ring(s)?RingDrive::envelope:14.;
     }
     // The underside coupling has its own pressure seal. Deploying it must
@@ -160,7 +185,7 @@ struct ShipDocking {
         return Bottom(s)?s.floorDock:s.open && s.rampEnabled;
     }
     static bool Ready(const Ship& s){
-        return !s.InTransit() && Deployed(s) && (Bottom(s) || (s.hatch>=.999f && s.ramp>=.999f && (!s.carrier || s.cargoOpen)));
+        return !s.InTransit() && Deployed(s) && (Bottom(s) || (s.hatch>=.999f && s.ramp>=.999f && (!s.carrier || s.GateReady())));
     }
     // A guest can be flying one of our ships. Only operate the receiving
     // port automatically when our own simulator controls an empty helm.
@@ -177,6 +202,9 @@ struct ShipDocking {
     // the other ship's ceiling instead of meeting it floor-to-floor.
     static constexpr double portCenter=1.08;
     static constexpr float floorZ=-1.54f, floorLip=-2.10f, floorTip=-5.6f;
+    static bool FloorPad(glm::vec2 feet){
+        return std::abs(feet.x)<.64f && std::abs(feet.y-floorZ)<.64f;
+    }
     static bool Bottom(const Ship& s){
         return Bottom(s.carrier,s.variant);
     }
@@ -254,7 +282,7 @@ struct ShipDocking {
         flight.braking=brake;
         const double limit=flight.AvailableAcceleration(dt);
         if(!limit)return {};
-        if(brake)input={};
+        if(brake || flight.manualPower<=0)input={};
         const glm::dmat3 basis(glm::normalize(glm::cross(up,nose)),up,nose);
         const auto predicted=flight.position+flight.velocity*dt;
         const auto arm=predicted-reference.position;
@@ -267,7 +295,7 @@ struct ShipDocking {
         const auto wanted=drift+basis*input*(pace/std::max(1.,glm::length(input)));
         const double r=glm::length(flight.position);
         const auto gravity=flight.position*(flight.mu/std::max(1.,r*r*r));
-        const auto burn=(wanted-flight.velocity)/dt+gravity;
+        const auto burn=flight.AssistedDrive(gravity,(wanted-flight.velocity)/dt,limit,input!=glm::dvec3(0));
         return burn/std::max(limit,glm::length(burn));
     }
     static bool OnBridge(const Ship& s,glm::vec3 crew){

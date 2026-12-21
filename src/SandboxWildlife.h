@@ -85,6 +85,9 @@ struct SandboxWildlife {
     }
 private:
     PlanetMammals mammals;
+    WildlifeTissue::Torso previewTorso{};
+    double previousWalk=0;
+    int previousSpecies=-1;
     PlanetBirds birds;
     OceanFish fish;
     static constexpr int firstFish=Mammal::Count,firstBird=firstFish+int(Wildlife::KindCount);
@@ -114,7 +117,13 @@ private:
         mammals.habitat.gravity=9.81f;
         mammals.batch.clear();
         mammals.tuftBudget=42000;
-        mammals.Draw(Walker(index,seconds),-eye,walkingAxes,true,1,{});
+        auto animal=Walker(index,seconds);
+        if(previousSpecies!=index)previewTorso={};
+        previewTorso.Advance(float(seconds-previousWalk),animal.live,animal.species,1.f);
+        previousWalk=seconds;
+        previousSpecies=index;
+        animal.tissue=previewTorso;
+        mammals.Draw(animal,-eye,walkingAxes,true,1,{});
         mammals.fur.Submit(seconds);
         glBindVertexArray(mammals.vao);
         glBindBuffer(GL_ARRAY_BUFFER,mammals.vbo);

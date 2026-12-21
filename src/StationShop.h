@@ -15,6 +15,7 @@ struct Product {
     unsigned mask=0,bits=0;
     Visor visor=Visor::Keep;
     constexpr bool Wearable()const{return kiosk>=3 && kiosk<=6;}
+    constexpr bool Refreshment()const{return kiosk==1 || kiosk==2;}
 };
 inline constexpr std::array products{
     Product{0,"Explorer",14000},

@@ -44,9 +44,9 @@ inline bool Parse(std::string_view text,Profile& result){
     for(unsigned i=0;i<seen.size();++i){
         if(text.empty() || text.find_first_of(" \t\r\n")!=0)return false;
         space();
-        // Earlier version 1 files end after personality, footwear or jaw. Accept
-        // only a complete field set, in any order, and leave new fields neutral.
-        if(text.starts_with("/>") && (i==Hosiery+3 || i==Cheekbones+3 || i==FacialHair+3) &&
+        // Earlier files end after personality, footwear, jaw or height.
+        // Accept complete sets in any order, preserving the original human look.
+        if(text.starts_with("/>") && (i==Hosiery+3 || i==Cheekbones+3 || i==FacialHair+3 || i==Species+3) &&
            std::all_of(seen.begin(),seen.begin()+i,[](bool present){return present;}))break;
         const auto end=text.find('=');
         if(end==text.npos)return false;

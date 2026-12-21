@@ -59,24 +59,24 @@ struct Yacht {
             box(at(s*3.727f,1.218f,-.786f),{.03f,.043f,7.666f},trim);
             box(at(s*3.677f,2.468f,-.813f),{.17f,.39f,7.577f},timber,.038f,wood);
             box(at(s*3.584f,2.308f,-.813f),{.023f,.034f,7.496f},light,0,lamp);
-            // Panoramic fore and aft windows use one-sided glass, so the
-            // coloured reflection is visible without tinting the view out.
-            for(float d:{-1.f,1.f}){
-                float z=d<0?-4.732f:2.914f;
+            // The aft lights flank the hatch. Forward, the whole width
+            // of the salon opens onto the raked windscreen.
+            {
+                constexpr float d=-1.f,z=-4.732f;
                 box(at(s*2.714f,.563f,z),{2.211f,1.275f,.143f},wallTone);
                 box(at(s*2.714f,2.517f,z),{2.211f,.372f,.145f},wallTone);
                 for(float q:{-1.f,1.f})box(at(s*2.714f+q*1.036f,1.75f,z),{.141f,1.205f,.14f},shell);
                 auto glass=[&](float x,float h){return at(s*2.714f+d*x,h,z);};
                 b.quad(glass(-1,1.16f),glass(1,1.16f),glass(1,2.36f),glass(-1,2.36f),
                        night?V(.015,.047,.074):V(.064,.157,.196),ExplorerMesh::Windscreen);
-                if(!b.detail)continue;
+                if(b.detail){
                 for(float y:{1.2f,2.33f}){
                     box(at(s*2.714f,y,z-d*.073f),{2.06f,.051f,.044f},trim,.01f);
                     box(at(s*2.714f,y,z+d*.073f),{2.051f,.055f,.05f},trim,.011f,metal);
                 }
                 box(at(s*2.71f,1.766f,z),{.033f,1.156f,.068f},panel,.01f);
+                }
             }
-            box(at(s*1.495f,1.88f,2.904f),{.26f,1.818f,.168f},shell);
             // The upper jamb covers the pocket without descending into
             // the leading and follower panels at full retraction.
             box(at(s*1.506f,2.441f,-4.742f),{.288f,.526f,.14f},wallTone);
@@ -207,98 +207,215 @@ struct Yacht {
                 b.beam(tip(.57f,1,0),tip(.95f,1,0),.061f,.032f,light,lamp);
                 b.beam(tip(.95f,1,0),tip(1,0,0),.064f,.04f,shell,skin,.02f);
             }
-            // Wraparound roof and window contours join the canopy pillars.
-            for(float d:{-1.f,1.f}){
-                float z=d<0?-4.822f:3.01f;
+            {
+                constexpr float d=-1.f,z=-4.822f;
                 b.box(p(2.71f,-.54f,z),{1.10f,.606f,.071f},shell,skin,.055f);
                 if(d<0 && b.detail)sternInlay(s,z);
                 b.box(p(2.71f,.079f,z+d*.072f),{1.044f,.036f,.012f},trim,metal,.01f);
                 b.box(p(2.72f,1.493f,z),{1.136f,.192f,.08f},shell,skin,.064f);
                 b.box(p(2.71f,1.346f,z+d*.081f),{1.016f,.019f,.012f},light,lamp);
             }
-            // A continuous arcing chine runs under each window, converging
-            // into the forward champagne-coloured rail under the glazing.
-            struct Chine {float x,z,y,w,h;};
-            const Chine bows[]={
-                {3.79f,2.94f,-.58f,2.22f,.62f},
-                {night?3.65f:3.53f,night?4.48f:3.67f,-.473f,2.38f,.514f},
-                {night?2.87f:2.62f,night?5.11f:4.67f,-.291f,1.82f,.343f},
-                {night?1.02f:1.45f,5.694f,-.185f,night?.46f:.91f,.206f},
-                {night?.39f:.32f,6.31f,-.105f,.23f,.078f}
-            };
-            for(int j=0;j<4;++j){
-                auto mark=[&](int k,float t,float h){
-                    auto a=bows[k];
-                    return p(a.x-t*a.w,a.y+a.h*h,a.z);
-                };
-                auto band=[&](float t,float h,float u,float k,V tint,int mat=skin){
-                    b.quad(mark(j,t,h),mark(j+1,t,h),mark(j+1,u,k),mark(j,u,k),tint,mat);
-                };
-                band(1,.45f,.85f,.93f,panel);
-                band(.85f,.93f,.19f,1,shell);
-                band(.19f,1,.12f,.964f,trim,metal);
-                band(.12f,.964f,0,.52f,shell);
-                band(0,.52f,0,.317f,j==1?light:trim,j==1?lamp:metal);
-                band(0,.317f,.134f,-.61f,panel);
-                band(.134f,-.61f,.437f,-1,ink,ExplorerMesh::Thermal);
-                band(.437f,-1,1,-.65f,panel);
-                band(1,-.65f,1,.45f,ink,ExplorerMesh::Thermal);
-                if(j==3){
-                    b.quad(mark(4,1,.45f),mark(4,.19f,1),mark(4,0,.52f),mark(4,.134f,-.61f),trim,metal);
-                    b.tri(mark(4,1,.45f),mark(4,.134f,-.61f),mark(4,1,-.65f),ink,metal);
-                }
+            roof(s);
+        }
+        forebody();
+    }
+
+    // Span the old salon and helm with one swept canopy. Each waterline
+    // narrows towards the stem. The lower sill reaches forward of the
+    // crown so the glass rakes back into the skylight instead of ending
+    // at a transverse wall. Coordinates are in hull space.
+    static float camber(float t,float u,float v){
+        return glm::mix(1.f-.125f*u*u,v,glm::smoothstep(.71f,1.f,t));
+    }
+    struct Section {float z,beam,sill,crown,keel;};
+    // The last two Bezier controls share Z. Every meridian therefore
+    // meets the stem in the same tangent plane, without a flat end cap.
+    static Section nightSection(float t){
+        const float q=1.f-t;
+        auto curve=[&](float a,float b,float c,float d){
+            return q*q*(q*a+3.f*t*b)+t*t*(3.f*q*c+t*d);
+        };
+        return {curve(2.90f,4.55f,6.54f,6.54f),curve(4.22f,3.99f,1.23f,0),
+                curve(.02f,-.15f,-.10f,-.10f),curve(2.09f,1.92f,.20f,-.10f),
+                curve(-1.30f,-1.22f,-.40f,-.10f)};
+    }
+    void nightBow(const Section* sections,int count,int ribs){
+        // Sample one half from roof centre to keel. Share the same
+        // derivatives across paint, glass, the rub rail and running lights.
+        struct Sample {V p,n;};
+        constexpr float angles[]={0,.058f,.095f,.179f,.29f,.45f,.61f,.77f,
+                                  .93f,1.09f,1.25f,1.41f,1.57079633f};
+        const int last=ribs+int(std::size(angles))-1;
+        std::vector<Sample> grid((count+1)*(last+1));
+        auto at=[&](int i,int k)->Sample&{return grid[i*(last+1)+k];};
+        for(int i=0;i<=count;++i){
+            const auto& r=sections[i];
+            const float roll=glm::smoothstep(2.90f,5.81f,r.z);
+            for(int k=0;k<=ribs;++k){
+                const float t=float(k)/ribs,u=std::sin(t*1.57079633f);
+                const float v=std::max(0.f,std::cos(t*1.57079633f));
+                const float line=glm::mix(camber(t,u,v),v,roll);
+                at(i,k).p={r.beam*u,glm::mix(r.sill,r.crown,line),r.z};
             }
-            // Loft a low swept fairing above each side, clear of the nozzles.
-            auto ridge=[&](float v,float z,float lift){
-                float factor=glm::clamp((3.1f-z)*.45f,0.f,1.f)*glm::clamp((z+4.9f)*.9f,0.f,1.f);
-                float x=glm::mix(1.22f,3.93f,v);
-                return p(x,1.79f-.024f*v+lift*factor*(night?.74f:.35f),z);
-            };
-            float cuts[]={-4.816f,-3.74f,-2.35f,-.831f,.21f,1.49f,2.985f};
-            for(int j=0;j<6;++j){
-                auto strip=[&](float a,float h,float c,float k,V tint,int mat=skin){
-                    b.quad(ridge(a,cuts[j],h),ridge(a,cuts[j+1],h),
-                           ridge(c,cuts[j+1],k),ridge(c,cuts[j],k),tint,mat);
-                };
-                strip(0,0,.24f,.61f,shell);
-                strip(.24f,.61f,.287f,.70f,trim,metal);
-                strip(.287f,.70f,.57f,.89f,night?panel:shell);
-                strip(.57f,.89f,.81f,.62f,night?ink:panel);
-                strip(.81f,.62f,.88f,.475f,trim,metal);
-                strip(.88f,.475f,1,0,shell);
-                for(float v:{0.f,1.f}){
-                    const V a=ridge(v,cuts[j],0),c=ridge(v,cuts[j+1],0);
-                    const V fall(0,v>.5f?.68f:.094f,0);
-                    b.quad(a,c,c-fall,a-fall,shell,skin);
-                }
-            }
-            for(float z:{cuts[0],cuts[6]}){
-                b.box(p(2.575f,1.754f,z),{1.354f,.062f,.054f},shell,skin,.04f);
-            }
-            // Slanted cooling vanes. The raised lip and shaded return are
-            // visible in chase view, the underside stays inside the fairing.
-            if(b.detail)for(int j=0;j<10;++j){
-                const float z=-3.61f+j*.25f;
-                V a=ridge(.585f,z,.873f),c=ridge(.787f,z+(night?.127f:.06f),.645f);
-                if(s>0)std::swap(a,c);
-                const V back(0,-.012f,-.042f),lip(0,.042f,-.018f),top(0,.042f,.023f),front(0,-.012f,.05f);
-                b.quad(a+back,c+back,c+lip,a+lip,night?panel:ink,skin);
-                b.quad(a+lip,c+lip,c+top,a+top,trim,metal);
-                b.quad(a+top,c+top,c+front,a+front,shell,skin);
-                b.quad(a+back,a+lip,a+top,a+front,trim,metal);
-                b.quad(c+front,c+top,c+lip,c+back,trim,metal);
+            for(int k=ribs+1;k<=last;++k){
+                const float a=angles[k-ribs],drop=std::sin(a);
+                const float x=k==last?0.f:glm::mix(r.beam-.41f*drop,r.beam*std::cos(a),roll);
+                at(i,k).p={x,glm::mix(r.sill,r.keel,drop),r.z};
             }
         }
-        b.box({0,1.78f,-3.531f},{1.26f,.055f,1.236f},shell,skin,.04f);
-        b.box({0,1.78f,2.16f},{1.26f,.055f,.748f},shell,skin,.044f);
-        crest({0,1.842f,2.13f},V(.841f,0,0),V(0,0,.574f),metal);
-        // Raised arc defines the aft silhouette in chase view.
-        for(float s:{-1.f,1.f}){
-            V a(s*3.62f,1.59f,-3.699f),c(s*1.47f,night?2.90f:2.41f,-4.262f);
-            b.beam(a,c,.19f,.083f,shell,skin,.055f);
-            b.beam(c,V(0,c.y,c.z),.19f,.083f,shell,skin,.038f);
-            b.beam(a-V(0,0,.19f),c-V(0,0,.19f),.02f,.031f,trim,metal,.011f);
-            b.beam(c-V(0,0,.19f),V(0,c.y,c.z-.19f),.026f,.017f,light,lamp);
+        for(int i=0;i<=count;++i)for(int k=0;k<=last;++k){
+            auto& p=at(i,k);
+            if(i==count){p.n={0,0,1};continue;}
+            const V along=at(i+1,k).p-at(std::max(i-1,0),k).p;
+            const V round=k==0?V(1,0,0):k==last?V(-1,0,0):at(i,k+1).p-at(i,k-1).p;
+            p.n=glm::normalize(glm::cross(along,round));
+        }
+        for(float side:{-1.f,1.f}){
+            const V mirror(side,1,1);
+            for(int i=0;i<count;++i)for(int k=0;k<last;++k){
+                const bool post=k==ribs/2 && i<count*11/16;
+                const bool window=i>=count/16 && i<count*11/16 && k<ribs*6/7 && !post;
+                const int j=k-ribs;
+                const V tint=window?V(.045,.085,.15):post?ink:j==-1 || j==2?trim:
+                             j==0?panel:j==1?light:j>=8?ink:shell;
+                const int mat=window?ExplorerMesh::Windscreen:post?metal:j==1?lamp:
+                              j>=8?ExplorerMesh::Thermal:skin;
+                auto emit=[&](const Sample& v){b.vertex(v.p*mirror,v.n*mirror,tint,mat);};
+                const int left=side>0?k:k+1,right=side>0?k+1:k;
+                emit(at(i,left));emit(at(i+1,left));emit(at(i,right));
+                if(i+1<count){
+                    emit(at(i,right));emit(at(i+1,left));emit(at(i+1,right));
+                }
+            }
+        }
+    }
+    void forebody(){
+        const Section sections[]={
+            {2.90f,4.22f,.02f,2.09f,-1.36f},
+            {3.24f,4.15f,-.01f,2.00f,-1.32f},
+            {3.74f,3.94f,-.05f,1.84f,-1.22f},
+            {4.37f,3.50f,-.10f,1.55f,-1.04f},
+            {4.98f,2.76f,-.13f,1.18f,-.84f},
+            {5.52f,2.16f,-.14f,.79f,-.64f},
+            {5.98f,1.51f,-.13f,.44f,-.48f},
+            {6.31f,.93f,-.12f,.21f,-.35f},
+            {6.48f,.48f,-.11f,.047f,-.25f},
+            {6.54f,.18f,-.10f,-.045f,-.16f}
+        };
+        const int ribs=b.detail?28:14;
+        const int count=b.detail?32:16;
+        Section profile[33];
+        if(night){
+            for(int i=0;i<=count;++i)profile[i]=nightSection(float(i)/count);
+            nightBow(profile,count,ribs);
+        }
+        for(float side:{-1.f,1.f}){
+            auto point=[&](int i,float t){
+                const auto& a=sections[i];
+                // Blend a broad, almost level roof into an elliptical nose.
+                const float angle=t*1.57079633f;
+                float u=std::sin(angle),v=std::max(0.f,std::cos(angle));
+                const float roll=glm::smoothstep(2.92f,5.86f,a.z);
+                const float line=glm::mix(camber(t,u,v),v,roll);
+                return V(side*a.beam*u,glm::mix(a.sill,a.crown,line),a.z);
+            };
+            auto band=[&](V a,V c,V d,V e,V tint,int mat){
+                // +Z along the nose, +X to port. Windscreen faces are
+                // visible from outside only, so mirror their winding.
+                if(side>0)b.quad(a,c,d,e,tint,mat);
+                else b.quad(e,d,c,a,tint,mat);
+            };
+            if(!night)for(int i=0;i<9;++i){
+                for(int k=0;k<ribs;++k){
+                    const float u=float(k)/ribs,v=float(k+1)/ribs;
+                    const bool post=k==ribs/2 && i<6;
+                    const bool window=i>0 && i<6 && k<ribs-ribs/7 && !post;
+                    const V tint=window?V(.022,.113,.157):
+                        post?ink:k==ribs-1?trim:i==6?panel:shell;
+                    band(point(i,u),point(i+1,u),point(i+1,v),point(i,v),tint,
+                         window?ExplorerMesh::Windscreen:post?metal:skin);
+                }
+                // Wrap the running light and rub rail around a rounded
+                // lower chine, clear of the deployed front landing struts.
+                auto keel=[&](int index,float ang){
+                    const auto& r=sections[index];
+                    const float shape=glm::mix(.13f,1.f,glm::smoothstep(2.9f,5.78f,r.z));
+                    const float x=ang>=1.57079f?0.f:std::pow(std::cos(ang),shape);
+                    const float drop=std::sin(ang);
+                    return V(side*r.beam*x,glm::mix(r.sill,r.keel,drop),r.z);
+                };
+                constexpr float angles[]={0,.058f,.095f,.179f,.29f,.45f,.71f,1.f,1.31f,1.57079633f};
+                for(int k=0;k<9;++k){
+                    const float a=angles[k],c=angles[k+1];
+                    band(keel(i,a),keel(i+1,a),keel(i+1,c),keel(i,c),
+                        k==1?light:k==0?panel:k==2?trim:k<6?shell:ink,k==1?lamp:k<6?skin:ExplorerMesh::Thermal);
+                }
+            }
+            // An inner sill closes the space beneath the visible glass.
+            // Pass the dashboard and keep a clear line to the horizon.
+            for(int i=0;i<(night?count*3/4:7);++i){
+                auto sill=[&](int j,float x,float y){
+                    const auto& r=night?profile[j]:sections[j];
+                    return V(side*r.beam*x,r.sill+y,r.z);
+                };
+                b.quad(sill(i,0,0),sill(i+1,0,0),sill(i+1,.985f,0),sill(i,.985f,0),ink,inside);
+                b.quad(sill(i,.84f,.008f),sill(i+1,.84f,.008f),sill(i+1,.853f,.008f),sill(i,.853f,.008f),trim,brass);
+            }
+            b.box({side*2.67f,-.56f,2.956f},{1.29f,.58f,.043f},timber,wood,.026f);
+            b.box({side*2.67f,.025f,2.942f},{1.30f,.014f,.058f},trim,brass,.01f);
+            if(night)continue;
+            const V cap(0,-.10f,6.54f);
+            for(int k=0;k<ribs;++k){
+                const float a=float(k)/ribs,c=float(k+1)/ribs;
+                b.tri(cap,point(9,a),point(9,c),ink,metal);
+                auto bottom=[&](float t){return V(side*.18f*std::sin(1.57079633f*t),-.10f-.06f*std::cos(1.57079633f*t),6.54f);};
+                b.tri(cap,bottom(c),bottom(a),ink,metal);
+            }
+        }
+    }
+    void roof(float side){
+        // Start at the skylight reveal. Sweep right over the old vertical
+        // shoulder into a long, convex fillet beside the engine inlet.
+        const float stations[]={-4.93f,-4.46f,-3.52f,-2.29f,-.78f,.82f,1.47f,2.24f,2.90f};
+        const int slices=b.detail?28:14;
+        auto surface=[&](int i,int k){
+            const float z=stations[i],t=float(k)/slices;
+            const float u=std::sin(t*1.57079633f),v=std::max(0.f,std::cos(t*1.57079633f));
+            const float sweep=std::max(0.f,std::sin((z+4.93f)*3.14159265f/7.83f));
+            const float crown=2.09f+.26f*sweep;
+            const float shoulder=.35f*sweep*std::sin(t*1.57079633f);
+            const float x=4.22f*u+shoulder*glm::smoothstep(.32f,.79f,t);
+            return V(side*x,glm::mix(.02f,crown,camber(t,u,v)),z);
+        };
+        for(int i=0;i<8;++i){
+            const int reveal=slices*3/14;
+            const bool skylight=i>=3 && i<6;
+            for(int k=skylight?reveal:0;k<slices;++k){
+                const bool rail=k==reveal || k==slices*5/7;
+                const V color=rail?trim:k==slices-2?light:k>slices*5/7?panel:shell;
+                const V a=surface(i,k),c=surface(i+1,k),d=surface(i+1,k+1),e=surface(i,k+1);
+                if(side>0)b.quad(a,c,d,e,color,rail?metal:k==slices-2?lamp:skin);
+                else b.quad(e,d,c,a,color,rail?metal:k==slices-2?lamp:skin);
+                if(i==0 || (k<reveal && (i==2 || i==6))){
+                    const V p=i==2?c:a,q=i==2?d:e;
+                    b.quad(p,q,{q.x,std::min(q.y-.025f,1.62f),q.z},{p.x,std::min(p.y-.025f,1.62f),p.z},shell,skin);
+                }
+            }
+            if(skylight){
+                const auto a=surface(i,reveal),c=surface(i+1,reveal);
+                b.quad(a,c,{c.x,1.65f,c.z},{a.x,1.65f,a.z},ink,metal);
+            }
+            const auto outer=surface(i,slices),end=surface(i+1,slices);
+            b.quad(outer,end,{side*3.81f,-1.30f,end.z},{side*3.81f,-1.30f,outer.z},shell,skin);
+            // Raised turbine spine curves down at both ends. Put the
+            // ventilation slots on the trailing side of the skylight.
+            if(b.detail && i>0 && i<4)for(int slot=0;slot<4;++slot){
+                const auto crown=[&](int k,float phase){
+                    return glm::mix(surface(i,k),surface(i+1,k),phase)+V(0,.011f,0);
+                };
+                const float t=.10f+.22f*slot;
+                b.quad(crown(14,t),crown(14,t+.085f),crown(18,t+.13f),crown(18,t+.045f),ink,metal);
+            }
         }
     }
 };

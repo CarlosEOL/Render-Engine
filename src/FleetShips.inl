@@ -52,6 +52,10 @@ void WindowManager::SampleWorldShips(std::vector<Multiplayer::ShipState>& ships)
 void WindowManager::ForgetShip(unsigned slot){
     if(!fleetSlots.IsShip(slot))return;
     const auto id=LocalShipId(slot);
+    hubBatteries[slot]={};
+    offlineMusic[id]={};
+    for(auto& battery:hubBatteries)if(battery.target==id)battery.target=Multiplayer::MaxShips;
+    if(concourse.track==id){concourse.track=Multiplayer::MaxShips;concourse.armUntil=0;}
     mooringPending[id]=0;
     if(surfacePad.ship==id)ClearInteractionTarget();
     for(auto& child:unattended)if(child.body>=0 && child.stationParent==id)StationDock::Release(child);
@@ -206,7 +210,7 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     next.variant=variant;next.minerals={};
     next.carrier=carrier;next.cargoOpen=carrier && next.grounded;
     next.pilot=Multiplayer::MaxPlayers;
-    next.health=1;next.wear=0;
+    next.health=1;next.wear=0;next.coating={};
     next.fuel=Multiplayer::ShipState{}.fuel;
     next.open=0;next.hatch=0;next.rampEnabled=0;next.ramp=0;next.rotor={};
     next.gravity=variant==Multiplayer::StationHub;
@@ -216,7 +220,16 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
     next.angularVelocity={};
     const bool mouth=next.body==WormholeTransit::MouthBody;
     const bool ring=variant==Multiplayer::EnduranceHull,fromRing=shipVariant==Multiplayer::EnduranceHull;
-    const double spacing=ring && fromRing?2.*ShipDeployment::ringEnvelope+2.:
+    const bool shaped=Multiplayer::CarrierVariant(variant) || Multiplayer::LightFleet(variant);
+    const bool fromShaped=!fromSuit && (Multiplayer::CarrierVariant(shipVariant) || Multiplayer::LightFleet(shipVariant));
+    const auto extent=FleetShapes::Hull(variant);
+    const auto beam=[](unsigned v,bool carrier){
+        return v==Multiplayer::EnduranceHull?ShipDeployment::ringEnvelope:
+               carrier || Multiplayer::LightFleet(v)?FleetShapes::Hull(v).beam:13.;
+    };
+    const double spacing=shaped || fromShaped?
+                         (fromSuit?extent.Length()+18.:beam(variant,carrier)+beam(shipVariant,carrierHull)+6.):
+                         ring && fromRing?2.*ShipDeployment::ringEnvelope+2.:
                          ring || fromRing?ShipDeployment::ringEnvelope+(carrier || carrierHull?37.:15.):
                          carrier && carrierHull?72.:carrier || carrierHull?49.:
                          variant==Multiplayer::RangerHull || shipVariant==Multiplayer::RangerHull?26.:22.;
@@ -238,6 +251,10 @@ void WindowManager::DeployShip(bool fighter,bool carrier,unsigned variant){
                 next.rampFoot=float(FlightSurface(next.body,shipFrame*glm::normalize(foot))-glm::length(foot));
                 if(std::abs(next.rampFoot)>9)continue;
             }else if(glm::length(next.position)<floor+ExplorerFlight::clearance+1)continue;
+            if(shaped && glm::length(next.position)-floor<extent.radius &&
+               !ShipDeployment::ClearYacht(next.position,axes,[&](glm::dvec3 n){
+                    return FlightSurface(next.body,frame*n);
+               },variant))continue;
             if(ring && glm::length(next.position)-floor<ShipDeployment::ringEnvelope+25.){
                 if(!ShipDeployment::ClearRim(next.position,axes,[&](glm::dvec3 radial){
                     return FlightSurface(next.body,frame*radial);

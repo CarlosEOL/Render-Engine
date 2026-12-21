@@ -1,6 +1,10 @@
 #pragma once
+#include "FleetVariants.h"
+#include "Disco.h"
+#include "AtmosphericFlight.h"
 #include "SuitPhysics.h"
 #include "Appearance.h"
+#include "CrewWeather.h"
 #include "RingDeck.h"
 #include "PickupItems.h"
 #include "Economy.h"
@@ -42,25 +46,9 @@ struct ModeratorCandidate {
 constexpr double FtlCostKg(int fromSystem,int toSystem){
     return fromSystem==toSystem?200.:800.;
 }
-// Variant 0 retains the Explorer, fighter and carrier flags. The two
-// passenger yachts are 1/2, Prospector and Borealis are 3/4.
-constexpr unsigned RangerHull=5, EnduranceHull=6, MeridianHull=7, VesperaHull=8;
-constexpr unsigned StationHub=9, StationHabitat=10, StationSolar=11, StationLab=12, LastHull=StationLab;
 constexpr unsigned StationLimit=13;
 constexpr double HubRadius=360.,ModuleReach=40.;
 constexpr unsigned HubPorts=12;
-constexpr bool Station(unsigned v){return v>=StationHub && v<=StationLab;}
-constexpr bool GrandYacht(unsigned v){return v==MeridianHull || v==VesperaHull;}
-constexpr unsigned LuxuryTier(unsigned v){return v<=2?v:0;}
-constexpr bool StandardCabin(unsigned variant){
-    return variant==0 || variant==RangerHull || variant==EnduranceHull;
-}
-constexpr bool FtlEquipped(unsigned variant,bool fighter){
-    return !fighter && (LuxuryTier(variant) || StandardCabin(variant));
-}
-constexpr unsigned MineralCapacity(unsigned variant){
-    return variant==3?2000u:variant==4?12000u:0u;
-}
 // Each personal slot holds a single spacecraft or surface vehicle.
 constexpr unsigned ShipId(unsigned player,unsigned slot){
     return player<MaxPlayers && slot<VehiclesPerPlayer?slot*MaxPlayers+player:MaxShips;
@@ -193,6 +181,8 @@ struct Pose {
     std::uint8_t haircut=0; // Cosmetic choice per avatar, packed separately by WirePose.
     std::uint8_t visorRaised=0; // Cosmetic only, independent of the equipped helmet.
     Appearance::Look look{}; // Visual only. The host still owns purchased outfit bits.
+    CrewWeather::Exposure weather{};
+    std::uint8_t vitality=0; // Visual state only. Never confers interaction rights.
     void SetShipThrust(glm::vec3 direction);
     glm::vec3 ShipThrust()const;
     // Attached suits reuse the ship-only fields so seats need no extra
@@ -225,18 +215,37 @@ struct ShipState {
     // Host-only impact serial shares the remaining flag bits before ramp.
     std::uint8_t gearUp:1=0,manualGear:1=0,floorDock:1=0,impactSerial:5=0;
     float ramp=0;
-    unsigned assist=0,inertial=0,stabilizing=0;
-    std::uint8_t landingMode=0;
+    unsigned assist=0;
+    std::uint8_t inertial=0,stabilizing=0,fighter=0,carrier=0;
+    // Keep the 256-byte wire layout. Two independent cabinet switches
+    // share the high bits of the landing-mode byte.
+    std::uint8_t landingMode:6=0,fridges:2=0;
     // Zero is normal flight. 1..63 encode a sealed FTL cabin and its sky
     // blend, including a zero-opacity first and last frame.
     std::uint8_t gravity:1=0,shower:1=0,warp:6=0;
     RingDrive rotor;
     float health=1,wear=0;
-    unsigned fighter=0,carrier=0,cargoOpen=0;
+    AtmosphericFlight::Coating coating{};
+    // Preserve the 256-byte packet and both legacy endpoint values. The
+    // high half of the old switch is the distance left to its target.
+    std::uint16_t cargoOpen=0,cargoTravel=0;
     std::uint16_t variant=0;
     std::uint8_t stationParent=MaxShips,stationPort=0;
     bool Moored()const{return stationParent<MaxShips;}
     std::array<unsigned,3> minerals{}; // Iron, nickel and ice in kilograms.
+    bool GateReady()const{return cargoOpen && !cargoTravel;}
+    bool GateSealed()const{return !cargoOpen && !cargoTravel;}
+    float GateOpening()const{return float(cargoOpen?65535-cargoTravel:cargoTravel)/65535.f;}
+    void SetGateOpening(float phase){
+        const int step=int(glm::clamp(phase,0.f,1.f)*65535.f+.5f);
+        cargoTravel=std::uint16_t(cargoOpen?65535-step:step);
+    }
+    void TargetGate(bool openGate){
+        if(bool(cargoOpen)==openGate)return;
+        // Reversing in mid-swing keeps the hinge at the same angle.
+        cargoTravel=std::uint16_t(65535-cargoTravel);
+        cargoOpen=openGate;
+    }
     void SetGravity(bool enabled){
         gravity=enabled;
         if(variant==EnduranceHull)rotor.off=!enabled;
@@ -257,6 +266,7 @@ struct Pulse {
     glm::dvec3 start{},end{};
     float age=0;
     glm::mat3 axes{1};
+    bool turret=false;
 };
 // Surface actions are in the planet's rotating metre frame. Only the host
 // resolves a client intent into a target and remaining game health.
@@ -318,6 +328,8 @@ public:
     std::string Status() const;
     // The host owns the simulation clock. Rendering and input stay local.
     void Tick(const Pose& local,double& seconds,int& rate,bool& playing);
+    // Shared real seconds for station mechanisms, independent of time warp.
+    double StationSeconds() const;
     bool commsEnabled=true;
     // Blocks only on a dedicated host. Call between simulation ticks.
     void WaitForActivity();
@@ -361,6 +373,8 @@ public:
     // caller decides whether to open a received address on this device.
     TvState ShipTv(unsigned owner) const;
     bool SetShipTv(unsigned owner,const std::string& url,double seconds,bool playing);
+    bool ClubCommand(unsigned owner,int command);
+    Disco::Mix ClubMix(unsigned owner) const;
     unsigned ShipGeneration(unsigned owner) const;
     // An empty nickname keeps the catalogue model name.
     std::string ShipNickname(unsigned owner) const;
@@ -370,6 +384,10 @@ public:
     void PublishWarp(unsigned owner,float envelope);
     // Validate the body's type and radial distance for jumps and extraction.
     static void SetBodyCheck(bool (*check)(int system,int body,double distanceMetres,bool mining));
+    // A host samples the water column in the rotating planet frame, even
+    // when its own camera is in a different system or it runs headless.
+    using ImmersionCheck=bool (*)(const ShipState&,double seconds);
+    static void SetImmersionCheck(ImmersionCheck check);
     // Only the pilot (or owner of an empty ship) publishes motion. The host
     // arbitrates seat requests and the door target, including for its own ship.
     void PublishShip(const ShipState& ship,const MineField::SurveyPose* extraction=nullptr);
@@ -379,8 +397,12 @@ public:
     void AlignDockingView(std::vector<ShipState>& ships,const ShipState& local) const;
     void SyncSurvey(MineField::Field& field)const;
     void FirePulse(unsigned owner);
+    void FireTurret(unsigned owner,glm::vec3 aim);
     std::vector<Pulse> Pulses() const;
-    unsigned PulseSerial(unsigned owner) const;
+    unsigned PulseSerial(unsigned owner,bool turret=false) const;
+    unsigned HubTarget(unsigned hub) const;
+    bool HubProtected(unsigned hub,unsigned target) const;
+    bool Designate(unsigned hub,unsigned generation,unsigned target,unsigned targetGeneration);
     bool SubmitAction(const GameAction& action);
     std::vector<ActionEvent> ConsumeHits();
     void DismissShip(unsigned owner);
@@ -411,6 +433,7 @@ public:
     bool AnswerDock(const DockStatus& offer,bool accept);
     void SetGravity(unsigned owner,bool enabled);
     void SetShower(unsigned owner,bool enabled);
+    void SetFridge(unsigned owner,int index,bool open);
     void SetCentrifuge(unsigned owner,bool enabled);
     Wildlife::View* Animals();
     bool ChatReady() const;

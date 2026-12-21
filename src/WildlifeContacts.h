@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SurfaceCollision.h"
+#include "GrassPressure.h"
 
 // Keep planet-fixed placements before frustum/LOD culling. Turning the camera
 // must not let the suit swim backwards through an animal or a seabed rock.
@@ -43,5 +44,21 @@ public:
     }
     void Collect(SurfaceCollision& contacts)const{
         for(const auto& p:parts)contacts.Capsule(p.a-contacts.centre,p.b-contacts.centre,p.radius);
+    }
+    void PressPlants(GrassPressure& pressure,int planet)const{
+        // Enclose each posed capsule separately so ground between an
+        // animal's feet is clear even when its torso spans several metres.
+        for(const auto& p:parts){
+            const auto axis=p.b-p.a;
+            const double length=glm::length(axis);
+            glm::dmat3 frame(1.);
+            if(length>1.e-8){
+                frame[2]=axis/length;
+                const auto ref=std::abs(frame[2].y)<.9?glm::dvec3(0,1,0):glm::dvec3(1,0,0);
+                frame[0]=glm::normalize(glm::cross(ref,frame[2]));
+                frame[1]=glm::cross(frame[2],frame[0]);
+            }
+            pressure.Add(planet,(p.a+p.b)*.5,frame,{p.radius,p.radius,p.radius+length*.5});
+        }
     }
 };

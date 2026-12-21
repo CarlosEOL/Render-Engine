@@ -198,9 +198,12 @@ struct SamplerState {
   bool point = false, repeatU = false, repeatV = false;
   auto operator<=>(const SamplerState &) const = default;
 };
-using SamplerSet = std::array<SamplerState, 8>;
+// The atmosphere uses nine textures when cloud history is active. Keep
+// shader-visible ranges and the descriptor tables allocated per draw in sync.
+constexpr UINT sceneTextureSlots = 9;
+using SamplerSet = std::array<SamplerState, sceneTextureSlots>;
 struct TextureTable {
-  std::array<TextureView, 8> views{};
+  std::array<TextureView, sceneTextureSlots> views{};
   SamplerSet sampling{};
   D3D12_GPU_DESCRIPTOR_HANDLE resources{}, samplers{};
   UINT64 recordingId = 0;
@@ -690,9 +693,9 @@ void SceneBridge::Initialize(HWND hwnd) {
   }
   D3D12_DESCRIPTOR_RANGE ranges[2]{};
   ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-  ranges[0].NumDescriptors = 8;
+  ranges[0].NumDescriptors = sceneTextureSlots;
   ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
-  ranges[1].NumDescriptors = 8;
+  ranges[1].NumDescriptors = sceneTextureSlots;
   for (UINT i = 0; i < 4; ++i) {
     p[3 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     p[3 + i].DescriptorTable = {1, &ranges[i % 2]};
@@ -1335,7 +1338,7 @@ void SceneBridge::BindTextures(const Program &program, bool vertex) {
   for (const auto &binding : vertex ? program.vertexSamplers : program.samplers) {
     const auto slot = binding.binding;
     if (slot >= current.views.size())
-      continue;
+      throw std::runtime_error("Scene texture binding exceeds the root signature range");
     int unit = 0;
     const auto &value = program.values[binding.location];
     if (value.bytes >= sizeof(unit))
@@ -2351,6 +2354,15 @@ void APIENTRY dglFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint id) {
 void APIENTRY dglGetFramebufferAttachmentParameteriv(GLenum, GLenum attachment,
                                                      GLenum parameter, GLint* value) {
   const auto& framebuffer = C().framebuffers.at(C().boundFbo);
+  if(attachment == GL_COLOR_ATTACHMENT0){
+    if(parameter == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
+      *value = framebuffer.color.texture ? GL_TEXTURE : GL_NONE;
+    else if(parameter == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME)
+      *value = framebuffer.color.texture;
+    else
+      throw std::runtime_error("Unsupported framebuffer attachment parameter");
+    return;
+  }
   if(attachment != GL_DEPTH_ATTACHMENT)
     throw std::runtime_error("Unsupported framebuffer attachment query");
   if(parameter == GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)

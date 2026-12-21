@@ -1,5 +1,6 @@
 // The game and network keep positions in rotating, body-local metres.
 void WindowManager::LocalEffect(PlanetAudio::Effect effect,int system,int body,glm::dvec3 position){
+    if(EvaOutside() && (eva.active || fallingSuit.InVacuum()))return;
     if(!environmentAudioEnabled || !environmentAudio.Running() || mainMenu.Visible() ||
        (!inStarSystem && !showBlackHole) || system!=(inStarSystem?activeSystemTarget:0) ||
        !ValidShipBody(body))return;

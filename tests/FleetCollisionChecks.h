@@ -11,6 +11,334 @@ inline void CheckFleetCollision(){
     using namespace FleetCollision;
     const V up(0,1,0);
     {
+        // The toe is a second rigid draw range. Check the actual vertices in
+        // both detail levels against the moving collision envelope.
+        Ship carrier{};
+        carrier.carrier=1;
+        carrier.TargetGate(true);
+        for(unsigned type:{Multiplayer::LongwaveHull,0u,Multiplayer::MeridianHull,Multiplayer::VesperaHull,
+                           Multiplayer::ZenithHull,Multiplayer::ZenithOnyxHull,Multiplayer::SolsticeHull,Multiplayer::HalcyonHull})
+        for(bool detailed:{false,true}){
+            carrier.variant=type;
+            const bool swept=CargoDeck::FairedRamp(type);
+            std::vector<AstronautMesh::Vertex> mesh;
+            Fleet::Builder builder{mesh,detailed};
+            CargoMesh::detail::LoadingRamp(builder,carrier.variant);
+            if(mesh.size()<=CargoDeck::toeVertices)throw std::runtime_error("Missing cargo gate leaf");
+            const size_t split=mesh.size()-CargoDeck::toeVertices;
+            for(float phase:{0.f,.5f,1.f}){
+                carrier.SetGateOpening(phase);
+                const CargoDeck::GatePose gate(carrier);
+                double reach=0,lowest=100,highest=-100;
+                for(size_t i=0;i<mesh.size();++i){
+                    const V local=V(mesh[i].position)+(i>=split?gate.toe:V(0));
+                    if(glm::any(glm::greaterThan(glm::abs(local-gate.centre),gate.half+V(.0001))))
+                        throw std::runtime_error("Cargo gate mesh escaped its moving collision box");
+                    // The stowed wedge, including its paint and wear shoe,
+                    // must fit between the pocket lips on the fixed leaf.
+                    if(i>=split && phase==0 && (local.y<=-.087 || local.y>=-.023 ||
+                       std::abs(local.x)>=18.96 || -local.z>CargoDeck::leafLength+.0001))
+                        throw std::runtime_error("Retracted cargo toe clips the pocket");
+                    const V p=gate.hinge+gate.axes*local;
+                    reach=std::max(reach,gate.hinge.z-p.z);
+                    lowest=std::min(lowest,p.y);
+                    highest=std::max(highest,p.y);
+                    if(phase==1 && p.y>CargoDeck::Level(p)+.021)
+                        throw std::runtime_error("Raised lip on the lowered cargo tread");
+                }
+                if(lowest<CargoDeck::ground-.001 ||
+                   (phase==0 && (swept?(highest<7.21 || highest>7.23 || reach<3.2 || reach>3.4):
+                                        (highest<7.78 || highest>=7.82))) ||
+                   (phase==.5f && (glm::length(gate.toe)>.0001 ||
+                                    (swept?(reach<9.99 || reach>10.05):(reach<8.6 || reach>8.8)))) ||
+                   (phase==1 && (std::abs(reach-CargoDeck::rampLength)>.001 ||
+                                 std::abs(lowest-CargoDeck::ground)>.001)))
+                    throw std::runtime_error("Cargo gate misses its header, swing clearance or ground datum");
+                if(!detailed || (swept && type!=Multiplayer::MeridianHull))continue;
+                // Probe the extension alone when stowed to avoid hitting
+                // the deck above the header. Otherwise sweep the full hull.
+                const auto blocked=[&](double run){
+                    const V start=gate.hinge+gate.axes*V(0,.55,-run);
+                    const V step=-gate.axes[1]*1.1;
+                    SurfaceCollision camera(start,step,SurfaceCollision::Shape::Camera);
+                    const auto& hull=Geometry(carrier);
+                    if(phase==0)hull.gateToe.Collect(camera,gate.axes,gate.hinge+gate.axes*gate.toe);
+                    else hull.Collect(camera,carrier,Frame(1),{});
+                    return glm::length(camera.Sweep(step))<.6;
+                };
+                const double tip=phase==0?CargoDeck::leafLength:CargoDeck::GateLength();
+                if(!blocked(tip-.5) || blocked(tip+.5))
+                    throw std::runtime_error("Cargo gate collider disagrees with the moving toe");
+            }
+        }
+    }
+    {
+        for(unsigned type:{Multiplayer::WrenHull,Multiplayer::IbexHull,Multiplayer::VigilHull,Multiplayer::NacreHull}){
+            Ship yacht{};
+            yacht.carrier=1;yacht.health=1;yacht.variant=Multiplayer::MeridianHull;yacht.cargoOpen=1;
+            for(double z=-86.;z<=-35.;z+=.25){
+                const V p(0,CargoDeck::Level({0,0,z})+CargoFlight::gear,z);
+                const CargoFlight::Footprint bounds(p,Frame(1),false,type);
+                if(bounds.Blocked(yacht.GateReady()) || (z==-35. && !bounds.Fits()))
+                    throw std::runtime_error("Centreline taxi into capital hangar obstructed");
+            }
+            if(!CargoFlight::Footprint({0,0,-59},Frame(1),false,type).Blocked(false))
+                throw std::runtime_error("Taxi through sealed stern");
+        }
+    }
+    {
+        // Probe outside the shared pressure cell and hangar so a different
+        // ship's cached geometry cannot silently satisfy the cabin checks.
+        const auto hit=[&](unsigned variant,double x,double z){
+            Ship ship{};
+            ship.variant=variant;ship.carrier=Multiplayer::CarrierVariant(variant);
+            const V from(x,ship.carrier?23.:3.,z),motion=-up*(from.y+3.);
+            SurfaceCollision probe(from,motion,SurfaceCollision::Shape::Camera);
+            Geometry(ship).Collect(probe,ship,Frame(1),{});
+            return glm::distance(probe.Sweep(motion),motion)>.05;
+        };
+        if(!hit(Multiplayer::PeregrineHull,0,13) || hit(Multiplayer::PeregrineHull,6.5,27) ||
+           !hit(Multiplayer::MantaHull,6.5,27) || !hit(Multiplayer::AlbatrossHull,5,14))
+            throw std::runtime_error("Rescue nose, mining boom or survey telescope collision mismatch");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::SundiverHull,side*5.5,18) || hit(Multiplayer::SundiverHull,side*5.5,20))
+                throw std::runtime_error("Sundiver collector or bow clearance mismatch");
+        if(hit(Multiplayer::SundiverHull,0,18))
+            throw std::runtime_error("Sundiver collector gap blocked");
+        for(double side:{-1.,1.}){
+            if(!hit(Multiplayer::VigilHull,side*10,-4) || hit(Multiplayer::VigilHull,side*15,-4))
+                throw std::runtime_error("Vigil wing missing or camera blocked beyond the wingtip");
+            const V outlet(VigilWing::Outlet(float(side)));
+            if(!hit(Multiplayer::VigilHull,outlet.x,outlet.z+1.) ||
+               hit(Multiplayer::VigilHull,outlet.x-2.4*side,outlet.z+1.))
+                throw std::runtime_error("Vigil aft drive casing missing or inboard clearance blocked");
+            Ship escort{};
+            escort.variant=Multiplayer::VigilHull;
+            // Probe only the upper casing, stopping well above the old lower wing.
+            const V start(outlet.x,2.9,-2.4),step(0,-1.7,0);
+            SurfaceCollision camera(start,step,SurfaceCollision::Shape::Camera);
+            Geometry(escort).Collect(camera,escort,Frame(1),{});
+            if(glm::distance(camera.Sweep(step),step)<.5)
+                throw std::runtime_error("Camera passed through a Vigil wing engine intake");
+        }
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::NacreHull,side*17,0) || hit(Multiplayer::NacreHull,side*12,0) ||
+               hit(Multiplayer::NacreHull,side*19,0))
+                throw std::runtime_error("Nacre solar ring missing or camera blocked inside or outside the ring");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::ShrikeHull,side*5.8,-2) || hit(Multiplayer::ShrikeHull,side*8.5,-2))
+                throw std::runtime_error("Shrike wing missing or camera blocked beyond the wingtip");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::LyraHull,side*6.15,-4.9) || hit(Multiplayer::LyraHull,side*8.9,-4.9))
+                throw std::runtime_error("Lyra wing missing or camera blocked beyond the wingtip");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::CirrusHull,side*8.4,4.) || !hit(Multiplayer::CirrusHull,side*12.5,-5.) ||
+               hit(Multiplayer::CirrusHull,side*12.5,0.) || hit(Multiplayer::CirrusHull,side*13.5,-5.))
+                throw std::runtime_error("Cirrus pressure probe, swept wing or wingtip clearance mismatch");
+        if(!hit(Multiplayer::CirrusHull,0,10.5) || hit(Multiplayer::CirrusHull,.6,10.5))
+            throw std::runtime_error("Cirrus nose probe or adjacent camera clearance mismatch");
+        for(double side:{-1.,1.}){
+            if(!hit(Multiplayer::IbexHull,side*7.35,-3.3) || !hit(Multiplayer::IbexHull,side*7.35,3.3) ||
+               !hit(Multiplayer::IbexHull,side*8.7,.62) || hit(Multiplayer::IbexHull,side*9.55,0))
+                throw std::runtime_error("Ibex lift pod or outboard clearance mismatch");
+            if(!hit(Multiplayer::IbexHull,side*4.5,2.75) || !hit(Multiplayer::IbexHull,side*4.5,-3.5) ||
+               hit(Multiplayer::IbexHull,side*4.5,-.65))
+                throw std::runtime_error("Ibex shoulder spars or gap between spars obstructed");
+        }
+        if(!hit(Multiplayer::IbexHull,0,9.58) || hit(Multiplayer::IbexHull,3.55,7.5))
+            throw std::runtime_error("Ibex lidar head or adjacent clearance mismatch");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::LongwaveHull,side*40,-13) || !hit(Multiplayer::LongwaveHull,side*32,27) ||
+               hit(Multiplayer::LongwaveHull,side*48,-13))
+                throw std::runtime_error("Longwave antenna support, dish or outboard clearance mismatch");
+        if(hit(Multiplayer::LongwaveHull,0,27))
+            throw std::runtime_error("Longwave forward channel blocked between radio dishes");
+        if(hit(Multiplayer::KingfisherHull,0,14))
+            throw std::runtime_error("Kingfisher forward channel blocked between pontoons");
+        for(double side:{-1.,1.}){
+            if(!hit(Multiplayer::KingfisherHull,side*5.3,12) || hit(Multiplayer::KingfisherHull,side*18,-7))
+                throw std::runtime_error("Kingfisher pontoon missing or camera blocked beyond wingtip");
+            bool wing=false;
+            for(int z=-10;z<=5 && !wing;++z)wing=hit(Multiplayer::KingfisherHull,side*11,z);
+            if(!wing)throw std::runtime_error("Kingfisher wing missing over the EVA route");
+            Ship ship{};
+            ship.variant=Multiplayer::KingfisherHull;
+            const V start(side*11,-1.2,8),step(0,0,-20);
+            SurfaceCollision suit(start,step,SurfaceCollision::Shape::Flying,{},0,up);
+            Geometry(ship).Collect(suit,ship,Frame(1),{});
+            if(glm::distance(suit.Sweep(step),step)>.01)
+                throw std::runtime_error("Kingfisher wing obstructed the EVA route outboard of the pontoon");
+        }
+    }
+    {
+        Ship carrier{};
+        carrier.variant=Multiplayer::LongwaveHull;carrier.carrier=1;
+        for(bool open:{false,true}){
+            carrier.cargoOpen=open;
+            const V start(0,1.,CargoDeck::rear-5.),step(0,0,44.);
+            SurfaceCollision eye(start,step,SurfaceCollision::Shape::Camera);
+            Geometry(carrier).Collect(eye,carrier,Frame(1),{});
+            const auto travel=eye.Sweep(step);
+            if(open?glm::distance(travel,step)>.01:glm::length(travel)>5.5)
+                throw std::runtime_error("Longwave hangar camera path disagrees with the loading gate");
+        }
+        const auto cabin=CabinProps::Layout(carrier,{0,ExplorerCabin::upperDeck+.88f,-2.5f});
+        if(!cabin.upper || cabin.grand || !cabin.CanStand({0,6}))
+            throw std::runtime_error("Longwave observation lounge inaccessible");
+        for(int i=0;i<PassengerSeats::count;++i){
+            const auto stand=PassengerSeats::Stand(i,true);
+            if(!cabin.CanStand({stand.x,stand.z}))
+                throw std::runtime_error("Longwave passenger seat aisle blocked");
+        }
+    }
+    {
+        Ship combat{};
+        combat.variant=Multiplayer::KestrelHull;
+        combat.open=combat.rampEnabled=1;
+        combat.hatch=combat.ramp=1;
+        const auto interceptor=CabinProps::Layout(combat,{0,0,-3.6f});
+        combat.variant=0;combat.fighter=1;
+        const auto fighter=CabinProps::Layout(combat,{0,0,-3.6f});
+        if(interceptor.CanStand({0,-2}) || interceptor.CanStand({-.88f,-1}) ||
+           !fighter.CanStand({.52f,-1.54f}) || fighter.CanStand({.70f,-1.54f}) ||
+           CabinProps::Clear(interceptor,{.27,-1.9}) || CabinProps::Clear(fighter,{-1.15,-1.54}))
+            throw std::runtime_error("Fighter equipment or lift footprint mismatch");
+        for(int i=0;i<=100;++i){
+            const float z=glm::mix(-4.18f,PilotSeat::stand,i*.01f);
+            const float lane=CombatDeck::InterceptorLane(z);
+            if(!interceptor.CanStand({lane,z}) || !fighter.CanStand({0,z}))
+                throw std::runtime_error("Blocked Kestrel service lane or Vesper lift aisle");
+        }
+        for(float dir:{1.f,-1.f}){
+            auto crew=interceptor;
+            crew.feet={0,dir>0?-4.2f:.29f};
+            for(int step=0;step<300 && (dir>0?crew.feet.y<.29f:crew.feet.y>-4.2f);++step){
+                const auto delta=crew.GuideHatch({0,.04f*dir},1.f/60);
+                if(glm::length(delta)>.04001f || !crew.CanStand(crew.feet+delta))
+                    throw std::runtime_error("Kestrel straight travel clipped a fixture or gained speed");
+                crew.feet+=delta;
+            }
+            if(dir>0?crew.feet.y<.29f:crew.feet.y>-4.2f)
+                throw std::runtime_error("Kestrel guidance stalled in the aisle");
+        }
+    }
+    for(unsigned variant:{Multiplayer::SundiverHull,Multiplayer::VigilHull,Multiplayer::NacreHull,
+            Multiplayer::ShrikeHull,Multiplayer::KingfisherHull,Multiplayer::LyraHull,Multiplayer::KiteHull,
+            Multiplayer::CirrusHull,Multiplayer::IbexHull}){
+        Ship ship{};
+        ship.variant=variant;
+        ship.open=ship.rampEnabled=1;
+        ship.hatch=ship.ramp=1;
+        auto cabin=CabinProps::Layout(ship,{0,0,0});
+        const bool cirrus=variant==Multiplayer::CirrusHull;
+        const bool jumpSeats=variant!=Multiplayer::ShrikeHull && variant!=Multiplayer::LyraHull && !cirrus;
+        if(cabin.chairs!=jumpSeats || !cabin.CanStand({0,ExplorerCabin::sill}) || !cabin.CanStand({0,PilotSeat::stand}))
+            throw std::runtime_error("Seat layout, open hatch or helm access mismatch on hull "+std::to_string(variant));
+        const bool escort=variant==Multiplayer::VigilHull;
+        if(variant==Multiplayer::LyraHull || cirrus){
+            if(cirrus){
+                if(!cabin.cirrus || cabin.foldingRamp || cabin.CanStand({-.85f,-2.f}) || cabin.CanStand({.72f,-2.f}) ||
+                   CabinProps::Clear(cabin,{-1.1,-2.}) || CabinProps::Clear(cabin,{1.1,-2.}) ||
+                   !CabinProps::Clear(cabin,{0,-2.}))
+                    throw std::runtime_error("Cirrus probe rack, tunnel or cargo clearance mismatch");
+            }else if(!cabin.foldingRamp || cabin.CanStand({-.72f,-2.f}) || cabin.CanStand({.95f,-1.5f}) ||
+               CabinProps::Clear(cabin,{-1.,-2.}) || CabinProps::Clear(cabin,{1.2,-1.5}) ||
+               !CabinProps::Clear(cabin,{.7,-1.5}))
+                throw std::runtime_error("Lyra daybed, console or cargo clearance mismatch");
+            for(int i=0;i<=100;++i){
+                const auto z=glm::mix(ExplorerCabin::sill,PilotSeat::stand,i*.01f);
+                if(!cabin.CanStand({0,z}))throw std::runtime_error("Centre aisle blocked on hull "+std::to_string(variant));
+            }
+            for(float side:{-1.f,1.f})for(bool gravity:{false,true}){
+                cabin.walking=true;
+                cabin.feet={0,-2};
+                cabin.StandOn(ExplorerCabin::deck);
+                const float wall=cirrus?(side<0?-ExplorerCabin::cirrusProbes.x1:ExplorerCabin::cirrusTunnel.x0):
+                                        (side<0?-ExplorerCabin::lyraDaybed.x1:ExplorerCabin::lyraConsole.x0);
+                for(int i=0;i<90;++i){
+                    if(gravity)cabin.Walk(1.f/60,{0,1},{side,0},false,9.81f,[](glm::vec2){return ExplorerCabin::deck;});
+                    else cabin.Float(1.f/60,{0,0,1},{side,0,0},false);
+                }
+                const float clearance=wall-side*cabin.feet.x-ExplorerCabin::suitRadius;
+                if(clearance<-.001f || clearance>.08f)
+                    throw std::runtime_error("Walk or freefall fixture clearance mismatch on hull "+std::to_string(variant));
+            }
+        }else for(int seat=0;seat<(jumpSeats?PassengerSeats::JumpSeatCount(variant):PassengerSeats::count)+int(escort);++seat){
+            const auto stand=PassengerSeats::Stand(seat,false,escort),pan=PassengerSeats::Origin(seat,false,escort);
+            if(!cabin.CanStand({stand.x,stand.z}) || cabin.CanStand({pan.x,pan.z})==jumpSeats)
+                throw std::runtime_error("Aisle or jump seat collision mismatch on hull "+std::to_string(variant));
+        }
+        if(escort){
+            if(!cabin.Escort() || !cabin.CanStand({1.8f,-1.54f}) || cabin.CanStand({-1.8f,-1.54f}) ||
+               cabin.Floor({1.8f,-1.54f},-9.f)!=ExplorerCabin::deck || CabinProps::Clear(cabin,{-1.91,-1.54}))
+                throw std::runtime_error("Vigil wing bay, gunner console or pressure floor mismatch");
+            cabin.feet={0,-3.90f};
+            if(cabin.CanReachAmenity(LuxuryMesh::Water))
+                throw std::runtime_error("Vigil supply shelf still reachable at old location");
+            cabin.feet.x=-1.30f;
+            if(!cabin.CanStand(cabin.feet) || !cabin.CanReachAmenity(LuxuryMesh::Water))
+                throw std::runtime_error("Vigil outboard water shelf inaccessible");
+            for(float s:{-1.f,1.f}){
+                const auto arch=VigilWing::At(.5f,true);
+                auto ray=glm::vec3(s*arch.x,arch.y,(arch.front+arch.rear)*.5f)-CombatDeck::emitter;
+                if(CombatDeck::TurretAim(glm::normalize(ray)) || !CombatDeck::TurretAim({0,0,s}))
+                    throw std::runtime_error("Vigil roof gun mask disagrees with wing geometry");
+                ray.y=2;
+                if(!CombatDeck::TurretAim(glm::normalize(ray)))
+                    throw std::runtime_error("Vigil roof gun cannot fire above the wing");
+            }
+            for(int i=0;i<=100;++i){
+                const float z=glm::mix(-3.45f,.10f,i*.01f);
+                if(!cabin.CanStand({-.90f,z}) || !cabin.CanStand({.90f,z}))
+                    throw std::runtime_error("Vigil two-way crew aisle blocked");
+            }
+        }
+        if(variant==Multiplayer::KiteHull){
+            if(!cabin.kite || cabin.CanStand({1.17f,-2.f}) || CabinProps::Clear(cabin,{1.17,-2.}) ||
+               !cabin.CanStand({-.85f,-1.4f}))throw std::runtime_error("Kite equipment or spare seat collision");
+        }else if(variant==Multiplayer::IbexHull){
+            if(!cabin.ibex || cabin.CanStand({.8f,-2.f}) || cabin.CanStand({.8f,-1.f}) ||
+               !cabin.CanStand({-.8f,-1.f}) || !cabin.CanStand({.86f,-.1f}) ||
+               CabinProps::Clear(cabin,{1.125,-1.5}) || CabinProps::Clear(cabin,{-1.,-2.84}) ||
+               !CabinProps::Clear(cabin,{0,-1.5}))
+                throw std::runtime_error("Ibex survey archive, seat or cargo clearance mismatch");
+        }
+        if(Multiplayer::SingleJumpSeat(variant)){
+            const float wall=cabin.ibex?ExplorerCabin::ibexArchive.x0:ExplorerCabin::kiteEquipment.x0;
+            for(int i=0;i<=100;++i){
+                float z=glm::mix(ExplorerCabin::sill,PilotSeat::stand,i*.01f);
+                if(!cabin.CanStand({0,z}))throw std::runtime_error("Centre aisle blocked on hull "+std::to_string(variant));
+            }
+            for(bool gravity:{false,true}){
+                cabin.walking=true;
+                cabin.feet={0,-2.f};
+                cabin.StandOn(ExplorerCabin::deck);
+                for(int i=0;i<90;++i){
+                    if(gravity)cabin.Walk(1.f/60,{0,1},{1,0},false,9.81f,[](glm::vec2){return ExplorerCabin::deck;});
+                    else cabin.Float(1.f/60,{0,0,1},{1,0,0},false);
+                }
+                const float clearance=wall-cabin.feet.x-ExplorerCabin::suitRadius;
+                if(clearance<-.001f || clearance>.08f)
+                    throw std::runtime_error("Locker walk or freefall clearance mismatch on hull "+std::to_string(variant));
+            }
+        }
+        if(escort || variant==Multiplayer::NacreHull || !jumpSeats || variant==Multiplayer::KingfisherHull ||
+           Multiplayer::SingleJumpSeat(variant)){
+            const V start(0,.45,ExplorerCabin::sill-.65);
+            const V step=V(0,.45,PilotSeat::stand)-start;
+            for(bool open:{false,true}){
+                ship.open=ship.rampEnabled=open;ship.hatch=ship.ramp=open?1.f:0.f;
+                SurfaceCollision eye(start,step,SurfaceCollision::Shape::Camera);
+                Geometry(ship).Collect(eye,ship,Frame(1),{});
+                const double distance=glm::length(eye.Sweep(step));
+                if(open && distance<glm::length(step)-.01)
+                    throw std::runtime_error("Camera path to helm obstructed on hull "+std::to_string(variant));
+                if(!open && distance>.65)
+                    throw std::runtime_error("Camera passed through closed hatch on hull "+std::to_string(variant));
+            }
+        }
+    }
+    {
         using C=ExplorerCabin;
         Ship a{},b{};
         a.owner=2;a.open=a.rampEnabled=1;a.hatch=a.ramp=1;
@@ -53,14 +381,18 @@ inline void CheckFleetCollision(){
         }
     }
     const Frame axes=glm::mat3_cast(glm::angleAxis(.54,glm::normalize(V(.2,1,.5))));
-    for(int kind=0;kind<11;++kind){
+    for(int kind=0;kind<15;++kind){
         const auto check=[&](bool ok,const char* message){
             if(!ok)throw std::runtime_error(std::string(message)+" (hull "+std::to_string(kind)+")");
         };
         Ship s;
         s.body=0;s.owner=0;s.system=1;s.position={1200.,6371600.,33000.};s.axes=axes;
         s.fighter=kind==5;s.carrier=kind==6;s.variant=kind<=4?kind:kind==7?Multiplayer::RangerHull:kind==8?Multiplayer::EnduranceHull:0;
-        if(kind>=9){s.variant=kind-2;s.carrier=1;}
+        if(kind==14)s.variant=Multiplayer::IbexHull;
+        else if(kind==13)s.variant=Multiplayer::CirrusHull;
+        else if(kind==12)s.variant=Multiplayer::LyraHull;
+        else if(kind==11)s.variant=Multiplayer::KingfisherHull;
+        else if(kind>=9){s.variant=kind-2;s.carrier=1;}
         check(!s.gravity && s.rotor.off && !s.rotor.rate,"Spawned with artificial gravity");
         if(kind==8)s.rotor={0,65535,0};
         if(kind==0 || kind==6 || kind==8){
@@ -69,8 +401,12 @@ inline void CheckFleetCollision(){
             Ship ship=s;
             ship.position={0,6771000,0};ship.velocity={7600,0,0};ship.gearUp=1;
             const bool rotor=kind==8;
-            const V vertical=kind==0?up:V(1,0,0);
-            const V start=rotor?V(RingDrive::radius+1.5,RingDrive::axisHeight,0):kind==6?V(24.2,4.,-22.):V(.32,3.32,.3);
+            // Wayfarer's lower chine slopes outboard between the two saddle
+            // rails. Approach the midpoint along the actual panel normal.
+            const V railA(22.94,3.26,-22.),railB(23.02,2.85,-22.);
+            const V vertical=kind==0?up:rotor?V(1,0,0):glm::normalize(glm::cross(V(0,0,1),railB-railA));
+            const V start=rotor?V(RingDrive::radius+1.5,RingDrive::axisHeight,0):
+                          kind==6?(railA+railB)*.5+vertical*1.5:V(.32,3.32,.3);
             SurfaceCollision approach(start,-vertical*.64,SurfaceCollision::Shape::Flying,{},0,vertical);
             Geometry(ship).Collect(approach,ship,Frame(1),{});
             const V foot=start+approach.Sweep(-vertical*.64);
@@ -409,6 +745,13 @@ inline void CheckFleetCollision(){
                 c.feet={0,z};
                 check(c.CanStand(c.feet) && std::abs(c.Floor(c.feet,-3.f)-CargoDeck::Passage(z))<.001f,
                       "Uneven floor between bay and cockpit");
+                if(z>-10.8f && z<-6.f)for(float x:{-1.12f,1.12f}){
+                    const glm::vec2 lane(x,z);
+                    const float edge=c.HeightLimit(lane);
+                    check(c.CanStand(lane) && edge>c.Floor(lane,-3.f)+1.12f &&
+                          edge<c.HeightLimit(c.feet) && edge+.969f<CargoDeck::PassageCeiling(std::abs(x)+.18f),
+                          "Hangar passage lost a walking lane or EVA helmet clearance");
+                }
             }
             Ship parent=s;parent.gravity=0;parent.cargoOpen=0;
             CargoVehicles::Vehicle moving;
@@ -433,7 +776,7 @@ inline void CheckFleetCollision(){
                   base.y>=CargoDeck::floor-.001 && base.y+2<=CargoGravity::ceiling+.001 &&
                   base.z>=CargoDeck::rear+half.z-.001,"Payload escaped during a fast turn");
         }
-        if(kind>=9){
+        if(Multiplayer::GrandYacht(s.variant)){
             clearShaft({0,9.8,GrandDeck::origin},{0,GrandDeck::floor+1.66,GrandDeck::origin});
             // Include the camera sphere itself in the clearance envelope.
             constexpr double edge=.79-SurfaceCollision::cameraRadius;
@@ -480,23 +823,59 @@ inline void CheckFleetCollision(){
                     int steps=1+int(glm::distance(start,end)*20.f);
                     for(int j=1;j<=steps;++j){
                         const auto p=glm::mix(start,end,float(j)/steps);
-                        if(!GrandDeck::CanStand({p.x,p.y+GrandDeck::origin}))
+                        const glm::vec2 feet(p.x,p.y+GrandDeck::origin);
+                        if(c.SkyPost(feet) || !GrandDeck::CanStand(feet))
                             throw std::runtime_error("Blocked salon route at "+std::to_string(p.x)+", "+std::to_string(p.y));
                     }
                     start=end;
                 }
             };
-            for(float x:{-2.86f,0.f,2.86f})walk({{0,5.57f},{x,5.57f}});
+            constexpr float landing=GrandDeck::helmStand-GrandDeck::origin;
+            for(float sign:{-1.f,1.f}){
+                check(!GrandDeck::CanStand({sign*3,GrandDeck::origin+GrandDeck::bulkhead}),
+                      "Walked through the casino bulkhead");
+                const float desk=sign*GrandDeck::helmX;
+                walk({{0,landing},{desk,landing},{desk,GrandDeck::captainZ}});
+                check(!GrandDeck::CanStand({desk+sign*1.25f,GrandDeck::origin+GrandDeck::helmZ-.96f}),
+                      "Walked through a curved console end");
+                // Both aisles around each console connect to the forward gallery.
+                for(float aisle:{sign*2.15f,sign*8.2f})
+                    walk({{0,landing},{aisle,landing},{aisle,17.f},{sign*2.15f,GrandDeck::bow-.95f},
+                          {0,GrandDeck::bow-.95f}});
+                check(!GrandDeck::CanStand({sign*6.65f,GrandDeck::origin+GrandDeck::bow-.62f}),
+                      "Walked through the curved windscreen");
+            }
+            check(!GrandDeck::CanStand({GrandDeck::chartX,GrandDeck::origin+GrandDeck::chartZ}),
+                  "Walked through the navigation table");
+            check(!GrandDeck::CanStand({0,GrandDeck::origin+GrandDeck::captainZ}),"Walked through captain's chair");
+            check(!GrandDeck::CanStand({0,GrandDeck::origin+GrandDeck::helmZ}),"Walked through the central helm");
+            const auto eye=V(GrandDeck::helmOffset+PilotSeat::eye);
+            check(GrandDeck::chartX==0 && GrandDeck::chartZ>GrandDeck::helmZ+GrandDeck::deskHalfDepth+2.f &&
+                  GrandDeck::floor+GrandDeck::globeY+GrandDeck::globeRadius+SurfaceCollision::cameraRadius<eye.y,
+                  "Chart must be ahead of the flight displays and below the pilot horizon");
+            clearShaft({0,eye.y,GrandDeck::origin+5},{0,eye.y,GrandDeck::helmStand});
+            clearShaft(eye,{0,eye.y,GrandDeck::origin+GrandDeck::bow-.31});
             walk({{0,-6.43f},{-5.89f,-6.43f}});
             // Approach along the stairs between the spa handrails.
             walk({{0,GrandDeck::spaZ},{GrandDeck::spaX,GrandDeck::spaZ}});
-            for(int i=0;i<4;++i){
+            // Complete a circuit behind all four occupied swivel chairs.
+            walk({{-1.40f,0},{-1.40f,-2.86f},{-6.52f,-2.86f},{-6.52f,3.18f},{-1.40f,3.18f},{-1.40f,0}});
+            for(int i=0;i<GrandDeck::officeSeats;++i){
                 auto p=GrandDeck::Stand(i);
                 const float z=i<2?-2.43f:2.43f;
-                walk({{-1.23f,0},{-1.23f,z},{p.x,z},{p.x,p.z-GrandDeck::origin}});
+                walk({{-1.40f,0},{-1.40f,z},{p.x,z},{p.x,p.z-GrandDeck::origin}});
                 check(GrandDeck::CanStand({p.x,p.z}),"Chair exit blocked");
                 auto seat=GrandDeck::Seat(i);
                 check(!GrandDeck::CanStand({seat.x,seat.z}),"Walked through office chair");
+                const glm::vec3 gaze(i%2?1.f:-1.f,0,0);
+                const auto clear=[&](glm::vec2,glm::vec2 goal){return !c.SkyPost(goal);};
+                glm::vec3 exit{};
+                check(GrandDeck::ChairExit(i,gaze,exit,clear) && glm::dot(exit-seat,gaze)>1.09f,
+                      "Chair ignored a clear exit in the direction of view");
+                check(GrandDeck::ChairExit(i,-gaze,exit,clear) && GrandDeck::CanStand({exit.x,exit.z}) &&
+                      glm::dot(exit-seat,-gaze)<1.09f,"Chair exit crossed the boardroom table");
+                check(!GrandDeck::ChairExit(i,gaze,exit,[](glm::vec2,glm::vec2){return false;}),
+                      "Chair released into occupied aisle");
             }
             const float spaZ=GrandDeck::origin+GrandDeck::spaZ;
             for(int i=GrandDeck::officeSeats;i<GrandDeck::seatCount;++i){
@@ -561,6 +940,29 @@ inline void CheckFleetCollision(){
         check(!OnBridge(s,{0,-.35,-6.}),"Boarded through a sealed door");
         s.open=1;s.hatch=1;
         check(!OnBridge(s,{0,-.35,-6.}),"Boarded without the ramp");
+        if(s.variant==Multiplayer::LyraHull){
+            // The lowered hatch carries the first tread even before the
+            // extensions slide out. Boarding still requires the full ramp.
+            const auto supported=[&](const Ship& hull,double z){
+                const double t=(z-ExplorerCabin::sill)/(ExplorerCabin::edge-ExplorerCabin::sill);
+                const double floor=glm::mix(double(ExplorerCabin::deck),double(hull.rampFoot),t);
+                const V start(0,floor+.55,z),step(0,-1,0);
+                SurfaceCollision probe(start,step,SurfaceCollision::Shape::Camera);
+                Geometry(hull).Collect(probe,hull,Frame(1),{});
+                return glm::distance(probe.Sweep(step),step)>.2;
+            };
+            check(supported(s,-6.) && !supported(s,-8.5),"Lyra lowered leaf or stowed extension collision mismatch");
+            auto deployed=s;
+            deployed.rampEnabled=1;deployed.ramp=1;
+            for(float foot:{-ExplorerCabin::belly,ExplorerCabin::deck}){
+                deployed.rampFoot=foot;
+                for(double z:{-6.,-6.9,-7.3,-8.5,-9.2,-10.5})
+                    check(supported(deployed,z),"Lyra boarding surface has a gap");
+                GroundBoarding approach;
+                approach.Consider(deployed,{0,foot+.88,ExplorerCabin::edge+.04},{0,0,1},false);
+                check(approach.contact==GroundBoarding::Ramp,"Lyra boarding missed the extended ramp toe");
+            }
+        }
         check(ThroughHatch(s,{0,-.08,-4.71}) && !ThroughHatch(s,{.75,-.08,-4.71}) &&
               !ThroughHatch(s,{0,.35,-4.71}),"Open airlock must admit EVA only inside the frame");
         if(kind==0){

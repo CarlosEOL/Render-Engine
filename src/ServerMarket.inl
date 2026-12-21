@@ -67,7 +67,10 @@ Economy::Receipt Session::State::Exchange(unsigned seller,const Economy::Order& 
            glm::distance(buyer.position*Astronomy::metresPerAu-hub.position,
                          glm::dmat3(hub.axes)*glm::dvec3(buyer.crew))>4.+.75*glm::length(hub.velocity))
             return finish(Result::Missing);
-        const bool delivery=StationShop::products[order.item].kiosk==0;
+        const auto& product=StationShop::products[order.item];
+        if(product.Refreshment() && !AstronautMesh::CanEat(AstronautMesh::Style(buyer.style),buyer.look,buyer.visorRaised))
+            return finish(Result::Invalid);
+        const bool delivery=product.kiosk==0;
         std::vector<ShipState> fleet;
         if(delivery){
             if(order.slot>=VehiclesPerPlayer || requests[seller].spawned[order.slot] ||

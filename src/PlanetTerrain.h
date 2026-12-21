@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <vector>
 namespace PlanetWeather {struct State;}
+namespace EarthExcavation {class Field;}
 
 namespace PlanetTerrain {
     const char* ShaderFunctions();
@@ -20,6 +21,7 @@ namespace PlanetTerrain {
     unsigned LoadMarsReliefTexture();
     bool HasEarthMap();
     glm::vec3 EarthGeography(const glm::vec3& direction,bool detailed=true);
+    float EarthHeight(glm::vec3 geography);
     unsigned LoadEarthReliefTexture();
     unsigned LoadCityReliefTexture(bool sanFrancisco=false);
     void BindEarthReliefDetail(const glm::vec3& direction,unsigned& texture,glm::ivec2& origin);
@@ -46,6 +48,8 @@ namespace PlanetTerrain {
         template<class Point> void Upload(const IndexedMesh<Point>& mesh);
         bool Empty() const { return count==0; }
         void Draw() const;
+        void UploadInteriorSphere();
+        void DrawInteriors(int instances) const;
         void Release();
     };
     struct SurfaceGrid {
@@ -57,9 +61,11 @@ namespace PlanetTerrain {
         int gridOffset,center,rightAxis,upAxis,relativeOrigin,textureAnchor,worldFrame,radius,anchorElevation;
         int circuitBasis,circuitHeight,circuitPad,cliffBasis,cliffShape;
         int reliefOrigin,detailOrigin,eastNorth,cityUv;
+        int cavityCount,drawingInterior,cavities,cavityMin,cavityMax;
         void Resolve(unsigned program);
-        void Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,
-                    double radiusMetres,float elevation,bool mappedEarth=false)const;
+        int Upload(const SurfaceGrid& grid,const glm::dmat3& rotation,const glm::dvec3& centerRelativeAu,
+                   double radiusMetres,float elevation,const EarthExcavation::Field& field,bool mappedEarth=false)const;
+        void DrawInteriors(RenderMesh& mesh,int count)const;
     };
     float SurfaceRadius(const glm::vec3& direction, unsigned int seed, float wavePhase,
                         float seaLevel = 0.035f, float relief = 0.10f, float waves = 0.0015f);

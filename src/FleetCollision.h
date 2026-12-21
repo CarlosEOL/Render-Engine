@@ -1,8 +1,10 @@
 #pragma once
+#include "FleetShapes.h"
 #include "SurfaceCollision.h"
 #include "SurfaceFleet.h"
 #include "ShipDocking.h"
 #include "ExplorerMesh.h"
+#include "LightFleetMesh.h"
 #include "FighterMesh.h"
 #include "MiningMesh.h"
 #include "MissionMesh.h"
@@ -62,7 +64,7 @@ inline void Tunnel(SurfaceCollision& contacts,const Ship& ship,const Frame& axes
 }
 
 struct Hull {
-    SurfaceWalls fixed,gate,rotor;
+    SurfaceWalls fixed,gate,gateToe,rotor;
     SurfaceWalls collar,shutter,sleeve;
     std::array<SurfaceWalls,ShipLandingGear::Count> gear;
     std::array<SurfaceWalls,ExplorerCabin::leafCount> leaves;
@@ -79,6 +81,7 @@ struct Hull {
         int door=0,hinge=0,end=0,rotorEnd=0;
         if(s.carrier)CargoMesh::Append(mesh,door,hinge,end,true,s.variant,nullptr,nullptr,&movingGear);
         else if(s.fighter)FighterMesh::Append(mesh,door,hinge,true,&movingGear);
+        else if(Multiplayer::LightFleet(s.variant))LightFleetMesh::Append(mesh,door,hinge,true,s.variant,&movingGear);
         else if(Multiplayer::LuxuryTier(s.variant))LuxuryMesh::Append(mesh,door,hinge,true,s.variant==2,&movingGear);
         else if(s.variant==3 || s.variant==4)MiningMesh::Append(mesh,door,hinge,true,s.variant==4,&movingGear);
         else if(s.variant==Multiplayer::RangerHull || s.variant==Multiplayer::EnduranceHull)
@@ -97,9 +100,14 @@ struct Hull {
         }
         if(rotorEnd)rotor.Build(mesh.data(),rotorEnd);
         fixed.Build(mesh.data()+rotorEnd,door-rotorEnd);
-        const int length=(hinge-door)/ExplorerCabin::leafCount;
-        for(int i=0;i<ExplorerCabin::leafCount;++i)leaves[i].Build(mesh.data()+door+i*length,length);
-        if(s.carrier)gate.Build(mesh.data()+end,mesh.size()-end);
+        const int count=s.variant==Multiplayer::LyraHull?1:ExplorerCabin::leafCount;
+        const int length=(hinge-door)/count;
+        for(int i=0;i<count;++i)leaves[i].Build(mesh.data()+door+i*length,length);
+        if(s.carrier){
+            const size_t tip=mesh.size()-CargoDeck::toeVertices;
+            gate.Build(mesh.data()+end,tip-end);
+            gateToe.Build(mesh.data()+tip,CargoDeck::toeVertices);
+        }
         else end=int(mesh.size());
         for(int i=hinge;i<end;++i)ramp.push_back(mesh[i].position);
         for(int i=0;i<ShipLandingGear::Count;++i)
@@ -122,8 +130,11 @@ struct Hull {
         CollectGear(contacts,s,axes,origin,gearPhase);
         if(includeRotor && s.variant==Multiplayer::EnduranceHull)rotor.Collect(contacts,axes*Frame(s.rotor.Rotation()),origin);
         if(s.carrier){
-            const auto hinge=origin+axes*V(0,CargoDeck::floor,CargoDeck::rear);
-            gate.Collect(contacts,axes*glm::mat3_cast(glm::angleAxis(double(CargoDeck::GateAngle(float(s.cargoOpen))),V(1,0,0))),hinge);
+            const CargoDeck::GatePose panel(s);
+            const auto frame=axes*panel.axes;
+            const auto hinge=origin+axes*panel.hinge;
+            gate.Collect(contacts,frame,hinge);
+            gateToe.Collect(contacts,frame,hinge+frame*panel.toe);
         }
         const bool floorDock=ShipDocking::Bottom(s) || (ShipDocking::Ring(s) && s.Moored());
         if(ShipDocking::Bottom(s) || ShipDocking::Ring(s)){
@@ -141,6 +152,22 @@ struct Hull {
                 Tunnel(contacts,s,axes,origin);
         }
         if(glm::distance(contacts.centre,origin)>contacts.reach+13.+contacts.lookUp)return;
+        if(s.variant==Multiplayer::LyraHull){
+            const auto pose=LyraRamp::Sample(s.hatch,s.ramp,s.rampFoot);
+            leaves[0].Collect(contacts,axes*Frame(pose.leaf),origin+axes*V(pose.leaf[3]));
+            if(pose.extended){
+                const auto count=ramp.size()/2;
+                for(size_t part=0;part<2;++part){
+                    const auto& m=pose.panels[part];
+                    const V base=origin-contacts.centre+axes*V(m[3]);
+                    const auto frame=axes*Frame(m);
+                    const auto point=[&](size_t i){return base+frame*V(ramp[i]);};
+                    for(size_t i=part*count;i<(part+1)*count;i+=3)
+                        contacts.Triangle(point(i),point(i+1),point(i+2));
+                }
+            }
+            return;
+        }
         for(int i=0;i<ExplorerCabin::leafCount;++i)
             leaves[i].Collect(contacts,axes,origin+axes[0]*double(ExplorerCabin::LeafOffset(i,s.hatch)));
         const double extension=ExplorerCabin::RampExtension(s.ramp);
@@ -159,7 +186,7 @@ struct Hull {
 inline const Hull& Geometry(const Ship& s){
     constexpr unsigned fighter=Multiplayer::LastHull+1,carrier=fighter+1;
     static std::array<std::unique_ptr<Hull>,carrier+1> cache;
-    auto& mesh=cache[Multiplayer::GrandYacht(s.variant)?s.variant:s.carrier?carrier:s.fighter?fighter:s.variant<fighter?s.variant:0];
+    auto& mesh=cache[Multiplayer::CarrierVariant(s.variant)?s.variant:s.carrier?carrier:s.fighter?fighter:s.variant<fighter?s.variant:0];
     if(!mesh)mesh=std::make_unique<Hull>(s);
     return *mesh;
 }
@@ -169,7 +196,7 @@ inline bool Present(const Ship& s,int system,int body){
 inline bool Near(const Ship& s,V relative,double reach){
     if(Multiplayer::Station(s.variant))
         return glm::length(relative)<(s.variant==Multiplayer::StationHub?Multiplayer::HubRadius+1.:55.)+reach;
-    return glm::length(relative)<(s.carrier?90.:s.variant==Multiplayer::EnduranceHull?RingDrive::envelope:24.)+reach;
+    return glm::length(relative)<std::max(24.,ShipDocking::Radius(s))+reach;
 }
 
 inline void Collect(SurfaceCollision& contacts,const Ship& s,bool enclosed=false,float gearPhase=-1){
@@ -283,7 +310,7 @@ struct GroundBoarding {
             kind=Hatch;
             distance=std::hypot(p.x,p.y-C::deck-.88);
         }else{
-            const bool gate=s.carrier && s.cargoOpen && CargoDeck::OnRamp(p) &&
+            const bool gate=s.carrier && s.GateReady() && CargoDeck::OnRamp(p) &&
                             std::abs(p.x)<=CargoDeck::rampWidth*.5-.44;
             const bool ramp=s.open && s.hatch>=.999f && s.rampEnabled && s.ramp>=.999f &&
                             std::abs(p.x)<C::rampHalfWidth && p.z>=C::edge && p.z<C::sill;

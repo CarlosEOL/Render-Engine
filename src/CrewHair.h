@@ -15,6 +15,9 @@ struct Input {
     unsigned haircut=0;
     Appearance::Look look{};
     bool fur=false;
+    glm::vec3 wind{}; // Air velocity relative to the wearer, in gravity's frame (m/s).
+    float wetness=0,snow=0;
+    float distance=0; // Metres from the eye to the head. Zero retains portrait detail.
 };
 struct Result {
     unsigned id;

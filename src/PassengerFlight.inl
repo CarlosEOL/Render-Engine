@@ -15,14 +15,19 @@ int WindowManager::NearbyChair()const{
     const bool grand=cabin.GrandSalon();
     const bool spa=grand && GrandDeck::InSpa(cabin.feet);
     if(spa && (cabin.feet.x<GrandDeck::tubEntry+GrandDeck::rimHalf || cabin.feet.y<GrandDeck::origin+GrandDeck::benchZ))return -1;
-    const int lastSeat=grand?(spa?GrandDeck::seatCount:GrandDeck::officeSeats):PassengerSeats::count;
+    const bool promenade=!grand && upper && shipVariant==Multiplayer::SolsticeHull &&
+                           cabin.feet.y>=Wayfarer::Promenade::flare;
+    const int firstSeat=promenade?PassengerSeats::firstPromenade:spa?GrandDeck::officeSeats:0;
+    const int lastSeat=promenade?PassengerSeats::endPromenade:
+        grand?(spa?GrandDeck::seatCount:GrandDeck::officeSeats):
+        shipVariant==Multiplayer::VigilHull?Multiplayer::TurretSeat+1:PassengerSeats::JumpSeatCount(shipVariant);
     const auto pelvis=cabin.Pelvis();
     const auto limit=grand?GrandDeck::chairReach:PassengerSeats::Reach(upper);
     const auto owner=ShipOwner();
-    unsigned occupied=0;
+    std::uint64_t occupied=0;
     bool checkedSeats=false;
-    for(int i=spa?GrandDeck::officeSeats:0;i<lastSeat;++i){
-        const auto delta=(grand?GrandDeck::Seat(i):PassengerSeats::Pelvis(i,upper))-pelvis;
+    for(int i=firstSeat;i<lastSeat;++i){
+        const auto delta=(grand?GrandDeck::Seat(i):PassengerSeats::Pelvis(i,upper,cabin.Escort()))-pelvis;
         const glm::vec2 across(delta.x,delta.z);
         const float distance2=glm::dot(across,across);
         if(distance2>limit*limit || std::abs(delta.y)>1.1f)continue;
@@ -31,11 +36,11 @@ int WindowManager::NearbyChair()const{
             for(unsigned player=0;player<Multiplayer::MaxPlayers;++player){
                 if(session.SeatedShip(player)!=owner)continue;
                 const int seat=session.SeatOf(player)-(grand?PassengerSeats::count:0);
-                if(seat>=0 && seat<lastSeat)occupied|=1u<<seat;
+                if(seat>=firstSeat && seat<lastSeat)occupied|=1ull<<seat;
             }
             checkedSeats=true;
         }
-        if(occupied&(1u<<i))continue;
+        if(occupied&(1ull<<i))continue;
         // Both sides are often in reach. Looking across the aisle selects
         // the opposite seat without having to walk through its armrest.
         const float score=std::sqrt(distance2)-.4f*glm::dot(across,glm::vec2(look.x,look.z));
@@ -44,7 +49,7 @@ int WindowManager::NearbyChair()const{
     return selected;
 }
 
-void WindowManager::MoveToChair(int seat){
+void WindowManager::MoveToChair(int seat,bool voluntary){
     cabin.pendingSeat=-1;
     cabin.seatTimeout=0;
     if(seat==Multiplayer::HelmSeat){
@@ -63,14 +68,47 @@ void WindowManager::MoveToChair(int seat){
         return;
     }
     if(seat==cabin.passenger)return;
+    const auto look=glm::transpose(shipAxes)*cameraFront;
+    const bool upper=carrierHull && cabin.upper;
+    auto place=cabin.GrandSalon()?(seat>=0?GrandDeck::Seat(seat):GrandDeck::Stand(cabin.passenger)):
+        seat>=0?PassengerSeats::Origin(seat,upper,cabin.Escort()):
+        PassengerSeats::Stand(cabin.passenger,upper,cabin.Escort());
+    if(seat<0 && cabin.GrandSalon() && cabin.passenger>=0 && cabin.passenger<GrandDeck::officeSeats){
+        const auto visitors=session.Visitors();
+        const auto ship=ShipOwner();
+        auto clear=[&](glm::vec2 from,glm::vec2 goal){
+            if(cabin.SkyPost(goal))return false;
+            const auto d=goal-from;
+            for(const auto& guest:visitors){
+                const auto& p=guest.pose;
+                if(guest.id==session.Self() || p.mode!=Multiplayer::Pose::Suit || p.walking!=ship+1 ||
+                   std::abs(p.crew.y-GrandDeck::floor-.88f)>1.25f)continue;
+                const glm::vec2 offset(p.crew.x-from.x,p.crew.z-from.y);
+                const float t=glm::clamp(glm::dot(offset,d)/glm::dot(d,d),0.f,1.f);
+                if(glm::length(offset-t*d)<.75f)return false;
+            }
+            return true;
+        };
+        const auto direction=look.x*look.x+look.z*look.z<.000001f?
+            glm::vec3(std::sin(cabin.swivel),0,std::cos(cabin.swivel)):look;
+        // When the host has already released the claim, the fixed stand
+        // point remains a last resort even if the room is crowded.
+        if(!GrandDeck::ChairExit(cabin.passenger,direction,place,clear) && voluntary){
+            ShowStatusToast("Chair exit blocked   Wait for the aisle to clear");
+            nextFlightStatus=glfwGetTime()+1.4;
+            return;
+        }
+    }
     EndPilotLook();
     pilotLook={};
-    cabin.Transfer(cabin.Eye(),glm::transpose(shipAxes)*cameraFront,false,false,astronaut.PilotRig());
-    const bool upper=carrierHull && cabin.upper;
-    const auto place=cabin.GrandSalon()?(seat>=0?GrandDeck::Seat(seat):GrandDeck::Stand(cabin.passenger)):
-        seat>=0?PassengerSeats::Origin(seat,upper):
-        PassengerSeats::Stand(cabin.passenger,upper);
+    cabin.Transfer(cabin.Eye(),look,false,false,astronaut.PilotRig());
     cabin.passenger=seat;
+    remoteSight=GunnerSeat();
+    if(remoteSight){
+        turretAngles={0,0};
+        fighterView.track={};
+        fighterView.queued=false;
+    }
     cabin.suit={};cabin.suit.style=astronaut.style;
     cabin.suit.adultScale=unsigned(astronaut.style)<2?Appearance::HeightScale(astronaut.look):1.f;
     cabin.feet={place.x,place.z};
@@ -88,9 +126,11 @@ bool WindowManager::UseChair(){
     if(cabin.seatTime>0 || cabin.liftTime>0 || cabin.amenities.Busy())return true;
     if(cabin.helmSeated){InteractShip();return true;}
     if(cabin.passenger>=0 || cabin.pendingSeat>=0){
-        session.RequestSeat(Multiplayer::MaxShips,0);
-        MoveToChair(-1);
-        nextFlightStatus=0;
+        MoveToChair(-1,true);
+        if(cabin.passenger<0){
+            session.RequestSeat(Multiplayer::MaxShips,0);
+            nextFlightStatus=0;
+        }
         return true;
     }
     const bool helm=cabin.CanSitAtHelm();
@@ -104,7 +144,7 @@ bool WindowManager::UseChair(){
     if(session.Self()>=Multiplayer::MaxPlayers || flight.Piloted() || flightView.awaitingArrival==ShipOwner()){
         MoveToChair(seat);
     }else{
-        session.RequestSeat(ShipOwner(),unsigned(seat+(cabin.GrandSalon()?PassengerSeats::count:0)));
+        session.RequestSeat(ShipOwner(),unsigned(seat+(cabin.GrandSalon() && !helm?PassengerSeats::count:0)));
         cabin.pendingSeat=seat;
         cabin.seatTimeout=glfwGetTime()+1.6;
         nextFlightStatus=cabin.seatTimeout;
@@ -171,7 +211,7 @@ void WindowManager::ToggleCargoRamp(){
     nextFlightStatus=glfwGetTime()+1.6;
     const bool helm=!cabin.walking && !replica;
     if(!helm && (!cabin.walking || cabin.upper || cabin.downed || !CargoDeck::NearGate(cabin.Pelvis()))){
-        ShowStatusToast("Approach the aft blast door or take flight control");
+        ShowStatusToast("Approach the stern ramp or take flight control");
         return;
     }
     if(helm && !pilot.grounded && !cargoOpen && (!cabin.open || !cabin.rampEnabled)){
@@ -194,7 +234,7 @@ void WindowManager::OperateCargoGate(const Multiplayer::ShipState& ship,glm::dve
     if(!helm){
         if(!CargoDeck::NearGate(pelvis))return;
         if(CargoDeck::SuitInSweep(pelvis)){
-            ShowStatusToast("Step beside the blast door or back past the end of the ramp");return;
+            ShowStatusToast("Stand beside a hinge or beyond the end of the ramp");return;
         }
     }
     const auto inverse=glm::transpose(glm::dmat3(ship.axes));
@@ -224,13 +264,14 @@ void WindowManager::OperateCargoGate(const Multiplayer::ShipState& ship,glm::dve
     if(session.Active())session.SetCargoGate(id,open);
     if(aboard){
         cargoOpen=open;
+        cabin.loading=open && cargoRamp>=1.f;
         if(helm)cabin.ConsoleSwitch(1);
         else cabin.gesture.Wrist();
         PublishShip();
     }else{
-        if(!session.Active() && mine)unattended[slot].cargoOpen=open;
+        if(!session.Active() && mine)unattended[slot].TargetGate(open);
         astronaut.panelGesture.Wrist();
     }
     sceneCacheValid=false;
-    ShowStatusToast(open?"Opening blast door and lowering ramp":"Sealing the hangar blast door");
+    ShowStatusToast(open?"Lowering stern ramp   /   Keep clear for 5.5 s":"Raising stern ramp and sealing hangar");
 }

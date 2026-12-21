@@ -5,7 +5,7 @@ void WindowManager::SurveyRocks(){
         ShowStatusToast(message);
         nextFlightStatus=glfwGetTime()+1.4;
     };
-    if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
+    if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending || flight.Piloted() ||
        cabin.walking || !shipPowered || hullCondition.Broken()){
         report("Take flight control and power up a mining ship");
         return;
@@ -28,7 +28,7 @@ void WindowManager::Mine(float dt){
     miningAim=-1;
     miningDepth=MineField::range;
     if(riding==Multiplayer::MaxShips && MarketLocked(activeShipSlot))return;
-    if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
+    if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending || flight.Piloted() ||
        cabin.walking || !shipPowered || hullCondition.Broken() || pilot.grounded ||
        deposits.body!=pilot.body || deposits.system!=(inStarSystem?activeSystemTarget:0))return;
     if(session.Active())session.SyncSurvey(deposits);
@@ -72,6 +72,7 @@ void WindowManager::ShowRocks(glm::dvec3 eye){
         }
     }
     if(!MineField::Capacity(shipVariant) || !pilot.Active() || replica || pilotPending ||
+       flight.Piloted() || PassengerWarping() ||
        cabin.walking || !shipPowered || hullCondition.Broken() || pilot.grounded ||
        !isFocused || shipFocus || EditingText() || mainMenu.Visible() || engineMenu.Open() ||
        leaveSeatStart>=0)return;
@@ -85,7 +86,7 @@ void WindowManager::ShowRocks(glm::dvec3 eye){
     if(aimed && mining){
         // Keep the paired extraction streams lit while material flows.
         const float age=.02f+.012f*float(std::sin(now*27.));
-        astronaut.ExtractBeam(glm::vec3(origin),shipAxes,glm::vec3(end),shipVariant==4,age);
+        astronaut.ExtractBeam(glm::vec3(origin),shipAxes,glm::vec3(end),shipVariant,age);
     }
     const double along=glm::dot(end,glm::dvec3(cameraFront));
     if(along<.1)return;

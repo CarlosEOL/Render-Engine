@@ -10,6 +10,7 @@ struct Tuft {
     unsigned char bone,second,ear;
     float weight;
     V moment,tipNormal;
+    Flex flex{};
 };
 
 inline bool Wool(Species species,unsigned joint){
@@ -104,9 +105,13 @@ inline const std::vector<Tuft>& Coat(Species species){
             // Keep the second joint's barycentric contribution so both
             // sides of the root move exactly with the triangle underneath.
             const unsigned other=weighted?j+1:b.bone!=j?b.bone:c.bone;
+            const Flex flex{
+                static_cast<unsigned char>(w*a.flex.weight+u*b.flex.weight+v*c.flex.weight+.5f),
+                static_cast<signed char>(w*a.flex.dx+u*b.flex.dx+v*c.flex.dx),
+                static_cast<signed char>(w*a.flex.dy+u*b.flex.dy+v*c.flex.dy)};
             patch.hairs.push_back({root-n*(.16f*len*lift),n,axis,glm::normalize(side)*width,color,len*glm::length(reach),
                                    static_cast<unsigned char>(j),static_cast<unsigned char>(other),a.ear,
-                                   weight,wa*a.position+wb*b.position+wc*c.position,tipNormal});
+                                   weight,wa*a.position+wb*b.position+wc*c.position,tipNormal,flex});
         }
     });
     return patch.hairs;

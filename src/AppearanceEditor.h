@@ -38,7 +38,7 @@ struct Editor {
     std::wstring notice;
     struct Preview {
         Profile profile{};
-        bool face=false,ready=false,dragging=false;
+        bool face=false,ready=false,dragging=false,skinScattering=true;
         unsigned form=0;
         int activity=-1;
         SuitPhysics gait;
@@ -75,6 +75,8 @@ struct Editor {
         else if(id==hairChoice)draft.hair=value;
         else{
             draft.look.values[id]=std::uint8_t(value);
+            // Show the face immediately without unequipping the EVA suit.
+            if(id==Species)face=true;
             if((id>=Top && id<=Accessory) || id==Hosiery || id==Footwear)draft.look[Mode]=1;
             if(id==Top && value==Leotard && draft.look[Bottom]>=Briefs)draft.look[Bottom]=0;
             if(id==Bottom && value>=Briefs && draft.look[Top]==Leotard)

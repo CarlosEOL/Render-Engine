@@ -61,7 +61,7 @@ const char* WindowManager::SaleBlock(const Multiplayer::ShipState& ship,bool hul
 void WindowManager::FillMarket(EngineMenu::Page& page){
     using namespace Economy;
     marketOffers.clear();
-    const auto wallet=session.Active()?session.Balance():offlineWallet;
+    const auto wallet=CurrentWallet();
     page.Add(marketBalance,L"Balance    "+ChatPanel::Wide(wallet.Label()));
     if(session.SalePending() || (session.Active() && !session.ChatReady())){
         page.Add(0,session.SalePending()?L"Sale pending":L"Waiting for the server",false,false);
@@ -120,7 +120,7 @@ void WindowManager::FillMarket(EngineMenu::Page& page){
 void WindowManager::MarketCommand(int id){
     using namespace Economy;
     if(id==marketBalance){
-        ShowStatusToast((session.Active()?session.Balance():offlineWallet).Label());
+        ShowStatusToast(CurrentWallet().Label());
         nextFlightStatus=glfwGetTime()+2.;
         return;
     }

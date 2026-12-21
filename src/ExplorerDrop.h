@@ -17,6 +17,7 @@ struct ExplorerDrop {
     glm::dvec3 touchdownVelocity{};
     double touchdownSpeed=0;
     float brakeOutput=0;
+    double brakeDeltaV=0;
     bool downed=false,priorThirdPerson=false;
     SuitRagdoll ragdoll;
     glm::mat3 ragdollAxes{1};
@@ -107,6 +108,7 @@ struct ExplorerDrop {
     template<class Surface>
     bool Advance(double seconds,Surface surface,bool packEnabled=false){
         brakeOutput=0;
+        brakeDeltaV=0;
         touchdownVelocity={};
         touchdownSpeed=0;
         if(!Active() || !(seconds>0))return false;
@@ -122,7 +124,9 @@ struct ExplorerDrop {
             const double rho=density*ExplorerFlight::DensityFraction(r-radius);
             if(packEnabled && !FreeFlight()){
                 const auto up=start/r;
-                velocity+=up*SuitPack::Brake(-glm::dot(velocity,up),mu/(r*r),rho,dt,brakeOutput);
+                const double burn=SuitPack::Brake(-glm::dot(velocity,up),mu/(r*r),rho,dt,brakeOutput);
+                brakeDeltaV+=burn;
+                velocity+=up*burn;
             }
             velocity-=start*(.5*dt*mu/(r*r*r));
             // Exact speed decay over a short interval of constant air

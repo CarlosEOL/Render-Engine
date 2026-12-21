@@ -1,3 +1,5 @@
+#include "StationCommandPanel.inl"
+
 // Cached storefronts share the suit inventory's text, DPI and GL/DX12 overlay.
 void WindowManager::DrawConcourse(int width,int height){
 #ifdef _WIN32
@@ -6,29 +8,51 @@ void WindowManager::DrawConcourse(int width,int height){
     const auto& h=concourse;
     if(h.InTransit()){
         const auto progress=h.towardShip?h.progress:1.-h.progress;
-        const std::string hint="Port "+HubDeck::Number(h.transitPort)+"    "+
-            (h.shutter>0?(h.towardShip?"To ship    ":"To concourse    ")+
-                 std::to_string(int(100.*glm::smoothstep(0.,1.,progress)))+"%":"Walk through the airlock");
+        std::string hint="Port "+HubDeck::Number(h.transitPort)+(h.towardShip?"    To ship    ":"    To concourse    ");
+        if(h.shutter>0 && h.shutter<1)hint+=progress==1?"Opening doors":"Sealing airlock";
+        else if(h.shutter>0)hint+=std::to_string(int(100.*glm::smoothstep(0.,1.,progress)))+"%";
+        else if(h.guided)hint+="WASD to take over";
+        else hint+=h.departed?"Walk out through the open door":"Step inside the lift";
         DrawReaderMessage(hint,float(width),float(height));
         return;
     }
     const auto position=HubDeck::Flat(fallingSuit.boots.pelvis);
     const auto k=h.kiosk;
-    const auto port=HubDeck::Port(position),counter=HubDeck::Counter(position);
+    if(k==HubCommand::panel){DrawHubCommand(width,height);return;}
+    const auto port=h.GroundFloor()?HubDeck::Port(position):-1,counter=h.GroundFloor()?HubDeck::Counter(position):-1;
     const bool notice=glfwGetTime()<h.noticeUntil;
     if(k<0){
         std::string hint;
         if(notice)hint=h.notice;
         else if(const auto label=HubFixtureLabel())hint=std::string("F / E    ")+label;
+        else if(h.liftCar>=0 || !h.GroundFloor() || glm::length(position)<8.3){
+            constexpr const char* levels[]={"01   Concourse","02   Garden promenade","03   Command","Crown   Observation deck"};
+            const int floor=HubLift::Floor(h.deckY);
+            const int car=h.liftCar>=0?h.liftCar:
+                floor==3 || (floor==2 && position.x>6.)?HubLift::express:HubLift::central;
+            const auto state=HubLift::Sample(car,h.liftSeconds);
+            const auto next=HubLift::Sample(car,h.liftSeconds+.1);
+            const bool ready=state.floor==floor && state.open>.75;
+            if(h.liftCar>=0){
+                hint=car==HubLift::express?"Crown elevator    ":"Atrium lift    ";
+                if(state.floor>=0)hint+=std::string(levels[state.floor])+(ready?"    Walk off":"    Gates moving");
+                else hint+=std::string(next.y>state.y?"Ascending    ":"Descending    ")+std::to_string(int(state.y))+" m";
+            }else{
+                hint=std::string(levels[floor])+"    ";
+                hint+=car==HubLift::express?"Crown elevator":"Atrium lift";
+                hint+=ready?"    Walk aboard":"    Wait for the gates";
+            }
+            if(floor==2 && state.floor>=0)hint+="    |    Crown lift on the east side";
+        }
         else if(port>=0){
             hint="Port "+HubDeck::Number(port);
             if(AtStationAirlock()){
                 hint+="    Walk to doors or F / E / Y to board";
-                if(astronaut.Helmeted())hint+="    Alt+E  EVA";
-            }else hint+=astronaut.Helmeted()?"    E  Exit to EVA":"    Equip a space suit for EVA";
+                hint+=astronaut.Helmeted() && !astronaut.visorRaised?"    Alt+E  EVA":"    Alt+E  Exit unsealed";
+            }else hint+=astronaut.Helmeted() && !astronaut.visorRaised?"    E  Exit to EVA":"    Warning   Alt+E  Exit unsealed";
         }else if(counter>=0)hint="F    "+std::string(HubDeck::names[counter]);
-        else hint="Concourse    F  Services    E  Port lift";
-        if(h.route>=0 && port!=h.route && !notice){
+        else hint="Concourse    Atrium lift to Command on 03    F  Services    E  Port lift";
+        if(h.GroundFloor() && h.route>=0 && port!=h.route && !notice){
             const auto to=HubDeck::axes[h.route]*HubDeck::pads-position;
             const auto view=glm::transpose(fallingSuit.boots.view)*cameraFront;
             const auto aim=HullWalk::Flat(view);
@@ -39,7 +63,7 @@ void WindowManager::DrawConcourse(int width,int height){
         DrawReaderMessage(hint,float(width),float(height));
         return;
     }
-    const auto wallet=session.Active()?session.Balance():offlineWallet;
+    const auto wallet=CurrentWallet();
     const auto owned=session.Active()?session.StationOwned():soloKit.owned;
     const HubDeck::List list(k,owned);
     if(!list.count)return;

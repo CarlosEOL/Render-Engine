@@ -17,6 +17,53 @@ void CheckExplorerOrbit(){
     check(ship.CanWarp({}) && !ship.CanWarp({0,1,0}),"Manual thrust must cancel coast warp");
     auto ellipse=ship,escape=ship,intersect=ship;
     const double fuel=ship.fuel;
+    // The wheel limits manual burns, including a normalized diagonal and
+    // boost. Compare propellant at equal elapsed time, not just HUD values.
+    for(bool drift:{false,true})for(bool boost:{false,true}){
+        const glm::dvec3 up(1,0,0),nose(0,0,1);
+        auto burn=[&](double power){
+            auto test=ship;
+            test.velocity={};
+            test.inertial=drift;
+            test.manualPower=power;
+            const auto input=test.Controls(nose,up,drift?glm::dvec3(1,1,1):glm::dvec3(0,1,0),false,boost);
+            test.Advance(1./60,input,surface);
+            return fuel-test.fuel;
+        };
+        const auto idle=burn(0),full=burn(1),quarter=burn(.25);
+        check(full>quarter && quarter>idle && idle==0,"Wheel did not limit manual propulsion");
+        const double reserve=drift?0:ship.mu/(low*low)*(ship.load.fixedKg+fuel)/(60*ship.exhaustMps);
+        check(std::abs(quarter-reserve-.25*(full-reserve))<1.e-7,"Manual thrust changed gravity support or fuel ratio");
+        auto stop=ship;
+        stop.manualPower=0;
+        stop.Advance(1./60,stop.Controls(nose,up,{},true,boost),surface);
+        check(stop.Speed()<ship.Speed() && stop.fuel<fuel,"Engine power dial disabled braking");
+    }
+    {
+        auto assisted=ship;
+        assisted.ToggleInertial();
+        assisted.ToggleInertial(normal);
+        const auto input=assisted.Controls(normal,{1,0,0},{},false,true);
+        assisted.Advance(1.,input,surface);
+        check(!assisted.stabilizing && !assisted.boost && assisted.fuel==fuel &&
+              std::abs(assisted.Altitude()-400000.)<.001,"Re-engaging assist must preserve a safe orbit");
+        assisted.Toggle(ExplorerFlight::Assist::Orbit,normal);
+        assisted.Advance(5.,{},surface);
+        check(assisted.fuel==fuel && std::abs(assisted.Altitude()-400000.)<.001,
+              "Orbit assist commanded a dive from a higher circular orbit");
+        const auto burn=assisted.Controls(normal,{1,0,0},{0,0,1},false,false);
+        assisted.Advance(.1,burn,surface);
+        check(assisted.Speed()>circular,"Assisted forward thrust braked an orbit");
+        assisted=ship;
+        assisted.velocity={-60.,0,0};
+        assisted.ToggleInertial();
+        assisted.ToggleInertial(normal);
+        check(assisted.assist==ExplorerFlight::Assist::Orbit,"Assist did not recover a suborbital trajectory");
+        for(int i=0;i<240;++i)
+            assisted.Advance(1.,assisted.Controls(normal,{1,0,0},{},false,true),surface);
+        check(assisted.assist==ExplorerFlight::Assist::Manual && assisted.Orbit().periapsis>395000. &&
+              assisted.fuel>0 && assisted.fuel<fuel,"Low-speed insertion failed to establish a safe orbit");
+    }
     ship.Advance(100.25*circle.period,{},surface);
     check(glm::distance(ship.position,normal*low)<1.e-4 &&
           glm::distance(ship.velocity,glm::dvec3(-circular,0,0))<1.e-7 &&

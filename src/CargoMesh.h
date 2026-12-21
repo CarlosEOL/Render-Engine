@@ -6,6 +6,8 @@
 #include "WayfarerSalon.h"
 #include "WayfarerLift.h"
 #include "GrandHull.h"
+#include "HeavyFleetMesh.h"
+#include "CarrierStern.h"
 
 namespace CargoMesh {
 namespace detail {
@@ -37,6 +39,88 @@ inline void Arrows(Builder& b,V center,float width)
     }
 }
 
+// The loading passage is a pressure liner nested inside the rectangular
+// structural girder. The smallest elliptic section also bounds EVA motion.
+inline void PassageLiner(Builder& b,float s)
+{
+    using namespace CargoDeck;
+    constexpr float back=front-.078f,end=threshold-.153f;
+    constexpr int bays=4;
+    constexpr float pitch=(end-back)/bays;
+    const int n=b.detail?20:10;
+    auto arc=[&](int k,float depth,float z){
+        const float a=1.57079633f*k/n;
+        return V(s*(archWidth+depth)*(k==n?0.f:std::cos(a)),
+                 archSpring+(archRise+depth)*std::sin(a),z);
+    };
+    auto sweep=[&](int k,float r,float z,float t,float u,V color,int mat){
+        V a=arc(k,r,z),c=arc(k,t,u),d=arc(k+1,t,u),e=arc(k+1,r,z);
+        if(s>0)b.quad(a,c,d,e,color,mat);else b.quad(e,d,c,a,color,mat);
+    };
+    // Close the haunches at the cargo end with a continuous rolled lip.
+    // Its outer edge runs behind the existing armoured bulkhead.
+    for(int k=0;k<n;++k){
+        const auto outer=[&](int j){
+            const float t=float(j)/n;
+            return V(s*2.107f*glm::min(1.f,2.f*(1.f-t)),
+                     archSpring+2.16f*glm::min(1.f,2.f*t),back+.008f);
+        };
+        const V a=arc(k,.172f,back+.008f),c=arc(k+1,.172f,back+.008f);
+        if(s>0)b.quad(a,c,outer(k+1),outer(k),steel,Metal);
+        else b.quad(outer(k),outer(k+1),c,a,steel,Metal);
+        sweep(k,.172f,back+.008f,.143f,back-.004f,graphite,Metal);
+        sweep(k,.143f,back-.004f,.106f,back-.005f,amber,Lamp);
+        sweep(k,.106f,back-.005f,.035f,back+.014f,ash,Metal);
+        sweep(k,.035f,back+.014f,0,back+.042f,steel,Metal);
+    }
+    // Rounded compression frames divide replaceable acoustic shells.
+    // Service lights are recessed above the handrails, clear of the hatch.
+    for(int bay=0;bay<=bays;++bay){
+        const float z=back+pitch*bay;
+        const float lo=bay?z-.06f:z+.042f,hi=bay==bays?z:z+.082f;
+        for(int k=0;k<n;++k){
+            if(bay)sweep(k,.091f,z-.1f,0,lo,steel,Metal);
+            sweep(k,0,lo,0,hi,ash,Metal);
+            if(bay==bays)continue;
+            sweep(k,0,hi,.091f,z+.122f,graphite,Metal);
+            const bool lamp=k==n*3/5;
+            const bool recess=k>=n/2 && k<n*7/10;
+            sweep(k,.091f,z+.122f,.091f,z+pitch-.1f,
+                  lamp?cyan:recess?tile:k>=n*9/10?steel:ash,lamp?Lamp:Metal);
+        }
+        const float mid=(lo+hi)*.5f;
+        const float foot=Passage(mid);
+        b.box({s*1.902f,(archSpring+foot)*.5f,mid},
+              {.058f,(archSpring-foot)*.5f,(hi-lo)*.5f},steel,Metal,.018f);
+        b.box({s*1.835f,.52f,mid},{.012f,.298f,.017f},cyan,Lamp);
+        if(bay==bays)break;
+        const float centre=z+.5f*pitch;
+        const float base=Passage(centre);
+        // The inset access lid and slotted return duct follow the rise
+        // of the deck. Anchor each run of grab rail to its frame.
+        b.box({s*1.946f,(archSpring+base)*.5f,centre},
+              {.016f,(archSpring-base)*.5f,pitch*.5f-.055f},tile,Thermal);
+        b.box({s*1.926f,.343f,centre},{.03f,.682f,.635f},steel,Metal,.026f);
+        b.box({s*1.889f,.356f,centre},{.024f,.587f,.552f},ash,Metal,.021f);
+        b.box({s*1.858f,.698f,centre},{.009f,.037f,.247f},tile,Metal,.008f);
+        b.box({s*1.903f,base+.484f,centre},{.035f,.343f,.613f},graphite,Metal,.026f);
+        b.box({s*1.856f,base+.209f,centre},{.014f,.022f,.505f},cyan,Lamp);
+        if(b.detail)for(int row=0;row<5;++row)
+            b.box({s*1.86f,base+.323f+row*.069f,centre},{.011f,.014f,.462f},steel,Metal);
+    }
+    for(int bay=0;bay<=bays;++bay){
+        const float z=glm::clamp(back+pitch*bay,front,end-.046f);
+        const V pin(s*railX,Passage(z)+.91f,z);
+        b.tube(pin,pin+s*.123f*X,.032f,ash,Metal,8);
+    }
+    // A smaller reveal terminates at the original door without entering
+    // the moving leaves or narrowing the clear 1.88 m aperture.
+    b.box({s*1.124f,.016f,end-.039f},{.153f,1.075f,.035f},graphite,Metal,.026f);
+    b.box({s*1.005f,.014f,end-.078f},{.024f,.94f,.009f},cyan,Lamp);
+    b.box({s*.568f,1.213f,end-.039f},{.565f,.093f,.036f},steel,Metal,.024f);
+    b.box({s*.463f,1.191f,end-.084f},{.398f,.023f,.01f},amber,Lamp);
+}
+
 inline void Flatbed(Builder& b)
 {
     constexpr float w=CargoDeck::halfWidth, f=CargoDeck::front, r=CargoDeck::rear;
@@ -61,14 +145,12 @@ inline void Flatbed(Builder& b)
         b.tri(point(x,f),point(x,sill),{x,y,sill},graphite,Metal);
         strip(s*1.12f,(f+sill)*.5f,.037f,3.08f,.012f,cyan,Lamp);
         strip(s*1.26f,(f+sill)*.5f,.054f,3.08f,.013f,amber,Enamel);
-        for(int i=0;i<5;++i){
-            const float z=f+.63f+i*1.21f;
-            b.box({s*1.91f,.53f,z},{.062f,1.73f,.064f},steel,Metal,.026f);
-            b.box({s*1.84f,.83f,z},{.012f,.31f,.021f},cyan,Lamp);
-            b.box({s*1.436f,2.88f,z},{.46f,.047f,.064f},graphite,Metal);
-            b.box({s*1.436f,2.819f,z},{.37f,.011f,.029f},cyan,Lamp);
-        }
-        b.beam(point(1.785f*s,f,.91f),point(1.785f*s,sill,.91f),.04f,.04f,ash,Metal);
+        PassageLiner(b,s);
+        strip(s*1.568f,(f+sill)*.5f,.173f,3.075f,.007f,tile,Thermal);
+        if(b.detail)for(int i=0;i<48;++i)
+            strip(s*1.568f,f+.088f+i*.128f,.143f,.039f,.011f,steel,Metal);
+        const float rail=CargoDeck::railX*s;
+        b.beam(point(rail,f,.91f),point(rail,sill,.91f),CargoDeck::railHalf,CargoDeck::railHalf,ash,Metal);
     }
     for(int i=0;i<6;++i)
         strip(0,f+.51f+i*1.01f,1.71f,.019f,.004f,tile,Thermal);
@@ -132,69 +214,124 @@ inline void Flatbed(Builder& b)
     for(int i=0;i<14;++i) Paint(b,{0,guide,r+1.67f+i*3.18f},.066f,.916f,amber);
 }
 
-// Hinge at the origin. The far edge is a shallow wedge so the ramp can be
-// rotated as a single piece without a thick block sticking out at ground level.
-inline void LoadingRamp(Builder& b)
+// Gate coordinates start at the hinge. Positive run is aft along the
+// deployed deck. The pressure skin and every pressed panel share this
+// taper so the reveals never cross a second set of armour or the ground.
+inline void LoadingRamp(Builder& b,unsigned variant)
 {
-    constexpr float w=CargoDeck::rampWidth*.5f;
+    constexpr float w=CargoDeck::rampWidth*.5f,leaf=CargoDeck::leafLength;
     const float length=CargoDeck::GateLength();
-    const auto reinforcement=b.vertices.size();
-    // Full-width pressure gate doubles as the loading ramp. The reinforced
-    // outside face clears the ground across the entire hinge sweep.
-    for(float side:{-1.f,1.f}){
-        for(int j=0;j<4;++j){
-            const float x=side*(2.375f+4.75f*j);
-            b.box({x,-.298f,-3.15f},{2.27f,.063f,2.72f},graphite,Metal,.045f);
-            b.box({x,-.375f,-3.15f},{2.05f,.031f,2.49f},ash,Metal,.022f);
-            for(float d:{-1.f,1.f}){
-                b.beam({x+d*1.88f,-.422f,-.88f},{x,-.422f,-3.21f},.10f,.036f,steel,Metal);
-                b.beam({x+d*1.88f,-.422f,-5.46f},{x,-.422f,-3.21f},.10f,.036f,steel,Metal);
-                b.box({x+d*1.56f,-.421f,-3.15f},{.238f,.025f,.064f},amber,Lamp);
-            }
-        }
-        for(int j=0;j<6;++j)
-            Paint(b,{side*18.41f,.027f,-.82f-1.37f*j},.15f,.39f,amber,Lamp);
-    }
-    // Taper the ribs toward the toe so the armour stays above the
-    // landing surface when the gate is lowered. Shear normals inversely.
-    for(auto i=reinforcement;i<b.vertices.size();++i){
-        auto& v=b.vertices[i];
-        if(v.position.y>=0)continue;
-        v.position.y-=.034f*v.position.z;
-        v.normal.z+=.034f*v.normal.y;
-        v.normal=glm::normalize(v.normal);
-    }
-    const V a(-w,0,0), c(w,0,0), d(w,0,-length), e(-w,0,-length);
+    const bool onyx=variant==Multiplayer::ZenithOnyxHull;
+    const bool survey=variant==Multiplayer::LongwaveHull;
+    const bool faired=CargoDeck::FairedRamp(variant);
+    const auto finish=CarrierStern::FinishFor(variant);
+    const V accent=faired?finish.trim:survey?LongwaveMesh::copper:onyx?HeavyFleet::platinum:
+                   Multiplayer::ZenithVariant(variant)?HeavyFleet::peacock:amber;
+    const V glow=faired?finish.signal:survey?LongwaveMesh::aqua:onyx?HeavyFleet::cyan:amber;
+    const V hull=survey?LongwaveMesh::slate:onyx?HeavyFleet::onyx:steel;
+    auto skin=[](float x,float run,float relief=0.f){
+        return V(x,-.224f+.013f*run-relief*(.102f-.009f*run),-run);
+    };
+    const V a(-w,0,0),c(w,0,0),d(w,0,-leaf),e(-w,0,-leaf);
+    const V heel=skin(-w,.032f),foot=skin(w,.032f),port=skin(w,leaf),starboard=skin(-w,leaf);
     b.quad(a,c,d,e,steel,Metal);
-    const V bottom(0,-.31f,0), heel(0,-.059f,1.47f);
-    b.quad(a+bottom,e+heel,d+heel,c+bottom,graphite,Thermal);
-    b.quad(e+heel,e,d,d+heel,ash,Metal);
-    b.quad(a+bottom,c+bottom,c,a,graphite,Metal);
-    b.quad(a,e,e+heel,a+bottom,steel,Metal);
-    b.quad(c,c+bottom,d+heel,d,steel,Metal);
-    for(float s : {-1.f,1.f}) {
-        Paint(b,{s*(w-.38f),.017f,-length*.5f},.29f,length*.5f-.056f,red);
-        for(float lane : {1.14f,10.f}) {
-            Paint(b,{s*lane,.016f,-length*.5f},.089f,length*.5f-.136f,ceramic);
+    if(faired)CarrierStern::Skin(b,finish);
+    else b.quad(heel,starboard,port,foot,graphite,Thermal);
+    b.quad(heel,foot,c,a,graphite,Metal);
+    b.quad(a,e,starboard,heel,steel,Metal);
+    b.quad(c,foot,port,d,steel,Metal);
+
+    // An actual slot at the end receives the retracted wedge. The two
+    // lips clear its guide stripes above and wear shoe below.
+    constexpr float pocket=18.96f,tipWidth=18.93f;
+    const V lo(-pocket,-.087f,-leaf),hi(-pocket,-.023f,-leaf),span(2*pocket,0,0);
+    b.quad(starboard,lo,lo+span,port,ash,Metal);
+    b.quad(hi,e,d,hi+span,ash,Metal);
+    b.quad(starboard,e,hi,lo,steel,Metal);
+    b.quad(port,lo+span,hi+span,d,steel,Metal);
+    const V recess(0,0,length-leaf+.08f);
+    b.quad(lo,lo+recess,lo+span+recess,lo+span,tile,Thermal);
+    b.quad(hi,hi+span,hi+span+recess,hi+recess,tile,Thermal);
+    b.quad(lo,hi,hi+recess,lo+recess,tile,Thermal);
+    b.quad(lo+span,lo+span+recess,hi+span+recess,hi+span,tile,Thermal);
+    b.quad(lo+recess,hi+recess,hi+span+recess,lo+span+recess,tile,Thermal);
+
+    // Recessed load-bearing cassettes replace the two intersecting sets
+    // of box ribs. A rolled perimeter transfers loads to the hinge rail.
+    if(!faired)for(int i=0;i<8;++i){
+        const float x=(i-3.5f)*4.75f;
+        auto corner=[&](int j,float inset,float depth){
+            constexpr float xs[]={-1,-1,-1,-1,1,1,1,1};
+            constexpr float zs[]={-1,-1,1,1,1,1,-1,-1};
+            const bool bevel=(j+1)%4<2;
+            return skin(x+xs[j]*(2.296f-inset-(bevel?.36f:0.f)),
+                        4.72f+zs[j]*(4.29f-inset-(bevel?0.f:.36f)),depth);
+        };
+        for(int j=0;j<8;++j){
+            const int k=(j+1)%8;
+            auto rim=[&](float u,float h,float v,float t,V tint){
+                b.quad(corner(j,u,h),corner(k,u,h),corner(k,v,t),corner(j,v,t),tint,Metal);
+            };
+            rim(0,0,.12f,.95f,hull);
+            rim(.12f,.95f,.188f,.95f,j==3 || j==7?accent:ash);
+            rim(.188f,.95f,.29f,.38f,graphite);
+            b.tri(corner(j,.29f,.38f),corner(k,.29f,.38f),skin(x,4.72f,.38f),hull,Metal);
         }
-        for(float z : {-3.f,-8.75f}) Arrows(b,{s*10,.027f,z},1.29f);
+        auto insert=[&](float mid,float run,float width,float h,float depth,V tint,int material){
+            b.quad(skin(mid-width,run-h,depth),skin(mid-width,run+h,depth),
+                   skin(mid+width,run+h,depth),skin(mid+width,run-h,depth),tint,material);
+        };
+        insert(x,2.28f,1.95f,.117f,.63f,graphite,Metal);
+        insert(x,2.28f,1.29f,.042f,.91f,glow,Lamp);
         if(!b.detail)continue;
-        for(int i=0;i<8;++i) {
-            const float z=-(i+.50f)*length/8.f;
-            Paint(b,{s*(w-.38f),.021f,z},.077f,.296f,amber,Lamp);
+        for(float s:{-1.f,1.f}){
+            insert(x+s*1.62f,2.28f,.153f,.042f,.91f,accent,Metal);
+            // Chamfered longitudinal wear rails sit on the one skin.
+            const float centre=x+s*1.55f;
+            const V low=skin(centre,3.05f,.92f),high=skin(centre,7.52f,.92f);
+            const V l0=skin(centre-.106f,2.91f,.38f),r0=skin(centre+.106f,2.91f,.38f);
+            const V l1=skin(centre-.106f,7.66f,.38f),r1=skin(centre+.106f,7.66f,.38f);
+            b.quad(l0,l1,high,low,steel,Metal);
+            b.quad(r0,low,high,r1,steel,Metal);
+            b.tri(l0,low,r0,steel,Metal);
+            b.tri(l1,r1,high,steel,Metal);
         }
-        for(int i=0;i<4;++i) {
-            const float x=s*(i+.5f)*w/4;
-            for(int k=0;k<23;++k){
-                const float z=-.27f-k*.512f;
-                V p(x,.008f,z);
-                Paint(b,p,w/8-.16f,.079f,graphite,Thermal);
-                Paint(b,p+.116f*Z,w/8-.16f,.034f,ash,Metal);
-            }
-            // Underside stiffeners read as armour when the gate is raised.
-            b.beam({x,-.346f,-.15f},{x,-.15f,-7.1f},.131f,.087f,ash,Metal,.044f);
-            b.beam({x,-.331f,-.30f},{x,-.133f,-7.8f},w/8-.185f,.049f,graphite,Thermal,.033f);
+    }
+    for(float s:{-1.f,1.f}){
+        Paint(b,{s*(w-.38f),.012f,-leaf*.5f},.29f,leaf*.5f-.04f,accent);
+        for(float lane:{1.14f,10.f})
+            Paint(b,{s*lane,.015f,-leaf*.5f},.089f,leaf*.5f-.036f,ceramic);
+        for(float z:{-3.f,-8.47f})Arrows(b,{s*10,.019f,z},1.29f);
+        for(int i=0;i<7;++i)
+            Paint(b,{s*(w-.38f),.019f,-.664f-1.34f*i},.078f,.31f,glow,Lamp);
+    }
+    if(b.detail)for(int i=0;i<8;++i){
+        const float x=(i-3.5f)*4.75f;
+        for(int k=0;k<18;++k){
+            const V p(x,.006f,-(k+.5f)*leaf/18.f);
+            Paint(b,p,2.215f,.079f,graphite,Thermal);
+            Paint(b,p+.116f*Z,2.215f,.034f,ash,Metal);
         }
+    }
+
+    // A separate rigid draw range in both LODs. Its narrow toe ends at
+    // y=0 exactly, including across the full width of the driving surface.
+    const V left(-tipWidth,0,-leaf),right(tipWidth,0,-leaf);
+    const V farLeft(-tipWidth,0,-length),farRight(tipWidth,0,-length);
+    const V shoe(0,-.032f,-.003f);
+    b.quad(left,right,farRight,farLeft,steel,Metal);
+    b.quad(left+shoe,farLeft,farRight,right+shoe,graphite,Thermal);
+    b.quad(left+shoe,right+shoe,right,left,graphite,Metal);
+    b.tri(left,farLeft,left+shoe,steel,Metal);
+    b.tri(right,right+shoe,farRight,steel,Metal);
+    const float reach=length-leaf,mid=-(leaf+.5f*reach);
+    for(int i=0;i<8;++i)for(int j=0;j<CargoDeck::toeTreads;++j)
+        Paint(b,{(i-3.5f)*4.75f,.006f,-leaf-(j+.5f)*reach/CargoDeck::toeTreads},2.215f,.079f,graphite,Thermal);
+    for(float s:{-1.f,1.f}){
+        for(float lane:{1.14f,10.f})
+            Paint(b,{s*lane,.015f,mid},.089f,.5f*reach-.036f,ceramic);
+        Paint(b,{s*(w-.38f),.012f,mid},.29f,.5f*reach-.04f,accent);
+        Paint(b,{s*(w-.38f),.019f,mid},.078f,.54f,glow,Lamp);
     }
 }
 
@@ -411,7 +548,7 @@ inline void Structure(Builder& b,float s,ShipLandingGear::Parts* movingGear)
 
 inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ramp,
                    int& cargoRamp,bool detailed=true,unsigned variant=0,int* chairs=nullptr,int* chairEnd=nullptr,
-                   ShipLandingGear::Parts* movingGear=nullptr)
+                   ShipLandingGear::Parts* movingGear=nullptr,int* fridgeEnd=nullptr)
 {
     Fleet::Builder b{batch,detailed};
     const auto start=batch.size();
@@ -420,10 +557,11 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         detail::Structure(b,s,movingGear);
         detail::Propulsion(b,s);
     }
-    Wayfarer::Hangar(b);
+    Wayfarer::Hangar(b,variant==0);
     GrandDeck::HangarLiner(b,variant==Multiplayer::VesperaHull);
+    if(!variant)CarrierStern::Hold(b);
     const int residence=int(batch.size());
-    Wayfarer::Salon(b);
+    Wayfarer::Salon(b,variant==Multiplayer::VesperaHull,Multiplayer::GrandYacht(variant),variant==0);
     Wayfarer::Shaft(b);
     if(Multiplayer::GrandYacht(variant)){
         const bool midnight=variant==Multiplayer::VesperaHull;
@@ -441,6 +579,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         seats+=Wayfarer::CutShaft(batch,residence,seats,{-.82f,7.96f,z-.82f},{.82f,8.31f,z+.82f});
         if(chairs)*chairs=seats;
         if(chairEnd)*chairEnd=int(batch.size());
+        GrandDeck::Salon{b,midnight}.coldDoors();
+        if(fridgeEnd)*fridgeEnd=int(batch.size());
         Wayfarer::Well(b,ExplorerCabin::upperDeck,z,.82f);
         using namespace detail;
         for(float s:{-1.f,1.f}){
@@ -464,12 +604,14 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             }
         }
     }
+    HeavyFleet::Build(b,variant,start);
+    if(CargoDeck::FairedRamp(variant))CarrierStern::Surround(b,CarrierStern::FinishFor(variant));
     const int cockpit=int(batch.size());
     ExplorerMesh::Append(batch,doors,ramp,detailed,false,false,false,FleetArt::Service::Carrier,
-                         ExplorerMesh::Airframe::CarrierDeck,movingGear);
+                         ExplorerMesh::Airframe::CarrierDeck,movingGear,Multiplayer::GrandYacht(variant));
     Wayfarer::OpenShaft(batch,cockpit,doors,ramp);
     cargoRamp=int(batch.size());
-    detail::LoadingRamp(b);
+    detail::LoadingRamp(b,variant);
 }
 
 } // namespace CargoMesh

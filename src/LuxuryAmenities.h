@@ -1,6 +1,7 @@
 #pragma once
 #include "LuxuryLayout.h"
 #include "CabinMotion.h"
+#include "CrewCuddle.h"
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -18,6 +19,7 @@ struct LuxuryAmenities {
     int sleepSlot=1;
     using Rig=CabinMotion::ArmRig;
     Rig rig=Rig::Suit;
+    CrewCuddle::Partner partner{};
     enum class Bed { Yacht, Grand, Suite, Medical, Residence };
     bool Sleeping()const{return active==bed;}
     bool Busy()const{return active>=0;}
@@ -200,10 +202,20 @@ struct LuxuryAmenities {
             const auto foot=pivot(shin,ankle,(casual?.014f:.155f)-shinAngle,x);
             bones[BootX+i]=pivot(foot,ankle,side*(.19f+.032f*bias),y);
         }
+        if(partner.weight>0)CrewCuddle::Apply(bones,rig,scale,partner,age);
         return bones;
     }
     glm::vec3 RestEye(float scale,Bed surface)const{
-        if(rig==Rig::Suit)return glm::vec3(-.78f,.15f,0)*scale;
+        if(rig==Rig::Suit){
+            const glm::vec3 eye(-.78f,.15f,0);
+            if(partner.weight<=0)return eye*scale;
+            // Follow the same point inside the visor as the head turns.
+            auto single=*this;
+            single.partner={};
+            const auto head=single.RestPose(scale,surface)[AstronautMesh::Head];
+            const auto local=glm::transpose(glm::mat3(head))*(eye-glm::vec3(head[3]));
+            return CabinMotion::Point(RestPose(scale,surface)[AstronautMesh::Head],local)*scale;
+        }
         const auto eyes=AstronautMesh::CasualHeadPoint({0,1.744f,.103f});
         return CabinMotion::Point(RestPose(scale,surface)[AstronautMesh::Head],eyes)*scale;
     }

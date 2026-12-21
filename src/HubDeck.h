@@ -1,12 +1,14 @@
 #pragma once
 #include "Multiplayer.h"
 #include "HubRooms.h"
+#include "HubCommand.h"
 
 // The deck lies inside the central pressure vessel. Everything is expressed
 // in hub metres, never rounded through orbital world-space coordinates.
 namespace HubDeck {
 using Point=glm::dvec2;
 constexpr double wall=37.4,counter=2.12,shops=12.,pads=33.;
+constexpr Point entry{6.7,1.8};
 inline const auto axes=[]{
     std::array<Point,Multiplayer::HubPorts> directions;
     for(unsigned i=0;i<directions.size();++i){
@@ -32,17 +34,22 @@ inline int Port(Point p){
     // Include the last two metres between the lit pad and the actual doors.
     return Nearest(p,std::max(radius,pads),2.65);
 }
-constexpr double threshold=wall-.55, carHalfWidth=.53;
-inline bool CrossedDoor(Point start,Point point,int port){
+// Allow for the suit, gloves and pack at the narrowest handrail.
+constexpr double threshold=wall-.55, carHalfWidth=.44;
+inline bool InDoor(Point point,int port){
     if(port<0 || port>=int(axes.size()))return false;
     const auto forward=axes[port];
-    const Point right(-forward.y,forward.x);
-    // Use the car's actual walkable width. A player who reaches the wall
-    // off-centre can still sidestep through the opening without snapping.
-    const auto inside=[&](Point p){
-        return glm::dot(p,forward)>=threshold && std::abs(glm::dot(p,right))<=carHalfWidth;
-    };
-    return inside(point) && !inside(start);
+    return glm::dot(point,forward)>=threshold &&
+        std::abs(glm::dot(point,Point(-forward.y,forward.x)))<=carHalfWidth;
+}
+inline bool CrossedDoor(Point start,Point point,int port){
+    return InDoor(point,port) && !InDoor(start,port);
+}
+// Convert a short walk to ordinary view-relative input. Use the same suit
+// motion, contact sweeps and turn rates as a player walking through the door.
+inline glm::vec2 GuideInput(glm::vec2 travel,glm::vec2 forward){
+    travel/=std::max(.26f,glm::length(travel));
+    return {glm::dot(travel,glm::vec2(-forward.y,forward.x)),glm::dot(travel,forward)};
 }
 inline std::string Number(int n){return (n<9?"0":"")+std::to_string(n+1);}
 
@@ -65,9 +72,11 @@ inline Point Walk(Point start,Point delta){
     }
     return start;
 }
-inline double Camera(glm::dvec3 pelvis,glm::dvec3 boom){
+inline double Camera(glm::dvec3 pelvis,glm::dvec3 boom,double seconds=0,int car=-1){
+    const auto atrium=HubLift::Camera(pelvis,boom,seconds,car);
+    if(car>=0 || pelvis.y>6.7)return atrium;
     const Point p=Flat(pelvis),d=Flat(boom);
-    double fraction=HubRooms::Camera(pelvis,boom);
+    double fraction=std::min(atrium,HubRooms::Camera(pelvis,boom));
     const auto y=pelvis.y+.78;
     if(boom.y<0)fraction=std::min(fraction,(y-.22)/-boom.y);
     if(boom.y>0)fraction=std::min(fraction,(6.7-y)/boom.y);
@@ -85,7 +94,9 @@ inline double Camera(glm::dvec3 pelvis,glm::dvec3 boom){
 }
 inline double PassageCamera(glm::dvec3 pelvis,glm::dvec3 boom,bool hubOpen,bool shipOpen){
     const glm::dvec3 eye=pelvis+glm::dvec3(0,.78,0);
-    const glm::dvec3 low(-.74,.2,hubOpen?0.:1.89),high(.74,2.17,shipOpen?6.:5.);
+    // The concourse end opens onto the unobstructed approach lane. Let the
+    // chase camera follow across the sill instead of hitting an invisible door.
+    const glm::dvec3 low(-.74,.2,hubOpen?-4.2:1.89),high(.74,2.17,shipOpen?6.:5.);
     double fraction=1.;
     for(int i=0;i<3;++i){
         if(std::abs(boom[i])<1.e-7)continue;

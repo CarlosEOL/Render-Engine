@@ -63,10 +63,10 @@ bool WindowManager::MoveCompanion(glm::dvec3 from,glm::dvec3 step){
     }else{
         if(OrbitalBody(p.body) || p.body==WormholeTransit::MouthBody || !ValidShipBody(p.body))return false;
         up=glm::normalize(next);
-        if(inStarSystem){
-            const double datum=starSystem.Planets()[p.body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu;
-            next=up*(datum+starSystem.LandingFloor(up));
-        }else next=up*FlightSurface(p.body,ShipFrame(p.body,simulationTime)*up);
+        const double ground=inStarSystem?starSystem.Planets()[p.body].radiusEarth*Astronomy::earthRadiusAu*
+            Astronomy::metresPerAu+starSystem.TerrainFloor(p.body,up):FlightSurface(p.body,ShipFrame(p.body,simulationTime)*up);
+        const auto& field=EarthExcavation::Local({p.system,p.body});
+        next=up*field.Floor(up,ground,glm::length(from)+.36);
         if(std::abs(glm::length(next)-glm::length(from))>.55+glm::length(step)*.55 ||
            SuitCameraFraction(p.body,from+up*.36,next-from,false)<.99)return false;
     }

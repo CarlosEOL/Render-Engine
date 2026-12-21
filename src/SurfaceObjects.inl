@@ -172,6 +172,8 @@ double WindowManager::VehicleImpact(int body,glm::dvec3 start,glm::dvec3 travel,
         if(pilot.Active() && ship.owner==ShipOwner())continue;
         if(!FleetCollision::Present(ship,inStarSystem?activeSystemTarget:0,body) ||
            !candidate(ship.position,ship.velocity,ship.angularVelocity,
+                      Multiplayer::CarrierVariant(ship.variant) || Multiplayer::LightFleet(ship.variant)?
+                          FleetShapes::Hull(ship.variant).radius+1.1:
                       ship.carrier?91.1:ship.variant==Multiplayer::EnduranceHull?RingDrive::envelope+1.1:25.1))continue;
         auto previous=ship;
         previous.position-=ship.velocity*dt;
@@ -387,7 +389,7 @@ glm::dvec2 WindowManager::MoveAmongHubProps(glm::dvec2 start,double previousHeig
 const char* WindowManager::CabinPropBlock(int id)const{
     if(!Fleet::Known(id) || (!Fleet::Game(id) && Fleet::Get(id).kind!=Fleet::Kind::Prop))return "Select a prop";
     if(concourse.Inside()){
-        if(concourse.InTransit() || fallingSuit.downed || RescueBusy())return "Reach the concourse to place a prop";
+        if(!concourse.GroundFloor() || concourse.InTransit() || fallingSuit.downed || RescueBusy())return "Reach the concourse to place a prop";
         if(session.ShipGeneration(concourse.hub)!=concourse.generation)return "Station unavailable";
     }else{
         if(!RescueDeck() || RescueBusy() || cabin.inPortLift || pilot.passage.Active() || !CabinProps::Inside(cabin))
@@ -563,6 +565,8 @@ bool WindowManager::FitEvaProp(SpawnPlacement& p)const{
         const auto local=glm::transpose(glm::dmat3(hull.axes))*(centre-hull.position);
         if(hull.variant==Multiplayer::StationHub){
             if(std::abs(local.y-3.4)<3.5+radius && glm::length(HubDeck::Flat(local))<HubDeck::wall+radius)return false;
+            if(local.y>=0 && local.y<HubLift::crown+7+radius &&
+               glm::length(HubDeck::Flat(local))<HubLift::roomRadius+radius)return false;
         }else if(!Multiplayer::Station(hull.variant) &&
                 CabinProps::Contains(CabinProps::Layout(hull,glm::vec3(local)),local))return false;
     }
@@ -688,12 +692,15 @@ bool WindowManager::SurfacePlacementAllowed(int id)const{
 
 // Preview, placement and subsequent physics all rest on the same solid floor.
 double WindowManager::PropFloorRadius(int body,glm::dvec3 direction)const{
-    if(inStarSystem && starSystem.IsLanded() && starSystem.LandingBody()==body)
-        return starSystem.Planets()[body].radiusEarth*Astronomy::earthRadiusAu*Astronomy::metresPerAu+
-               starSystem.LandingFloor(direction);
     if(!inStarSystem && body==0)
         return double(float(InterstellarWorlds::Get(0).radiusEarth*Astronomy::earthRadiusAu))*
                Astronomy::metresPerAu-BlackHole::MillerOceanDepthMetres;
+    const auto site=LandingSite();
+    if(site.body==body && body>=0 && (inStarSystem || landed)){
+        const double datum=LandingDatum();
+        const double surface=datum+LandingElevation(direction);
+        return EarthExcavation::Local(site).Floor(direction,surface,astronaut.active?datum+astronaut.Height():surface);
+    }
     const auto surface=FlightSurface(body,ShipFrame(body,simulationTime)*direction);
     return inStarSystem?surface-starSystem.WaterDepth(body,glm::vec3(direction),simulationTime):surface;
 }
@@ -760,12 +767,15 @@ bool WindowManager::FitSpawn(SpawnPlacement& target,bool aimed){
     // The Wayfarer origin is at the forward cabin. Its cargo deck and
     // deployed ramp extend much farther aft than the nose reaches forward.
     constexpr double stern=CargoDeck::rear-CargoDeck::rampLength;
-    constexpr double fore=9.,carrierCentre=(fore+stern)*.5,carrierHalfLength=(fore-stern)*.5;
-    const auto half=ship?(carrier?glm::dvec2(33,carrierHalfLength):ring?glm::dvec2(ringRadius):glm::dvec2(8,10)):
+    const auto variant=SpawnCatalog::Variant(index);
+    const bool shaped=carrier || Multiplayer::LightFleet(variant);
+    const auto bounds=FleetShapes::Hull(variant);
+    const double aft=carrier?stern:std::min(bounds.stern,double(ExplorerCabin::edge));
+    const auto half=ship?(shaped?glm::dvec2(bounds.beam,(bounds.bow-aft)*.5):ring?glm::dvec2(ringRadius):glm::dvec2(8,10)):
         glm::dvec2(Fleet::Get(index).halfSize.x,Fleet::Get(index).halfSize.z);
     // Place diagonal probes on the ring rather than at the corners of its bounding box.
-    const double width=half.x*(ring?std::sqrt(.5):.77),length=ring?width:carrier?half.y:half.y*.74;
-    const double centre=carrier?carrierCentre:0.;
+    const double width=half.x*(ring?std::sqrt(.5):.77),length=ring?width:shaped?half.y:half.y*.74;
+    const double centre=shaped?(bounds.bow+aft)*.5:0.;
     const auto radial=target.radial;
     const auto x=glm::normalize(glm::cross(radial,target.gaze));
     const auto z=glm::cross(x,radial);
@@ -773,10 +783,11 @@ bool WindowManager::FitSpawn(SpawnPlacement& target,bool aimed){
     auto sample=[&](double a,double b){
         const auto direction=glm::normalize(radial*datum+x*a+z*b);
         if(prop)return PropFloorRadius(body,direction)-datum;
-        if(!planet)return InterstellarWorlds::Elevation(glm::vec3(direction),body,0)*radiusAu*Astronomy::metresPerAu;
-        if(planet->HasSurfaceLiquid() && PlanetTerrain::WaterDepthMetres(glm::vec3(direction),planet->seed,
+        if(planet && planet->HasSurfaceLiquid() && PlanetTerrain::WaterDepthMetres(glm::vec3(direction),planet->seed,
            planet->seaLevel,datum,planet->earthPoles,planet->earthPoles?PlanetTerrain::ArcticWinter(simulationTime):0,
            !starSystem.IsSolarSystem())>.08f)dry=false;
+        if(!ship)return PropFloorRadius(body,direction)-datum;
+        if(!planet)return InterstellarWorlds::Elevation(glm::vec3(direction),body,0)*radiusAu*Astronomy::metresPerAu;
         return double(starSystem.LandingFloor(direction));
     };
     const double middle=sample(0,0),a=sample(-width,centre-length),b=sample(width,centre-length),
@@ -791,6 +802,10 @@ bool WindowManager::FitSpawn(SpawnPlacement& target,bool aimed){
     if(!dry || dx*dx+dz*dz>.25)return false;
     if(ship){
         for(double corner:{a,b,c,d})if(std::abs(corner-middle)>1.8)return false;
+        if((Multiplayer::CarrierVariant(variant) || Multiplayer::LightFleet(variant)) &&
+           !ShipDeployment::ClearYacht(position,target.axes,[&](glm::dvec3 n){
+            return FlightSurface(body,ShipFrame(body,simulationTime)*n);
+        },variant))return false;
         if(ring){
             for(double edge:{sample(half.x,0),sample(-half.x,0),sample(0,half.y),sample(0,-half.y)})
                 if(!dry || std::abs(edge-middle)>1.8)return false;
@@ -839,8 +854,11 @@ bool WindowManager::FitSpawn(SpawnPlacement& target,bool aimed){
             if(std::hypot(delta.x,delta.z)<margin+ringRadius && std::abs(delta.y)<(ship?41.:22.))return false;
             continue;
         }
-        if(std::abs(delta.x)<margin+(hull.carrier?33.:8.) &&
-           std::abs(delta.z-(hull.carrier?carrierCentre:0.))<margin+(hull.carrier?carrierHalfLength:10.) &&
+        const auto other=FleetShapes::Hull(hull.variant);
+        const auto back=hull.carrier?stern:std::min(other.stern,double(ExplorerCabin::edge));
+        const bool extended=hull.carrier || Multiplayer::LightFleet(hull.variant);
+        if(std::abs(delta.x)<margin+(extended?other.beam:8.) &&
+           std::abs(delta.z-(extended?(other.bow+back)*.5:0.))<margin+(extended?(other.bow-back)*.5:10.) &&
            std::abs(delta.y)<(hull.carrier?16.:8.)+(ring?22.:ship?12.:0.))return false;
     }
     // A wall between the camera and the target must block remote placement.
@@ -1118,14 +1136,14 @@ void WindowManager::ExitVehicle(){
         for(const auto& ship:WorldShips()){
             if(!CargoVehicles::Nearby(ship,car.system,car.body,car.position))continue;
             const auto local=CargoVehicles::Local(ship,car.position);
-            if(!CargoDeck::Inside(local) && !(ship.cargoOpen && CargoDeck::OnRamp(local)))continue;
+            if(!CargoDeck::Inside(local) && !(ship.GateReady() && CargoDeck::OnRamp(local)))continue;
             // Try both doors, then the rear and nose. Never put a driver
             // over a rail or inside a vehicle in the neighbouring bay.
             for(int i:{1,-1,2,-2}){
                 const int axis=std::abs(i)==1?0:2;
                 const auto point=car.position+car.axes[axis]*((i>0?1.:-1.)*(car.half[axis]+1.1));
                 auto p=CargoVehicles::Local(ship,point);
-                if(!CargoDeck::Inside(p,.5) && !(ship.cargoOpen && CargoDeck::OnRamp(p)))continue;
+                if(!CargoDeck::Inside(p,.5) && !(ship.GateReady() && CargoDeck::OnRamp(p)))continue;
                 p.y=CargoDeck::Level(p)+.9;
                 const auto exit=ship.position+glm::dmat3(ship.axes)*p;
                 auto blocked=[&](const ParkedVehicle& other){
@@ -1156,35 +1174,41 @@ void WindowManager::UseInventory(int slot){
     }
     if(slot<0){
         if(hand<0){ShowStatusToast("Hold F to pick up an item first");return;}
-        slot=slots.Available(hand);
-        if(slot<0){ShowStatusToast("Both mounts full   I   Choose an item to swap");return;}
+        slot=backpack.Available(slots,hand);
+        if(slot<0){ShowStatusToast("No free space   I   Choose an item to swap");return;}
     }
-    if(!slots.Exchange(slot,hand)){
-        ShowStatusToast(item.held?"Choose a compatible mount":"Empty mount");return;
+    SuitBackpack::Entry held{hand,item.held?item.modMask:GearMods::Set{}};
+    if(!backpack.Exchange(slots,astronaut.wornMods,slot,held)){
+        ShowStatusToast(item.held?"Choose a compatible mount or backpack slot":"Empty slot");return;
     }
     if(!item.held)StoreProp();
-    GearMods::Set incoming=0;
-    if(slot<2){
-        incoming=astronaut.wornMods[slot];
-        astronaut.wornMods[slot]=item.modMask;
-    }
-    astronaut.pickupView={};
-    item={};
-    pickupUV=glm::vec2(-1);
+    hand=held.model;
+    EquipPickup(hand,held.mods);
     if(hand>=0){
-        const int body=pilot.Active()?pilot.body:fallingSuit.Active()?fallingSuit.body:
-            inStarSystem?starSystem.LandingBody():landedPlanet;
-        item.model=hand;item.system=inStarSystem?activeSystemTarget:0;item.body=body;
-        item.modMask=incoming;
-        item.seed=inStarSystem && body>=0 && body<int(starSystem.Planets().size())?starSystem.Planets()[body].seed:0;
-        const auto origin=pilot.Active()?pilot.position:fallingSuit.Active()?fallingSuit.position:SuitInteractionPoint();
-        item.Spawn(hand,origin,glm::dmat3(1),glm::dvec3(Fleet::models[hand].halfSize));
-        item.held=true;
-        if(pilot.Active() || fallingSuit.Active()){
+        if(pilot.Active() || fallingSuit.Active() || PickupMesh::Provision(hand)){
             ShowStatusToast(std::string(Fleet::models[hand].label)+"   Hold F for actions");return;
         }
         ShowStatusToast(std::string(Fleet::models[hand].label)+(hand==GearMods::butterfly?"   N skins   Left click animate":PickupMesh::Melee(hand)?"   Left click animate":PickupView::Supported(hand)?"   Left click animate   RMB aim   N attachments":"")+"   Q stow   E drop");
-    }else ShowStatusToast(std::string(SuitInventory::labels[slot])+"   "+Fleet::models[slots.Item(slot)].label);
+    }else{
+        const auto where=SuitBackpack::Pocket(slot)?"Backpack":SuitInventory::labels[slot];
+        ShowStatusToast(std::string(where)+"   "+Fleet::models[backpack.Item(slots,slot)].label);
+    }
+}
+
+void WindowManager::EquipPickup(int model,GearMods::Set mods){
+    auto& item=surfaceVehicles[cargoSlot];
+    astronaut.pickupView={};
+    item={};
+    pickupUV=glm::vec2(-1);
+    if(model<0)return;
+    const int body=pilot.Active()?pilot.body:fallingSuit.Active()?fallingSuit.body:
+        inStarSystem?starSystem.LandingBody():landedPlanet;
+    item.model=model;item.system=inStarSystem?activeSystemTarget:0;item.body=body;
+    item.modMask=mods;
+    item.seed=inStarSystem && body>=0 && body<int(starSystem.Planets().size())?starSystem.Planets()[body].seed:0;
+    const auto origin=pilot.Active()?pilot.position:fallingSuit.Active()?fallingSuit.position:SuitInteractionPoint();
+    item.Spawn(model,origin,glm::dmat3(1),glm::dvec3(Fleet::models[model].halfSize));
+    item.held=true;
 }
 
 glm::dvec3 WindowManager::SuitInteractionPoint() const{
@@ -1459,6 +1483,41 @@ void WindowManager::UseItemControl(ShipAction action){
     if(!CanReachItem()){ShowStatusToast("Move closer to the item");return;}
     auto& item=surfaceVehicles[cargoSlot];
     if(action==ShipAction::ItemInventory){SetInventoryOpen(true);return;}
+    if(action==ShipAction::ReadCatalogue){
+        if(!PickupMesh::Catalogue(item.model))return;
+        if(!item.held)UseItemControl(ShipAction::GrabItem);
+        if(item.held)ReadCatalogue(true);
+        return;
+    }
+    if(action==ShipAction::ConsumeItem){
+        if(!PickupMesh::Provision(item.model))return;
+        const auto kind=PickupMesh::Kind(item.model-PickupMesh::first);
+        const auto label=Fleet::Get(item.model).label;
+        const bool drink=PickupMesh::Drink(item.model);
+        const bool medicine=PickupMesh::Medicine(item.model);
+        if(!medicine && !CheckMouthAccess())return;
+        const double alcohol=PickupMesh::AlcoholUnits(item.model);
+        if((alcohol>0 || medicine) && unsigned(astronaut.style)>=2){
+            ShowStatusToast(std::string(label)+" is for adult crew");return;
+        }
+        if(medicine){
+            if(!PickupMesh::ApplyMedicine(condition,kind)){
+                ShowStatusToast(std::string(label)+"   No effect, item kept");return;
+            }
+            activity.dirty=true;
+            FitAppearance();
+        }else{
+            if(alcohol>0){
+                if(!condition.Drink(alcohol))return;
+                activity.dirty=true;
+            }
+            Consume(PickupMesh::Calories(kind));
+        }
+        item={};
+        pickupUV=glm::vec2(-1);
+        ShowStatusToast(std::string(medicine?"Used   ":drink?"Drank   ":"Ate   ")+label);
+        return;
+    }
     if(item.held && (action==ShipAction::PlaceItem || action==ShipAction::DropItem) &&
        (pilot.Active() || fallingSuit.Active())){
         const bool deck=pilot.Active() || concourse.Inside();
@@ -1498,8 +1557,8 @@ void WindowManager::UseItemControl(ShipAction action){
     if(action==ShipAction::StowItem && SharedProp::IsId(item.model)){
         ShowStatusToast("Imported props cannot be stowed");return;
     }
-    if(action==ShipAction::StowItem && astronaut.inventory.Available(item.model)<0){
-        ShowStatusToast("Both mounts full   I   Choose an item to swap");return;
+    if(action==ShipAction::StowItem && backpack.Available(astronaut.inventory,item.model)<0){
+        ShowStatusToast("No free space   I   Choose an item to swap");return;
     }
     if(!item.held){
         item.ReleaseDeck();
@@ -1509,6 +1568,9 @@ void WindowManager::UseItemControl(ShipAction action){
         item.held=true;
     }
     if(action==ShipAction::StowItem)UseInventory(-1);
+    else if(PickupMesh::Catalogue(item.model))ShowStatusToast("Ship catalogue   Left click to read   Q to stow");
+    else if(PickupMesh::Provision(item.model))ShowStatusToast(std::string(Fleet::Get(item.model).label)+
+        (PickupMesh::Medicine(item.model)?"   Hold F to use":PickupMesh::Drink(item.model)?"   Hold F to drink":"   Hold F to eat")+"   I backpack");
     else if(pilot.Active() || fallingSuit.Active())ShowStatusToast(std::string(Fleet::Get(item.model).label)+"   Hold F for actions");
     else if(SharedProp::IsId(item.model))ShowStatusToast(std::string(Fleet::Get(item.model).label)+"   E drop   Hold F to place");
     else ShowStatusToast(std::string(Fleet::models[item.model].label)+(item.model==GearMods::butterfly?"   N skins   Left click animate":PickupMesh::Melee(item.model)?"   Left click animate":PickupView::Supported(item.model)?"   Left click animate   RMB aim   N attachments":"")+"   Q stow   I inventory   E drop");
@@ -1777,6 +1839,12 @@ void WindowManager::UpdateVehicles(float dt){
             UpdatePlaybackControls();
         }
     }
+    if(driving && !selected.deck.Active()){
+        const int body=selected.body;
+        const double datum=(inStarSystem?starSystem.Planets()[body].radiusEarth:InterstellarWorlds::Get(body).radiusEarth)
+            *Astronomy::earthRadiusAu*Astronomy::metresPerAu;
+        PrepareExcavations({selected.system,body},glm::normalize(selected.position),datum,glm::length(selected.position)-datum);
+    }
     if(driving && !child){
         const auto held=[&](int key){return isFocused && !EditingText() && !engineMenu.Open() &&
                                                    engineMenu.bindings.Get(window,key)==GLFW_PRESS;};
@@ -1818,6 +1886,7 @@ void WindowManager::UpdateVehicles(float dt){
         const auto* rocks=object.HasWheels() && inStarSystem?
             starSystem.PrepareWheelRocks(body,terrain.rocks,start,object.velocity*double(dt)):nullptr;
         const bool prop=Fleet::Get(object.model).kind==Fleet::Kind::Prop;
+        const auto& field=EarthExcavation::Local({object.system,body});
         const auto sampleRadius=[&](glm::dvec3 direction){
             return prop?PropFloorRadius(body,direction):FlightSurface(body,frame*direction);
         };
@@ -1834,9 +1903,11 @@ void WindowManager::UpdateVehicles(float dt){
                 double height;
                 if(CargoDeck::Supported(*ship,direction*radius,height))return height;
             }
-            if(!object.HasWheels())return sampleRadius(direction);
-            if(rocks)return datum+rocks->ContactHeight(direction,datum,&terrain.rocks);
-            return terrain.Sample(object.system,body,object.seed,direction,datum,sampleRadius);
+            // Keep the wheel cache independent of mutable terrain cuts.
+            const double ground=!object.HasWheels()?sampleRadius(direction):
+                rocks?datum+rocks->ContactHeight(direction,datum,&terrain.rocks):
+                terrain.Sample(object.system,body,object.seed,direction,datum,sampleRadius);
+            return prop || field.Volumes().empty()?ground:field.Floor(direction,ground,radius+.2);
         });
         for(const auto* ship:carriers)CargoVehicles::Walls(object,*ship);
         if(inStarSystem && glm::distance(start,object.position)>1.e-4){

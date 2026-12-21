@@ -1,5 +1,10 @@
 #pragma once
 #include "AstronautMesh.h"
+#include "CombatDeck.h"
+#include "LuxuryLayout.h"
+#include "VigilWing.h"
+#include "Kite.h"
+#include "Ibex.h"
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -14,9 +19,24 @@ inline constexpr float radius=.76f,liftRadius=.34f;
 // The flight instruments and outlet cores use the same thrust channels
 // in the ship shader, including on stationary parts of a moving hull.
 inline constexpr int mainGlow=5,liftGlow=8;
-inline constexpr V Outlet(float sign){return {sign*2.52f,.03f,-5.56f};}
+inline constexpr float podX=2.52f;
+inline constexpr float PodOffset(unsigned variant){
+    return variant==Multiplayer::VigilHull?CombatDeck::wingBay:
+           Multiplayer::LuxuryTier(variant)?LuxuryMesh::engineOffset:0.f;
+}
+inline constexpr Jet OnPod(Jet jet,float offset){
+    jet.outlet.x+=jet.outlet.x<0?-offset:offset;
+    return jet;
+}
+inline constexpr V ShipOutlet(Jet jet,unsigned variant){
+    // Only the original pod outlets move with the escort's wider cabin.
+    // Its wing drives and tip jets are already in hull coordinates.
+    if(variant==Multiplayer::VigilHull && jet.outlet.x!=podX && jet.outlet.x!=-podX)return jet.outlet;
+    return OnPod(jet,PodOffset(variant)).outlet;
+}
+inline constexpr V Outlet(float sign){return {sign*podX,.03f,-5.56f};}
 // Keep the downward jets clear of the landing feet, including their bevels.
-inline constexpr V LiftOutlet(float sign,bool front){return {sign*2.52f,-1.28f,front?.33f:-2.11f};}
+inline constexpr V LiftOutlet(float sign,bool front){return {sign*podX,-1.28f,front?.33f:-2.11f};}
 inline constexpr std::array<Jet,2> mainJets{{
     {Outlet(-1),direction,radius},{Outlet(1),direction,radius}
 }};
@@ -25,19 +45,69 @@ inline constexpr std::array<Jet,4> liftJets{{
     {LiftOutlet(1,false),liftDirection,liftRadius},{LiftOutlet(1,true),liftDirection,liftRadius}
 }};
 inline constexpr std::array<Jet,2> brakeJets{{
-    {{-2.52f,.03f,3.08f},{0,0,1},.126f},{{2.52f,.03f,3.08f},{0,0,1},.126f}
+    {{-podX,.03f,3.08f},{0,0,1},.126f},{{podX,.03f,3.08f},{0,0,1},.126f}
 }};
 inline constexpr std::array<Jet,4> topJets{{
-    {{-2.52f,1.26f,-3.55f},{0,1,0},.115f},{{-2.52f,1.17f,.055f},{0,1,0},.115f},
-    {{ 2.52f,1.26f,-3.55f},{0,1,0},.115f},{{ 2.52f,1.17f,.055f},{0,1,0},.115f}
+    {{-podX,1.26f,-3.55f},{0,1,0},.115f},{{-podX,1.17f,.055f},{0,1,0},.115f},
+    {{ podX,1.26f,-3.55f},{0,1,0},.115f},{{ podX,1.17f,.055f},{0,1,0},.115f}
 }};
 inline constexpr std::array<Jet,4> sideJets{{
     {{-3.77f,.205f,-2.34f},{-1,0,0},.14f},{{-3.65f,.205f,.34f},{-1,0,0},.14f},
     {{ 3.77f,.205f,-2.34f},{ 1,0,0},.14f},{{ 3.65f,.205f,.34f},{ 1,0,0},.14f}
 }};
+inline constexpr std::array<Jet,2> vigilDrives{{
+    {VigilWing::Outlet(-1),direction,VigilWing::driveRadius},
+    {VigilWing::Outlet(1),direction,VigilWing::driveRadius}
+}};
+inline constexpr std::array<Jet,2> kiteLift{{
+    {Kite::Outlet(-1),liftDirection,.62f},{Kite::Outlet(1),liftDirection,.62f}
+}};
+inline constexpr std::array<Jet,4> ibexLift{{
+    {Ibex::Outlet(-1,false),liftDirection,Ibex::liftRadius},{Ibex::Outlet(-1,true),liftDirection,Ibex::liftRadius},
+    {Ibex::Outlet( 1,false),liftDirection,Ibex::liftRadius},{Ibex::Outlet( 1,true),liftDirection,Ibex::liftRadius}
+}};
+inline constexpr std::array<Jet,4> ibexSideJets{{
+    {Ibex::Strafe(-1,false),{-1,0,0},.14f},{Ibex::Strafe(-1,true),{-1,0,0},.14f},
+    {Ibex::Strafe( 1,false),{ 1,0,0},.14f},{Ibex::Strafe( 1,true),{ 1,0,0},.14f}
+}};
+// Transverse exhaust goes through the duct rim, clear of the vanes.
+inline constexpr std::array<Jet,4> kiteSideJets{{
+    {{-7.f,.17f,Kite::z-.42f},{-1,0,0},.14f},{{-7.f,.17f,Kite::z+.42f},{-1,0,0},.14f},
+    {{ 7.f,.17f,Kite::z-.42f},{ 1,0,0},.14f},{{ 7.f,.17f,Kite::z+.42f},{ 1,0,0},.14f}
+}};
+// Vent the roll and strafe jets through the outer wing caps.
+inline constexpr std::array<Jet,4> vigilSideJets{{
+    {{-14.50f,.44f,-9.18f},{-1,0,0},.14f},{{-14.50f,.44f,-10.38f},{-1,0,0},.14f},
+    {{ 14.50f,.44f,-9.18f},{ 1,0,0},.14f},{{ 14.50f,.44f,-10.38f},{ 1,0,0},.14f}
+}};
+
+inline constexpr std::array<Jet,4> kingfisherSideJets{{
+    {{-17.f,1.13f,-6.4f},{-1,0,0},.14f},{{-17.f,1.13f,-7.5f},{-1,0,0},.14f},
+    {{ 17.f,1.13f,-6.4f},{ 1,0,0},.14f},{{ 17.f,1.13f,-7.5f},{ 1,0,0},.14f}
+}};
+
+// Nacre's two pairs of transverse nozzles exhaust past the solar rim.
+inline constexpr std::array<Jet,4> nacreSideJets{{
+    {{-18.f,.90f,1.f},{-1,0,0},.14f},{{-18.f,.66f,3.f},{-1,0,0},.14f},
+    {{ 18.f,.90f,1.f},{ 1,0,0},.14f},{{ 18.f,.66f,3.f},{ 1,0,0},.14f}
+}};
+
+// The Shrike's outer skid fairings double as transverse thrust blocks.
+inline constexpr std::array<Jet,4> shrikeSideJets{{
+    {{-7.2f,.17f,-3.10f},{-1,0,0},.14f},{{-7.2f,.21f,-4.90f},{-1,0,0},.14f},
+    {{ 7.2f,.17f,-3.10f},{ 1,0,0},.14f},{{ 7.2f,.21f,-4.90f},{ 1,0,0},.14f}
+}};
 
 // Carrier flight decks are fixed. Plumes and thrust lights belong on the
 // outboard spars of the parent hull, well clear of the crew passage.
+inline constexpr std::array<Jet,2> halcyonJets{{
+    {{-38.f,10.f,-56.17f},direction,2.48f},
+    {{ 38.f,10.f,-56.17f},direction,2.48f}
+}};
+inline constexpr std::array<Jet,2> solsticeJets{{
+    {{-33.f,9.5f,-57.17f},direction,2.4f},
+    {{ 33.f,9.5f,-57.17f},direction,2.4f}
+}};
 inline constexpr std::array<Jet,20> carrierJets{{
     {{-24.8f, 1.2f,-63},direction,2.1f},
     {{ 24.8f, 1.2f,-63},direction,2.1f},
@@ -162,11 +232,12 @@ inline void Auxiliary(std::vector<AstronautMesh::Vertex>& batch,Jet jet,bool det
 }
 }
 
-inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed){
-    for(auto jet:mainJets)detail::Main(batch,jet,detailed);
-    for(auto jet:liftJets)detail::Lift(batch,jet,detailed);
-    for(auto jet:brakeJets)detail::Auxiliary(batch,jet,detailed);
-    for(auto jet:topJets)detail::Auxiliary(batch,jet,detailed);
-    for(auto jet:sideJets)detail::Auxiliary(batch,jet,detailed);
+inline void Append(std::vector<AstronautMesh::Vertex>& batch,bool detailed,
+                   const std::array<Jet,4>& lateral=sideJets,float offset=0){
+    for(auto jet:mainJets)detail::Main(batch,OnPod(jet,offset),detailed);
+    for(auto jet:liftJets)detail::Lift(batch,OnPod(jet,offset),detailed);
+    for(auto jet:brakeJets)detail::Auxiliary(batch,OnPod(jet,offset),detailed);
+    for(auto jet:topJets)detail::Auxiliary(batch,OnPod(jet,offset),detailed);
+    for(auto jet:lateral)detail::Auxiliary(batch,jet,detailed);
 }
 }

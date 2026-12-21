@@ -28,8 +28,14 @@ void WindowManager::SaveCondition(){
     if(metabolism.Save(path) && condition.Save(path))activity.dirty=false;
 }
 
+bool WindowManager::CheckMouthAccess(){
+    if(astronaut.CanEat())return true;
+    ShowStatusToast("Raise your visor with Alt+V or take off your suit first");
+    return false;
+}
+
 void WindowManager::Consume(double calories,bool alcohol){
-    if(unsigned(astronaut.style)>=2)return;
+    if(!astronaut.CanEat() || unsigned(astronaut.style)>=2)return;
     if(!metabolism.Feed(calories))return;
     if(alcohol)condition.Drink();
     activity.dirty=true;
@@ -40,10 +46,10 @@ bool WindowManager::Serve(float dt,bool allowed,glm::vec2 input){
     // Count one portion at the end of the animation. Dropping the serving,
     // losing access or cancelling the action early never credits a meal.
     const auto& service=cabin.amenities;
+    if(allowed && service.Busy() && !service.Sleeping() && !CheckMouthAccess())allowed=false;
     if(allowed && service.Busy() && !service.Sleeping() && service.age+dt>=service.Duration()){
-        static constexpr int kcal[]={105,9,95,62,150,145,130,48,5,85,95,0,420};
-        static_assert(std::size(kcal)==LuxuryMesh::ServingCount);
-        if(unsigned(service.active)<std::size(kcal))Consume(kcal[service.active],service.active==LuxuryMesh::Flute);
+        if(unsigned(service.active)<LuxuryMesh::ServingCount)
+            Consume(PickupMesh::calories[service.active],service.active==LuxuryMesh::Flute);
     }
     return cabin.amenities.Advance(dt,allowed,input);
 }
@@ -55,7 +61,7 @@ float WindowManager::AthleticScale()const{
 }
 
 void WindowManager::RecordImpact(double speed,bool landing,bool alreadyDown){
-    if(!SuitImpact::Hard(speed) || unsigned(astronaut.style)>=2)return;
+    if(!SuitImpact::Hard(speed) || unsigned(astronaut.style)>=2 || condition.Dead())return;
     // A new ragdoll inherits the incoming velocity. Do not charge the
     // initial collision again as the torso and limbs settle on that surface.
     if(alreadyDown && activity.impactDelay>0)return;
@@ -77,6 +83,7 @@ void WindowManager::RecordImpact(double speed,bool landing,bool alreadyDown){
 
 void WindowManager::UpdateCondition(float dt){
     if(!(dt>0) || unsigned(astronaut.style)>=2)return;
+    if(condition.Dead()){UpdateCollapse();return;}
     activity.impactDelay=std::max(0.f,activity.impactDelay-dt);
     const bool outside=astronaut.active && !eva.active && (inStarSystem?starSystem.IsLanded():landed);
     const bool swimming=outside && astronaut.SwimmingFully();
@@ -105,7 +112,9 @@ void WindowManager::UpdateCondition(float dt){
             const auto weather=starSystem.WeatherState(starSystem.LandingBody(),simulationTime);
             const glm::vec3 local(starSystem.LandingAnchor().direction);
             const auto conditions=PlanetWeather::Conditions(weather,local,astronaut.Height(),simulationTime);
-            activity.temperature=PlanetWeather::LocalTemperature(weather.climate,local,astronaut.Height(),simulationTime)-273.15f;
+            const auto* reading=weather.ObservationAt(local);
+            activity.temperature=reading?reading->temperatureC:
+                PlanetWeather::LocalTemperature(weather.climate,local,astronaut.Height(),simulationTime)-273.15f;
             activity.wind=weatherEnabled?glm::length(PlanetWeather::SurfaceWind(weather,local)):0.f;
             activity.wet=weatherEnabled && conditions.rain>.12f;
         }else{
@@ -126,8 +135,13 @@ void WindowManager::UpdateCondition(float dt){
         astronaut.SetRagdoll(true);
         ShowStatusToast("Cold exhaustion   I to equip a suit   X to get up");
     }
+    const bool exposed=OutsidePressure() && (!astronaut.Helmeted() || astronaut.visorRaised);
+    if(exposed && condition.Hypoxia()==0)
+        ShowStatusToast(astronaut.Helmeted()?"Pressure loss    Alt+V   Seal visor":"Pressure loss    I   Equip a sealed suit");
+    condition.Exposure(dt,exposed);
     condition.Advance(dt,zeroG,medbay,exertion,metabolism.Fatigue());
     activity.dirty=true;
+    UpdateCollapse();
     FitAppearance();
     if((activity.saveTime+=dt)>=45.f){SaveCondition();activity.saveTime=0;}
 }

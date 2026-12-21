@@ -3,6 +3,7 @@
 
 #include <glm/glm.hpp>
 #include <array>
+#include <cmath>
 #include <vector>
 
 namespace AstronautMesh {
@@ -19,6 +20,9 @@ inline constexpr float Scale(Style style,const Appearance::Look& look){
 }
 inline bool Helmeted(Style style,const Appearance::Look& look){
     return (style!=Style::Man && style!=Style::Woman) || !look[Appearance::Mode];
+}
+inline bool CanEat(Style style,const Appearance::Look& look,bool visorRaised){
+    return !Helmeted(style,look) || visorRaised;
 }
 
 // Bind pose in metres, Y up and Z forward. The arms and legs are paired
@@ -138,7 +142,8 @@ inline glm::vec3 HairTint(Style style,const Appearance::Look& look){
     static constexpr glm::vec3 dyes[]={
         {.042f,.020f,.012f},{.011f,.010f,.015f},{.104f,.040f,.019f},
         {.267f,.054f,.023f},{.618f,.357f,.125f},{.803f,.693f,.541f},
-        {.432f,.461f,.50f},{.015f,.192f,.201f},{.287f,.173f,.391f},{.010f,.009f,.014f}
+        {.432f,.461f,.50f},{.015f,.192f,.201f},{.287f,.173f,.391f},{.010f,.009f,.014f},
+        {.655f,.088f,.021f},{.874f,.534f,.277f}
     };
     static_assert(std::size(dyes)==Appearance::options[Appearance::HairColor].Max()+1);
     const unsigned dye=look[Appearance::HairColor];
@@ -149,6 +154,15 @@ inline glm::vec3 PearlStreak(glm::vec3 p){
     const float across=p.x-.25f*(1.85f-p.y);
     const float band=glm::smoothstep(.004f,.018f,across)*(1.f-glm::smoothstep(.062f,.079f,across));
     return glm::mix(glm::vec3(1),glm::vec3(75,73,40),band*glm::smoothstep(.012f,.057f,p.z));
+}
+// Work in the same rest coordinates on the cap, the loose locks and
+// the distant shell. Dye boundaries must travel with a swinging tip.
+inline glm::vec3 HairPattern(unsigned dye,glm::vec3 p){
+    if(dye==9)return PearlStreak(p);
+    if(dye!=11)return glm::vec3(1);
+    const float depth=1.834f-p.y+.15f*p.x+.009f*std::sin(67.f*p.x+38.f*p.z);
+    return glm::mix(glm::vec3(1),glm::vec3(.96f,.275f,.975f),
+                    glm::smoothstep(.01f,.17f,depth));
 }
 
 // Independent indexed sections let the crew swap equipment without rebuilding

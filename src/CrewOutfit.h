@@ -58,7 +58,8 @@ struct NeckRig {
     const SuitPhysics::Pose& bones;
     LimbFit limbs;
     Drape drape;
-    explicit NeckRig(const SuitPhysics::Pose& pose):bones(pose),limbs(pose),drape(pose){
+    explicit NeckRig(const SuitPhysics::Pose& pose,glm::vec2 wind={},float seconds=0.f,float wetness=0.f):
+        bones(pose),limbs(pose),drape(pose,wind,seconds,wetness){
         const auto &body=pose[AstronautMesh::Body],&head=pose[AstronautMesh::Head];
         const glm::vec4 pivot(0,1.59f,0,1);
         const auto a=glm::normalize(glm::quat_cast(body)),b=glm::normalize(glm::quat_cast(head));
@@ -153,7 +154,7 @@ inline AstronautMesh::Mesh Dressed(bool detailed,AstronautMesh::Style style,unsi
     if(look[Mode]){
         int base=0;
         mesh=BuildUnderlayer(style,&base,look,detailed,cut);
-        if(cut || look[Hat])mesh.indices.resize(base);
+        if(cut || FullHat(look))mesh.indices.resize(base);
     }else mesh=BuildCrew(detailed,style,look);
     auto clothes=Wardrobe(detailed,style,look);
     FitBody(clothes,style,look);

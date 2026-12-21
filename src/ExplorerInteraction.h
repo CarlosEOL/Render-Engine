@@ -13,7 +13,8 @@ struct ExplorerInteraction {
                         Tea, Praline, TrayMacaron, Water, Ration, Sleep, Lift, Television, Rename, Dock, Gear,
                         AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair,
                         PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower,
-                        LowerBunk, UpperBunk, HeldEquipment };
+                        LowerBunk, UpperBunk, HeldEquipment, ConsumeItem,
+                        Fridge, TakeUpper, TakeMiddle, TakeLower, ReadCatalogue };
     enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
     static bool ControlChoice(Action action){
         return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;
@@ -91,7 +92,7 @@ struct ExplorerInteraction {
     static const char* MarkerLabel(bool visible){return visible?"Hide markers":"Show markers";}
     static const char* DoorLabel(bool open){return open?"Close doors":"Open doors";}
     static const char* RampLabel(bool enabled){return enabled?"Disable ramp":"Enable ramp";}
-    static const char* GateLabel(bool open){return open?"Seal blast door":"Open blast door";}
+    static const char* GateLabel(bool open){return open?"Raise stern ramp":"Lower stern ramp";}
     void Airlock(glm::vec2 anchor,bool doors,bool ramp,bool canDoors=true,bool canRamp=true){
         targets[0]={Action::Hatch,anchor,DoorLabel(doors),canDoors};
         targets[1]={Action::Ramp,anchor,RampLabel(ramp),canRamp};
@@ -208,8 +209,8 @@ struct ExplorerInteraction {
         if(glm::dot(across,across)<.0001f)return;
         const auto right=glm::normalize(across),up=glm::cross(right,look);
         const float focal=.5f*size.y/std::tan(glm::radians(.5f*fov));
-        // The yacht's remote bridge repeats the same controls at arm's reach.
-        const auto eye=cabin.HelmEye();
+        // Project against the helm-local instrument and gimbal coordinates.
+        const auto eye=cabin.HelmEye()-cabin.HelmOffset();
         const auto project=[&](glm::vec3 p){
             const auto d=p-eye;
             const float z=glm::dot(d,look);
@@ -329,7 +330,24 @@ struct ExplorerInteraction {
                 int best=-1;
                 glm::vec2 anchor{};
                 float nearest=.46f*size.y;
+                if(const int fridge=cabin.Fridge();fridge>=0){
+                    const bool open=(cabin.fridges&(1u<<fridge))!=0;
+                    const auto p=.5f*size;
+                    targets[count++]={Action::Fridge,p,open?"Close fridge":fridge?"Open dessert fridge":"Open drinks fridge",true};
+                    if(open){
+                        targets[count++]={Action::TakeUpper,p,fridge?"Take strawberry":"Take orange soda",true};
+                        targets[count++]={Action::TakeMiddle,p,fridge?"Take macaron":"Take cola",true};
+                        targets[count++]={Action::TakeLower,p,fridge?"Take chocolate":"Take lime soda",true};
+                    }
+                    return;
+                }
                 if(cabin.BarServing()>=0){
+                    if(!cabin.GrandSalon()){
+                        const int serving=cabin.BarServing();
+                        targets[count++]={Action(int(Action::Champagne)+serving),.5f*size,
+                                          cabin.feet.y>96.f?"Take a drink":"Take dessert",true};
+                        return;
+                    }
                     for(const auto& option:std::array{
                         Target{Action::Champagne,.5f*size,"Sip champagne",true},
                         Target{Action::Strawberry,.5f*size,"Eat a strawberry",true},
@@ -343,7 +361,7 @@ struct ExplorerInteraction {
                               int(LuxuryMesh::DippedBerry),int(LuxuryMesh::Tea),int(LuxuryMesh::Praline),
                               int(LuxuryMesh::TrayMacaron),int(LuxuryMesh::Water),int(LuxuryMesh::Ration),LuxuryAmenities::bed}){
                     if(!cabin.CanReachAmenity(item))continue;
-                    const auto shift=cabin.BedOffset();
+                    const auto shift=cabin.AmenityOffset(item);
                     const auto point=item==LuxuryAmenities::bed?cabin.BedTarget(eye,look):
                         shift+LuxuryAmenities::Target(item,ExplorerCabin::deck,cabin.Pelvis().z-shift.z);
                     const auto delta=point-eye;

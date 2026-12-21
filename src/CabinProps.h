@@ -67,13 +67,13 @@ inline ExplorerCabin Layout(const Multiplayer::ShipState& ship,glm::vec3 crew){
     cabin.luxury=Multiplayer::LuxuryTier(ship.variant);
     cabin.grand=Multiplayer::GrandYacht(ship.variant);
     cabin.sky=cabin.grand && crew.y>=GrandDeck::floor-.05f;
-    cabin.chairs=!ship.carrier && !ship.fighter && Multiplayer::StandardCabin(ship.variant);
+    cabin.SetFittings(ship.variant,ship.fighter,ship.carrier);
     cabin.open=ship.open!=0;
     cabin.door=ship.hatch;
     cabin.rampEnabled=ship.rampEnabled!=0;
     cabin.ramp=ship.ramp;
     cabin.rampFoot=ship.rampFoot;
-    cabin.loading=ship.cargoOpen!=0;
+    cabin.loading=ship.GateReady();
     return cabin;
 }
 
@@ -96,13 +96,13 @@ inline double Floor(const ExplorerCabin& cabin,glm::dvec2 p){
 inline bool Contains(const ExplorerCabin& cabin,glm::dvec3 p){
     if(cabin.endurance && OnRotor(p))return true;
     if(p.y>=ExplorerCabin::deck-.05 && p.y<=ExplorerCabin::ceiling &&
-       std::abs(p.x)<(cabin.luxury?LuxuryMesh::wall:1.65f) &&
+       std::abs(p.x)<(cabin.luxury?LuxuryMesh::wall:1.65f+cabin.CrewWidth()) &&
        p.z>ExplorerCabin::sill && p.z<3.)return true;
     if(!cabin.carrier)return false;
     if(cabin.grand && p.y>=GrandDeck::floor-.05 && p.y<GrandDeck::ceiling)return GrandDeck::CanStand({p.x,p.z});
     if(CargoDeck::Inside(p) && p.y>=CargoDeck::Level(p)-.05 && p.y<=CargoGravity::ceiling)return true;
     return p.y>=ExplorerCabin::upperDeck-.05 && p.y<=ExplorerCabin::upperCeiling &&
-           std::abs(p.x)<=8 && p.z>=-18 && p.z<=6 && 5*std::abs(p.x)+4*p.z<=44;
+           Wayfarer::InsideResidence({float(p.x),float(p.z)},cabin.grand);
 }
 
 inline bool Cargo(const ExplorerCabin& cabin){
@@ -110,19 +110,24 @@ inline bool Cargo(const ExplorerCabin& cabin){
 }
 
 inline BayPhysics::Bounds Room(const ExplorerCabin& cabin,V centre,V extent){
-    if(cabin.GrandSalon())return {{-7.2,GrandDeck::floor,-14.3},{7.2,GrandDeck::ceiling,2.3}};
-    if(cabin.upper)return {{-8,ExplorerCabin::upperDeck,-18},{8,ExplorerCabin::upperCeiling,6}};
+    if(cabin.GrandSalon())return {{-GrandDeck::bridgeWidth,GrandDeck::floor,GrandDeck::origin-GrandDeck::aft},
+                                 { GrandDeck::bridgeWidth,GrandDeck::ceiling,GrandDeck::origin+GrandDeck::bow}};
+    if(cabin.upper){
+        const auto w=Wayfarer::Beam(cabin.grand);
+        return {{-w,ExplorerCabin::upperDeck,Wayfarer::stern},{w,ExplorerCabin::upperCeiling,Wayfarer::Bow(cabin.grand)}};
+    }
     if(Cargo(cabin)){
         // Use the high side of the sloping recess for the contact plane.
         const double floor=CargoDeck::Level({std::abs(centre.x)+extent.x,0,centre.z-extent.z});
         return {{-CargoDeck::halfWidth,floor,CargoDeck::rear},
                 { CargoDeck::halfWidth,CargoGravity::ceiling,CargoDeck::front}};
     }
-    const double wall=cabin.luxury?LuxuryMesh::wall:ExplorerCabin::liningX;
+    const double wall=cabin.luxury?LuxuryMesh::wall:ExplorerCabin::liningX+cabin.CrewWidth();
     return {{-wall,ExplorerCabin::deck,ExplorerCabin::sill},{wall,ExplorerCabin::ceiling,3}};
 }
 
 inline bool Clear(const ExplorerCabin& cabin,glm::dvec2 p){
+    if(cabin.FixtureBlock(glm::vec2(p),.025f))return false;
     if(Cargo(cabin))return CargoDeck::Inside({p.x,0,p.y},.1);
     if(!cabin.upper && p.y<=ExplorerCabin::innerStop)return false;
     // A prop can sit flush against the wall between two passenger seats.
@@ -131,7 +136,8 @@ inline bool Clear(const ExplorerCabin& cabin,glm::dvec2 p){
        p.y>=PassengerSeats::Origin(0).z+.52 && p.y<=PassengerSeats::Origin(2).z-.52)return true;
     // ChairBlock reserves shoulder room for a walking suit. The actual
     // seat fronts stop at |x|=.78, leaving space for a centred crate.
-    if(cabin.chairs && !cabin.upper && std::abs(p.x)<=.68 && p.y<=PilotSeat::rearClearance)return true;
+    if(cabin.chairs && !cabin.upper && std::abs(p.x)<=.68+cabin.CrewWidth() && p.y<=PilotSeat::rearClearance)return true;
+    if(cabin.foldingRamp && std::abs(p.x)<=ExplorerCabin::liningX-.025 && p.y<=PilotSeat::rearClearance)return true;
     return cabin.CanStand(glm::vec2(p));
 }
 
@@ -152,7 +158,8 @@ inline bool HubContained(V p,Axes axes,V half){
         const auto local=glm::transpose(axes)*(HubDeck::Lift(point,0)-p);
         return glm::length(glm::max(glm::abs(HubDeck::Flat(local))-HubDeck::Flat(half),HubDeck::Point(0)))>=radius;
     };
-    if(!clear({3.7,1.8},.8) || !HubRooms::Clear(p,axes,half))return false;
+    if(!clear(HubDeck::entry,.8) || !clear(HubLift::centres[0],HubLift::radii[0]+.55) ||
+       !HubRooms::Clear(p,axes,half))return false;
     for(const auto dir:HubDeck::axes){
         if(!clear(dir*HubDeck::shops,HubDeck::counter+.7))return false;
         // The approach is a strip from the port marker to the wall.

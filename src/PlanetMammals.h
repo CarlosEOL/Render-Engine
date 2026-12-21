@@ -2,6 +2,7 @@
 #include "MammalRagdoll.h"
 #include "CrewHair.h"
 #include "WildlifeContacts.h"
+#include "WildlifeTissue.h"
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -27,6 +28,7 @@ class PlanetMammals {
         bool held=false;
         Mammal::Pose live{};
         Mammal::Ragdoll body{};
+        WildlifeTissue::Torso tissue{};
         const Mammal::Pose& Joints()const{return health>0?live:body.pose;}
         V Local(D world)const{return V(glm::transpose(frame)*(world-origin));}
         D World(V point)const{return origin+frame*D(point);}
@@ -70,6 +72,7 @@ public:
     void Reset();
     void ClearContacts(){contacts.Clear();visible=false;}
     void SuitContacts(SurfaceCollision& target)const{contacts.Collect(target);}
+    void PressPlants(GrassPressure& pressure,int planet)const{contacts.PressPlants(pressure,planet);}
     void SetGore(int value);
     float ConsumeSplatter(){const float amount=splatter;splatter=0;return amount;}
     void Observer(D p){observer=p;hasObserver=true;}

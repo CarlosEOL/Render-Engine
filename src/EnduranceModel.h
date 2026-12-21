@@ -88,11 +88,19 @@ inline std::vector<Vertex> Build(bool detailed=true){
         quad({a.x,a.y,a.z},{a.x,b.y,a.z},{a.x,b.y,b.z},{a.x,a.y,b.z},color);
         quad({b.x,a.y,a.z},{b.x,a.y,b.z},{b.x,b.y,b.z},{b.x,b.y,a.z},color);
     };
+    // Rounded corners with independent straight lands between the radii.
+    // The same profile carries across the glazing seals and pressure skins.
+    const auto corner=[](int i,int steps,float hx,float hy,float radius){
+        const int quadrant=i/(steps+1)%4;
+        const float a=glm::half_pi<float>()*(quadrant+float(i%(steps+1))/steps);
+        return glm::vec2((quadrant==0 || quadrant==3?1.f:-1.f)*(hx-radius)+radius*std::cos(a),
+                         (quadrant<2?1.f:-1.f)*(hy-radius)+radius*std::sin(a));
+    };
     const auto beveledBox=[&](glm::vec3 centre,glm::vec3 size,float bevel,const Finish& color){
         const float hx=size.x*.5f,hy=size.y*.5f,hz=size.z*.5f;
-        const std::array<glm::vec2,8> outline={glm::vec2(-hx+bevel,-hy),{hx-bevel,-hy},{hx,-hy+bevel},{hx,hy-bevel},
-            {hx-bevel,hy},{-hx+bevel,hy},{-hx,hy-bevel},{-hx,-hy+bevel}};
-        for(int i=0;i<8;++i){const auto a=outline[i],b=outline[(i+1)%8];
+        const int steps=detailed?5:2;
+        for(int i=0;i<4*(steps+1);++i){
+            const auto a=corner(i,steps,hx,hy,bevel),b=corner(i+1,steps,hx,hy,bevel);
             const auto p=centre+glm::vec3(a,-hz),q=centre+glm::vec3(b,-hz);
             const auto r=centre+glm::vec3(b,hz),s=centre+glm::vec3(a,hz);
             quad(p,q,r,s,color);triangle(centre+glm::vec3(0,0,hz),s,r,color);
@@ -154,22 +162,26 @@ inline std::vector<Vertex> Build(bool detailed=true){
             if(mask&64)line(c,.093f,.016f);
         }
     };
-    // A chamfered shoulder catches grazing light at both ends of each
-    // pressure shell. The outer envelope stays fixed at the EVA dimensions.
+    // The module shoulders roll into the axial end plates. Preserve the
+    // flat EVA deck and the clear tangential passages between modules.
     const auto shell=[&](const Finish& tint,float taper){
-        const auto rim=[](int i,float inset,float axial){
-            constexpr float outlineX[]={-4.75f,4.75f,5.4f,5.4f,4.75f,-4.75f,-5.4f,-5.4f};
-            constexpr float outlineY[]={-3.75f,-3.75f,-3.1f,3.1f,3.75f,3.75f,3.1f,-3.1f};
-            const float u=outlineX[i],v=outlineY[i];
-            return glm::vec3(u-std::copysign(inset,u),v-std::copysign(inset,v),axial);
+        constexpr int steps=7;
+        const auto rim=[&](int i,float inset,float axial){
+            return glm::vec3(corner(i,steps,5.4f-inset,3.75f-inset,1.24f-inset),axial);
         };
         const float shoulder=3.9f-taper;
-        for(int i=0;i<8;++i){
-            const int j=(i+1)%8;
+        for(int i=0;i<4*(steps+1);++i){
+            const int j=i+1;
             quad(rim(i,0,-shoulder),rim(j,0,-shoulder),rim(j,0,shoulder),rim(i,0,shoulder),tint);
             for(float side:{-1.f,1.f}){
-                const auto a=rim(i,.21f,side*3.9f),b=rim(j,.21f,side*3.9f);
-                quad(rim(i,0,side*shoulder),rim(j,0,side*shoulder),b,a,tint*.89f);
+                auto a=rim(i,0,side*shoulder),b=rim(j,0,side*shoulder);
+                for(int band=1;band<=4;++band){
+                    const float angle=band*glm::half_pi<float>()*.25f;
+                    const float inset=.29f*(1.f-std::cos(angle)),axial=side*(shoulder+taper*std::sin(angle));
+                    const auto c=rim(j,inset,axial),d=rim(i,inset,axial);
+                    quad(a,b,c,d,band==4?trim:tint);
+                    a=d;b=c;
+                }
                 triangle(a,b,z*(side*3.9f),tint);
             }
         }
@@ -179,7 +191,7 @@ inline std::vector<Vertex> Build(bool detailed=true){
         x*=planScale;y*=planScale;
         const auto tint=hull*(module%3==0?.96f:module%3==1?1.f:1.035f);
         if(!detailed){
-            beveledBox({0,0,0},{10.8f,7.5f,7.8f},.65f,tint);
+            beveledBox({0,0,0},{10.8f,7.5f,7.8f},1.24f,tint);
             // At distance the slats and mullions collapse to a single inset.
             const bool window=module%3==0;
             const float h=window?1.18f:2.72f;

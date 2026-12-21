@@ -7,6 +7,7 @@
 using std::min;
 using std::max;
 #include <gdiplus.h>
+#include "UiFont.h"
 
 // The hold-F overlay stays in window pixels, independently of render scale.
 // Layout also supplies the hit boxes used by the pointer and scroll controls.
@@ -54,7 +55,7 @@ inline void Text(Gdiplus::Graphics& g,const std::wstring& label,glm::vec2 center
     const auto state=g.Save();
     g.SetTextRenderingHint(TextRenderingHintAntiAlias);
     const float em=(caption?14.f:22.f)*scale;
-    Font font(caption?L"Segoe UI Semibold":L"Bahnschrift",em,FontStyleRegular,UnitPixel);
+    auto font=UiFont::Face(em,caption);
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(StringFormatFlagsNoWrap);
     format.SetAlignment(StringAlignmentCenter);

@@ -1,5 +1,8 @@
 #pragma once
 #include "ShipDocking.h"
+#include "GrandDeck.h"
+#include "GrandForebody.h"
+#include "WayfarerLayout.h"
 
 // Both the offline fleet and the host solve contacts once per unordered
 // pair, in the parent body's metre frame. Never use a rendered visitor
@@ -56,19 +59,62 @@ inline void Parts(const Ship& s,Visit visit){
         box({0,0,0},{6,6,size.z});
         box({0,0,0},{size.x,size.y,23});
     }else if(s.carrier){
-        constexpr auto stern=CargoDeck::rear;
         box({0,0,0},{4,2,7});
         box({0,-1,-7},{18,1.1,4});
         box({0,-1.95,-35},{21,.3,24});
+        HeavyFleet::ExtraBoxes(s.variant,box);
         const bool yacht=Multiplayer::GrandYacht(s.variant);
         if(yacht){
+            GrandDeck::ForebodyBoxes(s.variant==Multiplayer::VesperaHull,box);
             // The salon sits above the parking bays. Keep the approach
             // clear under the liner and between the two gate jambs.
             box({0,7.86,-35},{20,.6,24});
-            box({0,10,-11},{7,2,12});
+            constexpr double join=Wayfarer::curveStart,beam=Wayfarer::Beam(true);
+            box({0,10,(join+Wayfarer::stern)*.5},{beam,2.15,(join-Wayfarer::stern)*.5});
+            // Three successively shorter chords approximate the curved prow.
+            for(int i=0;i<3;++i){
+                const double angle=(i+.5)*glm::pi<double>()/6.;
+                const double lo=join+Wayfarer::curveDepth*std::sin(i*glm::pi<double>()/6.);
+                const double hi=join+Wayfarer::curveDepth*std::sin((i+1)*glm::pi<double>()/6.);
+                box({0,10,(lo+hi)*.5},{beam*std::cos(angle)+.22,2.15,(hi-lo)*.5});
+            }
+            const auto gallery=[&](double lo,double hi,double width){
+                box({0,9.90,(lo+hi)*.5},{width+.23,1.96,(hi-lo)*.5});
+            };
+            using namespace Wayfarer::Promenade;
+            gallery(gateZ,neck,halfGate);
+            for(int i=0;i<4;++i){
+                const float lo=glm::mix(neck,flare,i*.25f),hi=glm::mix(neck,flare,(i+1)*.25f);
+                gallery(lo,hi,Width((lo+hi)*.5f));
+            }
+            gallery(flare,fore,beam);
+            for(int i=0;i<4;++i){
+                const auto step=glm::pi<double>()/8.;
+                gallery(fore+(bow-fore)*std::sin(i*step),fore+(bow-fore)*std::sin((i+1)*step),
+                        beam*std::cos((i+.5)*step));
+            }
             box({0,3,-9},{20,4.5,2});
-            box({0,14,-6},{8,2.4,9});
-        }else box({0,8,-11},{7,4,12});
+            constexpr double wall=GrandDeck::bulkhead;
+            box({0,14,GrandDeck::origin+(wall-GrandDeck::aft)*.5},{8,2.6,(wall+GrandDeck::aft)*.5+.7});
+            box({0,14,GrandDeck::origin+(wall+GrandDeck::bow)*.5},
+                {GrandDeck::bridgeWidth+.45,2.6,(GrandDeck::bow-wall)*.5+.45});
+        }else{
+            Wayfarer::LoungeBoxes(box);
+            box({0,5.86,-5},{7,1.96,6});
+            if(!s.variant){
+                box({0,7.95,-34.3},{20,.64,23.3});
+                box({0,10.1,-20.5},{9.1,2.1,2.5});
+                box({0,9.27,-25.7},{10,1.15,2.7});
+                for(double side:{-1.,1.})box({side*21.45,4.34,-34.3},{1.23,2.44,23.3});
+            }
+        }
+        if(CargoDeck::FairedRamp(s.variant)){
+            box({0,7.56,-60.72},{20.74,.31,1.84});
+            for(double side:{-1.,1.})for(int i=0;i<4;++i){
+                const double depth=.5*(.24+CargoDeck::leafLength*std::sin(CargoDeck::rake)*(i+1)/4.);
+                box({side*19.95,CargoDeck::floor+2.22*(i+.5),CargoDeck::rear-depth},{.93,1.11,depth});
+            }
+        }
         for(double side:{-1.,1.}){
             if(yacht){
                 box({side*22.,2.6,-35},{2,4.7,24});
@@ -76,8 +122,8 @@ inline void Parts(const Ship& s,Visit visit){
             }else box({side*22.,0,-35},{2,2.1,24});
             box({side*27.,.2,-42},{5,2.45,17});
         }
-        if(!s.cargoOpen)box({0,4.35,stern},{19,6,.2});
-        else box({0,-1.95,stern-6},{19,.3,6});
+        const CargoDeck::GatePose panel(s);
+        visit(axes*panel.axes,BodyPhysics::Box{glm::transpose(panel.axes)*panel.hinge+panel.centre,panel.half});
     }else if(ShipDocking::Ring(s)){
         box({0,0,0},{3.6,1.6,6.5});
         box({0,7,0},{4,6,4});
@@ -91,6 +137,10 @@ inline void Parts(const Ship& s,Visit visit){
                 radial({0,RingDrive::axisHeight,RingDrive::moduleRadius*.5},
                        {1.6,1.6,RingDrive::moduleRadius*.5});
         });
+    }else if(Multiplayer::LightFleet(s.variant)){
+        FleetShapes::LightBoxes(s.variant,box);
+        if(!s.gearUp)for(const auto& foot:BodyPhysics::shipBoxes)
+            if(foot.center.y< -1.)visit(axes,foot);
     }else if(!s.fighter && s.variant==0){
         for(const auto& part:BodyPhysics::shipBoxes){
             if(s.gearUp && part.center.y< -1.)continue;
@@ -127,11 +177,12 @@ inline bool Secured(const Ship& cargo,const Ship& carrier){
     const V point=glm::transpose(Axes(carrier.axes))*(cargo.position-carrier.position);
     // The front wheels reach the open ramp before the hull centre does.
     // TaxiShip already checks its width and supports it on this slope.
-    if(carrier.grounded && carrier.cargoOpen && point.z<CargoDeck::rear &&
-       point.z>=CargoDeck::rear-CargoDeck::rampLength-13. && std::abs(point.y)<1. &&
+    const double reach=Multiplayer::LightFleet(cargo.variant)?ShipDocking::Radius(cargo):13.;
+    if(carrier.grounded && carrier.GateReady() && point.z<CargoDeck::rear &&
+       point.z>=CargoDeck::rear-CargoDeck::rampLength-reach && std::abs(point.y)<1. &&
        std::abs(point.x)<CargoDeck::rampWidth*.5)return true;
     return std::abs(point.y-CargoDeck::Level(point)-CargoFlight::gear)<.24 &&
-           (CargoDeck::Inside(point) || (carrier.cargoOpen && CargoDeck::OnRamp(point)));
+           (CargoDeck::Inside(point) || (carrier.GateReady() && CargoDeck::OnRamp(point)));
 }
 
 inline bool Fixed(const Ship& s){

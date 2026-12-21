@@ -41,6 +41,7 @@ public:
                 float surfaceGravity=9.80665f,const GiantAtmosphere::Profile* giant=nullptr,float airDensity=1,
                 const Coverage* projected=nullptr) const;
     void ResetDiskForeground() const { diskForegroundIndex=-1; }
+    unsigned CloudHistoryHits()const{return cloudHistoryHits;}
     unsigned int DiskForegroundTexture() const {
         return diskForegroundIndex<0?0:diskForeground[diskForegroundIndex].texture;
     }
@@ -48,7 +49,7 @@ public:
 private:
     unsigned int program = 0;
     struct AirUniforms {
-        int cloudShadowLevel,cloudStepBudget,cloudLattice,earthSunColumns,inverseViewProjection;
+        int cloudShadowLevel,cloudStepBudget,cloudLattice,earthSunColumns,auroraProfile,auroraResponse,inverseViewProjection;
         int viewProjection,cameraPosition,planetCenter,lightPosition,marineHazeLight,planetRadius;
         int martianAtmosphere,venusAtmosphere,ruggedGround,airDensity,venusWindPhase,surfaceSunModel;
         int saturnAurora,auroraFlattening,giantDepthScale,giantVolumeWeight,giantWindPhase,giantGas,giantHaze;
@@ -57,7 +58,7 @@ private:
         int cloudClimate,waveTime,waterSpecularScale,waterOriginMetres,waterParticleDrift,cloudFrame,lowerAir;
         int precipitationCloud,forecastArea,localPrecipitation,lightningOffset,scene,sceneDepth,diskForegroundPass;
         int logarithmicDepth,weatherMapMode,weatherMap,weatherMapFrame,shaftGridWeight,shaftGrid;
-        int previousDiskForeground;
+        int previousDiskForeground,cloudPass,cloudRays;
     } airUniform{};
     PlanetWeather::Uniforms weatherUniforms{};
     unsigned int vao = 0;
@@ -67,11 +68,46 @@ private:
     };
     mutable SceneCopy cameraCopy,reflectionCopy;
     mutable unsigned earthSunColumns=0;
+    mutable unsigned auroraProfile=0;
     mutable unsigned cloudLattice=0;
     mutable unsigned shaftTexture=0;
     unsigned shaftFramebuffer=0;
     mutable unsigned weatherTexture=0;
     unsigned weatherFramebuffer=0;
+    struct LayerMap {
+        glm::dmat3 localFrame{1.};
+        glm::vec4 parameters{};
+        double seconds=0,radius=0;
+        float rain=0,temperature=0,stormActivity=0;
+        bool ocean=false,thinPoles=false;
+    };
+    mutable LayerMap layerMap;
+    // Only the atmosphere is reusable. Depth, weather particles, reflections,
+    // the sky behind the cloud layer and all foreground objects stay live.
+    struct CloudView {
+        glm::dvec3 eye{};
+        glm::mat3 rays{1.f};
+        glm::vec3 sun{},bank{};
+        glm::vec4 forecast{};
+        double seconds=0;
+        float ground=0;
+        ShadowQuality quality{};
+        bool reduced=false;
+        bool Near(const CloudView& other,float rayTolerance,double metres)const;
+    };
+    mutable CloudView shaftView,previousView;
+    mutable bool shaftValid=false,previousValid=false;
+    struct CloudHistory {
+        static constexpr int strips=6;
+        CloudView view[strips]{};
+        glm::ivec2 extent{};
+        unsigned texture=0;
+        int next=0;
+        bool valid=false;
+    };
+    mutable CloudHistory cloudHistory;
+    mutable unsigned cloudHistoryHits=0;
+    unsigned cloudFramebuffer=0;
     unsigned int diskForegroundFramebuffer=0;
     struct ForegroundLayer {
         unsigned int texture=0;

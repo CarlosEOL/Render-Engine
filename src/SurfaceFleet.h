@@ -8,6 +8,7 @@
 #include "PickupEquipment.h"
 #include "DisplayProps.h"
 #include "MeleeProps.h"
+#include "Provisions.h"
 #include "ChangingPod.h"
 #include "FormulaCars.h"
 #include "LoungeModels.h"
@@ -51,12 +52,50 @@ struct Vehicle {
     Kind kind=Kind::Vehicle;
     V companionMount{}; // Centre of the suit pod on the seat or cargo rack, in metres.
 };
+inline void ShipBook(Builder& b){
+    constexpr float board=ShipCatalogue::board;
+    const float h=.5f*ShipCatalogue::Thickness();
+    const V navy(.019f,.074f,.117f),gold(.89f,.61f,.21f),ivory(.95f,.89f,.72f),sea(.034f,.52f,.53f);
+    const V up(0,1,0),z(0,0,1);
+    b.box({0,0,0},{.106f,h-board,.140f},ivory,Matte);
+    for(float side:{-1.f,1.f})
+        b.box({0,side*(h-board*.5f),0},{.11f,board*.5f,.145f},navy,Leather,.0012f);
+    b.box({-.106f,0,0},{.004f,h,.145f},navy,Leather,.002f);
+    const V cover(.004f,h,0);
+    b.tube(cover,cover+.00026f*up,.044f,sea,Paint,b.detail?48:12);
+    if(!b.detail)return;
+    for(float side:{-1.f,1.f}){
+        b.box({side*.097f,h,.133f*side},{.001f,.00015f,.001f},gold,Polished);
+        b.box({side*.097f,h,0},{.0007f,.00018f,.133f},gold,Polished);
+        b.box({0,h,.133f*side},{.097f,.00018f,.0007f},gold,Polished);
+        for(float d:{.093f,.099f,.126f})
+            b.box({-.106f,0,side*d},{.0043f,h+.00024f,.0012f},gold,Polished,.0005f);
+    }
+    V previous;
+    for(int i=0;i<=64;++i){
+        const auto q=Builder::circle(i,64);
+        const auto p=cover+V(.073f*q.x,.00047f,.029f*q.x+.012f*q.y);
+        if(i)b.tube(previous,p,.00045f,gold,Polished,5);
+        previous=p;
+    }
+    // A delta silhouette crossing a foil orbit and a ribbon at the foot.
+    const V nose=cover+V(0,.0008f,.037f),tail=cover+V(0,.0008f,-.011f);
+    for(float sign:{-1.f,1.f}){
+        const V wing=cover+V(sign*.026f,.0008f,-.025f);
+        b.tri(nose,sign>0?wing:tail,sign>0?tail:wing,ivory,Paint);
+    }
+    b.box(cover-.086f*z,{.053f,.00023f,.0025f},gold,Polished);
+    b.box(cover-.096f*z,{.031f,.00023f,.0008f},ivory,Matte);
+    b.box({.076f,0,-.142f},{.006f,.00025f,.003f},sea,Fabric);
+}
 template<PickupMesh::Kind kind>
 inline Vehicle Pickup(const char* label,const char* tags){
     return {label,PickupMesh::mount(kind).half,[](Builder& b){
         const auto start=b.vertices.size();
         // The baked fleet predates the energy props and has no entries for them.
-        if constexpr(kind>=PickupMesh::Kind::Prism)PickupMesh::Energy::Append(b,kind);
+        if constexpr(kind==PickupMesh::Kind::Catalogue)ShipBook(b);
+        else if constexpr(PickupMesh::Provision(PickupMesh::Id(kind)))PickupMesh::AppendProvision(b,kind);
+        else if constexpr(kind>=PickupMesh::Kind::Prism)PickupMesh::Energy::Append(b,kind);
         else if(!b.detail || !FleetArt::Append(b.vertices,2+int(kind))){
             if constexpr(kind>=PickupMesh::Kind::Rod)PickupMesh::MeleeArt::Append(b,kind);
             else if constexpr(kind>=PickupMesh::Kind::Heritage)
@@ -64,7 +103,7 @@ inline Vehicle Pickup(const char* label,const char* tags){
             else if constexpr(kind<PickupMesh::Kind::Pulse)PickupMesh::AppendCollectible(b.vertices,kind,b.detail);
             else PickupMesh::AppendEquipment(b.vertices,kind,b.detail);
         }
-        constexpr auto binding=PickupMesh::mount(kind);
+        const auto binding=PickupMesh::mount(kind);
         const auto rotation=binding.rest();
         for(size_t i=start;i<b.vertices.size();++i){
             auto& v=b.vertices[i];
@@ -117,6 +156,30 @@ inline const std::array<Vehicle,firstGame+gameCount> models{{
     Pickup<PickupMesh::Kind::PrismCell>("Prism magazine","pickup energy cell ammo cyan"),
     Pickup<PickupMesh::Kind::NovaCell>("Nova magazine","pickup energy cell ammo amber"),
     Pickup<PickupMesh::Kind::EchoCell>("Echo magazine","pickup energy cell ammo violet"),
+    Pickup<PickupMesh::Kind::Flute>("Champagne flute","pickup drink sparkling wine alcohol"),
+    Pickup<PickupMesh::Kind::Strawberry>("Fresh strawberry","pickup food fruit berry snack"),
+    Pickup<PickupMesh::Kind::Macaron>("Pistachio macaron","pickup food green pastry snack"),
+    Pickup<PickupMesh::Kind::Chocolate>("Chocolate square","pickup food cocoa sweet snack"),
+    Pickup<PickupMesh::Kind::Orange>("Orange soda","pickup drink can citrus fizz"),
+    Pickup<PickupMesh::Kind::Cola>("Cola","pickup drink can soda"),
+    Pickup<PickupMesh::Kind::Lime>("Lime soda","pickup drink can citrus fizz"),
+    Pickup<PickupMesh::Kind::DippedBerry>("Chocolate-dipped strawberry","pickup food fruit berry skewer fountain"),
+    Pickup<PickupMesh::Kind::Tea>("Cup of tea","pickup drink hot teacup"),
+    Pickup<PickupMesh::Kind::Praline>("Chocolate praline","pickup food cocoa confection"),
+    Pickup<PickupMesh::Kind::TrayMacaron>("Pink macaron","pickup food pastry tea tray"),
+    Pickup<PickupMesh::Kind::Water>("Water flask","pickup drink bottle hydration"),
+    Pickup<PickupMesh::Kind::Ration>("Ration pack","pickup food bar provisions"),
+    Pickup<PickupMesh::Kind::HotMeal>("Hot meal","pickup food station stew bowl"),
+    Pickup<PickupMesh::Kind::Electrolyte>("Electrolyte drink","pickup drink station sports bottle"),
+    Pickup<PickupMesh::Kind::Catalogue>("Ship catalogue","pickup book catalog catalogue ship fleet guide manual photos"),
+    Pickup<PickupMesh::Kind::Beer>("Beer","pickup drink beer alcohol lager can"),
+    Pickup<PickupMesh::Kind::Wine>("Red wine","pickup drink wine alcohol bottle"),
+    Pickup<PickupMesh::Kind::Whiskey>("Whiskey","pickup drink whiskey whisky alcohol spirits tumbler"),
+    Pickup<PickupMesh::Kind::Morphine>("Morphine","pickup medicine medical medkit morphine pain relief"),
+    Pickup<PickupMesh::Kind::Coagulant>("Coagulant","pickup medicine medical medkit coagulant bleeding"),
+    Pickup<PickupMesh::Kind::TraumaGel>("Trauma gel","pickup medicine medical medkit trauma gel wounds"),
+    Pickup<PickupMesh::Kind::Antidote>("Antidote","pickup medicine medical medkit antidote toxicity"),
+    Pickup<PickupMesh::Kind::Stimulant>("Stimulant","pickup medicine medical medkit stimulant fatigue"),
     {"Changing pod",{1.255f,1.393f,1.21f},ChangingPod,"player model change wardrobe suit astronaut station prop",Kind::Station},
     {"Veloce F1-01",{1.05f,.55f,2.61f},FormulaCar<0>,"vehicle car race racing f1 formula 1 one open wheel veloce red"},
     {"Kestrel F1-R",{1.05f,.55f,2.61f},FormulaCar<1>,"vehicle car race racing f1 formula 1 one open wheel kestrel green"},

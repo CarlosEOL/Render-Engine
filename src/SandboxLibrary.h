@@ -2,6 +2,7 @@
 #include "SandboxActors.h"
 #include "SandboxWildlife.h"
 #include "SpawnCatalog.h"
+#include "FleetShapes.h"
 #include "SurfaceFleet.h"
 #include "RingDeck.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -41,7 +42,8 @@ inline std::vector<Subject> Library(){
         const int id=item.id;
         const bool hub=id==S::StationHub,station=S::IsStation(id),ring=id==S::Endurance;
         const float size=hub?float(Multiplayer::HubRadius)+5.f:station?63.f:ring?RingDrive::envelope:
-                         S::IsCarrier(id)?56.f:id==S::Ranger?10.f:9.f;
+                         Multiplayer::CarrierVariant(S::Variant(id)) || Multiplayer::LightFleet(S::Variant(id))?
+                         float(FleetShapes::Hull(S::Variant(id)).radius):S::IsCarrier(id)?56.f:id==S::Ranger?10.f:9.f;
         const float centre=ring?RingDrive::axisHeight:0.f;
         result.push_back({station?Group::Stations:Group::Ships,id,item.name,size,centre,centre-size});
     }

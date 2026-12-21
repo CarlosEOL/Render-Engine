@@ -91,8 +91,8 @@ inline void PressureCar(Builder& b){
             b.box({s*.88f,1.244f,z},{.009f,.012f,.428f},cyan,Light);
             b.box({s*.65f,2.35f,z},{.06f,.014f,.421f},white,Light);
         }
-        b.box({s*.825f,.99f,3.45f},{.037f,.033f,1.62f},brass,Polished,.02f);
-        for(float z:{1.9f,3.45f,5.f})b.box({s*.865f,.99f,z},{.06f,.03f,.036f},brass,Metal);
+        b.box({s*.90f,.99f,3.45f},{.029f,.033f,1.62f},brass,Polished,.02f);
+        for(float z:{1.9f,3.45f,5.f})b.box({s*.91f,.99f,z},{.037f,.03f,.036f},brass,Metal);
         b.box({s*.72f,.009f,3.45f},{.017f,.004f,1.81f},mint,Light);
         Label(b,{s*.87f,1.51f,3.45f},"PORT TRANSIT",.146f,white,s*front);
     }
@@ -112,8 +112,8 @@ inline void PressureDoor(Builder& b){
 inline void Terminal(Builder& b,unsigned i,V tone){
     const char number[]={char('0'+(i+1)/10),char('0'+(i+1)%10),0};
     constexpr V petrol(.026f,.087f,.106f),ceramic(.495f,.57f,.61f),champagne(.82f,.585f,.32f);
-    // The lifting doors are beyond the pad's walk limit. Number, lane and
-    // status lights are in the static mesh, driven from the live port mask.
+    // The approaching pressure car opens a passage through the middle
+    // panels. Number, lane and status lights follow the live port mask.
     b.box({0,3.38f,-39.42f},{4.98f,3.38f,.50f},ink,Metal,.27f);
     b.box({0,5.23f,-38.83f},{4.61f,.99f,.21f},petrol,Cabin,.18f);
     Inlay(b,{0,4.445f,-38.608f},right*4.16f,up*.018f,champagne,Polished);
@@ -179,6 +179,13 @@ inline void Terminal(Builder& b,unsigned i,V tone){
     // Each pair of guide strips bypasses the counter and ends just
     // short of the lift. The port directory highlights one pair in gold.
     for(float s:{-1.f,1.f}){
+        // Continue the pad markings across the sill to the car's floor
+        // lights. The open passage has room for one suit at a time.
+        Inlay(b,{s*.72f,.008f,-37.16f},right*.019f,-front*1.245f,mint,occupied);
+        for(int j=0;j<3;++j){
+            const V mark(0,.008f,-36.15f-j*.72f),wing(s*.35f,0,.17f);
+            Inlay(b,mark+wing*.5f,wing*(s*.5f),-front*.043f,tone,occupied);
+        }
         Inlay(b,{s*1.902f,.004f,-19.22f},right*.117f,-front*11.18f,ink,Metal);
         Inlay(b,{s*1.902f,.008f,-19.22f},right*.029f,-front*11.14f,tone*.34f,guide);
         for(int j=0;j<3;++j){
@@ -193,7 +200,9 @@ inline void Terminal(Builder& b,unsigned i,V tone){
         b.beam(tip,{s*7.69f,6.47f,-38.85f},.212f,.25f,champagne,Metal);
         for(float t:{.038f,.42f,.77f}){
             const V p=glm::mix(root,tip,t);
-            b.box(p+up*.61f,{.21f,.54f,.116f},champagne,Metal);
+            // Terminate the innermost support under the promenade slab.
+            const float h=t<.1f?.13f:.54f;
+            b.box(p+up*(h+.07f),{.21f,h,.116f},champagne,Metal);
         }
     }
 }
