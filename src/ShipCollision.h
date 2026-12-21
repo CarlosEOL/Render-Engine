@@ -1,6 +1,6 @@
 #pragma once
 #include "ShipDocking.h"
-#include "GrandDeck.h"
+#include "CruiseDeck.h"
 #include "GrandForebody.h"
 #include "WayfarerLayout.h"
 
@@ -94,10 +94,7 @@ inline void Parts(const Ship& s,Visit visit){
                         beam*std::cos((i+.5)*step));
             }
             box({0,3,-9},{20,4.5,2});
-            constexpr double wall=GrandDeck::bulkhead;
-            box({0,14,GrandDeck::origin+(wall-GrandDeck::aft)*.5},{8,2.6,(wall+GrandDeck::aft)*.5+.7});
-            box({0,14,GrandDeck::origin+(wall+GrandDeck::bow)*.5},
-                {GrandDeck::bridgeWidth+.45,2.6,(GrandDeck::bow-wall)*.5+.45});
+            CruiseDeck::ExteriorBoxes(box);
         }else{
             Wayfarer::LoungeBoxes(box);
             box({0,5.86,-5},{7,1.96,6});

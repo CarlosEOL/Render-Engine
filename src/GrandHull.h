@@ -112,7 +112,7 @@ inline void Shell(Fleet::Builder& b,bool night){
         const int spans=b.detail?24:12;
         auto visor=[&](int i){
             const float a=glm::half_pi<float>()*i/spans;
-            return V(s*(bridgeWidth-1.47f)*std::sin(a),16.38f,
+            return V(s*(bridgeWidth-1.47f)*std::sin(a),24.18f,
                      origin+sideEnd+(bowDepth-1.47f)*std::cos(a));
         };
         auto ridge=[&](V a,V c){
@@ -120,10 +120,10 @@ inline void Shell(Fleet::Builder& b,bool night){
             b.beam(a+up*.089f,c+up*.089f,.046f,.012f,ice,3);
         };
         for(int i=0;i<spans;++i)ridge(visor(i),visor(i+1));
-        const V elbow(s*7.52f,16.38f,2.74f);
+        const V elbow(s*7.52f,24.18f,2.74f);
         ridge(visor(spans),elbow);
-        ridge(elbow,{s*7.23f,16.19f,-13.34f});
-        b.beam({s*.14f,16.36f,13.71f},{s*5.52f,16.54f,-12.18f},.25f,.19f,paint,9,.071f);
+        ridge(elbow,{s*7.23f,23.99f,-13.34f});
+        b.beam({s*.14f,24.16f,13.71f},{s*5.52f,24.34f,-12.18f},.25f,.19f,paint,9,.071f);
     }
 }
 }

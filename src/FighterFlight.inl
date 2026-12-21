@@ -1,8 +1,8 @@
 // Included by WindowManager.cpp. In a session the host decides which hull
 // lost health. The local trace only positions the sight and previews a target.
 bool WindowManager::GunnerSeat()const{
-    return shipVariant==Multiplayer::VigilHull && pilot.Active() && cabin.walking &&
-           cabin.passenger==Multiplayer::TurretSeat && !cabin.helmSeated && !cabin.downed;
+    return pilot.Active() && cabin.walking && !cabin.helmSeated && !cabin.downed &&
+           CombatDeck::Battery(shipVariant,cabin.passenger)>=0;
 }
 
 bool WindowManager::GunnerView()const{
@@ -18,7 +18,7 @@ glm::vec3 WindowManager::GunnerAim()const{
 
 bool WindowManager::CanFire()const{
     return pilot.Active() && HasPulseBank() && !flight.active && !pilot.passage.Active() &&
-           ((!cabin.walking && !replica) || (GunnerView() && Multiplayer::TurretAim(GunnerAim()))) && !pilotPending &&
+           ((!cabin.walking && !replica) || (GunnerView() && Multiplayer::TurretAim(GunnerAim(),shipVariant,cabin.passenger))) && !pilotPending &&
            shipPowered && !hullCondition.Broken() && !shipFocus && !EditingText() &&
            isFocused && !mainMenu.Visible() && !engineMenu.Open() && leaveSeatStart<0;
 }
@@ -88,7 +88,7 @@ void WindowManager::UpdateFighter(double dt){
     }
     auto targets=WorldShips();
     if(ui.practice.body>=0)targets.push_back(ui.practice);
-    ui.shot=GunnerView()?Multiplayer::TraceTurret(ShipSnapshot(),GunnerAim(),targets):
+    ui.shot=GunnerView()?Multiplayer::TraceTurret(ShipSnapshot(),GunnerAim(),targets,cabin.passenger):
                          Multiplayer::TracePulse(ShipSnapshot(),targets);
     ui.firedAt=now;
     LocalEffect(PlanetAudio::Effect::Pulse,ui.shot.system,ui.shot.body,ui.shot.start);
@@ -121,7 +121,7 @@ void WindowManager::UpdateFighter(double dt){
 void WindowManager::TrackFighter(glm::dvec3 eye,const std::vector<Multiplayer::ShipState>& targets){
     auto& track=fighterView.track;
     auto source=ShipSnapshot();
-    if(GunnerView())source=Multiplayer::TurretSource(source,GunnerAim());
+    if(GunnerView())source=Multiplayer::TurretSource(source,GunnerAim(),cabin.passenger);
     const Multiplayer::ShipState* best=nullptr;
     double score=.88;
     bool pinned=false;
@@ -181,7 +181,8 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
         const bool hit=p.target<Multiplayer::MaxShips;
         astronaut.AddPulse(glm::vec3(frame*(p.start-camera)),glm::mat3(frame)*p.axes,
                            glm::vec3(frame*(p.end-camera)),p.age,hit,p.turret);
-        if(hit && p.owner==ShipOwner() && p.turret==GunnerView())
+        if(hit && p.owner==ShipOwner() && p.turret==GunnerView() &&
+           (!p.turret || p.battery==CombatDeck::Battery(shipVariant,cabin.passenger)))
             ui.confirmedUntil=now+Multiplayer::PulseLifetime-p.age;
     };
     if(session.Active()){
@@ -194,8 +195,8 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
                 const auto drift=source->velocity*double(p.age);
                 p.start+=drift;p.end+=drift;
             }
-            auto& heard=p.turret?heardTurret:heardPulse;
-            const auto serial=session.PulseSerial(p.owner,p.turret);
+            auto& heard=p.turret?(p.battery?heardStarboard:heardTurret):heardPulse;
+            const auto serial=session.PulseSerial(p.owner,p.turret,p.battery);
             if(heard[p.owner]!=serial){
                 heard[p.owner]=serial;
                 if(p.target==ShipOwner() && pilot.Active())ui.incomingUntil=now+.55;
@@ -231,11 +232,11 @@ void WindowManager::ShowPulses(glm::dvec3 eye){
     auto others=WorldShips();
     if(!session.Active() && ui.practice.body>=0)others.push_back(ui.practice);
     TrackFighter(eye,others);
-    if(gunner && !Multiplayer::TurretAim(GunnerAim())){
+    if(gunner && !Multiplayer::TurretAim(GunnerAim(),shipVariant,cabin.passenger)){
         ui.track.onTarget=false;
         return;
     }
-    const auto ray=gunner?Multiplayer::TraceTurret(ShipSnapshot(),GunnerAim(),others):
+    const auto ray=gunner?Multiplayer::TraceTurret(ShipSnapshot(),GunnerAim(),others,cabin.passenger):
                           Multiplayer::TracePulse(ShipSnapshot(),others);
     ui.track.onTarget=ray.target<Multiplayer::MaxShips && ray.target==ui.track.id;
     for(const auto& s:others)if(s.owner==ray.target && s.owner<Multiplayer::MaxShips)ui.targetHealth=s.health;

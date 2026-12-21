@@ -3,6 +3,7 @@
 #include "Kite.h"
 #include "Cirrus.h"
 #include "Ibex.h"
+#include "Sirocco.h"
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
@@ -40,6 +41,7 @@ class FlightWake {
         case KiteHull:return Kite::Wake(1);
         case CirrusHull:return Cirrus::Wake();
         case IbexHull:return Ibex::Wake();
+        case SiroccoHull:return Sirocco::Wake();
         case PetrelHull:return {9,.54f,1.44f};
         case SundiverHull:return {11.91f,.27f,6.17f};
         case AlbatrossHull:return {26,3.19f,-6.86f};

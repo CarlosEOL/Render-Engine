@@ -5,6 +5,7 @@
 #include "CargoVehicles.h"
 #include "CargoFlight.h"
 #include "CabinProps.h"
+#include "CapitalYacht.h"
 #include <stdexcept>
 
 inline void CheckFleetCollision(){
@@ -73,7 +74,7 @@ inline void CheckFleetCollision(){
         }
     }
     {
-        for(unsigned type:{Multiplayer::WrenHull,Multiplayer::IbexHull,Multiplayer::VigilHull,Multiplayer::NacreHull}){
+        for(unsigned type:{Multiplayer::WrenHull,Multiplayer::IbexHull,Multiplayer::SiroccoHull,Multiplayer::VigilHull,Multiplayer::NacreHull}){
             Ship yacht{};
             yacht.carrier=1;yacht.health=1;yacht.variant=Multiplayer::MeridianHull;yacht.cargoOpen=1;
             for(double z=-86.;z<=-35.;z+=.25){
@@ -147,6 +148,10 @@ inline void CheckFleetCollision(){
         }
         if(!hit(Multiplayer::IbexHull,0,9.58) || hit(Multiplayer::IbexHull,3.55,7.5))
             throw std::runtime_error("Ibex lidar head or adjacent clearance mismatch");
+        for(double side:{-1.,1.})
+            if(!hit(Multiplayer::SiroccoHull,0,12) || !hit(Multiplayer::SiroccoHull,side*7.5,-1.5) ||
+               hit(Multiplayer::SiroccoHull,side*8,7) || hit(Multiplayer::SiroccoHull,side*12,-7))
+                throw std::runtime_error("Sirocco shield or swept wing clearance mismatch");
         for(double side:{-1.,1.})
             if(!hit(Multiplayer::LongwaveHull,side*40,-13) || !hit(Multiplayer::LongwaveHull,side*32,27) ||
                hit(Multiplayer::LongwaveHull,side*48,-13))
@@ -224,19 +229,25 @@ inline void CheckFleetCollision(){
     }
     for(unsigned variant:{Multiplayer::SundiverHull,Multiplayer::VigilHull,Multiplayer::NacreHull,
             Multiplayer::ShrikeHull,Multiplayer::KingfisherHull,Multiplayer::LyraHull,Multiplayer::KiteHull,
-            Multiplayer::CirrusHull,Multiplayer::IbexHull}){
+            Multiplayer::CirrusHull,Multiplayer::IbexHull,Multiplayer::SiroccoHull}){
         Ship ship{};
         ship.variant=variant;
         ship.open=ship.rampEnabled=1;
         ship.hatch=ship.ramp=1;
         auto cabin=CabinProps::Layout(ship,{0,0,0});
         const bool cirrus=variant==Multiplayer::CirrusHull;
-        const bool jumpSeats=variant!=Multiplayer::ShrikeHull && variant!=Multiplayer::LyraHull && !cirrus;
+        const bool sirocco=variant==Multiplayer::SiroccoHull;
+        const bool jumpSeats=variant!=Multiplayer::ShrikeHull && variant!=Multiplayer::LyraHull && !cirrus && !sirocco;
         if(cabin.chairs!=jumpSeats || !cabin.CanStand({0,ExplorerCabin::sill}) || !cabin.CanStand({0,PilotSeat::stand}))
             throw std::runtime_error("Seat layout, open hatch or helm access mismatch on hull "+std::to_string(variant));
         const bool escort=variant==Multiplayer::VigilHull;
-        if(variant==Multiplayer::LyraHull || cirrus){
-            if(cirrus){
+        if(variant==Multiplayer::LyraHull || cirrus || sirocco){
+            if(sirocco){
+                if(!cabin.sirocco || cabin.CanStand({-.88f,-2.f}) || cabin.CanStand({.82f,-2.f}) ||
+                   CabinProps::Clear(cabin,{-1.2,-2.}) || CabinProps::Clear(cabin,{1.1,-2.}) ||
+                   !CabinProps::Clear(cabin,{0,-2.}))
+                    throw std::runtime_error("Sirocco sample rack, inspection bench or cargo clearance mismatch");
+            }else if(cirrus){
                 if(!cabin.cirrus || cabin.foldingRamp || cabin.CanStand({-.85f,-2.f}) || cabin.CanStand({.72f,-2.f}) ||
                    CabinProps::Clear(cabin,{-1.1,-2.}) || CabinProps::Clear(cabin,{1.1,-2.}) ||
                    !CabinProps::Clear(cabin,{0,-2.}))
@@ -253,7 +264,8 @@ inline void CheckFleetCollision(){
                 cabin.walking=true;
                 cabin.feet={0,-2};
                 cabin.StandOn(ExplorerCabin::deck);
-                const float wall=cirrus?(side<0?-ExplorerCabin::cirrusProbes.x1:ExplorerCabin::cirrusTunnel.x0):
+                const float wall=sirocco?(side<0?-ExplorerCabin::siroccoSamples.x1:ExplorerCabin::siroccoBench.x0):
+                                 cirrus?(side<0?-ExplorerCabin::cirrusProbes.x1:ExplorerCabin::cirrusTunnel.x0):
                                         (side<0?-ExplorerCabin::lyraDaybed.x1:ExplorerCabin::lyraConsole.x0);
                 for(int i=0;i<90;++i){
                     if(gravity)cabin.Walk(1.f/60,{0,1},{side,0},false,9.81f,[](glm::vec2){return ExplorerCabin::deck;});
@@ -381,14 +393,15 @@ inline void CheckFleetCollision(){
         }
     }
     const Frame axes=glm::mat3_cast(glm::angleAxis(.54,glm::normalize(V(.2,1,.5))));
-    for(int kind=0;kind<15;++kind){
+    for(int kind=0;kind<16;++kind){
         const auto check=[&](bool ok,const char* message){
             if(!ok)throw std::runtime_error(std::string(message)+" (hull "+std::to_string(kind)+")");
         };
         Ship s;
         s.body=0;s.owner=0;s.system=1;s.position={1200.,6371600.,33000.};s.axes=axes;
         s.fighter=kind==5;s.carrier=kind==6;s.variant=kind<=4?kind:kind==7?Multiplayer::RangerHull:kind==8?Multiplayer::EnduranceHull:0;
-        if(kind==14)s.variant=Multiplayer::IbexHull;
+        if(kind==15)s.variant=Multiplayer::SiroccoHull;
+        else if(kind==14)s.variant=Multiplayer::IbexHull;
         else if(kind==13)s.variant=Multiplayer::CirrusHull;
         else if(kind==12)s.variant=Multiplayer::LyraHull;
         else if(kind==11)s.variant=Multiplayer::KingfisherHull;
@@ -791,10 +804,12 @@ inline void CheckFleetCollision(){
                 const auto start=c.Eye();
                 check(c.SkyLift() && c.Eye()==start && !c.SkyLift() && !c.CallLift() && !c.Tram(),
                       "Sky elevator skipped or repeated boarding");
+                // The car follows smoothstep. Its maximum slope is 1.5 at mid-travel.
+                constexpr float peakStep=1.5f*(GrandDeck::floor-ExplorerCabin::upperDeck)/(60*ExplorerCabin::skyTravel);
                 for(int j=0;j<240 && c.SkyRide();++j){
                     const auto eye=c.Eye();
                     c.RideLift(1.f/60);
-                    check(glm::distance(eye,c.Eye())<.05f && (c.Eye().y-eye.y)*(descending?-1.f:1.f)>=-.00001f,
+                    check(glm::distance(eye,c.Eye())<peakStep+.001f && (c.Eye().y-eye.y)*(descending?-1.f:1.f)>=-.00001f,
                           "Sky elevator jumped or reversed");
                     check(!c.SkyRide() || c.GrandSalon()==descending,"Sky deck changed before arrival");
                 }
@@ -899,19 +914,20 @@ inline void CheckFleetCollision(){
         }
         s.velocity={7800.,30.,200.};
         auto previous=s;previous.position-=s.velocity*.05;
+        const double roofLimit=Multiplayer::GrandYacht(s.variant)?CapitalYacht::roof+1.1:25.;
         const auto hit=[&](V from,V end){
             const auto before=previous.position+axes*from;
             auto target=s.position+axes*end,velocity=s.velocity+axes*((end-from)/.05);
             check(Sweep(s,before,target,velocity,axes*up,.05,&previous),"Suit tunneled through the roof");
             V local=glm::transpose(axes)*(target-s.position);
-            check(local.y>1.4 && local.y<25.,"Invalid roof support");
+            check(local.y>1.4 && local.y<roofLimit,"Invalid roof support");
             check(glm::length(velocity-s.velocity)<glm::length(end-from)/.05+.001,"Hull contact added energy");
             return local;
         };
         // Test all six approaches to the pressure cabin. Start outside and
         // finish inside, so sliding along a sloped exterior is still valid.
         for(const V direction:{up,-up,V(1,0,0),V(-1,0,0),V(0,0,1),V(0,0,-1)}){
-            const V from=direction*15.;
+            const V from=direction*(direction.y>0 && Multiplayer::GrandYacht(s.variant)?roofLimit+1.:15.);
             auto end=s.position,v=s.velocity-axes*from/.05;
             check(Sweep(s,previous.position+axes*from,end,v,axes*up,.05,&previous),"Exterior sweep missed");
             check(glm::length(end-s.position)>.85,"Suit crossed the cabin shell");
@@ -919,7 +935,7 @@ inline void CheckFleetCollision(){
             Geometry(s).Collect(camera,s,Frame(1),{});
             check(glm::length(from+camera.Sweep(-from))>.5,"Camera passed through exterior");
         }
-        const V top=hit({.32,25,.3},{.32,-5,.3});
+        const V top=hit({.32,roofLimit,.3},{.32,-5,.3});
         auto p=s.position+axes*(top+up);
         V speed=s.velocity+axes*up;
         check(!Sweep(s,previous.position+axes*top,p,speed,axes*up,.05,&previous),"Unable to lift away from roof");

@@ -16,6 +16,28 @@ constexpr V ink(.012f,.046f,.112f),marine(.025f,.185f,.31f),ice(.798f,.918f,.957
             coral(1.f,.211f,.036f),aqua(.15f,1.18f,1.34f),rubber(.021f,.031f,.044f),
             steel(.27f,.37f,.42f);
 
+// Give adjacent strips identical normals, even where a paint stripe splits
+// the vertices. Limit the tangent stencil at creases and leave end caps flat.
+template<class Point>
+inline void SkinQuad(Builder& b,const Point& p,unsigned i,unsigned j,unsigned last,
+                     unsigned lo,unsigned hi,bool reverse,V tint,int finish,V crown=V(0)){
+    auto emit=[&](unsigned u,unsigned v){
+        V pos=p(u,v),along(0),across(0);
+        if(u>0)along+=glm::normalize(pos-p(u-1,v));
+        if(u<last)along+=glm::normalize(p(u+1,v)-pos);
+        if(v>lo)across+=glm::normalize(pos-p(u,v-1));
+        if(v<hi)across+=glm::normalize(p(u,v+1)-pos);
+        if(v==0 && crown.x!=0)across=crown; // Mirrored float halves meet level.
+        V n=glm::normalize(glm::cross(along,across));
+        b.vertex(pos,reverse?-n:n,tint,finish);
+    };
+    emit(i-1,j);
+    if(reverse)emit(i-1,j+1);else emit(i,j);
+    emit(i,j+1);
+    emit(i-1,j);emit(i,j+1);
+    if(reverse)emit(i,j);else emit(i-1,j+1);
+}
+
 // Loft both sides of the double chine. The sharp knuckles low down meet
 // at a fine keel, while the deck rolls over to a narrow instrument spine.
 inline void Float(Builder& b,float s){
@@ -25,24 +47,24 @@ inline void Float(Builder& b,float s){
         {1,.38f},{1,.23f},{.98f,.18f},{.89f,-.14f},{.94f,-.21f},{.73f,-.34f},
         {.41f,-.69f},{.14f,-.94f},{0,-1}};
     for(float face:{-1.f,1.f}){
-        auto p=[&](const Frame& f,unsigned j){
+        auto p=[&](unsigned i,unsigned j){
+            const auto& f=keel[i];
             return V(s*(f.x+face*section[j].x*f.w),f.y+section[j].y*f.h,f.z);
         };
         for(unsigned j=0;j+1<std::size(section);++j){
             for(unsigned i=1;i<std::size(keel);++i){
-                const auto &a=keel[i-1],&c=keel[i];
                 const bool band=i==10 || i==14;
                 V paint=j>=10?ink:j==9?steel:j==8?marine:j==7?coral:j>=5?ink:
                         band?coral:j==1?marine:j==0?ink:ice;
                 const bool lit=j==7 && (i==3 || i==8 || i==12);
-                V u=p(a,j),v=p(c,j),w=p(c,j+1),t=p(a,j+1);
-                if(s*face<0)std::swap(t,v);
-                b.quad(u,v,w,t,lit?aqua:paint,lit?Lamp:j>=11?Thermal:Enamel);
+                const unsigned lo=j<7?0:j<11?j:11,hi=j<7?7:j<11?j+1:14;
+                SkinQuad(b,p,i,j,unsigned(std::size(keel))-1,lo,hi,s*face<0,
+                         lit?aqua:paint,lit?Lamp:j>=11?Thermal:Enamel,V(s*face,0,0));
             }
-            for(const auto* end:{std::begin(keel),std::end(keel)-1}){
-                V u=p(*end,j),v=p(*end,j+1);
-                if(s*face*end->z>0)std::swap(u,v);
-                b.tri({s*end->x,end->y,end->z},u,v,rubber,Thermal);
+            for(unsigned k:{0u,unsigned(std::size(keel))-1}){
+                V u=p(k,j),v=p(k,j+1);
+                if(s*face*keel[k].z>0)std::swap(u,v);
+                b.tri({s*keel[k].x,keel[k].y,keel[k].z},u,v,rubber,Thermal);
             }
         }
     }
@@ -102,9 +124,8 @@ inline void Surface(Builder& b,float s,const Kingfisher::Foil (&ribs)[N],bool ve
                 if(vertical && j>=3 && j<=7 && stripe==3)tint=ice;
                 if(!vertical && j==7)tint=coral;
                 if(!vertical && j==3)tint=side>0?marine:ink;
-                V a=p(i-1,j),c=p(i-1,j+1),d=p(i,j+1),e=p(i,j);
-                if((side*s<0)!=vertical)std::swap(c,e);
-                b.quad(a,c,d,e,tint,j==0?Thermal:Enamel);
+                SkinQuad(b,p,i,j,unsigned(N)-1,0,unsigned(std::size(profile))-1,
+                         (side*s<0)==vertical,tint,j==0?Thermal:Enamel);
             }
             for(unsigned i:{0u,unsigned(N-1)}){
                 V a=p(i,j),c=p(i,j+1);

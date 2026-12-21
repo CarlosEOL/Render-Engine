@@ -11,6 +11,12 @@ Add-Type -AssemblyName System.Security
 # Keep signing material out of the checkout, including synced working folders.
 $privateDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Render-Engine\Signing'
 $privatePath = Join-Path $privateDir 'release-key.dpapi'
+# Packaged tools can report an app-specific LocalAppData. For signing only,
+# allow the existing owner key in the same Windows profile. Never copy it.
+if ($Action -eq 'Sign' -and ![IO.File]::Exists($privatePath)) {
+    $profileKey = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData\Local\Render-Engine\Signing\release-key.dpapi'
+    if ([IO.File]::Exists($profileKey)) { $privatePath = $profileKey }
+}
 $publicPath = Join-Path $PSScriptRoot 'ReleasePublicKey.xml'
 $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
 $sha256 = [Security.Cryptography.HashAlgorithmName]::SHA256

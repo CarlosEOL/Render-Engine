@@ -131,15 +131,24 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
     vec3 sum=vec3(0.);
     // Match the lounge beam and +/-15 degree arch in WayfarerLayout.h.
     const float gateZ=10.31378;
-    if(carrier && p.y>12.55 && p.y<15.92 && x<11.6 && p.z>2.52 && p.z<15.8){
+    if(carrier && p.y>20.35 && p.y<23.72 && x<11.6 && p.z>2.52 && p.z<15.8){
         // In the upper flight deck, light the curved fascia and chairs
         // from the actual two ceiling coves and the recessed chart table.
         float rail=x<5.35?2.58:8.12;
-        vec3 source=vec3(side*rail,15.78,clamp(p.z,3.,13.4));
+        vec3 source=vec3(side*rail,23.58,clamp(p.z,3.,13.4));
         sum+=shipLamp(source-p,ice*3.4,1.18,6.6,base,f,n,v);
-        sum+=shipLamp(vec3(0.,13.66,12.15)-p,guide*1.45,.93,4.8,base,f,n,v);
-        vec3 console=vec3(x>2.25?side*4.5:0.,13.62,8.6);
+        sum+=shipLamp(vec3(0.,21.46,12.15)-p,guide*1.45,.93,4.8,base,f,n,v);
+        vec3 console=vec3(x>2.25?side*4.5:0.,21.42,8.6);
         sum+=shipLamp(console-p,ice*vec3(.10,.37,.67),.55,2.4,base,f,n,v);
+    }else if(carrier && p.y>12.61 && p.y<19.90 && p.z> -13. && p.z<24. && x<10.82){
+        bool guns=p.y>16.5;
+        vec3 source=vec3(side*(guns?6.365:7.236),guns?19.74:15.84,clamp(p.z,-11.8,guns?14.8:22.8));
+        sum+=shipLamp(source-p,(guns?ice:warm)*4.25,1.45,8.,base,f,n,v);
+        if(guns)sum+=shipLamp(vec3(0.,18.38,3.)-p,guide*2.1,1.25,6.,base,f,n,v);
+    }else if(carrier && p.y>2.28 && p.y<7.88 && p.z> -10.73 && p.z<2. && x<6.){
+        bool service=p.y>5.18;
+        vec3 source=vec3(side*2.06,service?7.79:4.87,clamp(p.z,-10.,1.45));
+        sum+=shipLamp(source-p,(service?ice:warm)*3.1,1.23,6.1,base,f,n,v);
     }else if(carrier && p.y>8.16 && p.y<11.72 && x<11.54 && p.z>gateZ && p.z<=106.){
         // Sample the closest point of each long diffuser, independent of
         // the number of bays and shell segments in the promenade.
@@ -156,6 +165,15 @@ vec3 fleetLighting(vec3 position,vec3 normal,vec3 viewDir,vec3 base,vec3 f){
             vec2 rim=vec2(11.,11.45)*uv/max(.001,length(uv));
             sum+=shipLamp(vec3(rim.x,11.48,94.+rim.y)-p,warm*3.2,1.2,7.,base,f,n,v);
         }
+    }else if(carrier && p.y>12.61 && p.y<19.90 && p.z> -13. && p.z<24. && x<10.82){
+        bool guns=p.y>16.5;
+        vec3 source=vec3(side*(guns?6.365:7.236),guns?19.74:15.84,clamp(p.z,-11.8,guns?14.8:22.8));
+        sum+=shipLamp(source-p,(guns?ice:warm)*4.25,1.45,8.,base,f,n,v);
+        if(guns)sum+=shipLamp(vec3(0.,18.38,3.)-p,guide*2.1,1.25,6.,base,f,n,v);
+    }else if(carrier && p.y>2.28 && p.y<7.88 && p.z> -10.73 && p.z<2. && x<6.){
+        bool service=p.y>5.18;
+        vec3 source=vec3(side*2.06,service?7.79:4.87,clamp(p.z,-10.,1.45));
+        sum+=shipLamp(source-p,(service?ice:warm)*3.1,1.23,6.1,base,f,n,v);
     }else if(carrier && p.y>8.16 && p.y<11.72 && x<11.54 && p.z>=-18. && p.z<=gateZ){
         vec3 bulb=p.z< -10.?vec3(4.86,10.98,-17.57):p.z< -5.7?
                     vec3(4.55,10.45,-7.18):vec3(3.97,11.10,-1.48);

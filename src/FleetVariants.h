@@ -9,7 +9,7 @@ constexpr unsigned WrenHull=13, PetrelHull=14, MantaHull=15, BreakwaterHull=16, 
 constexpr unsigned ZenithOnyxHull=18, KestrelHull=19, SolsticeHull=20;
 constexpr unsigned HalcyonHull=21, AlbatrossHull=22, PeregrineHull=23, SundiverHull=24, VigilHull=25;
 constexpr unsigned NacreHull=26, ShrikeHull=27, LongwaveHull=28, KingfisherHull=29, LyraHull=30;
-constexpr unsigned KiteHull=31, CirrusHull=32, IbexHull=33, LastHull=IbexHull;
+constexpr unsigned KiteHull=31, CirrusHull=32, IbexHull=33, SiroccoHull=34, LastHull=SiroccoHull;
 constexpr bool SingleJumpSeat(unsigned v){return v==KiteHull || v==IbexHull;}
 constexpr bool Submersible(unsigned v){return v==KingfisherHull || v==NacreHull;}
 constexpr bool ZenithVariant(unsigned v){return v==ZenithHull || v==ZenithOnyxHull;}
@@ -20,9 +20,9 @@ constexpr bool SurveyCabin(unsigned v){
 }
 constexpr bool LightFleet(unsigned v){
     return v==WrenHull || SingleJumpSeat(v) || SurveyCabin(v) || v==MantaHull || v==KestrelHull ||
-           v==ShrikeHull || v==LyraHull || v==CirrusHull;
+           v==ShrikeHull || v==LyraHull || v==CirrusHull || v==SiroccoHull;
 }
-// Zenith shares the three-deck layout and upper helm with the two yachts.
+// Zenith shares the seven-deck layout and upper helm with the two yachts.
 constexpr bool GrandYacht(unsigned v){return v==MeridianHull || v==VesperaHull || ZenithVariant(v) ||
                                            v==SolsticeHull || v==HalcyonHull;}
 constexpr bool CarrierVariant(unsigned v){return GrandYacht(v) || v==BreakwaterHull || v==LongwaveHull;}
@@ -33,7 +33,7 @@ constexpr bool StandardCabin(unsigned v){
 constexpr bool FtlEquipped(unsigned variant,bool fighter){
     return !fighter && variant!=KiteHull && (LuxuryTier(variant) || StandardCabin(variant) || variant==BreakwaterHull ||
                         variant==KestrelHull || GrandYacht(variant) ||
-                        variant==LongwaveHull || variant==LyraHull || variant==CirrusHull);
+                        variant==LongwaveHull || variant==LyraHull || variant==CirrusHull || variant==SiroccoHull);
 }
 // The fighter bit identifies Vesper's variant-zero mesh on the wire.
 // Other armed hulls retain their own IDs in every pose.

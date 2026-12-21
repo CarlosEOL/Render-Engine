@@ -15,10 +15,13 @@ int WindowManager::NearbyChair()const{
     const bool grand=cabin.GrandSalon();
     const bool spa=grand && GrandDeck::InSpa(cabin.feet);
     if(spa && (cabin.feet.x<GrandDeck::tubEntry+GrandDeck::rimHalf || cabin.feet.y<GrandDeck::origin+GrandDeck::benchZ))return -1;
-    const bool promenade=!grand && upper && shipVariant==Multiplayer::SolsticeHull &&
+    if(cabin.intermediate>=5)return -1;
+    const bool board=cabin.intermediate==3,battery=cabin.intermediate==2;
+    const bool promenade=cabin.PoolDeck() &&
                            cabin.feet.y>=Wayfarer::Promenade::flare;
-    const int firstSeat=promenade?PassengerSeats::firstPromenade:spa?GrandDeck::officeSeats:0;
-    const int lastSeat=promenade?PassengerSeats::endPromenade:
+    const int firstSeat=board?PassengerSeats::firstBoard:battery?PassengerSeats::firstGunner:
+        promenade?PassengerSeats::firstPromenade:spa?GrandDeck::officeSeats:0;
+    const int lastSeat=board?PassengerSeats::firstGunner:battery?PassengerSeats::endGunner:promenade?PassengerSeats::endPromenade:
         grand?(spa?GrandDeck::seatCount:GrandDeck::officeSeats):
         shipVariant==Multiplayer::VigilHull?Multiplayer::TurretSeat+1:PassengerSeats::JumpSeatCount(shipVariant);
     const auto pelvis=cabin.Pelvis();
@@ -31,7 +34,8 @@ int WindowManager::NearbyChair()const{
         const glm::vec2 across(delta.x,delta.z);
         const float distance2=glm::dot(across,across);
         if(distance2>limit*limit || std::abs(delta.y)>1.1f)continue;
-        if(upper && !grand && delta.z>0)continue; // No boarding through the sofa back.
+        if(upper && !grand && !board && !battery && delta.z>0)continue;
+        if(board && glm::dot(delta,PassengerSeats::Facing(i,true))<-.1f)continue;
         if(!checkedSeats && session.Active()){
             for(unsigned player=0;player<Multiplayer::MaxPlayers;++player){
                 if(session.SeatedShip(player)!=owner)continue;
@@ -138,7 +142,9 @@ bool WindowManager::UseChair(){
     if(helm && RescueBusy())return true;
     const int seat=helm?int(Multiplayer::HelmSeat):NearbyChair();
     if(seat<0)return false;
-    if(!ShipAllowed(ShipOwner())){ShowStatusToast("Seat access required   Scan at the hatch");return true;}
+    if(seat>=PassengerSeats::firstBoard && seat<PassengerSeats::firstGunner){
+        if(!session.CrewAccess(ShipOwner())){ShowStatusToast("Boardroom   Join the owner's fleet");return true;}
+    }else if(!ShipAllowed(ShipOwner())){ShowStatusToast("Seat access required   Scan at the hatch");return true;}
     // During an automated jump the owner retains authority over the ship.
     // The server only accepts passenger seat requests after helm release.
     if(session.Self()>=Multiplayer::MaxPlayers || flight.Piloted() || flightView.awaitingArrival==ShipOwner()){
@@ -180,7 +186,9 @@ void WindowManager::UpdatePassenger(){
         return;
     }
     if(cabin.pendingSeat<0 && cabin.passenger<0)return;
-    if(!ShipAllowed(ShipOwner())){
+    const int chair=cabin.pendingSeat>=0?cabin.pendingSeat:cabin.passenger;
+    const bool conference=chair>=PassengerSeats::firstBoard && chair<PassengerSeats::firstGunner;
+    if(conference?!session.CrewAccess(ShipOwner()):!ShipAllowed(ShipOwner())){
         // Dock clearance can expire before the host's seat update arrives.
         session.RequestSeat(Multiplayer::MaxShips,0);
         MoveToChair(-1);

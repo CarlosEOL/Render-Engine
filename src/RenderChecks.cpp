@@ -1344,6 +1344,9 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
             Multiplayer::Pose ship{};
             ship.mode=Multiplayer::Pose::Ship;
             ship.throttle=power;
+            // The shield portrait is taken on the sunward side of a rolled
+            // spaceplane. Its local horizon must turn with the studio light.
+            if(std::string_view(name)=="sirocco-shield")ship.radial=-up;
             ship.fighter=fighter;
             ship.variant=variant;
             ship.carrier=carrier;
@@ -1377,7 +1380,7 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                                        variant==Multiplayer::NacreHull || variant==Multiplayer::ShrikeHull ||
                                        variant==Multiplayer::LongwaveHull || variant==Multiplayer::KingfisherHull ||
                                        variant==Multiplayer::CirrusHull || variant==Multiplayer::KiteHull ||
-                                       variant==Multiplayer::IbexHull ||
+                                       variant==Multiplayer::IbexHull || variant==Multiplayer::SiroccoHull ||
                                        variant==Multiplayer::LyraHull) && hatch==0?1.f:0.f,
                                       false,runningWater,{},shutters,airVelocity,moisture,Multiplayer::MaxShips,0,coating,instruments);
             for(unsigned i=0;i<sleepers.size();++i)
@@ -1521,6 +1524,20 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         fleetPhoto(Multiplayer::IbexHull,"ibex-interior",{0,.5f,-4.47f},{.2f,.06f,1},78);
         fleetPhoto(Multiplayer::IbexHull,"ibex-archive",{-.78f,.28f,-2.11f},{1.09f,.03f,-2.08f},62);
         fleetPhoto(Multiplayer::IbexHull,"ibex-scanner",{-.35f,.24f,-1.92f},{1.18f,.27f,-1.37f},46);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-exterior",{-22,19,29},{-1.25f,.25f,.75f},32);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-plan",{0,42,2.12f},{0,0,2},34);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-front",{3,4,32},{0,.62f,1},30);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-aft",{17,10,-31},{0,.4f,.56f},31,.68f);
+        view("sirocco-boarding",{4,1,-16},{0,-.55f,-4},up,48,0,ahead,1,0,{.43f,.86f,-.58f},
+             -1,false,nullptr,false,Multiplayer::SiroccoHull);
+        view("sirocco-shield",{16,-22,32},{1,0,1},up,29,0,ahead,0,0,
+             {.51f,-.79f,.49f},-1,false,nullptr,false,Multiplayer::SiroccoHull);
+        view("sirocco-entry",{17,-12,34},{1,0,1},up,35,0,ahead,0,.00049f,
+             {.51f,.28f,.89f},-1,false,nullptr,false,Multiplayer::SiroccoHull,
+             false,false,{},false,-1,false,-1,{},nullptr,{0,-4800,4800});
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-interior",{0,.49f,-4.45f},{0,.04f,.64f},80);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-samples",{.77f,.30f,-2.18f},{-1.21f,.072f,-2.18f},62);
+        fleetPhoto(Multiplayer::SiroccoHull,"sirocco-bench",{-.73f,.46f,-1.78f},{1.17f,.03f,-1.58f},65);
         fleetPhoto(Multiplayer::CirrusHull,"cirrus-exterior",{-23,21,33},{-2.1f,.9f,-1.38f},24);
         fleetPhoto(Multiplayer::CirrusHull,"cirrus-plan",{0,39,1.21f},{0,0,1.10f},33);
         fleetPhoto(Multiplayer::CirrusHull,"cirrus-front",{5,3,33},{0,.9f,0},29);
@@ -1784,12 +1801,49 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
         yachtView("meridian-panorama",room(-7.92f,2.26f,9.64f),room(.44f,1.36f,15.45f),58);
         yachtView("vespera-bridge",room(6.72f,1.88f,9.28f),room(-.92f,1.35f,GrandDeck::helmZ),66,true);
         yachtView("meridian-carpet",room(-2.36f,3.f,9.15f),room(.03f,.25f,13.46f),76);
-        yachtView("meridian-reception",{.44f,9.90f,29.68f},{3.59f,9.62f,31},48);
+        // Identical lenses on the six liners make deck layouts comparable.
+        for(auto [type,id]:{std::pair{Multiplayer::MeridianHull,"meridian"},
+            {Multiplayer::VesperaHull,"vespera"},{Multiplayer::ZenithHull,"zenith"},
+            {Multiplayer::ZenithOnyxHull,"zenith-onyx"},{Multiplayer::HalcyonHull,"halcyon"},
+            {Multiplayer::SolsticeHull,"solstice"}}){
+            auto deck=[&](const char* space,V eye,V target,float fov){
+                fleetPhoto(type,(std::string(id)+"-"+space).c_str(),eye,target,fov);
+            };
+            deck("reception",{-.1f,3.92f,-3.73f},{0,3.53f,-6.94f},83);
+            deck("gunnery",{-2.4f,18.15f,-2.5f},{0,18.35f,3},74);
+            deck("conference",{2.8f,14.65f,22.72f},{6.15f,13.9f,15.1f},73);
+            deck("engineering",{1.23f,6.91f,-3.61f},{2.98f,6.55f,-1.14f},75);
+            deck("office",{2.72f,14.27f,2.7f},{6.27f,13.98f,-2.04f},70);
+        }
+        yachtView("meridian-panel",{-.46f,3.64f,.05f},CruiseDeck::Panel(6),51);
+        yachtView("meridian-lobby-lift",{-.44f,3.96f,-4.11f},{.15f,3.56f,.05f},65);
+        {
+            ExplorerCabin ride;
+            ride.grand=ride.carrier=ride.walking=true;
+            ride.SetCruiseLevel(6);
+            ride.feet={0,CruiseDeck::passengerZ};
+            ride.StandOn(CruiseDeck::levels[6].floor);
+            if(!ride.RidePassengerLift(3))fail();
+            ride.RideLift(ride.liftDuration*.5f);
+            const V eye(-.36f,ride.LiftFloor()+1.58f,-.27f);
+            view("meridian-elevator",eye,eye+V(.96f,-.16f,.98f),up,77,0,ahead,0,0,{-.43f,.86f,.58f},
+                -1,false,nullptr,false,Multiplayer::MeridianHull,true,false,{},false,-1,false,-1,{},&ride);
+        }
+        yachtView("meridian-garden",{0,14.31f,3.38f},{4.55f,13.94f,6.55f},73);
+        yachtView("meridian-landing",{4.85f,6.83f,-5.08f},{3.82f,3.44f,-.2f},77);
+        yachtView("meridian-garage",{2.36f,3.85f,-8.54f},{0,3.04f,-24},70);
+        yachtView("meridian-wine",{7.32f,9.9f,59.02f},{10.67f,9.47f,59},71);
+        yachtView("meridian-ensuite",{8.84f,9.85f,80.62f},{10.03f,9.4f,81.72f},80);
+        yachtView("meridian-utilities",{1.64f,6.85f,-2.29f},{2.94f,6.56f,-4.16f},69);
+        for(bool powered:{false,true}){
+            view(powered?"meridian-thrust":"meridian-exhaust",{35,5.2f,-72},{26,1.37f,-62},up,41,powered?.65f:0.f,
+                 ahead,0,0,{.46f,.68f,-.59f},-1,false,nullptr,false,Multiplayer::MeridianHull,true);
+        }
         yachtView("vespera-dining",{5.47f,9.59f,55.9f},{7.55f,8.82f,56},49,true);
         yachtView("meridian-guest",{5.47f,9.9f,43.92f},{7.57f,9.33f,40},65);
-        yachtView("vespera-captain",{5.55f,9.94f,73.88f},{7.42f,9.33f,69},60,true);
+        yachtView("vespera-captain",{3.15f,14.18f,-5.27f},{6.3f,13.68f,-10.14f},70,true);
         yachtView("meridian-vip",{5.55f,9.94f,82.88f},{7.42f,9.33f,78},60);
-        yachtView("meridian-pool",{-5.45f,10.98f,69.5f},{-7.5f,9.25f,75.2f},64);
+        yachtView("meridian-pool",{-1.12f,9.90f,67.04f},{-5.84f,9.14f,76.03f},75);
         yachtView("vespera-pool",{-2,10.55f,66.9f},{-7.2f,9,71.7f},63,true);
         yachtView("meridian-drive",{3.35f,9.77f,21.84f},{6.7f,9.68f,21.43f},73);
         yachtView("vespera-workshop",{-3.35f,9.76f,22.23f},{-6.6f,9.43f,20.15f},70,true);
@@ -2748,6 +2802,11 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                    HasPulseBank())fail();
                 sceneCacheValid=false;
                 capture("cirrus-vacuum",false,glassFrame);
+                shipVariant=Multiplayer::SiroccoHull;
+                if(FollowDock(0,nf,nu) || pilot.load.fixedKg!=27800 || pilot.load.driveN!=3920000 ||
+                   HasPulseBank())fail();
+                sceneCacheValid=false;
+                capture("sirocco-vacuum",false,glassFrame);
                 shipVariant=Multiplayer::KingfisherHull;
                 if(FollowDock(0,nf,nu) || pilot.load.fixedKg!=64000 || pilot.load.driveN!=5100000 ||
                    HasPulseBank())fail();
@@ -2780,6 +2839,26 @@ bool WindowManager::RunRenderChecks(const std::string &directory,RenderCheck che
                 starSystem.camera=ShipCenter(pilot.body,simulationTime)+shipFrame*pilot.position/Astronomy::metresPerAu;
                 sceneCacheValid=false;
                 capture("kingfisher-sounding",false,glassFrame);
+                {
+                    shipVariant=Multiplayer::SiroccoHull;
+                    const auto coating=hullCoating;
+                    const auto previousPilot=pilot;
+                    const auto previousCamera=starSystem.camera;
+                    hullCoating={};
+                    pilot.position=radial*(pilot.radius+58000.);
+                    pilot.grounded=false;
+                    starSystem.camera=ShipCenter(pilot.body,simulationTime)+shipFrame*pilot.position/Astronomy::metresPerAu;
+                    pilot.velocity=heading*glm::dvec3(60,-4750,4750);
+                    sceneCacheValid=false;
+                    capture("sirocco-trim",false,glassFrame);
+                    pilot.velocity=heading*glm::dvec3(1800,500,5400);
+                    hullCoating.charred[2]=25600;
+                    sceneCacheValid=false;
+                    capture("sirocco-slip",false,glassFrame);
+                    hullCoating=coating;
+                    pilot=previousPilot;
+                    starSystem.camera=previousCamera;
+                }
                 {
                     const auto oldPosition=pilot.position,oldVelocity=pilot.velocity;
                     const auto oldHeading=heading;

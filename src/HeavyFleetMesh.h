@@ -68,22 +68,34 @@ inline void Shell(Builder& b,float side,const std::array<Station,N>& hull,bool f
         {.62f,0,frame,Metal}, {.22f,0,shadow,Metal}, {.016f,.28f,black?carbon:mark,Paint}
     };
     constexpr size_t count=std::size(edges);
-    std::array<V,count> last{},ring{};
+    struct StripNormals {V first,second;};
+    std::array<StripNormals,count> previous{},normals{};
+    std::array<V,count> last{},ring{},tangent{};
     const size_t slices=b.detail?6:3;
     const size_t steps=(N-1)*slices;
     for(size_t step=0;step<=steps;++step){
         const size_t i=step?(step-1)/slices+1:1;
         const float t=float(step-(i-1)*slices)/slices;
-        const auto value=[&](auto field){return Wayfarer::Loft(hull,i-1,t,field);};
-        const Station f{glm::mix(hull[i-1].z,hull[i].z,t),value(&Station::inner),
-                        value(&Station::outer),value(&Station::low),value(&Station::high)};
+        const auto sample=[&](auto field){return Wayfarer::SampleLoft(hull,i-1,t,field);};
+        const auto inner=sample(&Station::inner),outer=sample(&Station::outer);
+        const auto low=sample(&Station::low),high=sample(&Station::high);
+        const float z=glm::mix(hull[i-1].z,hull[i].z,t);
         const float span=(hull[i].z-hull[i-1].z)/slices;
         auto point=[&](float u,float y){
-            return V(side*glm::mix(f.inner,f.outer,u),glm::mix(f.low,f.high,y),f.z);
+            return V(side*glm::mix(inner.value,outer.value,u),glm::mix(low.value,high.value,y),z);
         };
-        for(size_t k=0;k<count;++k)ring[k]=point(edges[k].u,edges[k].h);
+        for(size_t k=0;k<count;++k){
+            const auto& e=edges[k];
+            ring[k]=point(e.u,e.h);
+            tangent[k]={side*glm::mix(inner.dz,outer.dz,e.u),glm::mix(low.dz,high.dz,e.h),1.f};
+        }
         for(size_t k=0;k<count;++k){
             const size_t j=(k+1)%count;
+            // Share the loft normals fore and aft. Each strip owns its two
+            // sides so the port recess, armour bevel and vents keep their lips.
+            const V across=ring[j]-ring[k];
+            normals[k]={side*glm::normalize(glm::cross(tangent[k],across)),
+                        side*glm::normalize(glm::cross(tangent[j],across))};
             if(!step || step==steps){
                 const V centre=point(.5f,.51f);
                 if((side>0)==(step==0))b.tri(centre,ring[k],ring[j],frame,Metal);
@@ -91,10 +103,15 @@ inline void Shell(Builder& b,float side,const std::array<Station,N>& hull,bool f
             }
             if(!step)continue;
             auto panel=[&](float lo,float hi,V color,int material){
-                const V a=glm::mix(last[k],ring[k],lo),c=glm::mix(last[k],ring[k],hi);
-                const V d=glm::mix(last[j],ring[j],hi),e=glm::mix(last[j],ring[j],lo);
-                if(side>0)b.quad(a,c,d,e,color,material);
-                else b.quad(c,a,e,d,color,material);
+                // Split paint and lamps on the same surface as the plating.
+                auto emit=[&](size_t index,float u){
+                    const V n=index==k?glm::mix(previous[k].first,normals[k].first,u):
+                                       glm::mix(previous[k].second,normals[k].second,u);
+                    b.vertex(glm::mix(last[index],ring[index],u),glm::normalize(n),color,material);
+                };
+                const float start=side>0?lo:hi,end=side>0?hi:lo;
+                emit(k,start);emit(k,end);emit(j,end);
+                emit(k,start);emit(j,end);emit(j,start);
             };
             const auto& edge=edges[k];
             if(b.detail && edge.material==Fleet::Polished){
@@ -123,6 +140,7 @@ inline void Shell(Builder& b,float side,const std::array<Station,N>& hull,bool f
             }
         }
         last=ring;
+        previous=normals;
     }
 }
 

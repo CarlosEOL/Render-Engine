@@ -1,6 +1,8 @@
 #pragma once
 #include "FleetVariants.h"
 #include "VigilWing.h"
+#include "CruiseGunneryLayout.h"
+#include "HeavyFleetParts.h"
 #include <array>
 #include <cmath>
 #include <glm/glm.hpp>
@@ -13,29 +15,69 @@ inline constexpr glm::vec3 emitter(0,3.22f,-1.45f);
 inline constexpr float lensRadius=.26f;
 // Local unit bearings only. The lower limit keeps the dorsal emitter
 // above the wing roots and the upper limit keeps the sight basis stable.
+inline bool InElevation(glm::vec3 local){
+    return std::abs(glm::dot(local,local)-1.f)<.001f && local.y>=-.052f && local.y<=.992f;
+}
+inline bool Crosses(glm::vec3 origin,glm::vec3 ray,glm::dvec3 centre,glm::dvec3 half,double reach){
+    const auto offset=centre-glm::dvec3(origin);
+    double nearT=0;
+    for(int k=0;k<3;++k){
+        const double r=half[k]+.08;
+        if(std::abs(ray[k])<1e-6f){
+            if(std::abs(offset[k])>r)return false;
+            continue;
+        }
+        const auto a=(offset[k]-r)/ray[k],b=(offset[k]+r)/ray[k];
+        nearT=std::max(nearT,std::min(a,b));reach=std::min(reach,std::max(a,b));
+        if(nearT>reach)return false;
+    }
+    return true;
+}
 inline bool TurretAim(glm::vec3 local){
-    if(!(std::abs(glm::dot(local,local)-1.f)<.001f && local.y>=-.052f && local.y<=.992f))return false;
+    if(!InElevation(local))return false;
     // The return wings rise above the optic in both rear quarters. Use the
     // same sections as ship collision, with clearance for the pulse width.
     if(local.y>.12f || local.z>=0.f || std::abs(local.x)<.2f)return true;
     bool clear=true;
     VigilWing::Contacts(local.x<0?-1.:1.,[&](glm::dvec3 centre,glm::dvec3 half){
         if(!clear || centre.y+half.y<2.1)return;
-        const auto offset=centre-glm::dvec3(CombatDeck::emitter);
-        double nearT=0,farT=20;
-        for(int k=0;k<3;++k){
-            const double r=half[k]+.08;
-            if(std::abs(local[k])<1e-6f){
-                if(std::abs(offset[k])>r)return;
-                continue;
-            }
-            const auto a=(offset[k]-r)/local[k],b=(offset[k]+r)/local[k];
-            nearT=std::max(nearT,std::min(a,b));farT=std::min(farT,std::max(a,b));
-            if(nearT>farT)return;
-        }
-        clear=false;
+        if(Crosses(emitter,local,centre,half,20))clear=false;
     });
     return clear;
+}
+
+inline constexpr int Battery(unsigned variant,int seat){
+    if(variant==Multiplayer::VigilHull && seat==4)return 0;
+    if(Multiplayer::GrandYacht(variant) && seat>=CruiseGunnery::firstSeat && seat<CruiseGunnery::firstSeat+2)
+        return seat-CruiseGunnery::firstSeat;
+    return -1;
+}
+inline constexpr glm::vec3 Emitter(unsigned variant,int seat){
+    return Multiplayer::GrandYacht(variant)?CruiseGunnery::Gun(Battery(variant,seat)):emitter;
+}
+inline bool TurretAim(glm::vec3 local,unsigned variant,int seat){
+    const int index=Battery(variant,seat);
+    if(index<0)return false;
+    if(variant==Multiplayer::VigilHull)return TurretAim(local);
+    if(!InElevation(local))return false;
+    const auto origin=CruiseGunnery::Gun(index);
+    if(local.y<0){
+        // Reject the ray while it still crosses the raised bridge roof.
+        if(Crosses(origin,local,{0,22.2,.8},{11.92,2.1,15.35},35))return false;
+        // Solstice's stern crown and Halcyon's high foils can intersect
+        // shallow downward shots even after the ray clears the roof.
+        if(variant==Multiplayer::SolsticeHull || variant==Multiplayer::HalcyonHull){
+            bool clear=true;
+            HeavyFleet::ExtraBoxes(variant,[&](glm::dvec3 c,glm::dvec3 h){
+                if(clear && c.y+h.y>14 && Crosses(origin,local,c,h,210))clear=false;
+            });
+            if(!clear)return false;
+        }
+    }
+    // Even a level shot can strike the other battery across the beam.
+    const auto other=CruiseGunnery::Gun(1-index)-origin;
+    const auto closest=other-local*glm::max(0.f,glm::dot(other,local));
+    return glm::dot(closest,closest)>.58f*.58f;
 }
 
 // Polar plot on both the physical monitor and its magnified camera feed.
@@ -55,6 +97,11 @@ inline bool LevelClear(int i){
         return result;
     }();
     return level[i];
+}
+inline bool LevelClear(int i,unsigned variant,int seat){
+    if(variant==Multiplayer::VigilHull)return LevelClear(i);
+    const auto d=Direction(i)+Direction(i+1);
+    return TurretAim(glm::normalize(glm::vec3(-d.x,0,d.y)),variant,seat);
 }
 enum class Layout { Standard, Interceptor, Rotunda, Escort };
 constexpr Layout For(unsigned variant,bool fighter){

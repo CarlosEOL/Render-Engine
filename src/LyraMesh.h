@@ -10,7 +10,7 @@ using AstronautMesh::Metal;
 using AstronautMesh::Lamp;
 using ExplorerMesh::Enamel;
 using ExplorerMesh::Thermal;
-constexpr V pearl(.905f,.888f,.815f),jade(.026f,.174f,.177f),ink(.023f,.043f,.064f);
+constexpr V pearl(.90f,.916f,.94f),jade(.026f,.174f,.177f),ink(.023f,.043f,.064f);
 constexpr V brass(.84f,.52f,.225f),silver(.38f,.47f,.52f),aqua(.28f,1.09f,1.17f);
 
 inline void Wing(Builder& b,float side){

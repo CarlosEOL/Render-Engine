@@ -49,8 +49,8 @@ struct Salon {
                 if(upper)b.tri(centre,p,q,tint,mat);
                 else b.tri(centre,q,p,tint,mat);
             };
-            cap(-.86f,.46f,false,enamel,9);
-            strip(-.86f,.46f,-.52f,-.14f,enamel,9);
+            cap(-.59f,.46f,false,enamel,9);
+            strip(-.59f,.46f,-.52f,-.14f,enamel,9);
             strip(-.52f,-.14f,-.26f,-.26f,ink,23);
             strip(-.26f,-.26f,-.18f,-.27f,gold,brass);
             strip(-.18f,-.27f,0,-.11f,enamel,9);
@@ -97,13 +97,13 @@ struct Salon {
     void hull(){
         // Continuous sills, window ribbons and lintels overlap at all four corners.
         constexpr float span=bulkhead+aft,mid=(bulkhead-aft)*.5f;
-        box(0,-.43f,mid-.08f,14.73f,.86f,span+.16f,enamel,9,.14f);
+        box(0,-.295f,mid-.08f,14.73f,.59f,span+.16f,enamel,9,.14f);
         box(0,-.14f,mid-.12f,14.9f,.095f,span+.24f,gold,brass,.03f);
         box(0,.003f,(bulkhead-aft)*.5f,14.46f,.01f,bulkhead+aft+.06f,timber,oak);
         box(0,3.37f,mid-.115f,14.87f,.35f,span+.23f,enamel,9,.115f);
         box(0,3.56f,mid,13.91f,.23f,span-.55f,ink,9,.105f);
         box(0,3.68f,mid,13.5f,.09f,span-.96f,enamel,9,.037f);
-        box(0,-.44f,bulkhead-.12f,2*bridgeWidth,.83f,.28f,enamel,9,.08f);
+        box(0,-.30f,bulkhead-.12f,2*bridgeWidth,.55f,.28f,enamel,9,.08f);
         box(0,3.43f,bulkhead-.12f,2*bridgeWidth+.4f,.56f,.28f,enamel,9,.08f);
         panoramicBow();
         constexpr float sideCentre=mid;

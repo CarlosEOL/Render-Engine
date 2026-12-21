@@ -6,7 +6,17 @@ A 3D engine for exploring planetary surfaces, star systems, black holes, and int
 
 Download the **Windows x64 ZIP** under Assets and extract the whole folder. Run `Render-Engine-DX12.exe` for DirectX 12 or `Render-Engine.exe` for OpenGL. Both launchers use the same assets. Use the same build on the server and all clients.
 
-### In 1.33.44 Beta
+### In 1.36.49 Beta
+
+Search for **Sirocco** in the spawn menu to fly a solo reentry research plane. Walk up the ramp past the heat shield samples, take the controls and watch the entry director as you meet the atmosphere. It adjusts the target angle as the nose and belly coatings wear.
+
+Bring a crew aboard a [capital yacht](docs/MODELS.md). Start in the lobby, step into the glass lift and hold **F** to select a floor. The crew quarters and boardroom on floor **3** are reserved for the owner and their fleet or party.
+
+| Sirocco | Thermal research cabin |
+| :---: | :---: |
+| ![Sirocco’s swept silver wings and copper nose band](assets/fleet/catalogue/sirocco-exterior.jpg) | ![Heat shield samples and inspection bench beside the aisle to the helm](assets/fleet/catalogue/sirocco-interior.jpg) |
+
+### Astronaut movement and appearance
 
 Try a sprint, release **Shift**, then turn or stop. Your astronaut slows over several steps and shifts weight into the turn. In first person, you can sidestep or backpedal while keeping your view forward. Open **Player > Appearance > Motion** to compare walking and running styles.
 
@@ -80,13 +90,17 @@ The four DX12 cabins use onboard lights and ray-traced indirect lighting with di
 
 ### Inside the Solenne yachts
 
-Meridian and Vespera measure 197 m from the stern hinge to the twin bows and 86 m across. They share a three-deck layout with Zenith, Zenith Onyx, Solstice and Halcyon.
+Meridian and Vespera measure 197 m from the stern hinge to the twin bows and 86 m across. They share a seven-deck layout with Zenith, Zenith Onyx, Solstice and Halcyon. Only Meridian uses the split exhausts in swept silver housings.
 
-**Deck two.** Walk forward from the lounge into the glazed promenade. The FTL engine room faces the crew workshop. Check the panel for drive status, hatch warnings and fuel remaining. Beyond reception, the centre aisle passes four guest rooms and the dining tables. The captain’s quarters and VIP suite face the pool. Follow the handrails over the steps into the water.
+**Passenger lift.** Step into the glass passenger lift, hold **F** and click a row. **L** opens onto reception, **1** serves engineering and guest rooms, **2** opens onto the pool promenade, and **3** serves the crew quarters and boardroom. Only the owner and members of the owner’s fleet or party can stop at **3**. A keycard alone does not grant access. Guests can use the other floors.
+
+**Other routes.** The loading lift and command lift use separate controls. The twin staircases link reception and engineering. The command lift continues to gunnery and the flight deck.
+
+**Promenade.** Follow the centre aisle past the guest rooms and dining tables to the wine collection. The VIP suite faces the pool. Follow the handrails over the steps into the water.
 
 **Bow disco.** Stand behind the DJ booth to start a track or add it to the queue. Press **1** for Solar Tide, **2** for Red Shift, **3** for Night Ferry or **4** for Blue Orbit. The queue holds eight tracks including the one playing. Press **5** to skip or **6** to stop and clear the queue. Press **E** at the bar opposite the booth to sample a drink.
 
-When you start in flight on Meridian or Vespera, you command the yacht from the panoramic bridge on deck three. The bridge spans 23.2 m, with tall windows that curve past both side consoles. The chart projector sits ahead of the pilot displays, below the horizon. Hold **Y** to leave the helm and walk around either console to reach the forward windows. Press **E** behind the captain’s chair to sit down, then hold **F** and click **Flight control**. You can also take control while standing at either side console. The lighted arch behind you leads to the casino. The compact lower helm remains available for docking.
+When you start in flight on Meridian or Vespera, you command the yacht from the panoramic bridge on deck one. The bridge spans 23.2 m, with tall windows that curve past both side consoles. The chart projector sits ahead of the pilot displays, below the horizon. Hold **Y** to leave the helm and walk around either console to reach the forward windows. Press **E** behind the captain’s chair to sit down, then hold **F** and click **Flight control**. You can also take control while standing at either side console. The lighted arch behind you leads to the casino. The compact lower helm remains available for docking.
 
 Each yacht has a separate bedroom off the upper passage. Hold **F** at the bed and choose **Sleep** to take one of three places. Press **E** or **Space** to wake.
 
@@ -414,7 +428,7 @@ The backpack has eight private pockets for the current session. Each holds one p
 
 Search **Tab > Equipment** for `#food` or `#drink` to spawn a serving. Hold **F** near it and choose **Eat**, **Drink** or **Stow**. With a serving in hand you can also press **I** and click **Eat** or **Drink**. The station kiosks still offer their timed movement bonuses.
 
-Under **Tab > Equipment**, search for **Ship catalogue** or **book**. Spawn it on a clear surface and hold **F** to select **Read catalogue**. If it’s in your hand, left-click or choose **Read** in the inventory. The book has 32 spreads covering 31 ships, including both Zenith finishes. Each spread pairs exterior and interior photos with operating notes. Press **1** for the exterior, **2** to cycle through the interior photos and **B** for a blueprint with a cutaway, plan and side view. Click the right or left page, scroll or press the arrow keys to turn a page. Press **Esc** or right-click to close the book and return to your previous view. Press **Q** to put it in your backpack.
+Under **Tab > Equipment**, search for **Ship catalogue** or **book**. Spawn it on a clear surface and hold **F** to select **Read catalogue**. If it’s in your hand, left-click or choose **Read** in the inventory. The book has 33 spreads covering 32 ships, including both Zenith finishes. Each spread pairs exterior and interior photos with operating notes. Press **1** for the exterior, **2** to cycle through the interior photos and **B** for a blueprint with a cutaway, plan and side view. Click the right or left page, scroll or press the arrow keys to turn a page. Press **Esc** or right-click to close the book and return to your previous view. Press **Q** to put it in your backpack.
 
 While reading, press **Tab** to open the fleet index. Search by name or role, filter by manufacturer or size, and sort by name or value. Credits show what an undamaged hull sells for. Click a card or press **Enter** to open its spread.
 
@@ -444,6 +458,8 @@ Search **Cirrus** for a single-seat weather research ship. Walk past the wind tu
 
 Search **Ibex** for a two-seat terrain survey lander. Descend below **2 km** and keep the hull within **15°** of level. The four dots on the lidar display mark the landing feet, with the nose at the top. **GAP** is the smallest clearance under a foot. **ROUGH** warns of at least 35 cm of height variation. Check for rocks and obstacles yourself, even when the terrain reads **LEVEL**.
 
+Search **Sirocco** for a single-seat reentry research plane. Above **900 m/s** in atmosphere, the entry director shows dynamic pressure (**Q**), heating and remaining coating on the face taking the most airflow. Follow the yaw and pitch cues to centre the dot. With a fresh shield, aim for a **45°** angle of attack. As the nose or belly wears, the target moves to favour the better-protected surface. Slow down when **BRAKE** appears, even if the dot is centred.
+
 On the powered flight deck, the left screen shows main and lift output. The centre screen shows the horizon, speed and altitude relative to the planet’s mean radius. The right screen shows heading and climb rate. Look around the cockpit as you turn to see the instruments stay aligned with the ship.
 
 Search **Kite** for a two-seat rescue snub. In multiplayer flight, its **EVA** display points to the nearest astronaut floating outside within 2 km. The distances are measured from the rear hatch. Match velocity before opening the hatch, then have the passenger board and press **E** at the jump seat.
@@ -470,7 +486,7 @@ Under **Props**, search for **casino** to place a **Slot Machine**, **Blackjack 
 
 Practice is free. Solo five-card draw includes a house opponent. In multiplayer, players can also use 10 in-game credits per hand or spin. Up to four people can play cards together. In poker, click up to three cards to replace them. Leaving the table during a hand forfeits your stake.
 
-Search **#dock** under **Spacecraft** to find all 31 ship designs and the Zenith Onyx finish. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis, Manta, Sundiver, Nacre, Kingfisher and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
+Search **#dock** under **Spacecraft** to find all 32 ship designs and the Zenith Onyx finish. Any pair can [dock](docs/MODELS.md#docking). Match velocity and hold **F** at the helm. Choose **Manual dock** (**Alt+D**) to fly the approach yourself. Carriers, Ranger, Endurance, Borealis, Manta, Sundiver, Nacre, Kingfisher and the luxury yachts also offer **Auto dock** (**Alt+Shift+D**). For ships with different owners, respond to the popup with **Alt+Y** or **Alt+N**, or hold **F** at the receiving ship’s interior door panel.
 
 Once docked, hold **Y** to leave the helm. Walk through the rear passage into the next cabin. For a vertical connection, walk aft onto the centre of the floor hatch or out to the end of the adjoining ramp. The lift picks you up automatically. Use **Undock** or **Alt+D** at either helm once the passage is clear.
 
@@ -612,7 +628,7 @@ In solo play, hold **Tab** at the powered helm and choose **Practice ship**. On 
 
 The following ships have a fictional faster-than-light drive.
 
-- **Explorer**, **Petrel**, **Peregrine**, **Albatross**, **Cirrus**, **Ibex**, **Nacre**, **Kingfisher** and **Sundiver**
+- **Explorer**, **Petrel**, **Peregrine**, **Albatross**, **Cirrus**, **Ibex**, **Sirocco**, **Nacre**, **Kingfisher** and **Sundiver**
 - **Lyra**, **Kestrel**, **Vigil**, **Ranger** and **Endurance**
 - **Wayfarer**, **Breakwater**, **Longwave**, **Aurelia** and **Nocturne**
 - **Meridian**, **Vespera**, **Zenith** (both finishes), **Solstice** and **Halcyon**
@@ -926,6 +942,13 @@ See [all refinement changes and reasons](docs/REFINEMENT_2026-11-11.md), [the ea
 The [November 12 atmosphere and Moon fixes](docs/ATMOSPHERE_AND_MOON_2026-11-12.md) protect Miller's atmospheric rim from foreground lens distortion in orbital views and give the Moon neutral regolith colours while retaining its terrain relief.
 
 ## Beta update history
+
+### 1.36.49 · Sirocco and the expanded fleet
+
+- Fly Sirocco and use its live pressure, heat and coating readings to guide atmospheric entry.
+- Explore seven decks on the capital yachts. Follow the vehicle ramp to reception, ride the passenger lift and visit the pool, crew quarters and flight deck.
+- Browse 33 spreads in the Ship catalogue, with new ray-traced exterior and cabin photos, technical drawings and operating tips.
+- Curved hulls now carry continuous metal finishes and smoother reflections across panel boundaries.
 
 ### 1.33.44 · Astronaut movement and pilot injuries
 

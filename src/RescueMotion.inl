@@ -17,8 +17,8 @@ void WindowManager::FollowRescuer(const Multiplayer::Pose& carrier){
     for(auto& bone:carried.bones)bone=glm::mat4(carried.axes)*bone;
     rescue.deckPose=carried.bones;
     cabin.SetDowned(true);
-    cabin.upper=carrierHull && carrier.crew.y>6.f;
-        cabin.sky=cabin.grand && carrier.crew.y>=GrandDeck::floor-.4f;
+    if(carrierHull && cabin.grand)CabinProps::LocateCruiseDeck(cabin,carrier.crew);
+    else cabin.SetCruiseLevel(carrierHull && carrier.crew.y>6.f?4:7);
     cabin.rescuerFeet={carrier.crew.x,carrier.crew.z};
     cabin.feet={carried.crew.x,carried.crew.z};
     cabin.suit.ConstrainHeight(carried.crew.y);
@@ -86,6 +86,8 @@ void WindowManager::StepDeckRagdoll(float seconds){
     if(!cabin.HatchStep(cabin.feet+step))step.y=0;
     deckRagdoll.ConstrainMotion(motion,step);
     cabin.feet+=step;
+    if(cabin.upper && cabin.intermediate>=5 && CruiseDeck::Stairs(cabin.feet))
+        cabin.SetCruiseLevel(cabin.feet.y<(CruiseDeck::top+CruiseDeck::bottom)*.5f?5:6);
     if(cabin.Inside() || (cabin.OnRamp() && cabin.feet.y>ExplorerCabin::sill-.38f)){
         const auto limit=cabin.HeightLimit(cabin.feet);
         if(deckRagdoll.Height()>limit)deckRagdoll.ConstrainHeight(limit);
@@ -164,7 +166,8 @@ void WindowManager::SyncRescue(float seconds){
             return s.owner+1==peer->pose.walking && s.body==body && s.system==peer->pose.system && s.health>0;
         });
         if(ship==ships.end())return;
-        if(!ship->grounded || glm::distance(SuitInteractionPoint(),ship->position+
+        if((GrandYacht(ship->variant) && CruiseDeck::At(peer->pose.crew.y)==3 && !session.CrewAccess(ship->owner)) ||
+           !ship->grounded || glm::distance(SuitInteractionPoint(),ship->position+
            glm::dmat3(ship->axes)*glm::dvec3(peer->pose.crew))>10.){release();return;}
         LeaveAstronaut(true);
         EnterCabin(*ship,{peer->pose.crew.x,peer->pose.crew.z},true);
@@ -175,6 +178,8 @@ void WindowManager::SyncRescue(float seconds){
         astronaut.SetRagdoll(true);
     }
     if(RescueDeck() && peer->pose.walking && peer->pose.walking!=ShipOwner()+1){release();return;}
+    if(aboard && RescueDeck() && cabin.grand && CruiseDeck::At(peer->pose.crew.y)==3 &&
+       !session.CrewAccess(ShipOwner())){release();return;}
     const auto style=session.CarryStyle(aboard?self:passenger);
     const bool changed=rescue.carrier!=carrier || rescue.passenger!=passenger || rescue.style!=style;
     rescue.carrier=carrier;

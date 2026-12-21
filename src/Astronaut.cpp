@@ -37,6 +37,7 @@
 #include "HybridCompanion.h"
 #include "HybridMesh.h"
 #include "SurfaceMaterial.h"
+#include "HullFinish.h"
 #include "SkinScattering.h"
 #include "ShipLighting.h"
 #include "Astronomy.h"
@@ -170,8 +171,9 @@ void SignGlove(Fleet::Builder& b,int i){
 
 // Periodic basket weave. The two yarns trade height at every crossing.
 // Normal RGB is linear data. Alpha stores visibility between the yarns.
-unsigned CreateWeaveMap(){
-    constexpr int threads=16,samples=16,size=threads*samples;
+constexpr int weaveThreads=16,weaveSamples=16,weaveSize=weaveThreads*weaveSamples;
+std::vector<glm::u8vec4> WeaveTile(){
+    constexpr int samples=weaveSamples,size=weaveSize;
     constexpr float pi=3.14159265f;
     std::vector<float> surface(size*size);
     auto height=[&](int x,int y)->float&{
@@ -196,6 +198,10 @@ unsigned CreateWeaveMap(){
         float visibility=.66f+.34f*glm::smoothstep(.025f,.18f,height(x,y));
         pixels[y*size+x]=glm::u8vec4(glm::vec4(n*.5f+.5f,visibility)*255.f+.5f);
     }
+    return pixels;
+}
+
+unsigned CreateMaterialMap(const std::vector<glm::u8vec4>& pixels,int size){
     int previous=0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
     unsigned texture=0;
@@ -1669,6 +1675,15 @@ uniform mat4 bone;
 out vec3 relativeMetres,N,tint,restPosition;
 out float skinDepth;
 flat out float finish;
+flat out float rayShipNormal;
+// Store the smooth world normal in the spare fourth component of the
+// DXR position stream. Two 12-bit octahedral coordinates fit exactly.
+float packShipNormal(vec3 n){
+    vec2 uv=n.xy/max(dot(abs(n),vec3(1.)),1.e-12);
+    if(n.z<0.)uv=(1.-abs(uv.yx))*(2.*step(vec2(0.),uv)-1.);
+    vec2 bits=floor(clamp(uv*.5+.5,0.,1.)*4095.+.5);
+    return bits.x+4096.*bits.y;
+}
 vec3 rotateVector(vec4 q,vec3 p){
     return p+2.*cross(q.xyz,cross(q.xyz,p)+q.w*p);
 }
@@ -1730,6 +1745,7 @@ void main(){
         restPosition.z-=.00085*eyeMotion.x*influence;
     }
     relativeMetres=(bone*vec4(restPosition,1)).xyz;
+    rayShipNormal=packShipNormal(mat3(bone)*N);
     // The dynamic seam stream replaces only position and normal. Keep
     // weave, stains, wetness and occlusion in the garment's bind space.
     restPosition=bindPosition;
@@ -1742,6 +1758,7 @@ static constexpr char modelInputs[]=R"(
 in vec3 relativeMetres,N,tint,restPosition;
 in float skinDepth;
 flat in float finish;
+flat in float rayShipNormal;
 )";
 
 void Astronaut::AddSpawnPreview(int id,glm::vec3 relativeMetres,glm::mat3 axes,bool valid){
@@ -1992,7 +2009,7 @@ bool Astronaut::Prepare(){
     // already drives the core, plume and reflected light on both sides.
     const auto wingDrive=std::format("const vec4 vigilDrive=vec4({:.6f},{:.6f},{:.6f},{:.6f});\n",
         VigilWing::driveX,VigilWing::driveY,VigilWing::driveZ,VigilWing::driveRadius);
-    const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+ShipProbe::glsl+SkinScattering::GLSL+
+    const std::string fragment=std::string("#version 330 core\n")+SurfaceMaterial::GLSL+HullFinish::glsl+ShipProbe::glsl+SkinScattering::GLSL+
         ShipLighting::lamp+wingDrive+ShipLighting::fleet+LuxuryMesh::finishes+modelInputs+R"(
 uniform bool skinScattering;
 uniform vec3 light,radial;
@@ -2184,36 +2201,6 @@ vec3 helmetInterior(vec3 v,vec3 n){
     return liner*(1.-.68*smoothstep(.84,1.02,r))+
            vec3(.026,.047,.063)*gasket+vec3(.052,.11,.14)*pads;
 }
-// Panel gaskets and staggered silica tiles in metres. Fade each seam at
-// subpixel widths to avoid a moving moire pattern on the chase camera.
-// The dominant projection changes abruptly on a round bow. Blend the
-// panel masks, not their coordinates, to keep the reflection continuous.
-vec2 hullPanels(vec2 uv,bool shield){
-    uv/=shield?vec2(.19,.146):vec2(.66,1.30);
-    vec2 span=max(fwidth(uv),vec2(.0001));
-    uv+=vec2(.012,.68);
-    if(shield)uv.x+=mod(floor(uv.y),2.)*.5;
-    vec2 edge=.5-abs(fract(uv)-.5);
-    vec2 grout=1.-smoothstep(vec2(0.),(shield?.029:.007)+span,edge);
-    grout*=1.-smoothstep(vec2(.012),vec2(.115),span);
-    float seam=max(grout.x,grout.y);
-    float variation=fract(52.982*fract(dot(floor(uv),vec2(.06711,.00584))));
-    float scale=(shield?.15:.058)*(1.-smoothstep(.18,.85,max(span.x,span.y)));
-    return vec2(seam,scale*(variation-.5));
-}
-vec3 hullFinish(vec3 p,vec3 n,vec3 base,out float roughness,inout float metallic){
-    bool tile=finish>9.5;
-    vec3 w=n*n;
-    w*=w;
-    w/=max(dot(w,vec3(1.)),.001);
-    vec2 panel=w.x*hullPanels(p.yz,tile)+w.y*hullPanels(p.xz,tile)+w.z*hullPanels(p.xy,tile);
-    // Satin alloy skin with a thin pigmented binder. Recessed seals and
-    // ablative ceramics remain diffuse even beside a reflective plate.
-    bool alloy=shipModel && finish==9.;
-    if(alloy)metallic=.86*(1.-panel.x);
-    roughness=mix((tile?.88:(alloy?.29:.36))+panel.y,.87,panel.x);
-    return base*(1.+panel.y)*(1.-.58*panel.x);
-}
 void heatShield(vec3 p,vec3 n,inout vec3 base,inout float roughness,inout float metallic,inout vec3 emission){
     vec3 loss=max(n,vec3(0.))*burnPositive+max(-n,vec3(0.))*burnNegative;
     float ablation=clamp(loss.x+loss.y+loss.z,0.,1.);
@@ -2256,6 +2243,11 @@ void main(){
         if(abs(p.x)<.956 && p.y>-.02 && p.y<2.39 && p.z>1.57 && p.z<(p.y>.008?5.57:5.33))discard;
     }
     vec3 v=normalize(-relativeMetres),localNormal=normalize(N);
+    // Sample before facing correction so both faces use the same grain.
+    bool alloy=fleetHull && (finish==9. || finish==2. ||
+        ((finish==12. || finish==23.) && abs(restPosition.x)>20.));
+    vec2 grain=vec2(0.);
+    if(alloy)grain=brushedAlloy(restPosition,localNormal);
     rayNormal=vec4(0.);
     if(dot(mat3(bone)*localNormal,v)<0.0)localNormal=-localNormal;
     // Only the projected grips use the emitter. Thin gaps in the scan
@@ -2385,9 +2377,13 @@ void main(){
 )"+R"(
         }else if(solenne>.5 && (finish>14.5 || abs(finish-6.)<.5)){
             vec3 cabinEye=normalize(transpose(mat3(bone))*v);
-            bool grand=restPosition.y>12.6;
+            bool grand=restPosition.y>20.40;
             bool residence=wayfarer && restPosition.y>8.17 && restPosition.y<11.7;
-            vec3 room=restPosition+(grand?vec3(0,-12.65,6):vec3(0,residence?-8.20:1.05,0));
+            float deck=residence?8.20:-1.05;
+            if(wayfarer && abs(restPosition.x)<6.1 && restPosition.z> -10.8 && restPosition.z<2.1 &&
+               restPosition.y>2.25 && restPosition.y<8.0)deck=restPosition.y>5.17?5.22:2.30;
+            if(restPosition.y>12.6)deck=restPosition.y>16.5?16.55:12.65;
+            vec3 room=restPosition+(grand?vec3(0,-20.45,6):vec3(0,-deck,0));
             base=salonSurface(tint,room,localNormal,cabinEye,finish,sun,
                               roughness,metallic,ao,direct,ambient);
             if(grand && abs(room.x)<11.6 && room.z> -8.3 && room.z<21.8 && room.y<=3.42){
@@ -2463,7 +2459,17 @@ void main(){
             base=mix(base,vec3(.25,.19,.13),.09*dust);
             ambient+=sun*vec3(.12,.16,.21)*facingSky*(1.-dust);
         }else if(finish>8.5){
-            base=hullFinish(restPosition,localNormal,base,roughness,metallic);
+            // The thermal layer stays diffuse. Alloy and enamel retain a
+            // continuous specular lobe across the entire underlying mesh.
+            roughness=finish>9.5?.88:.36;
+            if(alloy){
+                float high=max(base.r,max(base.g,base.b));
+                float low=min(base.r,min(base.g,base.b));
+                float silver=(1.-smoothstep(.07,.18,high-low))*smoothstep(.25,.73,high);
+                base=mix(base,vec3(.90,.916,.94),.36*silver);
+                metallic=mix(.86,.95,silver);
+                roughness=mix(.28,.225,silver);
+            }
         }else if(!shipModel && finish==8.){
             // Two-sided locks. The low, broad reflection comes from the
             // curved fibres, independent of suit paint and the lift lights.
@@ -2507,6 +2513,10 @@ void main(){
             ambient=vec3(.024,.034,.049)+sun*mix(vec3(.14,.097,.068),vec3(.57,.74,.96),reflectedSky);
         }
 )"+R"(
+        if(alloy){
+            roughness+=.135*grain.x;
+            base*=1.+.07*grain.y;
+        }
         // On the large ships the outer foils also use paint and polished
         // metal. Exclude the same finishes on seats and cabin fittings.
         if(shipModel && (finish==9. || finish==10. ||
@@ -2739,8 +2749,10 @@ void main(){
         loc("fixtureThrust"),loc("fixtureGain"),loc("suitBlood"),loc("suitWater"),loc("suitMud"),loc("suitSnow"),loc("exposedHair"),loc("decayWear"),
         loc("vehicleWearDamage"),loc("enginePower"),loc("liftPower"),loc("spaVideo"),loc("spaScreen"),loc("suitPaint"),
         loc("fittingFrame"),loc("portGuide"),loc("eyeMotion"),loc("hairTurn"),loc("hairOffset"),loc("pelvisTurn"),
-        loc("companionBend"),loc("reentryFlow"),loc("burnPositive"),loc("burnNegative"),loc("skinScattering")};
-    weaveMap=CreateWeaveMap();
+        loc("companionBend"),loc("reentryFlow"),loc("burnPositive"),loc("burnNegative"),loc("skinScattering"),
+        loc("hullGrain"),loc("fleetHull")};
+    weaveMap=CreateMaterialMap(WeaveTile(),weaveSize);
+    hullMap=CreateMaterialMap(HullFinish::Tile(),HullFinish::size);
     using Vertex=AstronautMesh::Vertex;
     std::vector<Vertex> batch;
     // The two suit and fleet detail levels together use about 1.35M vertices.
@@ -3007,6 +3019,10 @@ void ShipLifts::Sample(glm::vec3 pelvis,glm::vec2 signal){
     if(!(signal.y>=0 && signal.y<=1))return;
     if(signal.x==C::crewCar)crewOffset=(C::deck-C::upperDeck)*(1.f-signal.y);
     else if(signal.x==C::skyCar)skyOffset=(C::upperDeck-GrandDeck::floor)*(1.f-signal.y);
+    else if(signal.x>=C::passengerCar && signal.x<=C::passengerCar+.2f){
+        passengerHeight=glm::mix(CruiseDeck::levels[6].floor,CruiseDeck::levels[3].floor,signal.y);
+        passengerDoors=glm::clamp((signal.x-C::passengerCar)*5.f,0.f,1.f);
+    }
     else if(signal.x==C::tramCar)tramZ=glm::mix(CargoDeck::landing,-2.5f,signal.y);
     else if(std::abs(signal.x-C::ringCar)<=.5f && glm::length(pelvis)<RingDrive::envelope){
         ringActive=true;
@@ -3239,6 +3255,9 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
     int unit=0,previous=0;
     glGetIntegerv(GL_ACTIVE_TEXTURE,&unit);
     int viewport[4];glGetIntegerv(GL_VIEWPORT,viewport);
+    glActiveTexture(GL_TEXTURE3);
+    int previousHull=0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousHull);
     glActiveTexture(GL_TEXTURE2);
     int previousProbe=0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D,&previousProbe);
@@ -3252,6 +3271,10 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
     });
     const auto radiance=nearby?reflection.Capture(vp,viewport,glfwGetTime()):0u;
     glUseProgram(program);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,hullMap);
+    glUniform1i(drawUniform.hullGrain,3);
+    glUniform1i(drawUniform.fleetHull,0);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D,radiance?radiance:weaveMap);
     glUniform1i(hullProbe.map,2);
@@ -3749,6 +3772,7 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
     for(const auto& ship:ships){
         bindLights(&ship);
         const bool station=Multiplayer::Station(ship.variant);
+        glUniform1i(drawUniform.fleetHull,!station);
         const auto& burn=ship.coating.charred;
         const float unit=station?0.f:1.f/65535.f;
         glUniform3f(drawUniform.burnPositive,burn[0]*unit,burn[1]*unit,burn[2]*unit);
@@ -3989,6 +4013,12 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
             displayVertices.clear();
             const auto eye=glm::transpose(glm::mat3(ship.transform))*(-glm::vec3(ship.transform[3]));
             HelmDisplay::PassengerDeck(displayVertices,instruments,eye);
+            Fleet::Builder car{displayVertices,false};
+            PassengerLift::Live(car,eye,ship.lifts.passengerHeight,ship.lifts.passengerDoors);
+            if(eye.y>16.f && eye.y<20.4f && std::abs(eye.x)<11 && eye.z>-14 && eye.z<17){
+                Fleet::Builder live{displayVertices,false};
+                CruiseGunnery::Readouts(live,instruments);
+            }
             if(!displayVertices.empty()){
                 glUniformMatrix4fv(location,1,GL_FALSE,glm::value_ptr(ship.transform));
                 stream(displayVertices);
@@ -4012,6 +4042,15 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
                 if(cover>.001f)plate(floor,cover);
                 const float closed=glm::smoothstep(.24f,.96f,height-lower);
                 if(closed>.001f)plate(lower,closed);
+                if(Multiplayer::GrandYacht(ship.variant)){
+                    const int first=lower<0?5:2;
+                    for(int i=first;i<=first+1;++i){
+                        const float landing=CruiseDeck::levels[i].floor;
+                        const float delta=height-landing;
+                        const float shutter=delta<0?glm::smoothstep(2.27f,2.83f,-delta):glm::smoothstep(.24f,.96f,delta);
+                        if(shutter>.001f)plate(landing,shutter);
+                    }
+                }
             };
             elevator(ExplorerCabin::deck,ExplorerCabin::upperDeck,-2.5f,.962f,lifts.crewOffset);
             if(Multiplayer::GrandYacht(ship.variant))
@@ -4090,6 +4129,8 @@ void Astronaut::Draw(const glm::mat4& vp,glm::vec3 light,double animationTime,
     glBindTexture(GL_TEXTURE_2D,previous);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D,previousProbe);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,previousHull);
     glActiveTexture(unit);
     glBindVertexArray(0);
     if(blend)glEnable(GL_BLEND);
@@ -4136,9 +4177,10 @@ void Astronaut::Release(){
     reflection.Release();
     pulses.Release();
     if(weaveMap)glDeleteTextures(1,&weaveMap);
+    if(hullMap)glDeleteTextures(1,&hullMap);
     if(vao)glDeleteVertexArrays(1,&vao);
     if(ebo)glDeleteBuffers(1,&ebo);
     if(vbo)glDeleteBuffers(1,&vbo);
     if(program)glDeleteProgram(program);
-    vao=vbo=ebo=program=weaveMap=0;active=false;
+    vao=vbo=ebo=program=weaveMap=hullMap=0;active=false;
 }

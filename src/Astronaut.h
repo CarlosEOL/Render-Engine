@@ -63,6 +63,7 @@ struct ShipLifts {
     bool arriving=false,stationFloor=false;
     glm::vec3 cradle{};
     float crewOffset=0,skyOffset=0,tramZ=0;
+    float passengerHeight=0,passengerDoors=0;
     bool ringActive=false;
     glm::mat4 car{1};
     void Sample(glm::vec3 pelvis,glm::vec2 signal);
@@ -469,7 +470,7 @@ private:
         int cannon=0,cannonEnd=0;
         struct Platform { int start=0,gate=0,end=0; } atrium[2];
     } closeModel,farModel;
-    unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0;
+    unsigned vao=0,vbo=0,ebo=0,program=0,weaveMap=0,hullMap=0;
     mutable CrewHair::Animator hair;
     mutable std::vector<AstronautMesh::Vertex> animatedFur;
     mutable std::vector<AstronautMesh::Vertex> displayVertices;
@@ -479,7 +480,7 @@ private:
         int headlamp,visorLight,shipModel,pressureFrame,vehicleSize,fixtureType,fixtureFrame,fixtureThrust,fixtureGain;
         int suitBlood,suitWater,suitMud,suitSnow,exposedHair,decayWear,vehicleWearDamage,enginePower,liftPower;
         int spaVideo,spaScreen,suitPaint,fittingFrame,portGuide,eyeMotion;
-        int hairTurn,hairOffset,pelvisTurn,companionBend,reentryFlow,burnPositive,burnNegative,skinScattering;
+        int hairTurn,hairOffset,pelvisTurn,companionBend,reentryFlow,burnPositive,burnNegative,skinScattering,hullGrain,fleetHull;
     } drawUniform{};
     struct PreviewUniforms {int viewProjection,bone,projectionColor,sweep;} previewUniform{};
     SuitPhysics physics;

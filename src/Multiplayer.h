@@ -267,6 +267,7 @@ struct Pulse {
     float age=0;
     glm::mat3 axes{1};
     bool turret=false;
+    std::uint8_t battery=0;
 };
 // Surface actions are in the planet's rotating metre frame. Only the host
 // resolves a client intent into a target and remaining game health.
@@ -399,7 +400,7 @@ public:
     void FirePulse(unsigned owner);
     void FireTurret(unsigned owner,glm::vec3 aim);
     std::vector<Pulse> Pulses() const;
-    unsigned PulseSerial(unsigned owner,bool turret=false) const;
+    unsigned PulseSerial(unsigned owner,bool turret=false,unsigned battery=0) const;
     unsigned HubTarget(unsigned hub) const;
     bool HubProtected(unsigned hub,unsigned target) const;
     bool Designate(unsigned hub,unsigned generation,unsigned target,unsigned targetGeneration);
@@ -409,6 +410,7 @@ public:
     // A scan asks the hull owner to authorize a guest for this generation.
     // PendingCard returns MaxPlayers when no request needs attention.
     bool CanAccess(unsigned ship,unsigned player) const;
+    bool CrewAccess(unsigned ship) const;
     void ScanCard(unsigned ship);
     unsigned PendingCard(unsigned ship) const;
     void DecideCard(unsigned ship,unsigned player,bool allow);

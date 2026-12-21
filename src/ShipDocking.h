@@ -53,6 +53,7 @@ struct ShipDocking {
         if(s.variant==Multiplayer::KiteHull)return {10500,2060000};
         if(s.variant==Multiplayer::CirrusHull)return {25500,3550000};
         if(s.variant==Multiplayer::IbexHull)return {18400,2840000};
+        if(s.variant==Multiplayer::SiroccoHull)return {27800,3920000};
         if(s.variant==Multiplayer::PetrelHull)return {32000,3900000};
         if(s.variant==Multiplayer::PeregrineHull)return {37000,4250000};
         if(s.variant==Multiplayer::AlbatrossHull)return {79000,5700000};

@@ -60,6 +60,7 @@ inline constexpr int bays=6;
 // reception, the dining room and the observation lounge respectively.
 inline constexpr float Centre(int i){return (i<2?28.f:i<4?56.f:88.f)+6.f*(i%2);}
 inline constexpr Rooms::Footprint reception{3.63f,31.f,1.24f,3.38f};
+inline constexpr Rooms::Footprint cellar{10.64f,59.f,.74f,3.20f};
 inline float Width(float z){
     return glm::mix(halfGate,Beam(true),glm::smoothstep(neck,flare,z));
 }
@@ -75,6 +76,7 @@ inline bool Clear(glm::vec2 p){
     if(!Engineering::Clear(p) || !Suites::Clear(p) || !Pool::Clear(p) || !Club::Clear(p) ||
        reception.blocks(p))return false;
     p.x=std::abs(p.x);
+    if(cellar.blocks(p))return false;
     if(p.x<potX-potRadius-.35f)return true;
     int i=0;
     while(i<bays && std::abs(p.y-Centre(i))>2.54f)++i;

@@ -1,5 +1,5 @@
 RaytracingAccelerationStructure scene : register(t0);
-StructuredBuffer<float4> positions : register(t1); // Position and liquid coverage at the vertex.
+StructuredBuffer<float4> positions : register(t1); // xyz position, w liquid coverage or packed ship normal.
 
 struct Material {
     float3 color;
@@ -10,7 +10,7 @@ struct Material {
     float diffusionMetres;
     float roughness;
     float metallic;
-    uint capturesFinish;
+    uint finishFlags; // Bit 0 raster finish, bit 1 packed vertex normals.
 };
 StructuredBuffer<Material> materials : register(t2);
 Texture2D<float4> rasterColor : register(t3);
@@ -59,6 +59,7 @@ struct Hit {
     float distance;
     uint geometry;
     uint primitive;
+    float2 bary;
 };
 
 Hit Trace(float3 origin, float3 direction, float limit, uint channel, float minimum = .015) {
@@ -86,20 +87,47 @@ Hit Trace(float3 origin, float3 direction, float limit, uint channel, float mini
     Hit hit;
     hit.distance = -1;
     hit.geometry = hit.primitive = 0;
+    hit.bary = 0;
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         hit.distance = query.CommittedRayT();
         hit.geometry = query.CommittedInstanceID() + query.CommittedGeometryIndex();
         hit.primitive = query.CommittedPrimitiveIndex();
+        hit.bary = query.CommittedTriangleBarycentrics();
     }
     return hit;
 }
 
-float3 Normal(Hit hit, float3 incident) {
+float3 FaceNormal(Hit hit, float3 incident) {
     const uint offset = materials[hit.geometry].firstVertex + hit.primitive * 3;
     const float scale = materials[hit.geometry].unitScale;
     float3 n = normalize(cross((positions[offset + 1].xyz - positions[offset].xyz) * scale,
                                (positions[offset + 2].xyz - positions[offset].xyz) * scale));
     return dot(n, incident) > 0 ? -n : n;
+}
+
+// Inverse of packShipNormal. Decode before interpolation so the octahedral
+// fold cannot produce a seam as a curved chine turns away from the bow.
+float3 ShipVertexNormal(float encoded) {
+    const uint bits = (uint)encoded;
+    const float2 uv = float2(bits & 4095u, bits >> 12) * (2.0 / 4095.0) - 1;
+    float3 n = float3(uv, 1 - abs(uv.x) - abs(uv.y));
+    if (n.z < 0) n.xy = (1 - abs(uv.yx)) * (2 * step(0.0, uv) - 1);
+    return normalize(n);
+}
+
+float3 ShadingNormal(Hit hit, float3 face) {
+    const Material material = materials[hit.geometry];
+    if ((material.finishFlags & 2u) == 0) return face;
+    const uint i = material.firstVertex + hit.primitive * 3;
+    const float3 n = ShipVertexNormal(positions[i].w) * (1 - hit.bary.x - hit.bary.y)
+                   + ShipVertexNormal(positions[i+1].w) * hit.bary.x
+                   + ShipVertexNormal(positions[i+2].w) * hit.bary.y;
+    if (dot(n,n) < 1e-8) return face;
+    return normalize(dot(n,face) < 0 ? -n : n);
+}
+
+float3 Normal(Hit hit, float3 incident) {
+    return ShadingNormal(hit, FaceNormal(hit, incident));
 }
 
 float4 Project(float3 location) {
@@ -627,6 +655,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         Hit surface;
         surface.distance = -1;
         surface.geometry = surface.primitive = 0;
+        surface.bary = 0;
         if (rasterWater) {
             // The raster pass already resolved the wave and its exact wet
             // coverage. Avoid selecting a second surface at the shoreline.
@@ -655,7 +684,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float geometryInfluence = 1 - smoothstep(lightRange.w*.8,lightRange.w,surface.distance);
             const float influence = agreement * (rasterWater ? 1 : geometryInfluence);
             if (influence > 0) {
-                if(!rasterWater && receiver.capturesFinish!=0){
+                if(!rasterWater && (receiver.finishFlags & 1u)!=0){
                     // Keep luminous faces out of solar shadows. Decode the
                     // matte or metal finish only for matching primary hits.
                     const float4 finish=waterNormal[pixel];
@@ -680,12 +709,12 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const bool water = rasterWater || (material.kind == Surface && waterTag);
                 const bool glass = !water && material.kind == Glass;
                 const float3 geometryNormal = rasterWater ?
-                    (sky.w > 0 ? sky.xyz : normalize(wave.xyz)) : Normal(surface, direction);
+                    (sky.w > 0 ? sky.xyz : normalize(wave.xyz)) : FaceNormal(surface, direction);
                 const float waterCoverage = rasterWater ? saturate(wave.a) :
                     water && original.a < .099 ? saturate((original.a - .05) / .048) : 1;
                 // Keep the wave normal continuous at grazing angles. A hard
                 // switch to triangle normals is visible as whole mesh facets.
-                const float3 shadingNormal = rasterWater ? normalize(wave.xyz) : geometryNormal;
+                const float3 shadingNormal = rasterWater ? normalize(wave.xyz) : ShadingNormal(surface,geometryNormal);
                 const float3 normal = normalize(shadingNormal-direction*max(.002+dot(shadingNormal,direction),0));
                 const float offset = max(.025, surface.distance * .000015);
                 const float3 exterior = location + geometryNormal * offset;
@@ -716,7 +745,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     // grazing quadrants. No screen-space depth sampling.
                     float attenuation=0;
                     if(material.kind==Solid || material.kind==Submerged){
-                        color=ShadeAmbient(color,ObjectOcclusion(location,geometryNormal,surface.distance),
+                        color=ShadeAmbient(color,ObjectOcclusion(location,normal,surface.distance),
                                            dot(normal,lightRange.xyz));
                     }else if (aoWeight>0) {
                         float ao=.5*(Occlusion(a,aoRadius)+Occlusion(b,aoRadius));
@@ -794,6 +823,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                         Hit mirror;
                         mirror.distance = -1;
                         mirror.geometry = mirror.primitive = 0;
+                        mirror.bary = 0;
                         if (geometryInfluence > 0) mirror = Trace(exterior, reflected, lightRange.w, Reflective);
                         float3 reflectedLight;
                         if (water) {

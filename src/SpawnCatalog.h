@@ -19,12 +19,12 @@ struct SpawnCatalog {
     static constexpr int Halcyon=Solstice-1, Albatross=Halcyon-1, Peregrine=Albatross-1;
     static constexpr int Sundiver=Peregrine-1, Vigil=Sundiver-1, Nacre=Vigil-1, Shrike=Nacre-1;
     static constexpr int Longwave=Shrike-1, Kingfisher=Longwave-1, Lyra=Kingfisher-1, Kite=Lyra-1;
-    static constexpr int Cirrus=Kite-1, Ibex=Cirrus-1, firstId=Ibex;
+    static constexpr int Cirrus=Kite-1, Ibex=Cirrus-1, Sirocco=Ibex-1, firstId=Sirocco;
     // The four station slots separate the two generations of flyable IDs
     // on the wire. Keep both existing station and ship references stable.
     static constexpr std::array variants{Ship,Aurelia,Nocturne,Prospector,Borealis,Ranger,Endurance,Meridian,Vespera,
                                          Wren,Petrel,Manta,Breakwater,Zenith,ZenithOnyx,Kestrel,Solstice,Halcyon,Albatross,Peregrine,
-                                         Sundiver,Vigil,Nacre,Shrike,Longwave,Kingfisher,Lyra,Kite,Cirrus,Ibex};
+                                         Sundiver,Vigil,Nacre,Shrike,Longwave,Kingfisher,Lyra,Kite,Cirrus,Ibex,Sirocco};
     static constexpr std::array stationVariants{StationHub,StationHabitat,StationSolar,StationLab};
     static_assert(variants.size()+stationVariants.size()==Multiplayer::LastHull+1);
     static constexpr bool IsCarrier(int id){return id==Carrier || Multiplayer::CarrierVariant(Variant(id));}
@@ -81,6 +81,7 @@ struct SpawnCatalog {
         case Kite:return "Kite";
         case Cirrus:return "Cirrus";
         case Ibex:return "Ibex";
+        case Sirocco:return "Sirocco";
         case StationHub:return "Space station hub";
         case StationHabitat:return "Habitat module";
         case StationSolar:return "Solar array";
@@ -143,7 +144,7 @@ struct SpawnCatalog {
             "90 m vehicle carrier with a drive-on hangar and crew cabins");
         const auto command=passenger+"command carrier";
         Add(Zenith,ShipName(Zenith),command,"Keelworks","Capital",
-            "214 m command carrier with three decks, a panoramic bridge and a stern hangar");
+            "214 m command carrier with seven decks, a panoramic bridge and a stern hangar");
         Add(ZenithOnyx,ShipName(ZenithOnyx),command+" livery finish","Keelworks","Capital",
             "214 m Zenith with satin black armour, graphite contours and cyan running lights");
         Add(Kestrel,ShipName(Kestrel),ship+"interceptor fighter combat pulse lasers small FTL interstellar","Halcyon Dynamics","Small",
@@ -151,7 +152,7 @@ struct SpawnCatalog {
         Add(Solstice,ShipName(Solstice),passenger+"cruise liner passenger transport gallery","Solenne","Capital",
             "240 m FTL passenger liner with 24 promenade seats and a panoramic bridge");
         Add(Halcyon,ShipName(Halcyon),command+" flagship opal","Keelworks","Capital",
-            "Long-range flagship with a panoramic bridge, three decks and a stern hangar");
+            "Long-range flagship with a panoramic bridge, seven decks and a stern hangar");
         Add(Albatross,ShipName(Albatross),ship+"medium exploration research solar survey telescope FTL interstellar","Helios","Medium",
             "30 m survey vessel with a 52 m solar wing, twin telescopes and a glazed cabin roof");
         Add(Peregrine,ShipName(Peregrine),ship+"small rescue response medical evacuation FTL interstellar","Northstar","Small",
@@ -176,6 +177,8 @@ struct SpawnCatalog {
             "20 m solo weather ship. The helm reads headwind and crosswind above the planet");
         Add(Ibex,ShipName(Ibex),ship+"small terrain survey lander lidar geology landing feet VTOL two seat FTL interstellar","Strata Works","Small",
             "19 m two-seat FTL lander. Compare ground heights at all four feet before touchdown");
+        Add(Sirocco,ShipName(Sirocco),ship+"small reentry re-entry thermal heat shield spaceplane atmospheric research laboratory solo FTL interstellar","Helios","Small",
+            "22 m solo spaceplane with a thermal lab. Track heating and airflow during atmospheric entry");
         if(practice)Add(Practice,ShipName(Practice),"target solo laser dummy explorer",{},"Training");
     }
     void AddStations(){

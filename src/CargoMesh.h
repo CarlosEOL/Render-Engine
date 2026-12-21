@@ -8,6 +8,9 @@
 #include "GrandHull.h"
 #include "HeavyFleetMesh.h"
 #include "CarrierStern.h"
+#include "MeridianDrive.h"
+#include "CruiseHull.h"
+#include "PassengerLift.h"
 
 namespace CargoMesh {
 namespace detail {
@@ -369,7 +372,7 @@ inline void Nozzle(Builder& b,V center,V direction,float r,bool main=false)
     }
 }
 
-inline void Propulsion(Builder& b,float s)
+inline void Propulsion(Builder& b,float s,bool meridian)
 {
     // Armoured sponson extends forward into a reverse thruster. The three
     // lift outlets have an unobstructed downward path between the feet.
@@ -419,7 +422,8 @@ inline void Propulsion(Builder& b,float s)
         stage(7.45f,1.43f,9.97f,.969f,ash,Enamel);
         stage(9.97f,.969f,10.95f,.41f,red,Enamel);
         stage(10.95f,.41f,11.02f,.35f,graphite,Thermal);
-        Nozzle(b,mouth,-Z,r,true);
+        if(meridian)MeridianDrive::Exhaust(b,mouth,r);
+        else Nozzle(b,mouth,-Z,r,true);
         if(!b.detail) continue;
         for(float t:{3.32f,5.79f,7.04f}){
             const float radial=t>7?1.504f:1.539f;
@@ -555,12 +559,12 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
     detail::Flatbed(b);
     for(float s : {-1.f,1.f}) {
         detail::Structure(b,s,movingGear);
-        detail::Propulsion(b,s);
+        detail::Propulsion(b,s,variant==Multiplayer::MeridianHull);
     }
     Wayfarer::Hangar(b,variant==0);
     GrandDeck::HangarLiner(b,variant==Multiplayer::VesperaHull);
     if(!variant)CarrierStern::Hold(b);
-    const int residence=int(batch.size());
+
     Wayfarer::Salon(b,variant==Multiplayer::VesperaHull,Multiplayer::GrandYacht(variant),variant==0);
     Wayfarer::Shaft(b);
     if(Multiplayer::GrandYacht(variant)){
@@ -572,11 +576,17 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             else if(v.color.x>.48f)v.color*=midnight?Fleet::V(.105f,.16f,.23f):Fleet::V(1.12f,1.04f,.90f);
         }
         GrandDeck::Shell(b,midnight);
+        // Reclaim the volume over the crew passage, including the former
+        // enclosed lift and the hangar-facing wall of the reception gallery.
+        Wayfarer::CutShaft(batch,int(start),int(batch.size()),{-6.24f,2.16f,-11.08f},{6.24f,7.96f,2.18f});
+
+        CruiseHull::Build(b,midnight);
+        PassengerLift::Shaft(b,int(start));
         int seats=0;
         GrandDeck::Append(batch,midnight,detailed,&seats);
         constexpr float z=GrandDeck::origin;
-        seats+=Wayfarer::CutShaft(batch,residence,seats,{-.82f,11.3f,z-.82f},{.82f,12.75f,z+.82f});
-        seats+=Wayfarer::CutShaft(batch,residence,seats,{-.82f,7.96f,z-.82f},{.82f,8.31f,z+.82f});
+        seats+=Wayfarer::CutShaft(batch,int(start),seats,{-.82f,11.3f,z-.82f},{.82f,20.55f,z+.82f});
+        seats+=Wayfarer::CutShaft(batch,int(start),seats,{-.82f,7.96f,z-.82f},{.82f,8.31f,z+.82f});
         if(chairs)*chairs=seats;
         if(chairEnd)*chairEnd=int(batch.size());
         GrandDeck::Salon{b,midnight}.coldDoors();
@@ -588,16 +598,16 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
             const auto glow=midnight?Fleet::V(.66f,.51f,1.16f):Fleet::V(1.12f,.83f,.48f);
             b.box({s*.85f,12.f,z},{.03f,.64f,.82f},steel,Metal);
             b.box({0,12.f,z+s*.85f},{.88f,.64f,.03f},graphite,Metal);
-            for(float y:{8.224f,12.676f}){
+            for(float y:{8.224f,12.676f,16.576f,20.476f}){
                 b.box({s*.839f,y,z},{.025f,.006f,.864f},rim,19);
                 b.box({0,y,z+s*.839f},{.813f,.006f,.025f},rim,19);
                 b.box({s*.831f,y+.008f,z},{.009f,.002f,.671f},glow,Lamp);
                 b.box({0,y+.008f,z+s*.831f},{.671f,.002f,.009f},glow,Lamp);
             }
             for(float t:{-1.f,1.f}){
-                b.box({s*.86f,10.46f,z+t*.86f},{.035f,2.26f,.035f},graphite,Metal);
-                b.box({s*.821f,10.46f,z+t*.86f},{.006f,2.24f,.016f},glow,Lamp);
-                if(detailed)for(int k=0;k<9;++k){
+                b.box({s*.86f,14.325f,z+t*.86f},{.035f,6.125f,.035f},graphite,Metal);
+                b.box({s*.821f,14.325f,z+t*.86f},{.006f,6.11f,.016f},glow,Lamp);
+                if(detailed)for(int k=0;k<26;++k){
                     const float y=8.45f+k*.46f;
                     b.box({s*.86f,y,z+t*.86f},{.046f,.029f,.046f},rim,19,.008f);
                 }

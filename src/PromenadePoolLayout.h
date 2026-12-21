@@ -10,6 +10,9 @@ inline constexpr float mouth=z-halfZ,landing=mouth-.49f,run=.36f,rail=1.22f;
 inline constexpr int steps=6;
 inline constexpr float approach=landing-steps*run,exit=mouth+steps*run;
 inline constexpr float rise=rim/(steps+1),drop=(rim-tile)/(steps+1);
+inline constexpr float loungeX=-2.54f,palmOffset=7.47f;
+inline constexpr float loungers[]={z-4.57f,z,z+4.57f};
+inline constexpr glm::vec2 daybedHalf(.532f,1.146f);
 
 // Signed distance from the rounded inner face of the coping. A positive
 // value lies on the rim or the dry promenade outside it.
@@ -19,6 +22,13 @@ inline float Edge(glm::vec2 p){
 }
 inline bool Clear(glm::vec2 p){
     constexpr float suit=.39f;
+    if(std::abs(p.x-loungeX)<daybedHalf.x+suit){
+        if(glm::length(glm::vec2(p.x-loungeX,std::abs(p.y-z)-palmOffset))<.48f+suit)return false;
+        for(float centre:loungers){
+            const auto d=glm::max(glm::abs(p-glm::vec2(loungeX,centre))-daybedHalf,glm::vec2(0));
+            if(glm::dot(d,d)<suit*suit)return false;
+        }
+    }
     if(p.y<approach-.5f || p.y>z+halfZ+wall+suit || std::abs(p.x-x)>halfX+wall+suit)return true;
     const float lateral=std::abs(p.x-x);
     const glm::vec2 railDistance(lateral-rail,p.y-glm::clamp(p.y,approach,exit));

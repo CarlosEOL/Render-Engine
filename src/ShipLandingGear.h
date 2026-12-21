@@ -31,7 +31,7 @@ inline float Duration(unsigned variant,bool fighter,bool carrier){
     if(fighter)return .92f;
     if(variant==Multiplayer::WrenHull)return 1.08f;
     if(variant==Multiplayer::KiteHull)return 1.12f;
-    if(variant==Multiplayer::CirrusHull)return 1.25f;
+    if(variant==Multiplayer::CirrusHull || variant==Multiplayer::SiroccoHull)return 1.25f;
     if(variant==Multiplayer::IbexHull)return 1.44f;
     if(variant==Multiplayer::PetrelHull)return 1.29f;
     if(variant==Multiplayer::PeregrineHull)return 1.25f;
@@ -58,6 +58,7 @@ inline Sequence Timing(unsigned variant,bool fighter,bool carrier){
     if(variant==Multiplayer::KiteHull)return {0,.92f,.08f,1,0,1};
     if(variant==Multiplayer::CirrusHull)return {.14f,1,0,.83f,0,1};
     if(variant==Multiplayer::IbexHull)return {0,.87f,.12f,1,0,1};
+    if(variant==Multiplayer::SiroccoHull)return {.09f,.96f,0,.81f,0,1};
     if(Multiplayer::SurveyCabin(variant))return {.16f,1,0,.86f,0,1};
     if(variant==Multiplayer::KestrelHull)return {.11f,1,0,.87f,0,1};
     if(variant==Multiplayer::ShrikeHull)return {.07f,1,0,.80f,0,1};

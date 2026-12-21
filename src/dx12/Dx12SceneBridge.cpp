@@ -149,7 +149,7 @@ struct PipelineKey {
   RasterState raster;
   GLenum mode;
   bool waterNormals, rayOnly;
-  int stream, liquid;
+  int stream, auxiliary;
   std::array<Input, VertexArray::slotCount> layout{};
   auto operator<=>(const PipelineKey&) const = default;
 };
@@ -167,7 +167,7 @@ struct Program {
   GLint guideOverlay = -1;
   std::map<PipelineKey, Com<ID3D12PipelineState>> pipelines;
   std::array<int,3> raySemantics{-2,-2,-2};
-  int rayLiquidSemantic=-2;
+  int rayLiquidSemantic=-2, rayNormalSemantic=-2;
 
   // Resolve a reflected name once. Indices survive new locations requested
   // by the application after linking, even if the value array reallocates.
@@ -464,6 +464,8 @@ public:
   Dlss dlss;
   DlssMode dlssMode = DlssMode::Off, preparedMode = DlssMode::Off;
   Texture dlssOutput, dlssMotion;
+  // Pipeline prewarming runs before the first normal target is allocated.
+  static constexpr DXGI_FORMAT rayNormalsFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
   Texture rayOutput, raySamples, rayGuides, rayNormals;
   SurfaceRayTracing rays;
   RayMaterial rayMaterial{};
@@ -632,11 +634,12 @@ public:
             std::span<const VertexRange> remainingPoints={}, bool indexed=false);
   bool StartRays(const RayView& view);
   bool FinishRays(unsigned environment);
-  int RayStreamSemantic(Program& program,RaySpace space,bool liquid=false);
+  int RayStreamSemantic(Program& program,int& index,const char* varying);
+  int RayPositionSemantic(Program& program,RaySpace space);
   D3D12_GPU_VIRTUAL_ADDRESS Constants(ShaderStage &stage,
                                       const Program &program);
   void BindTextures(const Program &program, bool vertex=false);
-  ID3D12PipelineState* Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state);
+  ID3D12PipelineState* Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int auxiliarySemantic, RasterState state);
   std::vector<unsigned char> Read(Texture &texture, UINT level, UINT layer,
                                   UINT &pitch);
   void GetTexture(GLenum target, GLint level, GLenum format, GLenum type,
@@ -920,7 +923,7 @@ void SceneBridge::BindTargets(bool waterNormals) {
   if (waterNormals) {
     if (!rayNormalsReady) {
       if (!rayNormals.resource || rayNormals.width != color.width || rayNormals.height != color.height)
-        Allocate(rayNormals, color.width, color.height, DXGI_FORMAT_R16G16B16A16_FLOAT, false);
+        Allocate(rayNormals, color.width, color.height, rayNormalsFormat, false);
       State(rayNormals, D3D12_RESOURCE_STATE_RENDER_TARGET);
       constexpr float empty[4]{};
       gpu.commands->ClearRenderTargetView(rayNormals.rtvs[0], empty, 0, nullptr);
@@ -1460,14 +1463,14 @@ D3D12_BLEND Blend(GLenum value) {
   }
 }
 } // namespace
-ID3D12PipelineState* SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int liquidSemantic, RasterState state) {
+ID3D12PipelineState* SceneBridge::Pipeline(Program &program, GLenum mode, bool waterNormals, int streamSemantic,int auxiliarySemantic, RasterState state) {
   // Keep per-draw cache hits allocation-free. Disabled blend factors cannot
   // affect the result, even when the last draw used a different blend mode.
   if(!state.blending){
     state.src=state.srcAlpha=GL_ONE;
     state.dst=state.dstAlpha=GL_ZERO;
   }
-  PipelineKey key{state,mode,waterNormals,rayOnly,streamSemantic,liquidSemantic};
+  PipelineKey key{state,mode,waterNormals,rayOnly,streamSemantic,auxiliarySemantic};
   const auto &vao = arrays[boundVao];
   constexpr DXGI_FORMAT floatFormats[]{DXGI_FORMAT_UNKNOWN,DXGI_FORMAT_R32_FLOAT,
       DXGI_FORMAT_R32G32_FLOAT,DXGI_FORMAT_R32G32B32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT};
@@ -1495,7 +1498,7 @@ ID3D12PipelineState* SceneBridge::Pipeline(Program &program, GLenum mode, bool w
   if (!rayOnly) p.PS = {program.ps.code->GetBufferPointer(),program.ps.code->GetBufferSize()};
   const D3D12_SO_DECLARATION_ENTRY entries[]{
     {0,"TEXCOORD",static_cast<UINT>(std::max(0,streamSemantic)),0,3,0},
-    {0,liquidSemantic>=0?"TEXCOORD":nullptr,static_cast<UINT>(std::max(0,liquidSemantic)),0,1,0}};
+    {0,auxiliarySemantic>=0?"TEXCOORD":nullptr,static_cast<UINT>(std::max(0,auxiliarySemantic)),0,1,0}};
   const UINT streamStride=SurfaceRayTracing::vertexStride;
   if (streamSemantic >= 0) p.StreamOutput = {entries,2,&streamStride,1,rayOnly ? D3D12_SO_NO_RASTERIZED_STREAM : 0u};
   if (mode == GL_POINTS && program.gs)
@@ -1524,7 +1527,7 @@ ID3D12PipelineState* SceneBridge::Pipeline(Program &program, GLenum mode, bool w
   p.RTVFormats[0] = rayOnly ? DXGI_FORMAT_UNKNOWN : state.format;
   if (waterNormals) {
     p.NumRenderTargets = 2;
-    p.RTVFormats[1] = rayNormals.format;
+    p.RTVFormats[1] = rayNormalsFormat;
     p.BlendState.IndependentBlendEnable = TRUE;
     auto& normals = p.BlendState.RenderTarget[1];
     normals = b;
@@ -1560,15 +1563,21 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
     throw std::runtime_error("Drawing an unlinked scene shader: " +
                              program.log);
   D3D12_STREAM_OUTPUT_BUFFER_VIEW stream{};
-  int streamSemantic=-1,liquidSemantic=-1;
+  int streamSemantic=-1,auxiliarySemantic=-1;
   if (mode==GL_TRIANGLES && rays.Capturing() && rayMaterial.kind!=RayKind::None && UINT64(count)*instances<=UINT_MAX) {
-    streamSemantic=RayStreamSemantic(program,rayMaterial.space);
+    streamSemantic=RayPositionSemantic(program,rayMaterial.space);
     if(streamSemantic>=0){
-      if(rayMaterial.capturesWaterNormal || rayMaterial.kind==RayKind::Bottom)
-        liquidSemantic=RayStreamSemantic(program,rayMaterial.space,true);
-      stream=rays.Append(static_cast<UINT>(UINT64(count)*instances),rayMaterial,liquidSemantic>=0);
+      // The fourth stream component is available on dry geometry. Only a
+      // liquid mask requires non-opaque ray traversal.
+      const bool liquid=rayMaterial.capturesWaterNormal || rayMaterial.kind==RayKind::Bottom;
+      if(liquid)auxiliarySemantic=RayStreamSemantic(program,program.rayLiquidSemantic," rayLiquid ");
+      else if(rayMaterial.capturesFinish)
+        auxiliarySemantic=RayStreamSemantic(program,program.rayNormalSemantic," rayShipNormal ");
+      auto material=rayMaterial;
+      material.vertexNormals=!liquid && auxiliarySemantic>=0;
+      stream=rays.Append(static_cast<UINT>(UINT64(count)*instances),material,liquid && auxiliarySemantic>=0);
     }
-    if(!stream.BufferLocation)streamSemantic=liquidSemantic=-1;
+    if(!stream.BufferLocation)streamSemantic=auxiliarySemantic=-1;
   }
   if(rayOnly && streamSemantic<0)return;
   const bool waterNormals = !rayOnly && streamSemantic>=0 &&
@@ -1601,7 +1610,7 @@ void SceneBridge::Draw(GLenum mode, GLint first, GLsizei count,
   }
   if(!program.samplers.empty())BindTextures(program);
   if(!program.vertexSamplers.empty())BindTextures(program,true);
-  auto *pipeline=Pipeline(program,mode,waterNormals,streamSemantic,liquidSemantic,
+  auto *pipeline=Pipeline(program,mode,waterNormals,streamSemantic,auxiliarySemantic,
       {Color().format,Depth()!=nullptr,depthTest,depthMask,blend,cull,polygon,depthFunction,
        sourceRgb,destRgb,sourceAlpha,destAlpha});
   const bool firstDraw=!bound.pipeline;
@@ -1700,12 +1709,15 @@ bool SceneBridge::StartRays(const RayView& view) {
   return rays.Start(gpu.frameIndex, settings, {zeros.first, zeros.resource, zeros.offset, zeros.second});
 }
 
-int SceneBridge::RayStreamSemantic(Program& program,RaySpace space,bool liquid) {
-  auto& index=liquid?program.rayLiquidSemantic:program.raySemantics[static_cast<unsigned>(space)];
+int SceneBridge::RayPositionSemantic(Program& program,RaySpace space) {
+  const char* varying=space==RaySpace::World ? " FragPos " :
+      space==RaySpace::RelativeMetres ? " relativeMetres " : " relativePosition ";
+  return RayStreamSemantic(program,program.raySemantics[static_cast<unsigned>(space)],varying);
+}
+
+int SceneBridge::RayStreamSemantic(Program& program,int& index,const char* varying) {
   if(index!=-2)return index;
   index=-1;
-  const char* varying=liquid ? " rayLiquid " : space==RaySpace::World ? " FragPos " :
-    space==RaySpace::RelativeMetres ? " relativeMetres " : " relativePosition ";
   const auto output=program.vertexHlsl.find("struct SPIRV_Cross_Output");
   if(output==std::string::npos)return index;
   const auto field=program.vertexHlsl.find(varying,output);
@@ -2631,8 +2643,13 @@ void PrepareOpaqueMesh(unsigned program) {
   const RasterState opaque{DXGI_FORMAT_R16G16B16A16_FLOAT,true,true,true,false,false,GL_FILL,GL_LESS};
   scene.Pipeline(shader,GL_TRIANGLES,false,-1,-1,opaque);
   if(HardwareRaysAvailable()){
-    const int stream=scene.RayStreamSemantic(shader,RaySpace::RelativeMetres);
-    if(stream>=0)scene.Pipeline(shader,GL_TRIANGLES,false,stream,-1,opaque);
+    const int stream=scene.RayPositionSemantic(shader,RaySpace::RelativeMetres);
+    if(stream>=0){
+      scene.Pipeline(shader,GL_TRIANGLES,false,stream,-1,opaque);
+      const int normal=scene.RayStreamSemantic(shader,shader.rayNormalSemantic," rayShipNormal ");
+      if(normal>=0 && shader.writesWaterNormal)
+        scene.Pipeline(shader,GL_TRIANGLES,true,stream,normal,opaque);
+    }
   }
 }
 void PrepareOverlay(unsigned program) {

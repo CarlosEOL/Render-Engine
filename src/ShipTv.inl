@@ -55,7 +55,13 @@ unsigned Session::State::TvShip(unsigned slot,double now)const{
     // Allow the enclosed decks, lift and hold, including seated passengers.
     const auto c=p.crew;
     const auto x=std::abs(c.x);
-    const bool inside=c.y>=GrandDeck::floor ?
+    const int deck=CruiseDeck::At(c.y);
+    const auto& level=CruiseDeck::levels[deck];
+    const bool gallery=CruiseDeck::Intermediate(deck) && c.y<=level.ceiling &&
+        x<=level.width && c.z>=level.aft && c.z<=level.fore;
+    const bool shaft=x<.82f && std::abs(c.z-GrandDeck::origin)<.82f &&
+        c.y>=ExplorerCabin::upperDeck && c.y<GrandDeck::floor;
+    const bool inside=gallery || shaft ? true : c.y>=GrandDeck::floor ?
         c.y<=GrandDeck::ceiling && GrandDeck::Inside({c.x,c.z}) :
         c.y>=ExplorerCabin::upperDeck ?
         c.y<=ExplorerCabin::upperCeiling && Wayfarer::InsideResidence({c.x,c.z},true) :

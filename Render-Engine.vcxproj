@@ -217,6 +217,16 @@
     <ClInclude Include="src\AppearancePanel.h" />
     <ClInclude Include="src\CrewOutfit.h" />
     <ClInclude Include="src\CrewGrip.h" />
+    <ClInclude Include="src\CruiseDeck.h" />
+    <ClInclude Include="src\CruiseHull.h" />
+    <ClInclude Include="src\PassengerLift.h" />
+    <ClInclude Include="src\CruiseLowerLayout.h" />
+    <ClInclude Include="src\CruiseLivingLayout.h" />
+    <ClInclude Include="src\CruiseGunneryLayout.h" />
+    <ClInclude Include="src\CruiseLower.h" />
+    <ClInclude Include="src\CruiseLiving.h" />
+    <ClInclude Include="src\CruiseGunnery.h" />
+    <ClInclude Include="src\MeridianDrive.h" />
     <ClInclude Include="src\CrewPortrait.h" />
     <ClInclude Include="src\BodyPresets.h" />
     <ClInclude Include="src\CrewHealth.h" />
@@ -305,6 +315,10 @@
     <ClInclude Include="src\IbexCabin.h" />
     <ClInclude Include="src\IbexMesh.h" />
     <ClInclude Include="src\IbexTerrain.h" />
+    <ClInclude Include="src\Sirocco.h" />
+    <ClInclude Include="src\SiroccoCabin.h" />
+    <ClInclude Include="src\SiroccoEntry.h" />
+    <ClInclude Include="src\SiroccoMesh.h" />
     <ClInclude Include="src\CarrierStern.h" />
     <ClInclude Include="src\Disco.h" />
     <ClInclude Include="src\PromenadeClub.h" />
@@ -316,6 +330,7 @@
     <ClInclude Include="src\PromenadeSuiteLayout.h" />
     <ClInclude Include="src\PromenadeSuites.h" />
     <ClInclude Include="src\ShipProbe.h" />
+    <ClInclude Include="src\HullFinish.h" />
     <ClInclude Include="src\ShipGlazing.h" />
     <ClInclude Include="src\SurveyGlazing.h" />
     <ClInclude Include="src\KiteMesh.h" />

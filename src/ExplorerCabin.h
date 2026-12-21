@@ -12,6 +12,7 @@
 #include "WayfarerLayout.h"
 #include "PromenadePoolLayout.h"
 #include "GrandDeck.h"
+#include "CruiseDeck.h"
 #include <algorithm>
 #include <cmath>
 
@@ -138,7 +139,7 @@ struct ExplorerCabin {
     bool priorThirdPerson=false;
     unsigned luxury=0;
     LuxuryAmenities amenities;
-    bool chairs=false,carrier=false,loading=false,endurance=false,kite=false,cirrus=false,ibex=false;
+    bool chairs=false,carrier=false,loading=false,endurance=false,kite=false,cirrus=false,ibex=false,sirocco=false;
     CombatDeck::Layout combat=CombatDeck::Layout::Standard;
     void SetFittings(unsigned variant,bool fighter,bool isCarrier){
         chairs=!fighter && !isCarrier && Multiplayer::StandardCabin(variant);
@@ -147,9 +148,18 @@ struct ExplorerCabin {
         kite=variant==Multiplayer::KiteHull;
         cirrus=variant==Multiplayer::CirrusHull;
         ibex=variant==Multiplayer::IbexHull;
+        sirocco=variant==Multiplayer::SiroccoHull;
     }
     int passenger=-1,pendingSeat=-1;
     bool upper=false,grand=false,sky=false;
+    int intermediate=0,liftDestination=0;
+    int CruiseLevel()const{return !upper?7:sky?1:intermediate?intermediate:4;}
+    void SetCruiseLevel(int d){
+        upper=d!=7;
+        sky=d==1;
+        intermediate=CruiseDeck::Intermediate(d)?d:0;
+    }
+    void SetCruiseHeight(float y){SetCruiseLevel(CruiseDeck::At(y));}
     float swivel=0;
     int departingChair=-1;
     bool GrandSalon()const{return grand && upper && sky;}
@@ -164,10 +174,22 @@ struct ExplorerCabin {
     }
     // Each residence deck has two mirrored cabins. The feet stay at the
     // entry point while resting, so the selected room is stable until wake.
-    bool ResidenceBed()const{return carrier && upper && !GrandSalon();}
-    int BedPlaces()const{return ResidenceBed()?2:LuxuryMesh::berthSpots;}
+    bool ResidenceBed()const{return carrier && upper && !GrandSalon() &&
+        (!intermediate || intermediate==3 || intermediate==5);}
+    int BedPlaces()const{return intermediate==3 && feet.x<0?1:ResidenceBed()?2:LuxuryMesh::berthSpots;}
     glm::vec3 BedCenter()const{
         if(ResidenceBed()){
+            if(intermediate){
+                const int count=intermediate==3?CruiseLiving::beds:CruiseLower::beds;
+                glm::vec3 bed{};
+                float best=1.e8f;
+                for(int i=0;i<count;++i){
+                    const auto p=intermediate==3?CruiseLiving::Bed(i):CruiseLower::Bed(i);
+                    const float distance=glm::distance(feet,glm::vec2(p.x,p.z));
+                    if(distance<best){best=distance;bed=p;}
+                }
+                return bed-glm::vec3(0,Wayfarer::Rooms::quilt,0);
+            }
             if(grand){
                 const auto suite=Wayfarer::Suites::Bed(feet);
                 if(suite.y>0)return {suite.x,upperDeck,suite.y};
@@ -188,7 +210,7 @@ struct ExplorerCabin {
         if(ring.aboard)return ring.BunkPoint(slot,scale,LuxuryAmenities::BackClearance(scale,rig));
         if(!ResidenceBed())return BedOffset()+LuxuryAmenities::Berth(deck,scale,slot,rig);
         using namespace Wayfarer::Rooms;
-        return BedCenter()+glm::vec3(slot?-pillowSide:pillowSide,
+        return BedCenter()+glm::vec3(BedPlaces()==1?0.f:slot?-pillowSide:pillowSide,
             quilt+LuxuryAmenities::BackClearance(scale,rig),pillowZ-bed.z+.82f*scale);
     }
     bool OnBed(glm::vec3 point,float scale,int slot,CabinMotion::ArmRig rig)const{
@@ -233,9 +255,9 @@ struct ExplorerCabin {
            (item==LuxuryMesh::TrayMacaron && luxury!=1) || (item==LuxuryMesh::Praline && luxury!=2)))return false;
         return LuxuryAmenities::Reach(item,Pelvis()-AmenityOffset(item),deck);
     }
-    float UpperFloor()const{return GrandSalon()?GrandDeck::floor:upperDeck;}
-    float UpperCeiling()const{return GrandSalon()?GrandDeck::ceiling:upperCeiling;}
-    bool PoolDeck()const{return grand && upper && !sky && !ring.aboard && liftTime<=0;}
+    float UpperFloor()const{return intermediate?CruiseDeck::levels[intermediate].floor:GrandSalon()?GrandDeck::floor:upperDeck;}
+    float UpperCeiling()const{return intermediate?CruiseDeck::levels[intermediate].ceiling:GrandSalon()?GrandDeck::ceiling:upperCeiling;}
+    bool PoolDeck()const{return grand && CruiseLevel()==4 && !ring.aboard && liftTime<=0;}
     float PoolStroke()const{
         return PoolDeck() && !suit.Airborne()?Wayfarer::Pool::Swim(feet):0.f;
     }
@@ -244,11 +266,11 @@ struct ExplorerCabin {
             !downed && !amenities.Busy() && !SkyRide()?GrandDeck::Fridge(feet):-1;
     }
     bool AtDjBooth()const{
-        return grand && upper && !sky && walking && !downed && passenger<0 && pendingSeat<0 &&
+        return grand && CruiseLevel()==4 && walking && !downed && passenger<0 && pendingSeat<0 &&
             !amenities.Busy() && seatTime<=0 && liftTime<=0 && Disco::AtBooth(Pelvis());
     }
     int BarServing()const{
-        if(grand && upper && !sky && walking && passenger<0 && pendingSeat<0 && !downed){
+        if(grand && CruiseLevel()==4 && walking && passenger<0 && pendingSeat<0 && !downed){
             if(feet.x>=-3.45f && feet.x<=-2.66f && feet.y>=98.85f && feet.y<=101.73f)
                 return Wayfarer::Club::servings[glm::clamp(int((feet.y-98.85f)/.72f),0,3)];
             const float dx=feet.x-std::copysign(Wayfarer::Promenade::seatX,feet.x);
@@ -263,18 +285,17 @@ struct ExplorerCabin {
         return glm::clamp(plate,0,GrandDeck::barCount-1)%8;
     }
     bool AtSkyLift()const{
-        return grand && upper && walking && !downed && liftTime<=0 && passenger<0 && pendingSeat<0 &&
+        return grand && CruiseLevel()<=4 && walking && !downed && liftTime<=0 && passenger<0 && pendingSeat<0 &&
             std::abs(feet.x)<.78f && std::abs(feet.y-GrandDeck::origin)<.78f;
     }
     bool SkyLift(){
         if(!AtSkyLift() || amenities.Busy())return false;
-        StartLift(Route::Sky,skyTravel+boarding);
-        return true;
+        return SelectDeck(sky?4:1);
     }
     static constexpr float upperDeck=8.20f,upperCeiling=11.65f,tramRise=.143f;
     static constexpr float boarding=.65f,crewTravel=4.8f,skyTravel=3.15f,ringBoarding=1.6f;
     float liftTime=0,liftDuration=0;
-    enum class Route { Vertical, ToFlight, ToParking, Sky, Ring, Climb };
+    enum class Route { Vertical, ToFlight, ToParking, Sky, Ring, Climb, Passenger };
     Route route=Route::Vertical;
     glm::vec2 pickup{},stride{};
     float pickupHeight=0;
@@ -284,7 +305,7 @@ struct ExplorerCabin {
     bool Climbing()const{return liftTime>0 && route==Route::Climb;}
     // Attached suits have no hatch or ramp. Publish the car type (plus
     // wrapped swivel) and the track position separately from the rider.
-    static constexpr float crewCar=1,skyCar=2,tramCar=3,ringCar=5,sillClimb=6;
+    static constexpr float crewCar=1,skyCar=2,tramCar=3,passengerCar=4,ringCar=5,sillClimb=6;
     static constexpr float helmTurn=9;
     glm::vec2 LiftSignal()const{
         if(pilotTransfer && seatTime>0)return {helmTurn,.5f+.5f*PilotYaw()/PilotSeat::turnout};
@@ -295,6 +316,11 @@ struct ExplorerCabin {
             return {ringCar+std::remainder(angle,RingDrive::turn)/RingDrive::turn,RingTime()/RingDeck::duration};
         }
         if(Tram())return {tramCar,TramProgress()};
+        if(PassengerRide()){
+            const float closed=glm::smoothstep(0.f,doorTravel,std::min(liftTime,liftDuration-liftTime));
+            const float low=CruiseDeck::levels[6].floor,high=CruiseDeck::levels[3].floor;
+            return {passengerCar+.2f*closed,glm::clamp((LiftFloor()-low)/(high-low),0.f,1.f)};
+        }
         return SkyRide()?glm::vec2(skyCar,(LiftFloor()-upperDeck)/(GrandDeck::floor-upperDeck)):
                          glm::vec2(crewCar,(LiftFloor()-deck)/(upperDeck-deck));
     }
@@ -326,13 +352,39 @@ struct ExplorerCabin {
         StartLift(toParking?Route::ToParking:Route::ToFlight,3.25f);
         return true;
     }
+    static constexpr float doorTravel=.55f;
+    bool PassengerRide()const{return liftTime>0 && route==Route::Passenger;}
+    bool AtPassengerLift()const{
+        return grand && carrier && walking && !downed && liftTime<=0 && passenger<0 && pendingSeat<0 &&
+               CruiseDeck::PassengerStop(CruiseLevel()) && std::abs(feet.x)<=.62f &&
+               std::abs(feet.y-CruiseDeck::passengerZ)<=.60f;
+    }
+    bool RidePassengerLift(int destination){
+        if(!AtPassengerLift() || !CruiseDeck::PassengerStop(destination) || destination==CruiseLevel() ||
+           amenities.Busy() || suit.Airborne())return false;
+        const float rise=std::abs(CruiseDeck::levels[destination].floor-UpperFloor());
+        liftDestination=destination;
+        StartLift(Route::Passenger,2*doorTravel+1.f+rise*.36f);
+        return true;
+    }
     bool AtLift()const{
-        return carrier && !sky && walking && passenger<0 && pendingSeat<0 &&
+        return carrier && !sky && (!grand || (CruiseLevel()>=4 && CruiseLevel()!=5)) && walking && passenger<0 && pendingSeat<0 &&
                std::abs(feet.x)<.82f && std::abs(feet.y+2.5f)<.85f;
     }
     bool CallLift(){
         if(liftTime>0 || !AtLift() || downed || amenities.Busy())return false;
+        if(grand)return SelectDeck(upper?7:4);
         StartLift(Route::Vertical,crewTravel+boarding);
+        return true;
+    }
+    bool SelectDeck(int destination){
+        if(!grand || downed || liftTime>0 || amenities.Busy() || destination==CruiseLevel())return false;
+        const bool high=AtSkyLift();
+        if(high){
+            if(destination<1 || destination>4)return false;
+        }else if(!AtLift() || (upper?destination!=7:destination!=4 && destination!=6))return false;
+        liftDestination=destination;
+        StartLift(high?Route::Sky:Route::Vertical,(high?skyTravel:crewTravel)+boarding);
         return true;
     }
     float RingTime()const{return glm::clamp(ring.aboard?liftTime:RingDeck::duration-liftTime,0.f,RingDeck::duration);}
@@ -344,6 +396,11 @@ struct ExplorerCabin {
         if(RingRide())return ring.aboard || ring.riding?ring.Point(0).y:deck;
         if(Tram())return CargoDeck::Passage(feet.y)+tramRise*glm::smoothstep(0.f,.42f,liftDuration-liftTime);
         if(liftTime<=0)return upper?UpperFloor():carrier?CargoDeck::Passage(feet.y):deck;
+        if(grand && liftDestination){
+            const float t=PassengerRide()?glm::smoothstep(doorTravel,liftDuration-doorTravel,liftTime):
+                glm::smoothstep(0.f,SkyRide()?skyTravel:crewTravel,liftTime);
+            return glm::mix(CruiseDeck::levels[liftDestination].floor,CruiseDeck::levels[CruiseLevel()].floor,t);
+        }
         if(SkyRide()){
             const float t=glm::smoothstep(0.f,skyTravel,liftTime);
             return glm::mix(upperDeck,GrandDeck::floor,sky?t:1.f-t);
@@ -356,6 +413,16 @@ struct ExplorerCabin {
         const float height=suit.adultScale;
         suit={};suit.style=style;suit.adultScale=height;
         suit.Advance(0,{},glm::vec2(0,1),false,9.81f,0,[&](glm::vec2){return floor;});
+    }
+    void ReturnToPromenade(){
+        if(!grand || CruiseLevel()!=3 || liftTime>0)return;
+        SetCruiseLevel(4);
+        passenger=pendingSeat=departingChair=-1;
+        seatTime=0;liftDestination=0;
+        walking=true;helmSeated=pilotTransfer=bedTransfer=leavingSeat=false;
+        amenities={};gesture={};
+        feet=CruiseDeck::publicLanding;
+        StandOn(upperDeck);
     }
     void StartClimb(glm::vec3 from){
         pickup=feet=glm::vec2(from.x,from.z);
@@ -481,6 +548,23 @@ struct ExplorerCabin {
         if(Climbing()){ClimbSill(dt);return;}
         if(RingRide()){RideRing(dt,input,forward);return;}
         const float before=LiftFloor();
+        if(PassengerRide()){
+            liftTime=std::max(0.f,liftTime-dt);
+            if(!liftTime){
+                SetCruiseLevel(liftDestination);
+                liftDestination=0;
+            }
+            const float floor=LiftFloor();
+            suit.TranslateSupport(floor-before);
+            const auto step=StepOnCar(dt,input,forward,floor);
+            const glm::vec2 center(0,CruiseDeck::passengerZ);
+            const auto next=center+glm::clamp(feet+step-center,glm::vec2(-.60f),glm::vec2(.60f));
+            AcceptStep(step,next-feet);
+            feet=next;
+            if(suit.Height()>floor+1.26f)suit.ConstrainHeight(floor+1.26f);
+            if(!liftTime)StepDown(floor);
+            return;
+        }
         if(Tram()){
             if(door<.999f || !open){
                 if(!open){
@@ -518,23 +602,32 @@ struct ExplorerCabin {
         liftTime=std::max(0.f,liftTime-dt);
         const glm::vec2 pad(0,lounge?GrandDeck::origin:-2.5f);
         const auto center=glm::mix(pad,pickup,glm::smoothstep(travel,travel+boarding,liftTime));
-        const float lower=lounge?upperDeck:deck,higher=lounge?GrandDeck::floor:upperDeck;
-        const float floor=glm::mix(lower,higher,descending?glm::smoothstep(0.f,travel,liftTime):
+        const bool cruise=grand && liftDestination;
+        const float start=cruise?CruiseDeck::levels[CruiseLevel()].floor:0.f;
+        const float goal=cruise?CruiseDeck::levels[liftDestination].floor:0.f;
+        const float lower=cruise?std::min(start,goal):lounge?upperDeck:deck;
+        const float higher=cruise?std::max(start,goal):lounge?GrandDeck::floor:upperDeck;
+        const float floor=glm::mix(lower,higher,(cruise?start>goal:descending)?glm::smoothstep(0.f,travel,liftTime):
                                    1.f-glm::smoothstep(0.f,travel,liftTime));
         suit.TranslateSupport(floor-before);
         const auto step=StepOnCar(dt,input,forward,floor);
         const float limit=lounge?.29f:.47f;
         const auto next=center+stride+step;
         const bool bottom=floor-lower<.065f,top=higher-floor<.004f;
-        const bool canExit=!SkyPost(next) && (top?(lounge?GrandDeck::CanStand(next):Wayfarer::CanStand(next,grand)):
-                            bottom && (lounge?Wayfarer::CanStand(next,grand):CanStand(next)));
+        const int landing=cruise?((top==(goal>start))?liftDestination:CruiseLevel()):0;
+        const bool canExit=cruise?(top || bottom) && (landing==7?std::abs(next.x)<.86f:
+            landing==4?!SkyPost(next) && Wayfarer::CanStand(next,true):
+            landing==1?!SkyPost(next) && GrandDeck::CanStand(next):
+            CruiseDeck::Clear(landing,next) && (!lounge || !SkyPost(next))):
+            !SkyPost(next) && (top?Wayfarer::CanStand(next,grand):bottom && CanStand(next));
         const bool leave=canExit && (HopOff(input,step) || glm::any(glm::greaterThan(glm::abs(stride+step),glm::vec2(limit))));
         auto allowed=glm::clamp(stride+step,glm::vec2(-limit),glm::vec2(limit));
         if(lounge && SkyPost(center+allowed))allowed=stride;
         AcceptStep(step,leave?step:allowed-stride);
         feet=center+stride;
         if(leave || liftTime==0){
-            if(lounge)sky=top;
+            if(cruise){SetCruiseLevel(landing);liftDestination=0;}
+            else if(lounge)sky=top;
             else upper=top;
             liftTime=0;
             if(top && floor<higher)suit.TranslateSupport(higher-floor);
@@ -562,11 +655,14 @@ struct ExplorerCabin {
     static constexpr CombatDeck::Bay ibexArchive{.94f,1.55f,-3.39f,-.94f};
     static constexpr CombatDeck::Bay cirrusTunnel{.84f,1.55f,-3.39f,-.96f};
     static constexpr CombatDeck::Bay cirrusProbes{-1.55f,-.98f,-2.95f,-.10f};
+    static constexpr CombatDeck::Bay siroccoSamples{-1.55f,-1.00f,-3.40f,-.96f};
+    static constexpr CombatDeck::Bay siroccoBench{.94f,1.55f,-2.92f,-.24f};
     bool FixtureBlock(glm::vec2 p,float radius)const{
         if(foldingRamp)return lyraDaybed.Blocks(p,radius) || lyraConsole.Blocks(p,radius);
         if(kite)return kiteEquipment.Blocks(p,radius);
         if(ibex)return ibexArchive.Blocks(p,radius);
         if(cirrus)return cirrusTunnel.Blocks(p,radius) || cirrusProbes.Blocks(p,radius);
+        if(sirocco)return siroccoSamples.Blocks(p,radius) || siroccoBench.Blocks(p,radius);
         return CombatDeck::Blocked(combat,p,radius);
     }
     void SetGravity(bool enabled){
@@ -648,6 +744,8 @@ struct ExplorerCabin {
         }
         auto root=glm::translate(glm::mat4(1),glm::vec3(0,-.60f,0));
         if(GrandSalon())root=glm::rotate(root,swivel,glm::vec3(0,1,0));
+        else if(upper && PassengerSeats::Board(passenger))
+            root=glm::rotate(root,CruiseLiving::Facing(passenger-PassengerSeats::firstBoard),glm::vec3(0,1,0));
         for(auto& bone:bones)bone=root*bone;
         return bones;
     }
@@ -883,6 +981,7 @@ struct ExplorerCabin {
         // Only a newly spawned yacht starts here. Boarding a parked ship
         // still uses its doors, lifts and the ordinary control request.
         carrier=grand=upper=sky=true;
+        intermediate=0;
         walking=consolePilot=false;
         feet={0,GrandDeck::helmStand};
         StandOn(GrandDeck::floor);
@@ -986,6 +1085,13 @@ struct ExplorerCabin {
         return glm::length(corner)<.5f;
     }
     bool CanStand(glm::vec2 p)const{
+        if(grand && CruiseLevel()==4 && CruiseDeck::PassengerWall(p))return false;
+        if(upper && intermediate){
+            if(intermediate<=3 && SkyPost(p))return false;
+            if(intermediate>=5 && (CruiseDeck::Stairs(p) || CruiseDeck::Stairs(feet)) &&
+               std::abs(CruiseDeck::Surface(intermediate,p)-CruiseDeck::Surface(intermediate,feet))>.38f)return false;
+            return CruiseDeck::Clear(intermediate,p);
+        }
         if(upper)return !SkyPost(p) && (GrandSalon()?GrandDeck::CanStand(p):Wayfarer::CanStand(p,grand));
         float x=std::abs(p.x),z=p.y;
         if(Inside() && z>PilotSeat::rearClearance && z<3.f && x<.78f)return false;
@@ -1104,6 +1210,7 @@ struct ExplorerCabin {
         return inside?p.y>feet.y:p.y<feet.y;
     }
     float Floor(glm::vec2 p,float ground)const{
+        if(upper && intermediate)return CruiseDeck::Surface(intermediate,p);
         if(upper)return UpperFloor()+(GrandSalon()?GrandDeck::SpaHeight(p):grand?Wayfarer::Pool::Height(p):0.f);
         if(std::abs(p.x)<(luxury?3.75f:1.4f+CrewWidth()) && p.y>=sill && p.y<=3.1f)return deck;
         if(carrier && CargoFloor(p))return float(CargoDeck::Level({p.x,0,p.y}));
@@ -1124,6 +1231,7 @@ struct ExplorerCabin {
     }
     float HeightLimit(glm::vec2 p)const{
         if(InTunnel(p.y))return Floor(p,rampFoot)+1.13f;
+        if(upper && intermediate>=5 && CruiseDeck::Stairs(p))return CruiseDeck::levels[5].ceiling-1.15f;
         if(upper)return UpperCeiling()-1.15f;
         if(CargoFloor(p) && p.y<sill-.38f){
             // Clear the arch with the outer edge of the helmet, including
@@ -1246,6 +1354,8 @@ struct ExplorerCabin {
         }
         suit.ConstrainMotion(delta,accepted);
         feet+=accepted;
+        if(upper && intermediate>=5 && CruiseDeck::Stairs(feet))
+            intermediate=feet.y<(CruiseDeck::top+CruiseDeck::bottom)*.5f?5:6;
         if(Inside() || CargoFloor(feet) || (OnRamp() && (InTunnel(feet.y) || feet.y>sill-.38f))){
             // Keep the crown of the helmet below the hatch and canted coves.
             const float limit=HeightLimit(feet);

@@ -2,6 +2,7 @@
 #include "AstronautMesh.h"
 #include "CasinoArt.h"
 #include "HelmTelemetry.h"
+#include "CruiseLowerLayout.h"
 #include "PilotSeat.h"
 #include <algorithm>
 #include <array>
@@ -266,8 +267,9 @@ inline void Append(std::vector<AstronautMesh::Vertex>& out,const HelmTelemetry::
 inline void PassengerDeck(std::vector<AstronautMesh::Vertex>& out,const HelmTelemetry::State& data,V eye){
     Fleet::Builder b{out,false};
     const V up(0,1,0);
-    if(glm::distance(eye,V(4.7f,9.73f,19.f))<12.f){
-        const V center(4.70f,9.73f,18.973f),right(1,0,0);
+    for(V center:{V(4.70f,9.73f,18.973f),CruiseLower::displayCenter}){
+        if(glm::distance(eye,center)>=12.f)continue;
+        const V right(1,0,0);
         auto line=[&](const char* text,float y,V tint){
             Fleet::Casino::Lettering(b,text,center+y*up,right,up,.091f,tint,Fleet::Light);
         };

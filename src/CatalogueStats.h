@@ -36,7 +36,8 @@ inline Stats Specifications(const Spread& s){
             stats.seats=1;
             if(!hull.fighter)stats.seats+=PassengerSeats::JumpSeatCount(variant);
             if(variant==Multiplayer::VigilHull)++stats.seats;
-            if(Multiplayer::GrandYacht(variant))stats.seats+=GrandDeck::seatCount;
+            if(Multiplayer::GrandYacht(variant))
+                stats.seats+=GrandDeck::seatCount+PassengerSeats::endGunner-PassengerSeats::firstBoard;
             if(variant==Multiplayer::SolsticeHull)
                 stats.seats+=PassengerSeats::endPromenade-PassengerSeats::firstPromenade;
             stats.credits=int(Economy::HullPrice(hull)); // Full-health resale value.

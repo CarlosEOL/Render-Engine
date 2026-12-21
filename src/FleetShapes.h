@@ -10,6 +10,7 @@
 #include "Kite.h"
 #include "Cirrus.h"
 #include "Ibex.h"
+#include "Sirocco.h"
 #include <glm/glm.hpp>
 
 // Dimensions in ship-local metres, measured from the flight origin. Beam
@@ -30,7 +31,7 @@ inline constexpr Extents Hull(unsigned variant){
     case MantaHull:return {14.,3.6,-10.,28.,32.};
     case KestrelHull:return {8.5,2.87,-8.,15.,18.};
     case AlbatrossHull:return {26.,4.6,-10.,20.,30.};
-    case HalcyonHull:return {72.,23.,CapitalYacht::stern,191.,200.};
+    case HalcyonHull:return {72.,CapitalYacht::roof,CapitalYacht::stern,191.,200.};
     case PeregrineHull:return {10.2,3.6,-9.,16.,19.};
     case SundiverHull:return {12.,3.9,-9.,19.,23.};
     case VigilHull:return {14.5,3.5,-11.,16.,23.};
@@ -41,11 +42,12 @@ inline constexpr Extents Hull(unsigned variant){
     case KiteHull:return {7.,2.32,-6.6,7.4,12.};
     case CirrusHull:return {13.,3.83,-8.9,11.1,17.};
     case IbexHull:return {9.,3.15,-9.,10.,14.};
+    case SiroccoHull:return {11.5,3.6,-9.,13.,16.};
     case LongwaveHull:return {Longwave::beam,Longwave::roof,CapitalYacht::stern,Longwave::bow,87.};
-    case SolsticeHull:return {HeavyFleet::solsticeBeam,24.,CapitalYacht::stern,HeavyFleet::solsticeBow,190.};
+    case SolsticeHull:return {HeavyFleet::solsticeBeam,CapitalYacht::roof,CapitalYacht::stern,HeavyFleet::solsticeBow,190.};
     case BreakwaterHull:return {HeavyFleet::breakwaterBeam,16.8,CapitalYacht::stern,HeavyFleet::breakwaterBow,83.};
     case ZenithHull:case ZenithOnyxHull:
-        return {HeavyFleet::zenithBeam,16.8,CapitalYacht::stern,HeavyFleet::zenithBow,163.};
+        return {HeavyFleet::zenithBeam,CapitalYacht::roof,CapitalYacht::stern,HeavyFleet::zenithBow,163.};
     case MeridianHull:case VesperaHull:
         return {CapitalYacht::beam,CapitalYacht::roof,CapitalYacht::stern,CapitalYacht::bow,CapitalYacht::radius};
     default:return {33.,16.,CapitalYacht::stern,9.,80.};
@@ -101,7 +103,9 @@ inline void LightBoxes(unsigned variant,Visit box){
     }
     for(double s:{-1.,1.}){
         box({s*(2.52+bay),.03,-1.24},{1.06,1.08,4.32});
-        if(variant==Multiplayer::IbexHull){
+        if(variant==Multiplayer::SiroccoHull){
+            Sirocco::Contacts(s,box);
+        }else if(variant==Multiplayer::IbexHull){
             Ibex::Contacts(s,box);
         }else if(variant==Multiplayer::CirrusHull){
             Cirrus::Contacts(s,box);

@@ -101,7 +101,7 @@ inline const std::vector<Spread>& Pages(){
         auto items=Parse(in);
         // A foldout or supplemental photo belongs to the same physical
         // spread. Discover the optional files once, outside the draw loop.
-        for(auto& page:items)for(int i=2;i<=8;++i){
+        for(auto& page:items)for(int i=2;i<=16;++i){
             const auto name=page.id+"-interior-"+std::to_string(i)+".jpg";
             std::error_code ec;
             if(!std::filesystem::is_regular_file(Manifest().parent_path()/name,ec))break;

@@ -9,8 +9,10 @@
 
 namespace AtmosphericFlight {
 struct Effects {float trail=0,heat=0;};
+inline constexpr double coatingOnset=.32;
 
 inline float NoseRadius(unsigned variant,bool carrier,bool fighter){
+    if(variant==Multiplayer::SiroccoHull)return 1.25f;
     return carrier?6.f:fighter?.34f:variant==Multiplayer::VigilHull?.19f:.72f;
 }
 
@@ -67,10 +69,10 @@ struct Coating {
         if(!(v2>900.*900.))return;
         const double v=std::sqrt(v2);
         const auto heat=Sample(float(v),float(density),0,radius,0).heat;
-        if(heat<=.32f)return;
+        if(heat<=coatingOnset)return;
         // About fifteen seconds at peak brightness consumes a facing
         // surface. Oblique faces receive a smaller fraction of the flux.
-        const double strength=(heat-.32)/.68;
+        const double strength=(heat-coatingOnset)/(1.-coatingOnset);
         const double dose=65535.*std::min(seconds,15.)/15.*strength*strength;
         for(int i=0;i<3;++i){
             auto& side=charred[localVelocity[i]<0?3+i:i];

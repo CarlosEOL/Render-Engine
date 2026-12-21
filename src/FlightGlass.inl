@@ -1,6 +1,7 @@
 #include "KiteRecovery.h"
 #include "CirrusWeather.h"
 #include "IbexTerrain.h"
+#include "SiroccoEntry.h"
 
 // Project two inward-turned instrument panes from the helm. A single atlas
 // and one dynamic draw serve the glyphs, gauge strokes and targeting cues.
@@ -167,6 +168,63 @@ inline std::string range(double metres){
     std::ostringstream s;s<<std::fixed<<std::setprecision(metres<100000?1:0)<<metres*.001<<" KM";
     return s.str();
 }
+
+// Mount the two panes above the normal flight instruments, clear of the
+// pitch ladder, velocity vector and centre-line approach warnings.
+inline void EntryDirector(Projector& g,const SiroccoEntry::Reading& scan){
+    using SiroccoEntry::State;
+    const Ink heat=scan.Scorching()?amber:cyan;
+    const Ink backing(.008f,.065f,.105f,.81f);
+    for(float s:{-1.f,1.f}){
+        const float inner=312*s,outer=542*s;
+        g.quad({inner,-210},{inner,-95},{outer,-95},{outer,-210},backing);
+        g.stroke({inner,-210},{outer,-210},line);
+        g.stroke({inner,-210},{inner+s*56,-210},heat,3);
+        g.stroke({inner,-95},{outer,-95},line);
+    }
+    static constexpr const char* faces[]={"PORT","TOP","NOSE","STBD","BELLY","STERN"};
+    std::ostringstream pressure;
+    pressure<<std::fixed<<std::setprecision(scan.pressureKPa<10.?2:1);
+    if(scan.pressureKPa>=1000.)pressure<<scan.pressureKPa*.001<<" MPA";
+    else pressure<<scan.pressureKPa<<" KPA";
+    g.text({-526,-190},"Q",17,cyan);
+    g.text({-328,-190},pressure.str(),19,ice,1);
+    g.text({-526,-160},scan.Scorching()?"HEAT  /  BRAKE":"HEAT",17,heat);
+    g.text({-328,-160},percent(scan.heat),19,heat,1);
+    g.bar({-526,-139},scan.heat,heat);
+    const float onset=-526.f+200.f*float(AtmosphericFlight::coatingOnset);
+    g.stroke({onset,-146},{onset,-132},amber,2);
+    g.text({-526,-114},std::string(faces[scan.face])+" COAT",16,cyan);
+    g.text({-328,-114},percent(scan.remaining),18,scan.remaining<.2?amber:ice,1);
+
+    if(scan.state!=State::Tracking){
+        const bool bare=scan.state==State::Bare;
+        g.text({427,-181},"ENTRY",16,cyan,.5f);
+        g.text({427,-151},bare?std::string(faces[scan.face])+" BARE":"TAIL FIRST",22,amber,.5f);
+        g.text({427,-119},bare?"SLOW DOWN":"TURN NOSE FORWARD",17,ice,.5f);
+        return;
+    }
+    const double error=scan.pitch-scan.target;
+    const bool slip=std::abs(scan.slip)>SiroccoEntry::tolerance;
+    const bool pitch=std::abs(error)>SiroccoEntry::tolerance;
+    const Ink cue=slip || pitch?amber:green;
+    const char* action=slip?(scan.slip>0?"YAW RIGHT":"YAW LEFT"):
+                       pitch?(error>0?"PITCH DOWN":"PITCH UP"):"BALANCED";
+    g.text({406,-185},"AOA "+number(scan.pitch)+" DEG",17,ice);
+    g.text({406,-153},"AIM "+number(scan.target)+" DEG",17,cyan);
+    g.text({406,-120},action,17,cue);
+    const P centre(359,-152);
+    g.arc(centre,34,0,glm::two_pi<float>(),line);
+    for(float s:{-1.f,1.f}){
+        g.stroke(centre+P(18*s,0),centre+P(36*s,0),line);
+        g.stroke(centre+P(0,18*s),centre+P(0,36*s),line);
+    }
+    g.arc(centre,8,0,glm::two_pi<float>(),green);
+    const P delta(float(scan.slip),float(error));
+    const P mark=centre+delta*std::min(2.f,29.f/std::max(.01f,glm::length(delta)));
+    g.stroke(centre,mark,cue);
+    g.arc(mark,2,0,glm::two_pi<float>(),cue,4);
+}
 }
 
 bool WindowManager::DrawFlightGlass(int width,int height){
@@ -179,7 +237,7 @@ bool WindowManager::DrawFlightGlass(int width,int height){
     const float focal=500.f/std::tan(.5f*glm::radians(fieldOfView));
     const float halfWidth=500.f*width/height;
     const bool chase=InChaseView(),gunner=GunnerView();
-    const bool masked=gunner && !Multiplayer::TurretAim(GunnerAim());
+    const bool masked=gunner && !Multiplayer::TurretAim(GunnerAim(),shipVariant,cabin.passenger);
     const auto helm=gunner?glm::mat3(1):view*glm::mat3(-shipAxes[0],-shipAxes[1],shipAxes[2]);
     // Chase uses the same avionics repeater in the external camera frame.
     const float fit=std::min({1.f,halfWidth/625.f,halfWidth*640.f/(590.f*focal)});
@@ -286,7 +344,8 @@ bool WindowManager::DrawFlightGlass(int width,int height){
             }
             if(gunner){
                 const int bearing=(360-int(std::lround(glm::degrees(turretAngles.x))))%360;
-                if(masked)strip(239,"WING IN LINE OF FIRE    /    RAISE AIM",hot);
+                if(masked)strip(239,Multiplayer::GrandYacht(shipVariant)?"HULL IN LINE OF FIRE    /    RAISE AIM":
+                                "WING IN LINE OF FIRE    /    RAISE AIM",hot);
                 else strip(239,"AZ "+std::to_string(bearing)+"    EL "+number(glm::degrees(turretAngles.y)),
                            turretAngles.y<=-.05f?amber:cyan);
             }
@@ -323,6 +382,17 @@ bool WindowManager::DrawFlightGlass(int width,int height){
                 reading<<"DENSITY  "<<std::setprecision(3)<<rho<<" KG/M3";
             }else reading<<"VACUUM";
             strip(top+40,reading.str(),green);
+        }
+        if(shipVariant==Multiplayer::SiroccoHull && !deep && !flight.active && !pilot.passage.Active()){
+            using State=SiroccoEntry::State;
+            const auto scan=OrbitalBody(pilot.body) || radius<=1.?
+                SiroccoEntry::Reading{}:SiroccoEntry::Sample(glm::transpose(heading)*pilot.velocity,
+                                                            pilot.AmbientDensity(radius),hullCoating,pilot.grounded);
+            if(scan.state==State::Vacuum)strip(top+40,"ENTRY    /    VACUUM",line);
+            else if(scan.state==State::NoSignal)strip(top+40,"ENTRY    /    NO SIGNAL",line);
+            else if(scan.state==State::Grounded || scan.state==State::Standby)
+                strip(top+40,"ENTRY    /    STANDBY BELOW 900 M/S",line);
+            else EntryDirector(g,scan);
         }
         if(shipVariant==Multiplayer::IbexHull && !deep && !flight.active && !pilot.passage.Active()){
             using State=IbexTerrain::State;
@@ -521,16 +591,19 @@ bool WindowManager::DrawFlightGlass(int width,int height){
                 g.stroke({x-s*11,t*470},{x-s*11,t*439},amber,3);
             }
         }
-        g.text({0,-485},"VIGIL    /    STATION 05    /    DORSAL CAM",18,ice,.5f);
+        const char* station=shipVariant==Multiplayer::VigilHull?"VIGIL    /    STATION 05    /    DORSAL CAM":
+            CombatDeck::Battery(shipVariant,cabin.passenger)?"DECK 02    /    STARBOARD    /    DORSAL CAM":
+            "DECK 02    /    PORT    /    DORSAL CAM";
+        g.text({0,-485},station,18,ice,.5f);
         g.text({0,485},"MOUSE  AIM     T  PIN     V  CABIN     E  STAND",17,cyan,.5f);
-        // Show the optic's bearing relative to the pilot and the two
+        // Show the optic's bearing relative to the pilot and the
         // masked sectors even when the stern is outside the field of view.
         const P centre(halfWidth-105,373);
         g.quad(centre+P(-76,-82),centre+P(-76,82),centre+P(76,82),centre+P(76,-82),bezel);
         for(int i=0;i<CombatDeck::sectors;++i){
             const auto axis=P(1,-1)*CombatDeck::Direction(i);
             const auto next=P(1,-1)*CombatDeck::Direction(i+1);
-            const bool clear=CombatDeck::LevelClear(i);
+            const bool clear=CombatDeck::LevelClear(i,shipVariant,cabin.passenger);
             g.stroke(centre+axis*54.f,centre+next*54.f,clear?line:amber,clear?2.f:6.f);
             if(i%6==0)g.stroke(centre+axis*57.f,centre+axis*62.f,ice);
         }

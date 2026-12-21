@@ -84,19 +84,21 @@ The shared GL and DX12 shader uses GGX highlights, roughness and metalness. Meta
 
 ![Side, top and studio renders of seven spacecraft by manufacturer](models/Fleet.png)
 
+Ship metal uses a repeating brushed finish from `src/HullFinish.h`. The renderer generates three UV pairs from local mesh positions before animation. Each tile spans 512 mm at 2 mm per texel. The deck and sides share a fore-aft grain direction. The bow and stern blend into a crosswise projection as their surfaces turn. Model actual joints and service covers in the mesh. The finish supplies only small changes in slope, roughness and colour.
+
 Hold **Tab** to open the spawn menu and release it to close. Click the search box or start typing to keep the menu open after release. Press **Tab** or **Esc** to close the pinned menu. Scroll with the wheel and left-click a thumbnail to spawn immediately. The menu stays open for more surface vehicles or items and closes when you spawn a ship. Click the star on a tile to add or remove a favorite.
 
 To choose the exact spot, stand on dry ground and right-click a thumbnail. You can also place props on a ship's deck if you own the ship or have security clearance. Look around to aim the hologram. Left-click to place it. Right-click or press **Esc** to cancel.
 
 Type a model, maker, role or tag to search. **Shift+Left / Right** cycles manufacturers, **Page Up / Page Down** cycles classes, and **Delete** clears the filters. Use the **arrow keys** to browse the grid and **Enter** to spawn and close.
 
-The **Ship catalogue** has 32 entries for 31 flyable ships, with separate spreads for Zenith and Zenith Onyx. Find it under **Tab → Equipment**, spawn the book and hold **F** to choose **Read catalogue**. Use the arrow keys or scroll to turn pages in first person. Each spread pairs a cabin photo with an exterior view, the ship’s role and operating tips. Press **Tab** while reading to open the fleet index. Search by role, filter by size or maker and choose a card to visit that spread. Values are full-health resale credits.
+The **Ship catalogue** has 33 entries for 32 flyable ships, with separate spreads for Zenith and Zenith Onyx. Find it under **Tab → Equipment**, spawn the book and hold **F** to choose **Read catalogue**. Use the arrow keys or scroll to turn pages in first person. Each spread pairs a cabin photo with an exterior view, the ship’s role and operating tips. Press **Tab** while reading to open the fleet index. Search by role, filter by size or maker and choose a card to visit that spread. Values are full-health resale credits.
 
 | Manufacturer | Class | Models |
 | --- | --- | --- |
 | Halcyon Dynamics | Tender, scout, transport and combat | Wren, Petrel, Kestrel, Vigil, [Explorer](models/Explorer.png), [Vesper](models/Vesper.png) |
 | Keelworks | Vehicle and command carriers | [Wayfarer](models/Wayfarer.png), Breakwater, Zenith (standard or Onyx), Halcyon |
-| Helios | Survey, meteorology and radio astronomy | Albatross, Cirrus, Longwave |
+| Helios | Survey, atmospheric research and radio astronomy | Albatross, Cirrus, Longwave, Sirocco |
 | Northstar | Rescue and research | Kite, Peregrine, Nacre, Kingfisher |
 | Solenne | Tourer, yachts and liner | Lyra, [Aurelia](models/Aurelia.png), [Nocturne](models/Nocturne.png), Meridian, Vespera, Solstice |
 | Strata Works | Mining and terrain survey | [Prospector](models/Prospector.png), [Borealis](models/Borealis.png), Manta, Sundiver, Ibex |
@@ -110,6 +112,7 @@ Select a ship name to see its exterior, or a cabin link for the view aboard.
 | Snub | [Wren](../assets/fleet/catalogue/wren-exterior.jpg) | 13 × 9 m | [One pilot seat](../assets/fleet/catalogue/wren-interior.jpg) and a rear ramp for short trips from a carrier |
 | Snub | [Kite](../assets/fleet/catalogue/kite-exterior.jpg) | 14 × 14 m | [Rescue cabin](../assets/fleet/catalogue/kite-interior.jpg) with a jump seat opposite a recovery locker, twin lift ducts and a stern hatch locator |
 | Small | [Ibex](../assets/fleet/catalogue/ibex-exterior.jpg) | 19 × 18 m | [Survey cabin](../assets/fleet/catalogue/ibex-interior.jpg) with an observer seat opposite the [mineral archive](../assets/fleet/catalogue/ibex-interior-2.jpg), four lift jets, a landing lidar and an FTL drive |
+| Small | [Sirocco](../assets/fleet/catalogue/sirocco-exterior.jpg) | 22 × 23 m | Solo reentry plane with a ceramic belly, live entry guidance and a [walk-through lab](../assets/fleet/catalogue/sirocco-interior.jpg) with [shield samples](../assets/fleet/catalogue/sirocco-interior-2.jpg) and an [inspection bench](../assets/fleet/catalogue/sirocco-interior-3.jpg) |
 | Small | [Cirrus](../assets/fleet/catalogue/cirrus-exterior.jpg) | 20 × 26 m | A solo [weather lab](../assets/fleet/catalogue/cirrus-interior.jpg) with a nose boom, wing probes and interstellar drive |
 | Small | [Petrel](../assets/fleet/catalogue/petrel-exterior.jpg) | 21 × 18 m | [Four passenger seats](../assets/fleet/catalogue/petrel-interior.jpg) and an FTL drive for scouting distant systems |
 | Small | [Lyra](../assets/fleet/catalogue/lyra-exterior.jpg) | 22 × 17 m | [Solo touring cabin](../assets/fleet/catalogue/lyra-interior.jpg), folding stern door with two sliding ramp sections, manual docking and an FTL drive |
@@ -132,7 +135,7 @@ Search **Onyx** under **Spacecraft** to choose the [satin black Zenith](../asset
 
 ### Docking
 
-Hold **Tab** and search **#dock** for all 31 ship designs and the Zenith Onyx finish. Any two can dock, including two of the same model. The practice target cannot dock.
+Hold **Tab** and search **#dock** for all 32 ship designs and the Zenith Onyx finish. Any two can dock, including two of the same model. The practice target cannot dock.
 
 1. Take flight control. Both ships must be airborne near the same body. Fly at least 55 m above the surface with your doors closed and all ramps retracted.
 2. Leave a clear approach. Aim for 19–180 m between ships and a relative speed of 12 m/s or less. Hold **F** and choose **Manual dock** on the right display, or press **Alt+D**. Follow the port alignment guide and close to within 35 cm at less than 0.5 m/s with the ports aligned. For assisted approach, carriers, Ranger, Endurance, Borealis, Manta, Sundiver, Nacre, Kingfisher and luxury yachts can use **Auto dock** or **Alt+Shift+D**.
@@ -189,7 +192,7 @@ Keep future controls on the stationary frame, clear of the door leaves and the b
 
 The three physical screens take their readings from the ship, including when a passenger watches the helm. The left panel shows actual main and lift output as percentages. The centre horizon rolls and pitches against a fixed aircraft symbol. Speed is relative to the rotating body and altitude uses its mean radius. On the right, the compass turns under a fixed index beside signed vertical speed. Heading is unavailable at the poles and in vertical flight. Without a planetary reference the displays mark unavailable readings with dashes. Press **U** to switch power.
 
-All 31 ships have articulated cockpit controls and project flight instruments when powered. While piloting, press **V** for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
+All 32 ships have articulated cockpit controls and project flight instruments when powered. While piloting, press **V** for cockpit view. Hold **F** and click the control below the centre display to switch between analogue grips and holographic projections. While holding **F**, drag the left grip to translate or the right grip to steer. Release the mouse to centre the grip. The amber stick follows forward, reverse and lateral input. The cyan stick follows steering and bank. In taxi mode the amber stick shows roll and slide, and the cyan stick shows ground steering. The choice of display is local to the pilot.
 
 ![Analogue controls, holographic controls, hangar and lift](models/FlightDeck.png)
 
@@ -241,11 +244,25 @@ The capture uses Ultra settings at native 3960 × 2160 with DLSS off. Each photo
 
 [Meridian and Vespera](../README.md#inside-the-solenne-yachts) measure 197 m from the aft cargo hinge to the twin bows, with an 86 m beam. Meridian is widest amidships. Vespera has swept shoulders that broaden toward the stern. The forward hulls leave a channel below the promenade so the lower docking pilot can see ahead.
 
-On deck two, cross the brass compass in the lounge and follow the centre aisle through the arch. The promenade widens to 23 m. The [FTL engine room](../assets/fleet/catalogue/meridian-interior-6.jpg) faces the [crew workshop](../assets/fleet/catalogue/vespera-interior-7.jpg). Continue to [reception](../assets/fleet/catalogue/meridian-interior-2.jpg) for the deck guide.
+Meridian alone has four silver engine housings with split outlets. The two slots in each housing share a thrust axis and brighten together as the pilot adds power.
 
-Four [guest rooms](../assets/fleet/catalogue/meridian-interior-3.jpg) flank the aisle before the [dining area](../assets/fleet/catalogue/vespera-interior-3.jpg). Beyond the tables, follow the handrails into the [pool](../assets/fleet/catalogue/vespera-interior-2.jpg), opposite the [captain’s quarters](../assets/fleet/catalogue/vespera-interior-4.jpg) and [VIP suite](../assets/fleet/catalogue/meridian-interior-4.jpg). The [dance floor](../assets/fleet/catalogue/vespera-interior-5.jpg) sits between the [DJ booth](../assets/fleet/catalogue/vespera-interior-6.jpg) and the [bar](../assets/fleet/catalogue/meridian-interior-7.jpg) under the curved bow windows.
+Step into the glass passenger lift, hold **F** and click a row. **L** opens onto reception, **1** serves engineering and guest rooms, **2** opens onto the pool promenade, and **3** serves the crew quarters and boardroom. Only the owner and members of the owner’s fleet or party can stop at **3**. A keycard alone does not grant access. Guests can use the other floors.
 
-On deck three, Meridian, Vespera, Solstice, Halcyon and both Zenith finishes share a [23.2 m wide bridge](../assets/fleet/catalogue/meridian-interior-8.jpg). The windscreen flares outward to meet a curved ceiling that rises to 3.42 m at the centre. Walk through the lit arch from the casino and around either side console to reach the windows. The low chart projector sits directly ahead of the captain.
+The working deck numbers below run from the bridge down to loading. The passenger lift numbers count up from the lobby. Separate command and cargo lifts connect to the bridge and the loading ramp.
+
+| Deck | Where to go |
+| --- | --- |
+| 1 | Panoramic helm, low navigation projector, casino, bar and spa |
+| 2 | [Gunner stations](../assets/fleet/catalogue/meridian-interior-9.jpg) and live analytics around the raised chart. Use **V** for the optic and **J** to fire. |
+| 3 | [Captain’s quarters](../assets/fleet/catalogue/vespera-interior-4.jpg), [office](../assets/fleet/catalogue/meridian-interior-12.jpg), crew accommodation, planted garden and [twelve-seat boardroom](../assets/fleet/catalogue/meridian-interior-10.jpg) |
+| 4 | Pool and sun loungers, dining and wine, VIP suite, disco and bar |
+| 5 | [FTL engineering](../assets/fleet/catalogue/meridian-interior-11.jpg), workshop, cargo lockers and guest berths. Check drive power, fuel and hatch status at the console. |
+| 6 | [Reception](../assets/fleet/catalogue/meridian-interior-2.jpg), meeting lounges and garage overlook. Both side staircases lead up to deck 5. |
+| 7 | Downward-opening stern ramp, loading floor, vehicle parking, tram and docking helm |
+
+Four [guest rooms](../assets/fleet/catalogue/meridian-interior-3.jpg) flank the aisle before the [dining area](../assets/fleet/catalogue/vespera-interior-3.jpg). Beyond the tables, follow the handrails into the [pool](../assets/fleet/catalogue/vespera-interior-2.jpg) opposite the [VIP suite](../assets/fleet/catalogue/meridian-interior-4.jpg). The [dance floor](../assets/fleet/catalogue/vespera-interior-5.jpg) sits between the [DJ booth](../assets/fleet/catalogue/vespera-interior-6.jpg) and the [bar](../assets/fleet/catalogue/meridian-interior-7.jpg) under the curved bow windows.
+
+On deck one, Meridian, Vespera, Solstice, Halcyon and both Zenith finishes share a [23.2 m wide bridge](../assets/fleet/catalogue/meridian-interior-8.jpg). Walk through the lit arch from the casino and around either side console to reach the windows. The low chart projector sits directly ahead of the captain.
 
 Both upper suites have three sleeping positions, a bath and a rainfall shower. Meridian features a gold wave relief and teal upholstery. Vespera pairs a copper sunburst with crimson velvet.
 

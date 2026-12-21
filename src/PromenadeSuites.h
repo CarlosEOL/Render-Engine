@@ -163,19 +163,71 @@ struct Interior {
             cushion(lane,.951f,.658f,{.437f,.263f,.117f},weave,d.cream);
         }
     }
+    void bathroom(){
+        const V porcelain(.895f,.924f,.947f);
+        for(auto f:{screenA,screenB,cisternWall,privacyWall,showerWall})
+            slab(f,1.455f,2.91f,f.x<9.f?d.walnut:d.shell,D::stone,.021f);
+        for(auto f:{screenA,screenB}){
+            box(f.x-.058f,1.436f,f.z,.018f,2.733f,f.length-.073f,leather,D::hide,.009f);
+            for(float s:{-1.f,1.f})
+                box(f.x-.067f,1.439f,f.z+s*(f.length*.5f-.053f),.024f,2.76f,.022f,d.gold,D::metal);
+        }
+        box(8.84f,2.671f,5.23f,.111f,.478f,1.546f,d.walnut,D::wood);
+        box(8.842f,2.427f,5.23f,.047f,.016f,1.46f,d.glow,D::lamp);
+        box(9.78f,.012f,6.03f,1.764f,.023f,5.22f,d.ink,D::stone);
+        const V bowl=at(toilet.x,0,toilet.z+.123f);
+        box(toilet.x,.49f,3.579f,.669f,.937f,.312f,porcelain,D::stone,.085f);
+        b.cone(bowl+.023f*up,bowl+.315f*up,.178f,.289f,porcelain,D::stone,20);
+        b.oval(bowl+.301f*up,{.357f,.155f,.396f},porcelain,D::stone);
+        b.oval(bowl+.431f*up,{.264f,.046f,.278f},d.ink,Fleet::Polished);
+        b.ring(bowl+.439f*up,up,.301f,.051f,porcelain,D::stone);
+        const V shower=at(showerWall.x,2.434f,7.54f);
+        b.tube(shower,shower+.618f*up,.042f,d.gold,D::metal,16);
+        b.tube(shower,shower+.066f*up,.327f,d.gold,D::metal,28);
+        b.tube(shower-.009f*up,shower,.298f,d.ink,D::metal,28);
+        if(!b.detail)return;
+        Fleet::Casino::Lettering(b,"BATH",at(8.781f,2.675f,5.23f),{0,0,1},up,.115f,d.linen,D::lamp);
+        // Stone tiles and a flush grated waste keep the walk-in stall dry.
+        for(int i=0;i<3;++i)for(int j=0;j<9;++j)
+            box(9.199f+.58f*i,.025f,3.714f+.579f*j,.575f,.005f,.574f,D::nickel,D::stone);
+        box(9.79f,.03f,8.323f,1.179f,.006f,.135f,d.ink,D::metal);
+        for(int i=-20;i<=20;++i)
+            box(9.79f+.028f*i,.035f,8.323f,.011f,.004f,.127f,D::enamel,D::metal);
+        for(int i=0;i<10;++i)
+            box(10.66f,1.422f,3.681f+i*.52f,.021f,2.712f,.514f,porcelain,D::stone,.01f);
+        for(float y:{.16f,2.664f})
+            box(10.645f,y,6.021f,.018f,.026f,5.157f,d.glow,D::lamp);
+        for(int i=0;i<32;++i){
+            const V a=Fleet::Builder::circle(i,32);
+            const V jet=shower+V(a.x,0,a.y)*(i%2?.246f:.166f);
+            b.tube(jet-.021f*up,jet-.009f*up,.011f,D::nickel,D::metal,6);
+        }
+        box(toilet.x,.961f,3.56f,.144f,.024f,.083f,d.gold,D::metal,.01f);
+        box(9.79f,1.153f,8.596f,.616f,.214f,.057f,d.ink,D::metal,.025f);
+        for(float s:{-1.f,1.f}){
+            const V p=at(9.79f+.157f*s,1.153f,8.567f);
+            b.tube(p,p-.066f*front,.067f,d.gold,D::metal,16);
+            b.ring(p-.066f*front,front,.048f,.007f,s<0?D::ice:D::safety,D::lamp);
+            const V rail=at(9.79f+.584f*s,1.433f,8.49f);
+            b.tube(rail-.47f*up,rail+.47f*up,.024f,d.gold,D::metal,12);
+            for(float h:{-.47f,.47f})
+                b.tube(rail+h*up,rail+h*up+.138f*front,.027f,d.gold,D::metal,10);
+        }
+    }
     void study(){
         const auto desk=r.desk();
         slab(desk,.79f,.114f,d.oak,D::wood,.043f);
         for(float side:{-1.f,1.f})
             box(desk.x+side*(desk.width*.5f-.249f),.367f,desk.z,.441f,.734f,.702f,leather,D::hide,.047f);
-        if(r.large()){
+        if(vip)bathroom();
+        if(captain){
             const auto f=r.divan();
             slab(f,.173f,.33f,d.walnut,D::wood,.085f);
             if(b.detail){
                 LuxuryMesh::Yacht tailor{b,d.night};
                 for(int i=-1;i<=1;++i){
                     tailor.upholstery(at(f.x-.095f,.418f,f.z+i*1.16f),{.447f,.118f,.572f},
-                                      vip?d.cream:weave,d.gold,D::hide);
+                                      weave,d.gold,D::hide);
                     tailor.upholstery(at(f.x+.437f,.745f,f.z+i*1.16f),{.104f,.48f,.572f},leather,weave,D::hide);
                 }
                 for(float side:{-1.f,1.f})box(f.x,.48f,f.z+side*1.821f,1.065f,.51f,.165f,d.cream,D::hide,.065f);

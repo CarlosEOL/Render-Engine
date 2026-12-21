@@ -175,13 +175,15 @@ void main(){
                     glUniform3fv(axis,1,glm::value_ptr(direction));
                     glUniform4f(ground,ship.radial.x,ship.radial.y,ship.radial.z,height);
                     // Split only radiance, never jet length or particle motion.
-                    glUniform4f(flow,jet.radius,length,power*weight,pressure);
+                    const bool slot=ship.variant==Multiplayer::MeridianHull && jet.direction==ExplorerNozzles::direction;
+                    glUniform4f(flow,jet.radius,length,(slot?2.15f:1.f)*power*weight,pressure);
                     glUniform4f(timing,particleTime,seed,slices,eddies);
                     glDrawArrays(GL_TRIANGLES,0,6*(slices+(jet.radius*pixels>4.f?eddies:0)));
                 }
             };
             if(ship.carrier){
-                jets(ExplorerNozzles::carrierJets);
+                if(ship.variant==Multiplayer::MeridianHull)jets(ExplorerNozzles::meridianJets);
+                else jets(ExplorerNozzles::carrierJets);
                 if(ship.variant==Multiplayer::HalcyonHull)jets(ExplorerNozzles::halcyonJets);
                 if(ship.variant==Multiplayer::SolsticeHull)jets(ExplorerNozzles::solsticeJets);
                 continue;

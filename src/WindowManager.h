@@ -898,6 +898,9 @@ private:
     ShipAction heldGrip=ShipAction::None;
     unsigned shipPointer=0;
     bool InteractionView()const{return shipFocus || contextSearch.held;}
+    int passengerPanelDeck=0;
+    bool PassengerPanelActive()const;
+    void EnforceCrewAccess();
     void BeginInteractionView();
     void BeginShipFocus();
     void ClearInteractionTarget();
@@ -960,7 +963,7 @@ private:
     void MoveToChair(int seat,bool voluntary=false);
     bool UseChair();
     bool fighterHull=false;
-    bool HasPulseBank()const{return Multiplayer::PulseEquipped(shipVariant,fighterHull);}
+    bool HasPulseBank()const{return Multiplayer::PulseEquipped(shipVariant,fighterHull) || GunnerSeat();}
     bool GunnerSeat()const;
     bool GunnerView()const;
     glm::vec3 GunnerAim()const;
@@ -993,7 +996,7 @@ private:
         int effect=-1;
     };
     std::vector<ShipBurst> shipBursts;
-    std::array<unsigned,Multiplayer::MaxShips> heardPulse{},heardTurret{};
+    std::array<unsigned,Multiplayer::MaxShips> heardPulse{},heardTurret{},heardStarboard{};
     void LocalEffect(PlanetAudio::Effect effect,int system,int body,glm::dvec3 position);
     void ShipDestroyed(const Multiplayer::ShipState& ship,unsigned generation=0);
     void ItemAction(int model);

@@ -14,7 +14,16 @@ struct ExplorerInteraction {
                         AcceptDock, DeclineDock, AutoDock, PlanetMap, SystemMap, RotateMap, ControlOwn, ControlPair, CancelPair,
                         PassengerSeat, StationAccess, EnduranceHatch, PortLift, RingLift, RingSnack, Shower,
                         LowerBunk, UpperBunk, HeldEquipment, ConsumeItem,
-                        Fridge, TakeUpper, TakeMiddle, TakeLower, ReadCatalogue };
+                        Fridge, TakeUpper, TakeMiddle, TakeLower, ReadCatalogue,
+                        PassengerDeck3, PassengerDeck4, PassengerDeck5, PassengerDeck6 };
+    static constexpr int PassengerDestination(Action action){
+        return action>=Action::PassengerDeck3 && action<=Action::PassengerDeck6?
+            3+int(action)-int(Action::PassengerDeck3):0;
+    }
+    static constexpr const char* LiftStop(int deck){
+        return CruiseDeck::PassengerStop(deck)?CruiseDeck::FloorName(deck):
+               deck==1?"Bridge":deck==2?"Gunnery & analytics":"Loading deck";
+    }
     enum class DockControl { None, Own, Pair, Busy, Pending, Offered };
     static bool ControlChoice(Action action){
         return action==Action::ControlOwn || action==Action::ControlPair || action==Action::CancelPair;
@@ -36,7 +45,9 @@ struct ExplorerInteraction {
         if(action==Action::PassengerSeat)return cabin.passenger>=0;
         if(action==Action::PortLift)return true;
         if(action==Action::Sleep)return cabin.amenities.Sleeping();
-        if(action==Action::Lift)return cabin.upper;
+        if(action==Action::Lift)return cabin.upper || (cabin.grand && cabin.AtLift());
+        if(const int destination=PassengerDestination(action))
+            return cabin.AtPassengerLift() && destination!=3 && destination!=cabin.CruiseLevel();
         return cabin.Inside() && cabin.AtDoor() &&
                ((action==Action::Hatch && !cabin.open) || (action==Action::Ramp && !cabin.rampEnabled));
     }
@@ -195,6 +206,33 @@ struct ExplorerInteraction {
             const float pitch=size.y*.80f/(panelRows[panel]+extraRows);
             return {origin+glm::vec2(size.x*.025f,size.y*.18f+row*pitch),
                     {size.x*.95f,pitch*.94f}};
+        }
+    };
+    // Hold F frames the actual glass square-on. Both callbacks and rendering
+    // use the same camera, even when walking in third person or in zero G.
+    struct PassengerTouch {
+        static glm::vec3 Eye(int deck){
+            auto eye=CruiseDeck::Panel(deck);
+            eye.x=-.46f;
+            return eye;
+        }
+        static float Fov(float aspect){
+            const float depth=CruiseDeck::Panel(3).x-Eye(3).x;
+            return glm::degrees(2.f*std::atan(std::max(.64f,.49f/aspect)/depth));
+        }
+        glm::vec2 size;
+        int deck;
+        Glass Row(int destination)const{
+            const float depth=CruiseDeck::Panel(deck).x-Eye(deck).x;
+            const float scale=.5f*size.y/(depth*std::tan(glm::radians(.5f*Fov(size.x/size.y))));
+            const auto center=.5f*size-glm::vec2(0,CruiseDeck::PanelRow(destination)*scale);
+            const auto extent=glm::vec2(.76f,.2f)*scale;
+            return {center-.5f*extent,extent};
+        }
+        Action Hit(glm::vec2 cursor)const{
+            for(int d=3;d<=6;++d)
+                if(Row(d).Contains(cursor))return Action(int(Action::PassengerDeck3)+d-3);
+            return Action::None;
         }
     };
     std::array<Glass,3> screens{};
@@ -428,9 +466,10 @@ struct ExplorerInteraction {
                 }
             }
             if(cabin.AtLift() && cabin.liftTime<=0){
-                const char* destination=cabin.upper?"Elevator to flight deck":"Elevator to observation deck";
+                const char* destination=cabin.grand?(cabin.upper?"Express to loading deck":"Express to promenade"):
+                    cabin.upper?"Elevator to flight deck":"Elevator to observation deck";
                 const int before=count;
-                if(cabin.upper)add(Action::Lift,{0,ExplorerCabin::upperDeck,-2.5f},destination);
+                if(cabin.upper)add(Action::Lift,{0,cabin.UpperFloor(),-2.5f},destination);
                 else add(Action::Lift,{look.x<0?-1.34f:1.34f,.1f,-2.5f},destination);
                 if(before==count)targets[count++]={Action::Lift,.5f*size,destination,true};
             }

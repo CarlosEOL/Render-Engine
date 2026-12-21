@@ -37,6 +37,14 @@ vec3 localReflection(vec3 p,vec3 ray,vec3 up,vec3 lamp,float blur){
     sky+=vec3(1.6,1.44,1.27)*exp(-abs(h-.06)/width)*(.44+.56*forwardLight);
     vec3 space=vec3(.019,.042,.081)+vec3(.15,.27,.39)*max(0.,-h);
     space+=vec3(.19,.36,.54)*exp(-abs(h+.22)/(width+.04));
+    // A broad key and its brighter rim give the fallback environment a
+    // continuous light source to reflect across the crown of a curved hull.
+    // Broaden and attenuate the rim as the reflected cone grows.
+    float spread=.055+width;
+    float key=(h-.46)/(.32+width);
+    float rim=(h-.55)/spread;
+    space+=vec3(1.,.977,.958)*(.48+.52*forwardLight)*
+           (.52*exp(-key*key)+.175/spread*exp(-rim*rim));
     vec3 ambient=vec3(.011,.018,.032)+sun*mix(space,sky,probeAir);
     ambient+=vec3(.84,.79,.75)*pow(forwardLight,18.)*sun;
     if(probeVolume.w<=0.)return ambient;

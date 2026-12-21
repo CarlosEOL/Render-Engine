@@ -140,11 +140,24 @@ struct Stage {
             auto band=[&](float h,float inset,float y,float end,V tint,int mat){
                 b.quad(point(i,inset,h),point(i,end,y),point(i+1,end,y),point(i+1,inset,h),tint,mat);
             };
-            const V glow=side<0?coral:aqua;
+            const V glow=side<0?V(.053f,.711f,1.31f):aqua;
             band(0,.128f,.096f,.128f,d.ink,D::metal);
             band(.096f,.128f,.133f,.122f,glow,D::lamp);
             band(.133f,.122f,.19f,.062f,d.gold,D::metal);
-            band(.19f,.062f,top-.195f,.049f,d.teal,D::hide);
+            band(.19f,.062f,top-.195f,.049f,side<0?black:d.teal,D::hide);
+            if(side<0 && b.detail){
+                // Run individual teak flutes around the rolled corners.
+                // On the front face the upper rail carries drink names.
+                const V a=point(i,.057f,.195f),c=point(i+1,.057f,.195f);
+                const int count=glm::max(1,int(glm::length(c-a)/.064f));
+                for(int k=0;k<count;++k){
+                    const float t=(k+.5f)/count;
+                    const V low=glm::mix(a,c,t);
+                    const float h=low.x>origin.x+.361f?.558f:top-.195f;
+                    const V high=glm::mix(point(i,.048f,h),point(i+1,.048f,h),t);
+                    b.beam(low,high,.015f,.015f,d.walnut,D::wood);
+                }
+            }
             band(top-.195f,.049f,top-.155f,.045f,d.gold,D::metal);
             band(top-.155f,.045f,top-.117f,.045f,glow,D::lamp);
             band(top-.117f,.045f,top-.079f,0,d.ink,D::metal);

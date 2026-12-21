@@ -8,6 +8,7 @@
 #include "CargoMesh.h"
 #include "MissionMesh.h"
 #include "LightFleetMesh.h"
+#include "Sirocco.h"
 #include "DockingPort.h"
 #include "FlightSticks.h"
 #include <windows.h>
@@ -322,6 +323,8 @@ void plate(const Ship& ship,const CLSID& jpeg,const FontFamily& face){
         for(const auto& j:ship.jets)if(j.direction.z<0 && iso(j.outlet).x<jet.x)jet=P(iso(j.outlet));
         d.callout("MAIN DRIVE",{345,233},jet,fire);
         d.callout("FLIGHT DECK",{1160,233},P(iso(ship.helm)),white);
+        if(ship.id=="sirocco")
+            d.callout("HEAT SENSOR",{2100,261},P(plan(Sirocco::Sensor(1))),cyan);
         const V bay(0,CargoDeck::floor,(CargoDeck::front+CargoDeck::rear)*.5f);
         const V hatch(0,ExplorerCabin::deck,ExplorerCabin::sill);
         d.callout(ship.carrier?"HANGAR":"AFT HATCH",{995,1014},P(iso(ship.carrier?bay:hatch)),cyan);

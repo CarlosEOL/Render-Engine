@@ -32,6 +32,7 @@ struct RayMaterial {
     // Representative finish for secondary hits outside the raster frame.
     float roughness = .7f, metallic = 0;
     bool capturesFinish = false; // Albedo and finish in the second raster target.
+    bool vertexNormals = false; // Set by the bridge when the stream includes packed normals.
 };
 struct RayView {
     glm::mat4 viewProjection{1.f};

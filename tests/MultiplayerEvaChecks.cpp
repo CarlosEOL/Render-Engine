@@ -263,6 +263,25 @@ void run(bool dedicated){
         std::cout<<"Ibex survey seat, archive exclusion and crew replication passed"<<std::endl;
     }
     {
+        const auto outside=p;
+        auto plane=hull;
+        plane.owner=ShipId(a.Self(),6);plane.variant=SiroccoHull;
+        plane.position.z+=100.;
+        a.PublishShip(plane);settle();
+        for(auto* peer:{&host,&a,&b}){
+            const auto observed=peer->ShipById(plane.owner);
+            check(observed && observed->variant==SiroccoHull && observed->HasFtl(),"Sirocco hull replication");
+        }
+        p.variant=SiroccoHull;p.walking=plane.owner+1;
+        p.crew=PassengerSeats::Stand(0)+glm::vec3(0,.88f,0);
+        p.position=(plane.position+V(p.crew))/Astronomy::metresPerAu;
+        settle();
+        a.RequestSeat(plane.owner,0);settle();
+        check(host.SeatOf(a.Self())<0 && b.SeatOf(a.Self())<0,"Sirocco lab granted a passenger seat");
+        p=outside;a.DismissShip(plane.owner);settle();
+        std::cout<<"Sirocco hull replication and solo cabin passed"<<std::endl;
+    }
+    {
         // Two clients own the two simulators. The host must reject stale
         // pre-impact motion, and repeat the correction until both see it.
         auto incoming=hull,receiver=hull;

@@ -9,6 +9,7 @@
 #include "KiteMesh.h"
 #include "CirrusMesh.h"
 #include "IbexMesh.h"
+#include "SiroccoMesh.h"
 #include "KestrelCabin.h"
 #include "ShrikeMesh.h"
 
@@ -647,6 +648,8 @@ inline void Append(std::vector<AstronautMesh::Vertex>& batch,int& doors,int& ram
         return CirrusMesh::Append(batch,doors,ramp,detailed,movingGear);
     if(variant==Multiplayer::IbexHull)
         return IbexMesh::Append(batch,doors,ramp,detailed,movingGear);
+    if(variant==Multiplayer::SiroccoHull)
+        return SiroccoMesh::Append(batch,doors,ramp,detailed,movingGear);
     if(variant==Multiplayer::NacreHull)
         return NacreMesh::Append(batch,doors,ramp,detailed,movingGear);
     if(variant==Multiplayer::ShrikeHull)

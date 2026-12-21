@@ -1,7 +1,7 @@
 #pragma once
 #include "Multiplayer.h"
 #include "GrandForebody.h"
-#include "GrandDeck.h"
+#include "CruiseDeck.h"
 #include "WayfarerLayout.h"
 #include "FleetShapes.h"
 #include "CombatDeck.h"
@@ -15,13 +15,15 @@ namespace Multiplayer {
 inline constexpr float PulseDamage=.125f, PulseLifetime=.14f;
 inline constexpr double PulseRange=2500., PulseInterval=.22, PulseSpeed=4000.; // m/s relative to the firing ship
 inline constexpr int TurretSeat=PassengerSeats::gunner;
+static_assert(CombatDeck::Battery(VigilHull,TurretSeat)==0 &&
+              PassengerSeats::firstGunner==CruiseGunnery::firstSeat);
 using CombatDeck::TurretAim;
-inline ShipState TurretSource(const ShipState& ship,glm::vec3 local){
+inline ShipState TurretSource(const ShipState& ship,glm::vec3 local,int seat=TurretSeat){
     ShipState gun=ship;
     const auto forward=glm::normalize(local);
     const auto left=glm::normalize(glm::cross(glm::vec3(0,1,0),forward));
     gun.axes=ship.axes*glm::mat3(left,glm::cross(forward,left),forward);
-    const auto arm=glm::dmat3(ship.axes)*glm::dvec3(CombatDeck::emitter+(CombatDeck::lensRadius+.01f)*forward);
+    const auto arm=glm::dmat3(ship.axes)*glm::dvec3(CombatDeck::Emitter(ship.variant,seat)+(CombatDeck::lensRadius+.01f)*forward);
     gun.position+=arm;
     gun.velocity+=glm::cross(ship.angularVelocity,arm);
     return gun;
@@ -45,7 +47,7 @@ inline double PulseLead(glm::dvec3 delta,glm::dvec3 relativeVelocity){
 
 // All gameplay uses the same ship-local hit volumes on both renderers.
 // Keep the visual mesh and its selected LOD out of the host simulation.
-inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships){
+inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships,bool turret=false){
     using V=glm::dvec3;
     Pulse result{source.owner,MaxShips,source.system,source.body,source.position,source.position};
     result.axes=source.axes;
@@ -62,7 +64,7 @@ inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships
         // At distance d along the tracer, the target has moved for d / PulseSpeed
         // seconds in the shooter's frame. Keep this direction unnormalised so
         // hits on differently moving hulls still sort by pulse travel distance.
-        const bool lead=PulseEquipped(source.variant,source.fighter) && !source.grounded && !ship.grounded;
+        const bool lead=(turret || PulseEquipped(source.variant,source.fighter)) && !source.grounded && !ship.grounded;
         const auto direction=inverse*(lead?forward-(ship.velocity-source.velocity)/PulseSpeed:forward);
         // Intersect in local space, subtracting the parent-scale coordinates
         // in double precision before testing hull, engine pods and wings.
@@ -99,7 +101,7 @@ inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships
             if(GrandYacht(ship.variant)){
                 GrandDeck::ForebodyBoxes(ship.variant==VesperaHull,hull);
                 hull({0,10,42},{Wayfarer::Beam(true),2.,64.});
-                hull({0,14,1},{GrandDeck::bridgeWidth,2.6,15.});
+                CruiseDeck::ExteriorBoxes(hull);
             }else{
                 Wayfarer::LoungeBoxes(hull);
             }
@@ -123,10 +125,11 @@ inline Pulse TracePulse(const ShipState& source,std::span<const ShipState> ships
     result.end=result.start+closest*forward;
     return result;
 }
-inline Pulse TraceTurret(const ShipState& ship,glm::vec3 local,std::span<const ShipState> targets){
-    if(ship.variant!=VigilHull || ship.fighter || !TurretAim(local))return {};
-    auto result=TracePulse(TurretSource(ship,local),targets);
+inline Pulse TraceTurret(const ShipState& ship,glm::vec3 local,std::span<const ShipState> targets,int seat=TurretSeat){
+    if(ship.fighter || (GrandYacht(ship.variant) && !ship.carrier) || !TurretAim(local,ship.variant,seat))return {};
+    auto result=TracePulse(TurretSource(ship,local,seat),targets,true);
     result.turret=true;
+    result.battery=std::uint8_t(CombatDeck::Battery(ship.variant,seat));
     return result;
 }
 }

@@ -4,12 +4,74 @@
 #include <glm/gtc/constants.hpp>
 
 namespace Wayfarer::Pool {
+// Each frond curves over a central rib. Fold both edges down separately so
+// even a low overhead light picks out the crown against the dark glazing.
+inline void Palm(Fleet::Builder& b,glm::vec3 p,const Rooms::Decor& d){
+    using V=glm::vec3;
+    const V up(0,1,0);
+    b.cone(p,p+.584f*up,.332f,.46f,d.ink,d.stone,b.detail?24:12);
+    b.tube(p+.574f*up,p+.609f*up,.48f,d.gold,d.metal,b.detail?24:12);
+    b.tube(p+.609f*up,p+.624f*up,.441f,d.walnut,d.wood,14);
+    for(int j=0;j<3;++j){
+        const auto u=Fleet::Builder::circle(j,3);
+        V root=p+up*.617f+V(u.x,0,u.y)*.084f;
+        V tip=root+up*(.76f+.223f*j)+V(u.x,0,u.y)*.184f;
+        b.cone(root,tip,.057f,.029f,d.oak,d.wood,8);
+        for(int i=0;i<(b.detail?8:5);++i){
+            const auto q=Fleet::Builder::circle(i+3*j,8);
+            const V dir(q.x,0,q.y),edge=glm::cross(up,dir);
+            const V leaf=glm::mix(V(.029f,.165f,.096f),V(.259f,.402f,.132f),float((i+3*j)%7)/6.f);
+            auto point=[&](float t,float s){
+                const float w=(.014f+.087f*std::sin(glm::pi<float>()*t));
+                return tip+dir*(.593f*t)+edge*(s*w)+up*(t*(1.14f-.116f*(i%3)-1.078f*t)-std::abs(s)*.41f*w);
+            };
+            const int bends=b.detail?6:3;
+            for(int k=0;k<bends;++k)for(int h=-1;h<=0;++h){
+                const float l=float(k)/bends,r=float(k+1)/bends;
+                const auto a=point(l,h),c=point(r,h),v=point(r,h+1),w=point(l,h+1);
+                b.quad(a,c,v,w,leaf,d.cloth);
+                b.quad(w,v,c,a,.72f*leaf,d.cloth);
+            }
+        }
+    }
+}
+
+inline void SunDeck(Fleet::Builder& b,Rooms::Decor& d){
+    using V=glm::vec3;
+    const V teak(.176f,.081f,.041f),steel(.366f,.44f,.50f);
+    for(float s:{-1.f,1.f})Palm(b,d.at(loungeX,0,z+s*palmOffset),d);
+    // Keep both the pool-side passage and the stair rails completely open.
+    for(float c:loungers){
+        const V p=d.at(loungeX,0,c);
+        for(float t:{-1.f,1.f}){
+            b.box(p+V(0,.152f,t*.771f),{.441f,.152f,.069f},steel,d.metal,.039f);
+            b.box(p+V(.496f*t,.316f,0),{.036f,.077f,daybedHalf.y},teak,d.wood,.026f);
+        }
+        b.box(p+V(0,.314f,0),{.479f,.039f,1.126f},teak,d.wood,.027f);
+        b.box(p+V(0,.433f,.369f),{.451f,.086f,.736f},d.cream,d.hide,.071f);
+        const float a=.432f;
+        const V normal(0,std::cos(a),std::sin(a)),tangent(0,-std::sin(a),std::cos(a));
+        const glm::mat3 tilt(V(1,0,0),normal,tangent);
+        const V back=p+V(0,.432f,-.391f)-tangent*.377f;
+        b.box(back,{.451f,.088f,.374f},d.cream,d.hide,.073f,tilt);
+        b.box(back+.115f*normal-.222f*tangent,{.357f,.067f,.119f},d.jade,d.cloth,.058f,tilt);
+        if(!b.detail)continue;
+        for(float t:{-1.f,1.f}){
+            b.beam(back+V(.359f*t,-.215f,0),back+V(.359f*t,-.074f,0),.019f,.023f,steel,d.metal);
+            b.box(p+V(.494f*t,.398f,0),{.015f,.007f,1.056f},d.gold,d.metal);
+        }
+        b.box(p+V(0,.532f,.805f),{.45f,.022f,.231f},d.teal,d.cloth,.02f);
+        for(float t:{-1.f,1.f})b.box(p+V(0,.556f,.805f+t*.169f),{.449f,.003f,.011f},d.gold,d.cloth);
+    }
+}
+
 inline void Build(Fleet::Builder& b,bool night){
     using V=glm::vec3;
     using D=Rooms::Decor;
     D d{b,1,night};
-    const V stone=night?d.shell:d.linen,liner=night?V(.033f,.128f,.254f):V(.059f,.341f,.379f);
-    const V poolLight=night?V(.416f,.71f,1.38f):V(.28f,1.04f,1.15f);
+    SunDeck(b,d);
+    const V stone=night?V(.067f,.089f,.129f):V(.142f,.186f,.204f),liner=night?V(.033f,.128f,.254f):V(.059f,.341f,.379f);
+    const V poolLight=night?V(.092f,.81f,1.29f):V(.076f,1.11f,1.04f);
     const V ceramic=night?V(.039f,.09f,.185f):V(.111f,.431f,.436f);
     const V up(0,1,0);
     // The tile bed covers the existing promenade floor. Its square
@@ -33,12 +95,12 @@ inline void Build(Fleet::Builder& b,bool night){
             strip(0,.91f,0,rim-.038f,liner,D::stone);
             strip(0,rim-.038f,.04f,rim,stone,D::stone);
             strip(.04f,rim,.245f,rim,stone,D::stone);
-            strip(.245f,rim,.269f,rim,d.gold,D::metal);
+            strip(.245f,rim,.269f,rim,poolLight,D::lamp);
             strip(.269f,rim,.328f,rim,stone,D::stone);
             strip(.328f,rim,wall,rim-.042f,stone,D::stone);
             strip(wall,rim-.042f,wall,1.034f,stone,D::stone);
             strip(wall,1.034f,wall-.042f,1.001f,d.gold,D::metal);
-            strip(wall-.042f,1.001f,wall-.042f,.978f,d.glow,D::lamp);
+            strip(wall-.042f,1.001f,wall-.042f,.978f,poolLight,D::lamp);
             strip(wall-.042f,.978f,wall-.074f,.21f,d.walnut,D::wood);
             strip(wall-.074f,.21f,wall-.035f,.172f,d.gold,D::metal);
             strip(wall-.035f,.172f,wall-.035f,.142f,d.ink,D::stone);

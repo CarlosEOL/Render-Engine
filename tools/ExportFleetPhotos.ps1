@@ -33,7 +33,7 @@ $frames = @{}
 foreach ($row in $photos) {
     $name = $row.capture
     $label = $row.photo
-    if ($name -cnotmatch '^[a-z0-9-]+$' -or $label -cnotmatch '^[a-z0-9-]+-(exterior|interior(-[2-8])?)$' -or
+    if ($name -cnotmatch '^[a-z0-9-]+$' -or $label -cnotmatch '^[a-z0-9-]+-(exterior|interior(-([2-9]|1[0-6]))?)$' -or
         $frames.ContainsKey($label)) { throw "Invalid capture or duplicate photo $name -> $label" }
     if (@($log -cmatch "^DXR photo $name solid draw ranges=[1-9][0-9]*$").Count -ne 1) {
         throw "Missing or ambiguous ray tracing evidence for $name"

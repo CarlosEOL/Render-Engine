@@ -20,6 +20,7 @@
 #include "MammalMesh.h"
 #include "VehicleRider.h"
 #include "ExplorerMesh.h"
+#include "HullFinish.h"
 #include "FleetCollisionChecks.h"
 #include "Longwave.h"
 #include "ShrikeSlalom.h"
@@ -40,6 +41,7 @@
 #include "LyraRamp.h"
 #include "CirrusWeather.h"
 #include "IbexTerrainChecks.h"
+#include "SiroccoEntryChecks.h"
 #include "HelmTelemetry.h"
 #include "GrassPressure.h"
 #include "HelmDisplay.h"
@@ -659,7 +661,7 @@ void CheckManualDocking(){
     Require(captured && !link.Locked(),"Manual pilot could not reach moving port");
 
     // Approach stern first with the boarding ramp stowed.
-    for(auto variant:{Multiplayer::ShrikeHull,Multiplayer::LyraHull,Multiplayer::CirrusHull,Multiplayer::IbexHull}){
+    for(auto variant:{Multiplayer::ShrikeHull,Multiplayer::LyraHull,Multiplayer::CirrusHull,Multiplayer::IbexHull,Multiplayer::SiroccoHull}){
         D::Ship solo,partner;
         solo.owner=0;partner.owner=1;solo.body=partner.body=2;
         solo.variant=partner.variant=variant;
@@ -1075,7 +1077,7 @@ void CheckStationApproach(){
                 SpawnCatalog::Zenith,SpawnCatalog::ZenithOnyx,SpawnCatalog::Kestrel,SpawnCatalog::Solstice,
                 SpawnCatalog::Halcyon,SpawnCatalog::Peregrine,SpawnCatalog::Albatross,SpawnCatalog::Sundiver,
                 SpawnCatalog::Vigil,SpawnCatalog::Nacre,SpawnCatalog::Shrike,SpawnCatalog::Longwave,
-                SpawnCatalog::Kingfisher,SpawnCatalog::Lyra,SpawnCatalog::Kite,SpawnCatalog::Cirrus,SpawnCatalog::Ibex}){
+                SpawnCatalog::Kingfisher,SpawnCatalog::Lyra,SpawnCatalog::Kite,SpawnCatalog::Cirrus,SpawnCatalog::Ibex,SpawnCatalog::Sirocco}){
         ShipState hub;
         hub.variant=StationHub;hub.body=2;hub.owner=ShipId(1,2);
         hub.position={7.e6,22.,0};hub.velocity={0,0,7500};hub.angularVelocity={0,.01,0};
@@ -3319,7 +3321,8 @@ void CheckFleetClasses(SpawnCatalog& picker){
         {S::Lyra,LyraHull,"Lyra","Small",42000,22,8.5,6.15,.88,true,false,false},
         {S::Kite,KiteHull,"Kite","Snub",9800,14,7,5.125,.13,false,false,false},
         {S::Cirrus,CirrusHull,"Cirrus","Small",43000,20,13,8.4,1.1,true,false,false},
-        {S::Ibex,IbexHull,"Ibex","Small",38500,19,9,7.35,0,true,false,false}
+        {S::Ibex,IbexHull,"Ibex","Small",38500,19,9,7.35,0,true,false,false},
+        {S::Sirocco,SiroccoHull,"Sirocco","Small",47500,22,11.5,7.5,-.62,true,false,false}
     };
     picker.Choose(S::Ships);
     for(const auto& entry:ships){
@@ -3331,9 +3334,10 @@ void CheckFleetClasses(SpawnCatalog& picker){
             entry.id==S::Nacre?"botanical greenhouse research":entry.id==S::Shrike?"racer racing slalom":
             entry.id==S::Longwave?"radio observatory astronomy":entry.id==S::Kingfisher?"ocean":
             entry.id==S::Lyra?"solenne touring ramp":entry.id==S::Kite?"eva recovery":
-            entry.id==S::Cirrus?"weather wind":entry.id==S::Ibex?"terrain survey lander lidar":"";
+            entry.id==S::Cirrus?"weather wind":entry.id==S::Ibex?"terrain survey lander lidar":
+            entry.id==S::Sirocco?"reentry thermal shield":"";
         picker.Filter();
-        const auto matches=entry.id==S::Petrel?7u:entry.id==S::Manta?6u:entry.id==S::Zenith?4u:
+        const auto matches=entry.id==S::Petrel?8u:entry.id==S::Manta?6u:entry.id==S::Zenith?4u:
                            entry.id==S::Breakwater || entry.id==S::Wren?2u:1u;
         Require(picker.hits.size()==matches && picker.Selected()==entry.id && S::IsShip(entry.id) &&
                 !S::IsStation(entry.id) && S::Variant(entry.id)==entry.variant &&
@@ -3486,6 +3490,15 @@ void CheckFleetClasses(SpawnCatalog& picker){
             Require(drive.dryKg==18400 && drive.newtons==2840000 && shape.roof==3.15 &&
                     shape.stern==-9 && shape.bow==10 && ShipDocking::Radius(ship)==14,
                     "Ibex drive or docking clearance differs from the flight model");
+        }
+        if(entry.id==S::Sirocco){
+            const auto drive=ShipDocking::Drive(ship);
+            const auto shape=FleetShapes::Hull(ship.variant);
+            Require(LightFleet(ship.variant) && !PassengerSeats::JumpSeatCount(ship.variant) &&
+                    !ShipDocking::Bottom(ship) && !MineralCapacity(ship.variant) &&
+                    drive.dryKg==27800 && drive.newtons==3920000 && shape.roof==3.6 &&
+                    shape.stern==-9 && shape.bow==13 && ShipDocking::Radius(ship)==16,
+                    "Sirocco drive, survey lab or clearance differs from the flight model");
         }
         const auto footprint=CargoFlight::Dimensions(false,ship.variant);
         Require(std::abs(2*footprint.length-entry.length)<.001 && footprint.width==entry.beam,
@@ -3654,7 +3667,222 @@ void CheckShrikeSlalom(){
     Require(run.phase==Phase::Idle,"Course followed a change of primary");
     std::cout<<"Shrike slalom drift, crossings, misses, finish and reset passed\n";
 }
+void CheckPassengerLift(){
+    namespace D=CruiseDeck;
+    const glm::vec2 centre(0,D::passengerZ);
+    ExplorerCabin c;
+    c.walking=c.carrier=c.grand=true;
+    auto start=[&](int d,glm::vec2 p){
+        c.SetCruiseLevel(d);
+        c.feet=p;
+        c.StandOn(D::levels[d].floor);
+    };
+    for(int d:{1,2,7}){
+        start(d,centre);
+        Require(!c.AtPassengerLift() && !c.RidePassengerLift(4),"Passenger car reached a restricted deck");
+    }
+    start(4,centre);
+    c.grand=false;
+    Require(!c.AtPassengerLift() && !c.RidePassengerLift(3),"Wayfarer gained a passenger lift");
+    c.grand=true;
+    for(int d=3;d<=6;++d){
+        const int other=d==3?6:3;
+        for(float side:{-1.f,1.f}){
+            start(d,centre+glm::vec2(0,side*1.48f));
+            Require(!c.AtPassengerLift() && !c.RidePassengerLift(other),"Passenger car summoned from outside");
+            for(int j=0;j<=30;++j){
+                c.feet=centre+glm::vec2(0,side*(1.48f-j*(1.48f/30)));
+                Require(c.CanStand(c.feet),"Passenger lift entrance obstructed");
+            }
+            for(float z:{-.81f,0.f,.81f})
+                Require(c.CanStand(centre+glm::vec2(side*.56f,z)) &&
+                        !c.CanStand(centre+glm::vec2(side*.69f,z)) &&
+                        !c.CanStand(centre+glm::vec2(side*.97f,z)),"Passenger lift glass clearance");
+        }
+        start(d,centre);
+        Require(c.AtPassengerLift() && !c.AtSkyLift() && !c.AtLift() && !c.SelectDeck(other),
+                "Passenger car confused with a crew lift");
+        using Action=ExplorerInteraction::Action;
+        for(const auto size:{glm::vec2(900,1600),glm::vec2(1600,900),glm::vec2(3440,1440)}){
+            const ExplorerInteraction::PassengerTouch touch{size,d};
+            Require(touch.Hit({0,0})==Action::None,"Passenger panel accepted an off-glass click");
+            for(int deck=3;deck<=6;++deck){
+                const auto row=touch.Row(deck);
+                const auto action=touch.Hit(row.Center());
+                Require(glm::all(glm::greaterThanEqual(row.origin,glm::vec2(0))) &&
+                        glm::all(glm::lessThanEqual(row.origin+row.size,size)) &&
+                        ExplorerInteraction::PassengerDestination(action)==deck,"Hold-F lift row clipped or misrouted");
+                Require(ExplorerInteraction::GuestAction(action,c)==(deck!=3 && deck!=d),
+                        "Guest lift should serve only the lobby, engineering and promenade");
+            }
+        }
+        for(int invalid:{-1,0,1,2,d,7,8})
+            Require(!c.RidePassengerLift(invalid) && c.liftTime==0,"Invalid passenger destination accepted");
+        for(int destination=3;destination<=6;++destination){
+            if(destination==d)continue;
+            start(d,centre);
+            const float from=D::levels[d].floor,to=D::levels[destination].floor;
+            Require(c.RidePassengerLift(destination),"Missing passenger lift route");
+            bool triedExit=false,closing=false,opening=false;
+            float lastClosed=0;
+            for(int tick=0;tick<600 && c.liftTime>0;++tick){
+                const auto signal=c.LiftSignal();
+                const float closed=signal.x-ExplorerCabin::passengerCar;
+                Require(closed>=-.0001f && closed<=.2001f && (tick || closed<.001f),"Passenger car door signal");
+                Require(std::abs(glm::mix(D::levels[6].floor,D::levels[3].floor,signal.y)-c.LiftFloor())<.001f,
+                        "Passenger car height signal disagrees with suit support");
+                const float t=(c.LiftFloor()-from)/(to-from);
+                if(closed>.005f && closed<.195f){
+                    closing|=t<.001f && closed>lastClosed;
+                    opening|=t>.999f && closed<lastClosed;
+                }
+                lastClosed=closed;
+                if(t>.001f && t<.999f)
+                    Require(closed>.199f && c.CruiseLevel()==d,"Open doors or deck change between landings");
+                const bool midRide=t>.22f && t<.72f;
+                if(midRide && !triedExit){
+                    int alternate=3;
+                    while(alternate==d || alternate==destination)++alternate;
+                    Require(!c.RidePassengerLift(alternate),"Passenger lift rerouted while moving");
+                    c.suit.Jump();
+                    triedExit=true;
+                }
+                c.RideLift(1.f/60,midRide?glm::vec2(0,destination>d?1.f:-1.f):glm::vec2(0));
+                if(midRide)Require(c.liftTime>0 && std::abs(c.feet.y-D::passengerZ)<.61f,
+                                   "Hopped out of the passenger car between decks");
+            }
+            Require(closing && opening && lastClosed<.003f,"Passenger doors did not close and reopen");
+            Require(triedExit && c.liftTime==0 && c.CruiseLevel()==destination &&
+                    std::abs(c.LiftFloor()-to)<.001f && c.CanStand(c.feet) && c.LiftSignal().x==0,
+                    "Passenger lift missed the selected landing");
+        }
+    }
+    std::cout<<"Passenger lift entrances, glass walls and all twelve directed routes passed\n";
+}
+void CheckCruiseDecks(){
+    CheckPassengerLift();
+    namespace D=CruiseDeck;
+    namespace L=CruiseLiving;
+    namespace P=PassengerSeats;
+    static_assert(P::firstGunner-P::firstBoard==L::chairs && P::firstGunner==CruiseGunnery::firstSeat);
+    for(unsigned variant:{Multiplayer::MeridianHull,Multiplayer::VesperaHull,Multiplayer::ZenithHull,
+                          Multiplayer::ZenithOnyxHull,Multiplayer::SolsticeHull,Multiplayer::HalcyonHull}){
+        ExplorerCabin c;
+        c.walking=true;
+        c.carrier=Multiplayer::CarrierVariant(variant);
+        c.grand=Multiplayer::GrandYacht(variant);
+        c.SetFittings(variant,false,c.carrier);
+        c.feet={0,-2.5f};
+        c.StandOn(ExplorerCabin::deck);
+        Require(c.AtLift() && !c.SelectDeck(7) && !c.SelectDeck(3),"Wrong loading deck lift destinations");
+        // Both banks meet on deck four. Visit intermediate floors, bypass
+        // stops, and return to the loading deck on the same suit support.
+        for(int destination:{6,7,4,3,2,1,4,7}){
+            if(c.CruiseLevel()==4){
+                const float z=destination<4?GrandDeck::origin:-2.5f;
+                const auto start=c.feet;
+                for(int i=1;i<=50;++i){
+                    c.feet=glm::mix(start,glm::vec2(0,z),.02f*i);
+                    Require(c.CanStand(c.feet),"Promenade lift interchange blocked");
+                }
+            }
+            const auto from=c.LiftFloor(),to=D::levels[destination].floor;
+            Require(c.SelectDeck(destination) && !c.SelectDeck(4),"Cruise lift refused or changed destination");
+            const float travel=c.SkyRide()?ExplorerCabin::skyTravel:ExplorerCabin::crewTravel;
+            const float peakStep=1.5f*std::abs(to-from)/(60*travel);
+            float previous=from;
+            for(int i=0;i<360 && c.liftTime>0;++i){
+                c.RideLift(1.f/60);
+                const float y=c.LiftFloor();
+                Require((y-previous)*(to-from)>=-.0002f && std::abs(y-previous)<peakStep+.001f &&
+                        std::abs(c.Pelvis().y-y-.88f)<.01f,"Cruise lift dropped or jumped a passenger");
+                previous=y;
+            }
+            Require(c.liftTime==0 && c.CruiseLevel()==destination && D::At(to)==destination &&
+                    std::abs(c.LiftFloor()-to)<.001f && c.CanStand(c.feet) && !c.SelectDeck(destination),
+                    "Cruise lift landed inside a wall or on the wrong deck");
+        }
+    }
+    ExplorerCabin c;
+    c.walking=c.carrier=c.grand=true;
+    auto land=[&](int d){
+        c.SetCruiseLevel(d);
+        c.feet={0,d<=3?GrandDeck::origin:-2.5f};
+        c.StandOn(D::levels[d].floor);
+        Require(c.CanStand(c.feet),"Cruise landing obstructed");
+    };
+    auto path=[&](glm::vec2 end,const char* error){
+        const auto start=c.feet;
+        const int n=1+int(glm::distance(start,end)*16);
+        for(int j=1;j<=n;++j){
+            const auto p=glm::mix(start,end,float(j)/n);
+            Require(c.CanStand(p),error);
+            c.feet=p;
+        }
+    };
+    for(float side:{-1.f,1.f}){
+        land(6);
+        path({0,1.50f},"Lobby centre aisle");
+        path({side*D::stairX,1.50f},"Lobby stair landing");
+        for(float dir:{-1.f,1.f}){
+            const auto target=dir<0?D::top-.31f:D::bottom+.31f;
+            for(int j=0;j<480 && dir*(target-c.feet.y)>0;++j){
+                const float before=c.Floor(c.feet,0);
+                c.Walk(1.f/60,{0,dir},{0,1},false,9.81f,[](glm::vec2){return 0.f;});
+                const float after=c.Floor(c.feet,0);
+                Require(std::abs(after-before)<.08f && c.HeightLimit(c.feet)>after+.88f,
+                        "Stair headroom or floor discontinuity");
+                if(std::abs(c.feet.y-.5f*(D::top+D::bottom))<.1f)
+                    Require(!c.CanStand({side*(D::stairX-1.15f),c.feet.y}),"Side exit through stairwell");
+            }
+            Require(dir*(c.feet.y-target)>=0 && c.CruiseLevel()==(dir<0?5:6),"Stairs failed to change decks");
+        }
+        land(3);
+        path({0,L::officeDoor},"Officers' passage");
+        path({side*3.04f,L::officeDoor},"Office or dressing room inaccessible");
+        path({0,L::officeDoor},"Office or dressing room exit");
+        path({0,L::meeting},"Garden passage blocked");
+        path({side*3.13f,L::meeting},"Boardroom or lounge entrance blocked");
+        Require(!c.CanStand({side*L::gardenX,L::gardenZ}),"Walked through a garden planter");
+    }
+    for(int d:{3,5})for(int i=0;i<(d==3?L::beds:CruiseLower::beds);++i){
+        land(d);
+        const auto mattress=d==3?L::Bed(i):CruiseLower::Bed(i);
+        const float aisle=d==3?-7.53f:-5.36f;
+        path({0,aisle},"Sleeping quarters corridor");
+        path({mattress.x,aisle},"Sleeping quarters entrance");
+        path({mattress.x,mattress.z+2.05f},"Bed foot unreachable");
+        Require(!c.CanStand({mattress.x,mattress.z}) && c.CanReachAmenity(LuxuryAmenities::bed) &&
+                glm::distance(c.BedCenter()+glm::vec3(0,Wayfarer::Rooms::quilt,0),mattress)<.001f &&
+                c.BedPlaces()==(d==3 && i?1:2),"Wrong mattress, height or sleep capacity");
+    }
+    for(int i=P::firstBoard;i<P::endGunner;++i){
+        const auto stand=P::Stand(i,true),seat=P::Pelvis(i,true);
+        if(P::Board(i)){
+            land(3);
+            path({0,L::meeting},"Boardroom approach");
+            path({3.13f,L::meeting},"Boardroom threshold");
+            if(stand.x>L::tableX){
+                path({3.13f,22.4f},"Inboard table aisle");
+                path({stand.x,22.4f},"Forward end of meeting table");
+            }
+            Require((L::tableX-seat.x)*P::Facing(i,true).x>1.f,"Board chair faces away from the table");
+        }else{
+            land(2);
+            path({0,-1.15f},"Gunnery centre aisle");
+            path({stand.x,-1.15f},"Gunnery chart passage");
+        }
+        path({stand.x,stand.z},"Chair exit unreachable from the lift");
+        Require(!c.CanStand({seat.x,seat.z}) && glm::distance(stand,seat)<P::Reach(true) &&
+                std::abs(c.Floor(c.feet,0)-stand.y)<.001f,"Seat reach, collision or deck mismatch");
+        c.passenger=i;
+        Require(glm::distance(c.Pelvis(),seat)<.001f && c.Eye().y<c.UpperCeiling(),"Wrong seated pose");
+        c.passenger=-1;
+    }
+    std::cout<<"Six cruise hulls, both lift banks, stairs, living spaces and crew seats passed\n";
+}
 void CheckFleet(){
+    CheckCruiseDecks();
     CheckSubmersibles();
     CheckKingfisherProfile();
     CheckLongwaveReceiver();
@@ -3731,7 +3959,7 @@ void CheckFleet(){
         picker.Filter();
         constexpr int interstellar[]={S::Ranger,S::Endurance,S::Meridian,S::Vespera,S::Zenith,S::ZenithOnyx,
                                      S::Kestrel,S::Solstice,S::Halcyon,S::Albatross,S::Peregrine,S::Sundiver,
-                                     S::Vigil,S::Nacre,S::Longwave,S::Kingfisher,S::Lyra,S::Cirrus,S::Ibex};
+                                     S::Vigil,S::Nacre,S::Longwave,S::Kingfisher,S::Lyra,S::Cirrus,S::Ibex,S::Sirocco};
         Require(picker.hits.size()==std::size(interstellar) && picker.Selected()==S::Ranger,
                 "Interstellar ships missing from docking search");
         for(size_t i=0;i<std::size(interstellar);++i)
@@ -3861,6 +4089,34 @@ void CheckFleet(){
     const auto hit=Multiplayer::TracePulse(child,std::span<const Multiplayer::ShipState>(&parent,1));
     Require(hit.target==parent.owner,"Carrier side missed");
     std::cout<<"Fleet search, survey, mining capacity, deck fit and carrier hits passed\n";
+}
+void CheckHullFinish(){
+    constexpr int n=HullFinish::size;
+    const auto tile=HullFinish::Tile();
+    Require(tile.size()==size_t(n)*n && tile==HullFinish::Tile(),"Invalid or unstable hull finish tile");
+    for(int channel=0;channel<4;++channel){
+        double sum=0,energy=0;
+        for(const auto& texel:tile){
+            const double value=texel[channel]-128.;
+            sum+=value;
+            energy+=value*value;
+        }
+        const double mean=sum/tile.size();
+        Require(std::abs(mean)<4. && energy/tile.size()>mean*mean,"Biased or constant hull finish channel");
+        // Opposite edge texels are neighbours, not copies. Compare their
+        // RMS step to normal one-texel variation along the same axis.
+        for(bool rows:{false,true}){
+            const auto sample=[&](int i,int j){return double(tile[rows?i*n+j:j*n+i][channel]);};
+            double seam=0,inside=0;
+            for(int j=0;j<n;++j)for(int i=0;i<n;++i){
+                const double step=sample((i+1)%n,j)-sample(i,j);
+                (i+1==n?seam:inside)+=step*step;
+            }
+            Require(std::sqrt(seam/n)<=1.+2.*std::sqrt(inside/(n*(n-1))),
+                    rows?"Hull finish row seam":"Hull finish column seam");
+        }
+    }
+    std::cout<<"Hull finish repeatability, channel balance and both texture seams passed\n";
 }
 void CheckFlightModels(bool detailed){
     if(detailed)CheckFleet();
@@ -4105,6 +4361,29 @@ void CheckFlightModels(bool detailed){
         ShipLandingGear::Parts gear;
         LightFleetMesh::Append(hull,doors,ramp,detailed,variant,&gear);
         validateFleetModel(variant,gear);
+        if(variant==Multiplayer::KingfisherHull){
+            // The crown crosses both an interpolated wing station and the
+            // mirrored joint on each float. A paint split may duplicate a
+            // vertex but must not introduce a crease into the reflection.
+            auto checkCrown=[&](glm::vec3 point){
+                int hits=0;
+                glm::vec3 normal{};
+                for(int k=0;k<doors;++k){
+                    const auto& v=hull[k];
+                    if(glm::distance(v.position,point)>.0001f)continue;
+                    if(!hits)normal=v.normal;
+                    Require(glm::dot(normal,v.normal)>.9999f,"Kingfisher crown has a shading seam");
+                    ++hits;
+                }
+                Require(hits>=4 && normal.y>.8f,"Kingfisher crown missing or inverted");
+            };
+            for(float side:{-1.f,1.f}){
+                const auto& wing=Kingfisher::wing[7];
+                checkCrown({side*wing.x,wing.y+wing.thickness,glm::mix(wing.aft,wing.fore,.64f)});
+                const auto& keel=Kingfisher::keel[6];
+                checkCrown({side*keel.x,keel.y+keel.h,keel.z});
+            }
+        }
         if(variant==Multiplayer::LyraHull)validateLyraRamp(hull,doors,ramp);
         else validateHatch(hull,doors,ramp);
         if(variant==Multiplayer::VigilHull){
@@ -4116,13 +4395,14 @@ void CheckFlightModels(bool detailed){
         if(variant==Multiplayer::KiteHull){
             checkOutlets(hull,doors,ExplorerNozzles::kiteSideJets);
             checkOutlets(hull,doors,ExplorerNozzles::kiteLift);
-        }else if(variant==Multiplayer::CirrusHull){
+        }else if(variant==Multiplayer::CirrusHull || variant==Multiplayer::SiroccoHull){
             checkOutlets(hull,doors,ExplorerNozzles::sideJets);
         }else if(variant==Multiplayer::IbexHull){
             checkOutlets(hull,doors,ExplorerNozzles::ibexSideJets);
             checkOutlets(hull,doors,ExplorerNozzles::ibexLift);
         }
-        if(variant==Multiplayer::KiteHull || variant==Multiplayer::CirrusHull || variant==Multiplayer::IbexHull){
+        if(variant==Multiplayer::KiteHull || variant==Multiplayer::CirrusHull || variant==Multiplayer::IbexHull ||
+           variant==Multiplayer::SiroccoHull){
             checkOutlets(hull,doors,ExplorerNozzles::mainJets);
             checkOutlets(hull,doors,ExplorerNozzles::brakeJets);
             checkOutlets(hull,doors,ExplorerNozzles::topJets);
@@ -4218,8 +4498,27 @@ void CheckFlightModels(bool detailed){
         Require(absent(ExplorerNozzles::mainJets) && absent(ExplorerNozzles::liftJets) &&
                 absent(ExplorerNozzles::brakeJets) && absent(ExplorerNozzles::topJets) &&
                 absent(ExplorerNozzles::sideJets),"Explorer nozzle on fixed carrier flight deck");
-        for(const auto& jet:ExplorerNozzles::carrierJets)
-            Require(hasRim(jet),"Carrier exhaust missing its outboard nozzle");
+        for(const auto& jet:ExplorerNozzles::carrierJets){
+            if(variant!=Multiplayer::MeridianHull || jet.direction!=ExplorerNozzles::direction){
+                Require(hasRim(jet),"Carrier exhaust missing its outboard nozzle");
+                continue;
+            }
+            // Meridian has two flat slots, rather than the circular flange.
+            // Check the actual powered surfaces and all six exhaust seeds.
+            for(float side:{-1.f,1.f}){
+                const auto row=jet.outlet+glm::vec3(0,side*ExplorerNozzles::slotOffset*jet.radius,0);
+                const auto throat=row+glm::vec3(0,0,.07f*jet.radius);
+                Require(std::any_of(hull.begin(),hull.begin()+doors,[&](const Vertex& v){
+                    return v.material==float(ExplorerNozzles::mainGlow) && glm::distance(v.position,throat)<.001f;
+                }),"Meridian is missing a powered exhaust throat");
+                for(int column=-1;column<=1;++column){
+                    const auto exit=row+jet.radius*glm::vec3(.56f*column,0,-.15f);
+                    Require(std::count_if(ExplorerNozzles::meridianJets.begin(),ExplorerNozzles::meridianJets.end(),
+                        [&](const auto& plume){return plume.direction==jet.direction &&
+                            glm::distance(plume.outlet,exit)<.001f;})==1,"Split engine plume misaligned");
+                }
+            }
+        }
         const auto lowered=glm::rotate(glm::mat4(1),CargoDeck::GateAngle(1,variant),glm::vec3(1,0,0));
         float toe=0;
         for(size_t i=gate;i<hull.size();++i){
@@ -4500,6 +4799,8 @@ int main()
     CheckBerthAndEva();
     CheckFleetCollision();
     CheckIbexTerrain();
+    CheckSiroccoEntry();
+    std::cout<<"Sirocco heat, pressure, entry attitude and coating wear passed\n";
     CheckCrewModels();
     CheckPilotHands();
     CheckCivilianGunHandling();
@@ -4517,6 +4818,7 @@ int main()
     CheckPropArchive();
     CheckSuitRagdoll();
     CheckSystemFlight();
+    CheckHullFinish();
     CheckFlightModels(true);
     CheckFlightModels(false);
     CheckEndurance();

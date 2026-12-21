@@ -8,6 +8,11 @@ namespace Wayfarer::Suites {
 using Rooms::Footprint;
 enum class Grade { Guest, Captain, VIP };
 inline constexpr float inner=3.10f,outer=10.98f,doorWidth=1.92f;
+// In the VIP cabin the outboard divan becomes a private wet room. Two
+// short screen returns leave a 1.54 m opening opposite the foot of the bed.
+inline constexpr Footprint screenA{8.84f,3.91f,.112f,1.10f},screenB{8.84f,7.37f,.112f,2.74f},
+    cisternWall{9.81f,3.36f,2.04f,.112f},privacyWall{10.73f,6.074f,.124f,5.476f},
+    toilet{9.78f,3.984f,.806f,1.11f},showerWall{9.79f,8.69f,1.86f,.126f};
 
 // Furniture is laid out from the aft bulkhead on the positive half of
 // the deck. Only the last transform into ship space mirrors a port room.
@@ -42,7 +47,11 @@ struct Room {
                     Footprint{outer-.07f,length()*.5f,.14f,length()},
                     locker(),head(),mattress(),desk()})
             if(f.blocks(p))return false;
-        return !large() || !divan().blocks(p);
+        if(grade==Grade::VIP){
+            for(auto f:{screenA,screenB,cisternWall,privacyWall,toilet,showerWall})
+                if(f.blocks(p))return false;
+        }
+        return grade!=Grade::Captain || !divan().blocks(p);
     }
 };
 inline constexpr Room rooms[]={

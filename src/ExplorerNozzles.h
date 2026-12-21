@@ -131,6 +131,22 @@ inline constexpr std::array<Jet,20> carrierJets{{
     {{ 27.54f,0,-29},{ 1,0,0},.64f}
 }};
 
+// Each Meridian outlet spans three overlapping columns. The two rows
+// track the centres of the flattened throats instead of the metal splitter.
+inline constexpr float slotOffset=.522f;
+inline constexpr auto meridianJets=[]{
+    std::array<Jet,40> bank{};
+    int i=0;
+    for(int k=0;k<4;++k){
+        const Jet jet=carrierJets[k];
+        for(float side:{-1.f,1.f})for(int j=-1;j<=1;++j)
+            bank[i++]={{jet.outlet.x+j*.56f*jet.radius,jet.outlet.y+side*slotOffset*jet.radius,
+                        jet.outlet.z-.15f*jet.radius},direction,.396f*jet.radius};
+    }
+    for(int k=4;k<int(carrierJets.size());++k)bank[i++]=carrierJets[k];
+    return bank;
+}();
+
 namespace detail {
 inline constexpr V ceramic(.69f,.74f,.77f),graphite(.031f,.043f,.057f),steel(.17f,.21f,.26f);
 inline constexpr V titanium(.38f,.43f,.50f),bronze(.43f,.245f,.15f),cobalt(.10f,.16f,.25f);

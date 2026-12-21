@@ -51,6 +51,16 @@ inline bool RingFits(const ExplorerCabin& cabin,V p,Axes axes,V half,bool initia
     return true;
 }
 
+// The upper half of the garage is abreast of reception and engineering.
+// Its aft extent separates it from those decks even in freefall.
+inline void LocateCruiseDeck(ExplorerCabin& cabin,glm::vec3 crew){
+    if(crew.y<=CargoGravity::ceiling+.05 && CargoDeck::Inside(V(crew)))cabin.SetCruiseLevel(7);
+    else cabin.SetCruiseHeight(crew.y);
+    // A carried suit and its rescuer share the same side of the landing.
+    if(cabin.intermediate>=5 && CruiseDeck::Stairs({crew.x,crew.z}))
+        cabin.SetCruiseLevel(crew.z<(CruiseDeck::top+CruiseDeck::bottom)*.5f?5:6);
+}
+
 inline ExplorerCabin Layout(const Multiplayer::ShipState& ship,glm::vec3 crew){
     ExplorerCabin cabin;
     cabin.feet={crew.x,crew.z};
@@ -66,7 +76,7 @@ inline ExplorerCabin Layout(const Multiplayer::ShipState& ship,glm::vec3 crew){
     cabin.upper=cabin.carrier && crew.y>CargoGravity::ceiling+.05;
     cabin.luxury=Multiplayer::LuxuryTier(ship.variant);
     cabin.grand=Multiplayer::GrandYacht(ship.variant);
-    cabin.sky=cabin.grand && crew.y>=GrandDeck::floor-.05f;
+    if(cabin.grand && cabin.carrier)LocateCruiseDeck(cabin,crew);
     cabin.SetFittings(ship.variant,ship.fighter,ship.carrier);
     cabin.open=ship.open!=0;
     cabin.door=ship.hatch;
@@ -86,6 +96,7 @@ inline bool Inside(const ExplorerCabin& cabin){
 }
 
 inline double Floor(const ExplorerCabin& cabin,glm::dvec2 p){
+    if(cabin.upper && cabin.intermediate)return CruiseDeck::Surface(cabin.intermediate,glm::vec2(p));
     if(cabin.upper)return cabin.UpperFloor();
     if(cabin.carrier && CargoDeck::Inside({p.x,0,p.y}))return CargoDeck::Level({p.x,0,p.y});
     return ExplorerCabin::deck;
@@ -101,6 +112,14 @@ inline bool Contains(const ExplorerCabin& cabin,glm::dvec3 p){
     if(!cabin.carrier)return false;
     if(cabin.grand && p.y>=GrandDeck::floor-.05 && p.y<GrandDeck::ceiling)return GrandDeck::CanStand({p.x,p.z});
     if(CargoDeck::Inside(p) && p.y>=CargoDeck::Level(p)-.05 && p.y<=CargoGravity::ceiling)return true;
+    if(cabin.grand){
+        const int deck=CruiseDeck::At(float(p.y));
+        if(CruiseDeck::Intermediate(deck)){
+            const glm::vec2 point(p.x,p.z);
+            const bool stairs=deck>=5 && CruiseDeck::Stairs(point);
+            return (stairs || p.y<=CruiseDeck::levels[deck].ceiling) && CruiseDeck::Clear(deck,point);
+        }
+    }
     return p.y>=ExplorerCabin::upperDeck-.05 && p.y<=ExplorerCabin::upperCeiling &&
            Wayfarer::InsideResidence({float(p.x),float(p.z)},cabin.grand);
 }
@@ -110,6 +129,11 @@ inline bool Cargo(const ExplorerCabin& cabin){
 }
 
 inline BayPhysics::Bounds Room(const ExplorerCabin& cabin,V centre,V extent){
+    if(cabin.upper && cabin.intermediate){
+        const auto& level=CruiseDeck::levels[cabin.intermediate];
+        return {{-level.width,Floor(cabin,{centre.x,centre.z}),level.aft},
+                {level.width,level.ceiling,level.fore}};
+    }
     if(cabin.GrandSalon())return {{-GrandDeck::bridgeWidth,GrandDeck::floor,GrandDeck::origin-GrandDeck::aft},
                                  { GrandDeck::bridgeWidth,GrandDeck::ceiling,GrandDeck::origin+GrandDeck::bow}};
     if(cabin.upper){
@@ -188,6 +212,7 @@ inline bool HubFits(V crew,V p,Axes axes,V half){
 // even when the prop is tumbling. Sample the interiors as well as corners
 // so a large imported mesh cannot straddle a desk, bulkhead or lift.
 inline bool Footprint(const ExplorerCabin& cabin,V centre,Axes axes,V half){
+    const double floor=Floor(cabin,{centre.x,centre.z});
     for(int i=0;i<3;++i){
         if(std::abs(axes[i].y)<1.e-6)continue;
         const V face=centre+axes[i]*std::copysign(half[i],axes[i].y);
@@ -196,8 +221,12 @@ inline bool Footprint(const ExplorerCabin& cabin,V centre,Axes axes,V half){
         for(int x=-nx;x<=nx;++x)for(int z=-nz;z<=nz;++z){
             const auto p=face+axes[j]*(half[j]*x/nx)+axes[k]*(half[k]*z/nz);
             if(!Clear(cabin,{p.x,p.z}))return false;
-            if(cabin.carrier && !cabin.sky && std::abs(p.x)<1.16 && std::abs(p.z+2.5)<1.16)return false;
-            if(cabin.grand && cabin.upper && std::abs(p.x)<1.02 && std::abs(p.z-GrandDeck::origin)<1.02)return false;
+            if(cabin.carrier && cabin.CruiseLevel()>=4 && std::abs(p.x)<1.16 && std::abs(p.z+2.5)<1.16)return false;
+            if(cabin.grand && cabin.CruiseLevel()<=4 && std::abs(p.x)<1.02 && std::abs(p.z-GrandDeck::origin)<1.02)return false;
+            // Keep both stair flights open and support each prop on just
+            // one of the flat tiers of the gunnery platform.
+            if(cabin.upper && cabin.intermediate>=5 && CruiseDeck::Stairs({p.x,p.z}))return false;
+            if(cabin.upper && cabin.intermediate==2 && std::abs(Floor(cabin,{p.x,p.z})-floor)>.01)return false;
             if(cabin.endurance && std::abs(p.x)<.78 && p.z>RingDeck::padZ-1.f && p.z<.84)return false;
         }
     }
@@ -231,8 +260,7 @@ inline bool Fits(const ExplorerCabin& cabin,V position,Axes axes,V half){
     const auto local=glm::transpose(axes)*glm::dvec3(start.x-target.x,0,start.y-target.y);
     if(std::hypot(std::max(0.,std::abs(local.x)-half.x),
                   std::max(0.,std::abs(local.z)-half.z))<.50)return false;
-    const double ceiling=cabin.GrandSalon()?GrandDeck::ceiling:cabin.upper?ExplorerCabin::upperCeiling:
-                         Cargo(cabin)?CargoGravity::ceiling:ExplorerCabin::ceiling;
+    const double ceiling=cabin.upper?cabin.UpperCeiling():Cargo(cabin)?CargoGravity::ceiling:ExplorerCabin::ceiling;
     if(position.y+2*half.y>ceiling-.05)return false;
     // Reject a reachable point behind a bulkhead, even if both ends fit.
     for(double d=.2;d<reach;d+=.2)

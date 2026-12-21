@@ -7,8 +7,9 @@
 namespace Wayfarer {
 // Cubic station loft. Share the same tangent at each frame, allowing for
 // irregularly spaced frames. Flatten extrema so the skin stays in bounds.
+struct LoftSample {float value,dz;};
 template<class Profile,class Member>
-inline float Loft(const Profile& rows,size_t i,float t,Member field){
+inline LoftSample SampleLoft(const Profile& rows,size_t i,float t,Member field){
     auto slope=[&](size_t k){
         return (rows[k+1].*field-rows[k].*field)/(rows[k+1].z-rows[k].z);
     };
@@ -16,8 +17,16 @@ inline float Loft(const Profile& rows,size_t i,float t,Member field){
     const float delta=slope(i),span=rows[i+1].z-rows[i].z;
     const float left=i?blend(slope(i-1),delta):delta;
     const float right=i+2<std::size(rows)?blend(delta,slope(i+1)):delta;
-    return glm::mix(rows[i].*field,rows[i+1].*field,t)+
-           span*t*(1-t)*((left-delta)*(1-t)+(delta-right)*t);
+    const float bend=(left-delta)*(1-t)+(delta-right)*t;
+    // Differentiate with respect to metres along the hull, not the local
+    // parameter. The tangent then agrees across unequal spans and LODs.
+    return {glm::mix(rows[i].*field,rows[i+1].*field,t)+span*t*(1-t)*bend,
+            delta+(1-2*t)*bend+t*(1-t)*(2*delta-left-right)};
+}
+
+template<class Profile,class Member>
+inline float Loft(const Profile& rows,size_t i,float t,Member field){
+    return SampleLoft(rows,i,t,field).value;
 }
 
 namespace CarrierSkin {

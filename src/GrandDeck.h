@@ -9,7 +9,7 @@
 // and cabin controller all use the same plan.
 namespace GrandDeck {
 using V=glm::vec3;
-constexpr float floor=12.65f,ceiling=15.85f,origin=-6.f;
+constexpr float floor=20.45f,ceiling=23.65f,origin=-6.f;
 // Keep the sky lift, staterooms and aft bulkhead in place. Only the bow
 // projects beyond the original promenade, into the dedicated wheelhouse.
 constexpr float width=7.2f,bridgeWidth=11.6f,aft=8.3f,bow=21.8f;

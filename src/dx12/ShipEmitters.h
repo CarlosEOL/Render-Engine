@@ -3,6 +3,7 @@
 #include "../ExplorerNozzles.h"
 #include "../FleetVariants.h"
 #include "../Cirrus.h"
+#include "../Sirocco.h"
 #include "../EnduranceModel.h"
 #include "../WayfarerLayout.h"
 #include <cmath>
@@ -89,6 +90,7 @@ struct ShipEmitters {
                     variant==Multiplayer::KiteHull?Kite::Marker(s):
                     variant==Multiplayer::CirrusHull?Cirrus::Marker(s):
                     variant==Multiplayer::IbexHull?Ibex::Marker(s):
+                    variant==Multiplayer::SiroccoHull?Sirocco::Marker(s):
                     variant==Multiplayer::PetrelHull?V(8.944f*s,.56f,2.64f):
                     variant==Multiplayer::AlbatrossHull?V(25.91f*s,3.06f,-5.9f):
                     variant==Multiplayer::PeregrineHull?V(10.08f*s,.12f,-5.9f):
@@ -113,6 +115,17 @@ struct ShipEmitters {
                     // Only emit nearby samples of the two promenade rails.
                     // The observer and fixture positions are both hull-local.
                     const float eye=glm::dot(-origin,axes[2]);
+                    const float height=glm::dot(-origin,axes[1]);
+                    if(height>20.f && height<24.f){
+                        for(float x:{2.58f,8.12f})emit({s*x,23.58f,glm::clamp(eye,3.f,13.4f)},down,ice*4.f,1.12f,1.3f,6.6f);
+                    }else if(height>12.f && height<20.f){
+                        const bool gun=height>16.4f;
+                        emit({s*(gun?6.365f:7.236f),gun?19.74f:15.84f,glm::clamp(eye,-11.8f,gun?14.8f:22.8f)},
+                             down,(gun?ice:warm)*4.25f,1.45f,1.34f,8.f);
+                    }else if(height>2.f && height<8.f && eye>-13.f && eye<5.f){
+                        for(float z:{-7.6f,-1.37f})emit({s*2.06f,height>5.18f?7.79f:4.87f,z},down,
+                                                       (height>5.18f?ice:warm)*3.1f,.82f,.87f,6.1f);
+                    }
                     if(eye>2.f && eye<Wayfarer::Promenade::bow+10.f){
                         if(variant==Multiplayer::SolsticeHull){
                             for(int i=0;i<Wayfarer::Promenade::bays;++i){
@@ -166,6 +179,13 @@ struct ShipEmitters {
             if(!main && jet.direction!=down)continue;
             const float power=main?mainPower:liftPower;
             if(power<=.001f)continue;
+            if(main && variant==Multiplayer::MeridianHull){
+                for(float row:{-1.f,1.f}){
+                    const auto exit=jet.outlet+jet.radius*V(0,row*ExplorerNozzles::slotOffset,-.15f);
+                    emit(exit,jet.direction,guide*(power*9.f),1.24f*jet.radius*jet.radius,.45f*jet.radius,8.5f);
+                }
+                continue;
+            }
             emit(jet.outlet+.12f*jet.direction,jet.direction,(main?guide*9.f:ice*7.f)*power,
                  3.141593f*jet.radius*jet.radius,jet.radius,main?8.5f:4.6f);
         }

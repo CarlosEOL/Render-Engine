@@ -22,11 +22,12 @@ inline void Reception(Fleet::Builder& b,bool night){
     auto line=[&](const char* text,float h,float size,glm::vec3 color){
         Fleet::Casino::Lettering(b,text,d.at(x+.29f,h,z),{0,0,1},{0,1,0},size,color,D::lamp);
     };
-    line("RECEPTION",2.325f,.172f,d.glow);
-    line("03   BAR  CASINO",2.011f,.104f,d.linen);
-    line("02   ENGINEERING  SUITES",1.767f,.104f,d.linen);
-    line("     DINING  POOL  CLUB",1.59f,.104f,d.linen);
-    line("01   HANGAR",1.331f,.104f,d.linen);
+    line("CONCIERGE",2.325f,.172f,d.glow);
+    line("01 FLIGHT   02 GUNNERY",2.011f,.104f,d.linen);
+    line("03 OFFICERS AND CREW",1.767f,.104f,d.linen);
+    line("04 DINING  POOL  CLUB",1.59f,.104f,d.linen);
+    line("05 GUESTS   06 LOBBY",1.331f,.104f,d.linen);
+    line("07 LOADING",1.168f,.104f,d.linen);
     for(float h:{1.45f,1.883f,2.151f})d.box(x+.291f,h,z,.01f,.01f,2.38f,d.gold,0,D::metal);
     for(float h:{.192f,.886f})d.box(x-.546f,h,z,.024f,.042f,2.836f,d.gold,0,D::metal);
     for(int k=-9;k<=9;++k)d.box(x-.548f,.536f,z+k*.146f,.031f,.632f,.012f,d.jade,0,D::hide);
@@ -35,6 +36,42 @@ inline void Reception(Fleet::Builder& b,bool night){
         d.drum(x-.153f,1.064f,end,.086f,.041f,d.gold);
         d.drum(x-.153f,1.105f,end,.029f,.447f,d.gold);
         b.cone(d.at(x-.153f,1.506f,end),d.at(x-.153f,1.741f,end),.164f,.117f,d.glow,D::lamp,18);
+    }
+}
+
+// Secured bottles behind retaining rails. The adjacent tables retain
+// their own interaction points for drinks and desserts.
+inline void WineCellar(Rooms::Decor& d){
+    using D=Rooms::Decor;
+    using V=glm::vec3;
+    constexpr float x=cellar.x,z=cellar.z;
+    d.slab(cellar,.297f,.594f,d.walnut,.045f,D::wood);
+    d.slab(cellar,2.082f,.213f,d.oak,.046f,D::wood);
+    d.box(x+.287f,1.286f,z,.134f,1.383f,3.042f,d.ink,.04f,D::hide);
+    for(float sign:{-1.f,1.f}){
+        d.box(x,1.285f,z+sign*1.545f,.704f,1.398f,.11f,d.walnut,.021f,D::wood);
+        d.box(x-.35f,1.285f,z+sign*1.545f,.016f,1.375f,.033f,d.gold,0,D::metal);
+    }
+    if(!d.b.detail)return;
+    Fleet::Casino::Lettering(d.b,"PRIVATE CELLAR",d.at(x-.373f,2.081f,z),{0,0,d.s},{0,1,0},.113f,d.linen,D::lamp);
+    for(int i=-4;i<=4;++i)
+        d.box(x-.369f,.287f,z+i*.332f,.019f,.446f,.312f,d.oak,.009f,D::wood);
+    for(int row=0;row<3;++row){
+        const float h=.646f+.46f*row;
+        d.box(x,h-.026f,z,.701f,.052f,2.982f,d.oak,.012f,D::wood);
+        d.box(x-.249f,h+.413f,z,.046f,.014f,2.917f,d.glow,0,D::lamp);
+        d.box(x-.12f,h+.065f,z,.024f,.037f,2.984f,d.gold,.01f,D::metal);
+        for(int k=0;k<10;++k){
+            const float u=z+.294f*(k-4.5f);
+            const int type=(k/3+row)%3;
+            const V glass=type==0?V(.033f,.111f,.089f):type==1?V(.146f,.039f,.047f):V(.298f,.151f,.056f);
+            const auto p=[&](float y){return d.at(x-.024f,h+y,u);};
+            d.b.tube(p(0),p(.225f),.059f,glass,Fleet::Polished,10);
+            d.b.cone(p(.225f),p(.277f),.059f,.022f,glass,Fleet::Polished,10);
+            d.b.tube(p(.277f),p(.345f),.022f,glass,Fleet::Polished,10);
+            d.b.tube(p(.345f),p(.374f),.024f,d.gold,D::metal,10);
+            d.b.tube(p(.102f),p(.183f),.06f,type==2?d.teal:d.cream,D::cloth,10);
+        }
     }
 }
 
@@ -252,6 +289,7 @@ inline void Build(Fleet::Builder& b,bool night){
         d.box(3.12f,roof-y+.006f,58.f,2.57f,.005f,72.f,d.ink,0,23);
         if(b.detail)for(int i=0;i<16;++i)
             d.box(1.44f+.51f*i,.003f,58.f,.009f,.004f,72.f,wood*.465f);
+        WineCellar(d);
         for(int i=0;i<bays;++i){
             ConversationBay(d,i);
             const float z=flare+(i+.5f)*bay;

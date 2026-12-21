@@ -338,7 +338,7 @@ bool WindowManager::FollowDock(float dt,glm::dvec3& front,glm::dvec3& viewUp){
     pilot.load={};
     if(shipVariant==SundiverHull || shipVariant==VigilHull || shipVariant==NacreHull ||
        shipVariant==ShrikeHull || shipVariant==KingfisherHull || shipVariant==LyraHull ||
-       shipVariant==KiteHull || shipVariant==CirrusHull || shipVariant==IbexHull){
+       shipVariant==KiteHull || shipVariant==CirrusHull || shipVariant==IbexHull || shipVariant==SiroccoHull){
         const auto own=ShipSnapshot();
         pilot.load.fixedKg=ShipDocking::DryAndCargo(own);
         pilot.load.driveN=ShipDocking::Drive(own).newtons;

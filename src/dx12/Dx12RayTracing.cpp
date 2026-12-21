@@ -59,7 +59,7 @@ struct GpuMaterial {
     unsigned kind;
     float diffusionMetres;
     float roughness, metallic;
-    unsigned capturesFinish;
+    unsigned finishFlags;
 };
 static_assert(sizeof(GpuMaterial) == 44);
 
@@ -206,7 +206,8 @@ bool SurfaceRayTracing::Resolve(const std::function<Upload(UINT64)>& allocateUpl
         std::memcpy(transform + i * 12, matrix.data(), sizeof(matrix));
         const auto kind = static_cast<unsigned>(g.material.kind);
         material[i] = {g.material.color,g.material.reflectivity,g.firstVertex,scale,kind,
-            g.material.diffusionMetres,g.material.roughness,g.material.metallic,g.material.capturesFinish};
+            g.material.diffusionMetres,g.material.roughness,g.material.metallic,
+            (g.material.capturesFinish ? 1u : 0u) | (g.material.vertexNormals ? 2u : 0u)};
         ++tracedKinds[kind];
         auto& geo = triangles[i];
         geo.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
